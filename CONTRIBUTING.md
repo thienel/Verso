@@ -32,6 +32,17 @@ cargo install bindgen-cli   # only if regenerating FBInk bindings
 Install Zig (e.g. from [ziglang.org](https://ziglang.org/download/) or your
 package manager) and make sure `zig` is on `PATH`.
 
+On macOS, the simulator builds with Apple's C/C++ tools from Xcode or its
+Command Line Tools and links libc++. It does not need system copies of the
+vendored book-engine libraries.
+
+The optional launcher tests need `setsid` and GNU file-tool semantics on the
+host. On macOS, install `util-linux`, `coreutils` and `gnu-sed` with Homebrew,
+and add their `bin`/`libexec/gnubin` folders to the test command's `PATH`.
+The fake-command folder supplies GNU `stat` and `sed` after the launcher's
+device PATH reset. Linux remains the authority for cases that inspect live
+`/proc` processes; a macOS fake-device run does not replace that verification.
+
 ---
 
 ## 2. Common commands
