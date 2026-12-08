@@ -220,8 +220,13 @@ redact_stream() {
         }
     ')"
     secrets_data="$(stored_secrets)"
-    awk -v roots_raw="${roots_data}" -v secrets_raw="${secrets_data}" -v storage_root="${ROOT}" '
+    # ENVIRON preserves literal newlines and backslashes; BSD awk rejects
+    # multiline -v values, and other awks interpret their escape sequences.
+    VERSO_REPORT_ROOTS="${roots_data}" VERSO_REPORT_SECRETS="${secrets_data}" VERSO_REPORT_ROOT="${ROOT}" awk '
     BEGIN {
+        roots_raw = ENVIRON["VERSO_REPORT_ROOTS"]
+        secrets_raw = ENVIRON["VERSO_REPORT_SECRETS"]
+        storage_root = ENVIRON["VERSO_REPORT_ROOT"]
         n_roots = 0
         if (roots_raw != "") {
             m = split(roots_raw, tmp, "\n")

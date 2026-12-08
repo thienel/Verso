@@ -130,6 +130,9 @@ mod tests {
         let status = "Name:\tverso\nVmPeak:\t  90000 kB\nVmHWM:\t   45123 kB\nVmRSS:\t   40000 kB\n";
         assert_eq!(parse_vm_hwm(status), Some(45123));
         assert_eq!(parse_vm_hwm("Name:\tverso\n"), None);
+        #[cfg(target_os = "linux")]
         assert!(peak_rss_kib().is_some_and(|k| k > 0), "this process has a VmHWM on Linux");
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(peak_rss_kib(), None, "VmHWM is unavailable without procfs");
     }
 }

@@ -680,6 +680,11 @@ pub(crate) mod tests {
     fn nothing_listening_is_unreachable() {
         let (_reserved, port) = refusing_port();
         let result = client(1000).get(&format!("http://127.0.0.1:{port}/latest.json"), 100);
+        // Darwin drops connects to a bound, non-listening socket instead of
+        // refusing them. Keep the reservation so another test cannot take it.
+        #[cfg(target_vendor = "apple")]
+        assert_eq!(result, Err(FetchError::Timeout));
+        #[cfg(not(target_vendor = "apple"))]
         assert!(matches!(result, Err(FetchError::Unreachable(_))), "{result:?}");
     }
 

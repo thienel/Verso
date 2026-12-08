@@ -682,11 +682,16 @@ mod tests {
         let (signal, stderr) = crash("segv");
         assert_eq!(signal, Some(libc::SIGSEGV), "child stderr:\n{stderr}");
         assert!(stderr.contains("fatal signal: SIGSEGV (11)"), "missing signal line:\n{stderr}");
-        assert!(stderr.contains("pc=0x"), "missing pc register:\n{stderr}");
-        #[cfg(not(all(target_env = "musl", target_feature = "crt-static")))]
-        assert!(stderr.contains("fatal location:"), "missing dladdr location:\n{stderr}");
-        let backtrace = stderr.split("fatal backtrace").nth(1).unwrap_or_default();
-        assert!(backtrace.contains("  #1 ") && backtrace.contains(" verso-"), "no backtrace:\n{stderr}");
+        // Register extraction is implemented for these Linux contexts only.
+        // Signal preservation and nested-fault handling below apply everywhere.
+        #[cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64", target_arch = "x86_64")))]
+        {
+            assert!(stderr.contains("pc=0x"), "missing pc register:\n{stderr}");
+            #[cfg(not(all(target_env = "musl", target_feature = "crt-static")))]
+            assert!(stderr.contains("fatal location:"), "missing dladdr location:\n{stderr}");
+            let backtrace = stderr.split("fatal backtrace").nth(1).unwrap_or_default();
+            assert!(backtrace.contains("  #1 ") && backtrace.contains(" verso-"), "no backtrace:\n{stderr}");
+        }
 
         // A fault inside the handler must not replace the first signal.
         let (signal, stderr) = crash("nested");
