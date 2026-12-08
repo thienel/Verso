@@ -138,6 +138,15 @@ make_bin() {
     B="${W}/bin"
     rm -rf "${B}"
     mkdir -p "${B}"
+    # The launcher puts system tools first, then this fake-command folder.
+    # Supply GNU tools here on macOS so its stat -c and sed -i keep their
+    # Kindle semantics even after that PATH reset.
+    if [ "$(uname -s)" = Darwin ]; then
+        for c in stat sed; do
+            real="$(command -v "g${c}")" || { echo "Install coreutils and gnu-sed to run launcher tests on macOS" >&2; exit 1; }
+            ln -s "${real}" "${B}/${c}"
+        done
+    fi
     cat >"${B}/pidof" <<'EOF'
 #!/bin/sh
 if [ "$1" = "sh_integration_launcher" ] && [ -f "${VERSO_TEST_DIR}/sh-active" ]; then
