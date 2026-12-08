@@ -429,6 +429,7 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     let from_c = std::ffi::CString::new(from.as_os_str().as_bytes())?;
     let to_c = std::ffi::CString::new(to.as_os_str().as_bytes())?;
     // SAFETY: both C strings live through the syscall; it retains no pointers.
+    #[cfg(target_os = "linux")]
     let result = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -439,6 +440,10 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
             libc::RENAME_NOREPLACE,
         )
     };
+    // Darwin's exclusive rename preserves the same no-replacement guarantee.
+    // SAFETY: both C strings outlive the call, which retains no pointers.
+    #[cfg(target_vendor = "apple")]
+    let result = unsafe { libc::renamex_np(from_c.as_ptr(), to_c.as_ptr(), libc::RENAME_EXCL) };
     if result == 0 {
         return Ok(());
     }
