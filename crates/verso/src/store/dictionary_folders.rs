@@ -42,7 +42,7 @@ pub fn koreader_dictionary_folder() -> Option<PathBuf> {
 }
 
 pub fn default_dictionary_folders() -> Vec<PathBuf> {
-    koreader_dictionary_folder().into_iter().collect()
+    vec![crate::platform::storage::paths().dictionary_downloads.clone()]
 }
 
 impl Store {

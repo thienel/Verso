@@ -31,7 +31,7 @@ impl ActivitySink for Recorded {
 }
 
 /// A Kindle-like storage root: `documents` is the library, Verso's data is
-/// in `verso/data`, and there are KOReader, KUAL, jailbreak and system
+/// in `verso-redesign/data`, and there are KOReader, KUAL, jailbreak and system
 /// folders.
 struct Env {
     dir: tempfile::TempDir,
@@ -62,6 +62,10 @@ impl Env {
     }
 
     fn build(developer: bool, list: fn(&Path) -> io::Result<Vec<String>>) -> Self {
+        Self::scoped(developer, list, false)
+    }
+
+    fn scoped(developer: bool, list: fn(&Path) -> io::Result<Vec<String>>, isolated: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("us");
         for d in [
@@ -69,15 +73,15 @@ impl Env {
             "fonts",
             "koreader/data/dict",
             "extensions/koreader",
-            "extensions/verso",
-            "verso/bin",
-            "verso/cache",
-            "verso/data/books",
-            "verso/data/annotations",
-            "verso/data/covers",
-            "verso/data/dictionaries/Ozhegov",
-            "verso/data/exports",
-            "verso/sleep",
+            "extensions/verso-redesign",
+            "verso-redesign/bin",
+            "verso-redesign/cache",
+            "verso-redesign/data/books",
+            "verso-redesign/data/annotations",
+            "verso-redesign/data/covers",
+            "verso-redesign/data/dictionaries/Ozhegov",
+            "verso-redesign/data/exports",
+            "verso-redesign/sleep",
             "libkh",
             "system",
             "lost+found",
@@ -87,17 +91,17 @@ impl Env {
         for (f, body) in [
             ("documents/notes.txt", "notes"),
             ("documents/.hidden-note", "dot"),
-            ("documents/Verso.sh", "#!/bin/sh"),
-            ("verso/data/settings.json", "{}"),
-            ("verso/verso.sh", "#!/bin/sh"),
-            ("verso/data/exports/Book.md", "# Book"),
-            ("verso/data/dictionaries/Ozhegov/ozhegov.ifo", "StarDict's dict ifo file"),
-            ("extensions/verso/menu.json", "{}"),
+            ("documents/Verso Redesign.sh", "#!/bin/sh"),
+            ("verso-redesign/data/settings.json", "{}"),
+            ("verso-redesign/verso-redesign.sh", "#!/bin/sh"),
+            ("verso-redesign/data/exports/Book.md", "# Book"),
+            ("verso-redesign/data/dictionaries/Ozhegov/ozhegov.ifo", "StarDict's dict ifo file"),
+            ("extensions/verso-redesign/menu.json", "{}"),
             ("libkh/hotfix", "x"),
         ] {
             fs::write(root.join(f), body).unwrap();
         }
-        let store = Store::at(root.join("verso/data"));
+        let store = Store::at(root.join("verso-redesign/data"));
         store.save_library_folders(vec![root.join("documents")]).unwrap();
         store.save_dictionary_folders(&[]).unwrap();
         let library_changed = Arc::new(AtomicBool::new(false));
@@ -113,6 +117,7 @@ impl Env {
             dictionaries_changed.clone(),
         )
         .listing_with(list);
+        let files = if isolated { files.within(root.join("verso-redesign")) } else { files };
         let api = Arc::new(Api::new(
             Auth::with_code("4827".into()),
             Context {
@@ -235,24 +240,24 @@ fn classifies_every_class_ignoring_case() {
         (&["koreader", "settings.reader.lua"], Class::User),
         (&["extensions", "koreader", "menu.json"], Class::User),
         (&["extensions"], Class::User),
-        (&["verso", "data", "dictionaries"], Class::User),
-        (&["verso", "data", "dictionaries", "Ozhegov", "o.ifo"], Class::User),
-        (&["verso", "data", "exports", "Book.md"], Class::User),
-        (&["verso", "sleep", "beach.jpg"], Class::User),
-        (&["verso", "data", "settings.json"], Class::LiveData),
-        (&["verso", "data", "library.json"], Class::LiveData),
-        (&["verso", "data", "books", "abc.json"], Class::LiveData),
-        (&["verso", "data", "annotations"], Class::LiveData),
-        (&["verso", "data", "stats", "2026.json"], Class::LiveData),
-        (&["verso"], Class::App),
-        (&["verso", "verso"], Class::App),
-        (&["verso", "verso.sh"], Class::App),
-        (&["verso", "verso.log"], Class::App),
-        (&["verso", "installed.json"], Class::App),
-        (&["verso", "data"], Class::App),
-        (&["verso", "data", "sub", "x.json"], Class::App),
-        (&["extensions", "verso", "menu.json"], Class::App),
-        (&["documents", "Verso.sh"], Class::App),
+        (&["verso-redesign", "data", "dictionaries"], Class::User),
+        (&["verso-redesign", "data", "dictionaries", "Ozhegov", "o.ifo"], Class::User),
+        (&["verso-redesign", "data", "exports", "Book.md"], Class::User),
+        (&["verso-redesign", "sleep", "beach.jpg"], Class::User),
+        (&["verso-redesign", "data", "settings.json"], Class::LiveData),
+        (&["verso-redesign", "data", "library.json"], Class::LiveData),
+        (&["verso-redesign", "data", "books", "abc.json"], Class::LiveData),
+        (&["verso-redesign", "data", "annotations"], Class::LiveData),
+        (&["verso-redesign", "data", "stats", "2026.json"], Class::LiveData),
+        (&["verso-redesign"], Class::App),
+        (&["verso-redesign", "verso-redesign"], Class::App),
+        (&["verso-redesign", "verso-redesign.sh"], Class::App),
+        (&["verso-redesign", "verso-redesign.log"], Class::App),
+        (&["verso-redesign", "installed.json"], Class::App),
+        (&["verso-redesign", "data"], Class::App),
+        (&["verso-redesign", "data", "sub", "x.json"], Class::App),
+        (&["extensions", "verso-redesign", "menu.json"], Class::App),
+        (&["documents", "Verso Redesign.sh"], Class::App),
         (&["extensions", "kual", "menu.json"], Class::App),
         (&["extensions", "MRInstaller"], Class::App),
         (&["usbnet", "bin", "dropbear"], Class::App),
@@ -262,10 +267,10 @@ fn classifies_every_class_ignoring_case() {
         (&["documents", "KUAL-KDK-2.0.azw2"], Class::App),
         (&["documents", "kual.azw2.epub"], Class::User),
         (&["documents", "KUAL", "x.azw2"], Class::User),
-        (&["verso", "cache", "x"], Class::Cache),
-        (&["verso", "data", "covers"], Class::Cache),
-        (&["verso", "data", "cre", "a.cache"], Class::Cache),
-        (&["verso", "data", "dictionary-cache"], Class::Cache),
+        (&["verso-redesign", "cache", "x"], Class::Cache),
+        (&["verso-redesign", "data", "covers"], Class::Cache),
+        (&["verso-redesign", "data", "cre", "a.cache"], Class::Cache),
+        (&["verso-redesign", "data", "dictionary-cache"], Class::Cache),
         (&["libkh"], Class::System),
         (&["mrpackages", "x.bin"], Class::System),
         (&["system", "fonts"], Class::System),
@@ -273,16 +278,16 @@ fn classifies_every_class_ignoring_case() {
         (&[".KFPM"], Class::System),
         (&["lost+found"], Class::System),
         // New paths under verso stay read-only without changing the table.
-        (&["verso", "update"], Class::App),
-        (&["verso", "data", "new-folder"], Class::App),
-        (&["verso", "data", "staging", "a.json"], Class::App),
+        (&["verso-redesign", "update"], Class::App),
+        (&["verso-redesign", "data", "new-folder"], Class::App),
+        (&["verso-redesign", "data", "staging", "a.json"], Class::App),
         // Case doesn't matter: on FAT storage these reach the same files.
-        (&["VERSO", "data", "settings.json"], Class::LiveData),
-        (&["Verso", "Data", "Books", "x"], Class::LiveData),
-        (&["VERSO", "DATA", "Dictionaries", "x"], Class::User),
-        (&["Verso", "Data", "COVERS"], Class::Cache),
-        (&["EXTENSIONS", "Verso"], Class::App),
-        (&["DOCUMENTS", "verso.sh"], Class::App),
+        (&["VERSO-REDESIGN", "data", "settings.json"], Class::LiveData),
+        (&["Verso-Redesign", "Data", "Books", "x"], Class::LiveData),
+        (&["VERSO-REDESIGN", "DATA", "Dictionaries", "x"], Class::User),
+        (&["Verso-Redesign", "Data", "COVERS"], Class::Cache),
+        (&["EXTENSIONS", "Verso-Redesign"], Class::App),
+        (&["DOCUMENTS", "verso redesign.sh"], Class::App),
         (&["System"], Class::System),
         (&["LIBKH"], Class::System),
     ];
@@ -291,18 +296,18 @@ fn classifies_every_class_ignoring_case() {
     let kobo: &[(&[&str], Class)] = &[
         (&["Book.epub"], Class::User),
         (&["fonts", "Literata.ttf"], Class::User),
-        (&["verso", "data", "settings.json"], Class::User),
-        (&[".adds", "verso", "data", "dictionaries", "o.ifo"], Class::User),
-        (&[".adds", "verso", "data", "exports", "Book.md"], Class::User),
-        (&[".adds", "verso", "sleep", "beach.jpg"], Class::User),
-        (&[".adds", "verso", "data", "settings.json"], Class::LiveData),
-        (&[".ADDS", "Verso", "Data", "Books", "x"], Class::LiveData),
-        (&[".adds", "verso", "data", "covers"], Class::Cache),
-        (&[".adds", "verso", "cache", "sleep"], Class::Cache),
-        (&[".adds", "verso"], Class::App),
-        (&[".adds", "verso", "tools", "wifi-on.sh"], Class::App),
+        (&["verso-redesign", "data", "settings.json"], Class::User),
+        (&[".adds", "verso-redesign", "data", "dictionaries", "o.ifo"], Class::User),
+        (&[".adds", "verso-redesign", "data", "exports", "Book.md"], Class::User),
+        (&[".adds", "verso-redesign", "sleep", "beach.jpg"], Class::User),
+        (&[".adds", "verso-redesign", "data", "settings.json"], Class::LiveData),
+        (&[".ADDS", "Verso-Redesign", "Data", "Books", "x"], Class::LiveData),
+        (&[".adds", "verso-redesign", "data", "covers"], Class::Cache),
+        (&[".adds", "verso-redesign", "cache", "sleep"], Class::Cache),
+        (&[".adds", "verso-redesign"], Class::App),
+        (&[".adds", "verso-redesign", "tools", "wifi-on.sh"], Class::App),
         (&[".adds"], Class::App),
-        (&[".adds", "nm", "verso"], Class::App),
+        (&[".adds", "nm", "verso-redesign"], Class::App),
         (&[".adds", "nm", "config"], Class::App),
         (&[".adds", "kfmon", "config", "verso.ini"], Class::App),
         (&[".adds", "koreader", "koreader.sh"], Class::App),
@@ -313,8 +318,8 @@ fn classifies_every_class_ignoring_case() {
         (&["libkh"], Class::User),
     ];
     // The Files shortcuts (Dictionaries, Exports, Sleep pictures) follow it.
-    assert_eq!(Layout::Kobo.verso_path("verso/sleep"), ".adds/verso/sleep");
-    assert_eq!(Layout::Kindle.verso_path("verso/sleep"), "verso/sleep");
+    assert_eq!(Layout::Kobo.verso_path("verso-redesign/sleep"), ".adds/verso-redesign/sleep");
+    assert_eq!(Layout::Kindle.verso_path("verso-redesign/sleep"), "verso-redesign/sleep");
     for (layout, cases) in [(Layout::Kindle, cases), (Layout::Kobo, kobo)] {
         for (rel, class) in cases {
             assert_eq!(classify(layout, &s(rel)), *class, "{layout:?} {rel:?}");
@@ -322,30 +327,34 @@ fn classifies_every_class_ignoring_case() {
     }
     for rel in [
         &[][..],
-        &["verso"],
+        &["verso-redesign"],
         &["extensions"],
-        &["extensions", "verso"],
+        &["extensions", "verso-redesign"],
         &["documents"],
-        &["Verso", "data", "Exports"],
+        &["Verso-Redesign", "data", "Exports"],
         &["system"],
     ] {
         assert!(holds_protected(Layout::Kindle, &s(rel)), "{rel:?}");
     }
     for rel in [
         &["documents", "Russian"][..],
-        &["documents", "Verso.sh"],
+        &["documents", "Verso Redesign.sh"],
         &["extensions", "koreader"],
-        &["verso", "data", "exports", "Book.md"],
+        &["verso-redesign", "data", "exports", "Book.md"],
         &["koreader"],
     ] {
         assert!(!holds_protected(Layout::Kindle, &s(rel)), "{rel:?}");
     }
-    for rel in
-        [&[".adds"][..], &[".adds", "verso"], &[".ADDS", "verso", "sleep"], &[".adds", "nm", "verso"], &[".kobo"]]
-    {
+    for rel in [
+        &[".adds"][..],
+        &[".adds", "verso-redesign"],
+        &[".ADDS", "verso-redesign", "sleep"],
+        &[".adds", "nm", "verso-redesign"],
+        &[".kobo"],
+    ] {
         assert!(holds_protected(Layout::Kobo, &s(rel)), "{rel:?}");
     }
-    for rel in [&[".adds", "nm", "config"][..], &[".adds", "koreader"], &["verso"], &["documents"]] {
+    for rel in [&[".adds", "nm", "config"][..], &[".adds", "koreader"], &["verso-redesign"], &["documents"]] {
         assert!(!holds_protected(Layout::Kobo, &s(rel)), "{rel:?}");
     }
 }
@@ -358,46 +367,46 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(root["writable"], true);
     let names: Vec<_> = root["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
     // Folders, sorted; jailbreak and system folders hidden for everyone.
-    assert_eq!(names, ["documents", "extensions", "fonts", "koreader", "verso"]);
+    assert_eq!(names, ["documents", "extensions", "fonts", "koreader", "verso-redesign"]);
     let entry = |name: &str| root["entries"].as_array().unwrap().iter().find(|e| e["name"] == name).unwrap().clone();
-    assert_eq!(entry("documents")["writable"], false, "it holds documents/Verso.sh");
+    assert_eq!(entry("documents")["writable"], false, "it holds documents/Verso Redesign.sh");
     assert_eq!(entry("documents")["readonly"], false, "but books go in");
     assert_eq!(entry("documents")["twice"], true, "the library folder asks twice");
     assert_eq!(entry("koreader")["twice"], true);
-    assert_eq!(entry("verso")["writable"], false);
+    assert_eq!(entry("verso-redesign")["writable"], false);
     assert_eq!(entry("extensions")["writable"], false, "it holds extensions/verso");
     let labels: Vec<_> = root["shortcuts"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap()).collect();
     assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Sleep pictures", "Everything"]);
     assert_eq!(root["shortcuts"][0]["path"], "documents");
 
     // Caches never show; app files and live data show read-only.
-    assert_eq!(env.names("verso", false), ["bin", "data", "sleep", "verso.sh"]);
+    assert_eq!(env.names("verso-redesign", false), ["bin", "data", "sleep", "verso-redesign.sh"]);
     assert_eq!(
-        env.names("verso/data", false),
+        env.names("verso-redesign/data", false),
         ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json", "settings.json"]
     );
-    let (_, data) = env.list("verso/data");
+    let (_, data) = env.list("verso-redesign/data");
     assert_eq!(data["writable"], false);
-    assert_eq!(env.entry("verso/data", "settings.json")["writable"], false);
-    assert_eq!(env.entry("verso/data", "dictionaries")["writable"], false, "pinned");
-    assert_eq!(env.entry("verso/data", "dictionaries")["readonly"], false, "but files go in");
-    assert_eq!(env.entry("verso/data", "settings.json")["readonly"], true);
-    let (_, dicts) = env.list("verso/data/dictionaries");
+    assert_eq!(env.entry("verso-redesign/data", "settings.json")["writable"], false);
+    assert_eq!(env.entry("verso-redesign/data", "dictionaries")["writable"], false, "pinned");
+    assert_eq!(env.entry("verso-redesign/data", "dictionaries")["readonly"], false, "but files go in");
+    assert_eq!(env.entry("verso-redesign/data", "settings.json")["readonly"], true);
+    let (_, dicts) = env.list("verso-redesign/data/dictionaries");
     assert_eq!(dicts["writable"], true);
-    assert_eq!(env.entry("verso/data/dictionaries", "Ozhegov")["writable"], true);
-    assert_eq!(env.list("verso/cache").0, 404);
-    assert_eq!(env.list("verso/data/covers").0, 404);
+    assert_eq!(env.entry("verso-redesign/data/dictionaries", "Ozhegov")["writable"], true);
+    assert_eq!(env.list("verso-redesign/cache").0, 404);
+    assert_eq!(env.list("verso-redesign/data/covers").0, 404);
     assert_eq!(env.list("libkh").0, 404);
     assert_eq!(env.json("GET", "/api/files/download?path=libkh/hotfix", b"").0, 404);
 
-    // Dotfiles only with the switch; documents/Verso.sh shows read-only.
+    // Dotfiles only with the switch; documents/Verso Redesign.sh shows read-only.
     let (_, docs) = env.list("documents");
     assert_eq!(docs["writable"], true);
-    assert_eq!(env.names("documents", false), ["Russian", "notes.txt", "Verso.sh"]);
-    assert_eq!(env.names("documents", true), ["Russian", ".hidden-note", "notes.txt", "Verso.sh"]);
-    assert_eq!(env.entry("documents", "Verso.sh")["writable"], false);
-    assert_eq!(env.entry("documents", "Verso.sh")["readonly"], true);
-    let (status, _, body) = env.req("GET", "/api/files/download?path=documents/Verso.sh", b"");
+    assert_eq!(env.names("documents", false), ["Russian", "notes.txt", "Verso Redesign.sh"]);
+    assert_eq!(env.names("documents", true), ["Russian", ".hidden-note", "notes.txt", "Verso Redesign.sh"]);
+    assert_eq!(env.entry("documents", "Verso Redesign.sh")["writable"], false);
+    assert_eq!(env.entry("documents", "Verso Redesign.sh")["readonly"], true);
+    let (status, _, body) = env.req("GET", "/api/files/download?path=documents/Verso%20Redesign.sh", b"");
     assert_eq!((status, body.as_slice()), (200, &b"#!/bin/sh"[..]));
     assert_eq!(env.list("documents/notes.txt").0, 400, "a file isn't a folder");
     assert_eq!(env.list("documents/missing").0, 404);
@@ -421,17 +430,17 @@ fn reports_have_a_shortcut_and_download_but_stay_read_only() {
         root["shortcuts"].as_array().unwrap().iter().find(|s| s["label"] == "Reports").cloned()
     };
     assert_eq!(shortcut(), None, "no reports yet");
-    let report = "verso/reports/crash-20261122-123000.txt";
-    fs::create_dir_all(env.root.join("verso/reports")).unwrap();
+    let report = "verso-redesign/reports/crash-20261122-123000.txt";
+    fs::create_dir_all(env.root.join("verso-redesign/reports")).unwrap();
     fs::write(env.root.join(report), "report").unwrap();
-    assert_eq!(shortcut().unwrap()["path"], "verso/reports");
+    assert_eq!(shortcut().unwrap()["path"], "verso-redesign/reports");
 
-    assert_eq!(env.list("verso/reports").1["writable"], false);
-    assert_eq!(env.entry("verso/reports", "crash-20261122-123000.txt")["writable"], false);
+    assert_eq!(env.list("verso-redesign/reports").1["writable"], false);
+    assert_eq!(env.entry("verso-redesign/reports", "crash-20261122-123000.txt")["writable"], false);
     let (status, _, body) = env.req("GET", &format!("/api/files/download?path={report}"), b"");
     assert_eq!((status, body.as_slice()), (200, &b"report"[..]));
     assert_eq!(env.put(report, true, b"x").0, 403);
-    assert_eq!(env.put("verso/reports/new.txt", false, b"x").0, 403);
+    assert_eq!(env.put("verso-redesign/reports/new.txt", false, b"x").0, 403);
     assert_eq!(env.delete(report, false).0, 403);
     assert_eq!(fs::read(env.root.join(report)).unwrap(), b"report");
 }
@@ -441,7 +450,7 @@ fn developers_see_jailbreak_and_system_folders_read_only() {
     let env = Env::with_developer(true);
     assert_eq!(
         env.names("", false),
-        ["documents", "extensions", "fonts", "koreader", "libkh", "lost+found", "system", "verso"]
+        ["documents", "extensions", "fonts", "koreader", "libkh", "lost+found", "system", "verso-redesign"]
     );
     assert_eq!(env.entry("", "libkh")["writable"], false);
     let (status, _, body) = env.req("GET", "/api/files/download?path=libkh/hotfix", b"");
@@ -450,100 +459,110 @@ fn developers_see_jailbreak_and_system_folders_read_only() {
     assert_eq!(env.delete("libkh/hotfix", false).0, 403);
     assert_eq!(env.post("rename", json!({ "path": "system", "name": "old" })).0, 403);
     // Caches stay hidden even for developers.
-    assert_eq!(env.list("verso/cache").0, 404);
+    assert_eq!(env.list("verso-redesign/cache").0, 404);
 }
 
 #[test]
 fn developers_write_app_files_at_once_and_live_data_for_a_restart() {
     let env = Env::with_developer(true);
     // App files: written like user content, nothing to restart for.
-    assert_eq!(env.entry("verso", "verso.sh")["writable"], true);
-    assert_eq!(env.entry("verso", "verso.sh")["readonly"], false);
-    assert_eq!(env.put("verso/verso.sh", true, b"#!/bin/sh\necho new").0, 201);
-    assert_eq!(env.put("extensions/verso/menu.json", true, b"{\"new\":1}").0, 201);
-    assert_eq!(env.entry("documents", "Verso.sh")["writable"], true);
-    assert_eq!(env.entry("documents", "Verso.sh")["readonly"], false);
-    assert_eq!(env.put("documents/Verso.sh", true, b"#!/bin/sh\necho dev").0, 201);
-    assert_eq!(env.post("rename", json!({ "path": "documents/Verso.sh", "name": "Verso.bak" })).0, 200);
-    assert_eq!(env.post("rename", json!({ "path": "documents/Verso.bak", "name": "Verso.sh" })).0, 200);
-    assert_eq!(env.post("mkdir", json!({ "path": "verso/bin", "name": "tools" })).0, 201);
-    assert_eq!(env.post("rename", json!({ "path": "verso/bin/tools", "name": "more" })).0, 200);
-    assert_eq!(env.delete("verso/bin/more", false).0, 200);
-    let (_, data) = env.list("verso/data");
+    assert_eq!(env.entry("verso-redesign", "verso-redesign.sh")["writable"], true);
+    assert_eq!(env.entry("verso-redesign", "verso-redesign.sh")["readonly"], false);
+    assert_eq!(env.put("verso-redesign/verso-redesign.sh", true, b"#!/bin/sh\necho new").0, 201);
+    assert_eq!(env.put("extensions/verso-redesign/menu.json", true, b"{\"new\":1}").0, 201);
+    assert_eq!(env.entry("documents", "Verso Redesign.sh")["writable"], true);
+    assert_eq!(env.entry("documents", "Verso Redesign.sh")["readonly"], false);
+    assert_eq!(env.put("documents/Verso Redesign.sh", true, b"#!/bin/sh\necho dev").0, 201);
+    assert_eq!(env.post("rename", json!({ "path": "documents/Verso Redesign.sh", "name": "Verso.bak" })).0, 200);
+    assert_eq!(env.post("rename", json!({ "path": "documents/Verso.bak", "name": "Verso Redesign.sh" })).0, 200);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign/bin", "name": "tools" })).0, 201);
+    assert_eq!(env.post("rename", json!({ "path": "verso-redesign/bin/tools", "name": "more" })).0, 200);
+    assert_eq!(env.delete("verso-redesign/bin/more", false).0, 200);
+    let (_, data) = env.list("verso-redesign/data");
     assert_eq!((data["writable"].clone(), data["live"].clone()), (json!(true), json!(false)));
     assert!(!env.store.live_data_edited(), "app files need no restart");
 
     // Verso's own folders stay where they are, caches stay hidden, and the
     // jailbreak stays read-only.
-    for path in
-        ["verso", "verso/data", "extensions/verso", "documents", "verso/data/dictionaries", "verso/data/exports"]
-    {
+    for path in [
+        "verso-redesign",
+        "verso-redesign/data",
+        "extensions/verso-redesign",
+        "documents",
+        "verso-redesign/data/dictionaries",
+        "verso-redesign/data/exports",
+    ] {
         assert_eq!(env.post("rename", json!({ "path": path, "name": "renamed" })).0, 403, "rename {path}");
         assert_eq!(env.post("move", json!({ "path": path, "to": "documents" })).0, 403, "move {path}");
         assert_eq!(env.delete(path, true).0, 403, "delete {path}");
     }
-    assert_eq!(env.put("verso/data/covers/x.png", false, b"x").0, 404);
-    assert_eq!(env.post("mkdir", json!({ "path": "verso/data", "name": "covers" })).0, 403);
-    assert_eq!(env.post("mkdir", json!({ "path": "verso", "name": "cache" })).0, 403);
+    assert_eq!(env.put("verso-redesign/data/covers/x.png", false, b"x").0, 404);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign/data", "name": "covers" })).0, 403);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign", "name": "cache" })).0, 403);
     assert_eq!(env.put("libkh/new", false, b"x").0, 403);
     assert!(!env.store.live_data_edited());
 
     // Live data: written, and noted for Restart to apply.
-    let (_, books) = env.list("verso/data/books");
+    let (_, books) = env.list("verso-redesign/data/books");
     assert_eq!((books["writable"].clone(), books["live"].clone()), (json!(true), json!(true)));
-    assert_eq!(env.entry("verso/data", "settings.json")["readonly"], false);
-    assert_eq!(env.put("verso/data/settings.json", false, b"{}").0, 409, "replacing still asks");
-    assert_eq!(env.put("verso/data/settings.json", true, b"{\"developer\":true}").0, 201);
+    assert_eq!(env.entry("verso-redesign/data", "settings.json")["readonly"], false);
+    assert_eq!(env.put("verso-redesign/data/settings.json", false, b"{}").0, 409, "replacing still asks");
+    assert_eq!(env.put("verso-redesign/data/settings.json", true, b"{\"developer\":true}").0, 201);
     assert!(env.store.live_data_edited());
-    assert_eq!(fs::read_to_string(env.root.join("verso/data/settings.json")).unwrap(), "{\"developer\":true}");
+    assert_eq!(fs::read_to_string(env.root.join("verso-redesign/data/settings.json")).unwrap(), "{\"developer\":true}");
 }
 
 #[test]
 fn every_write_into_live_data_is_noted() {
     type Op = fn(&Env) -> u16;
     let ops: [(&str, Op); 7] = [
-        ("upload", |env| env.put("verso/data/books/new.json", false, b"{}").0),
-        ("new folder", |env| env.post("mkdir", json!({ "path": "verso/data/annotations", "name": "x" })).0),
-        ("rename", |env| env.post("rename", json!({ "path": "verso/data/books/a.json", "name": "b.json" })).0),
-        ("move out", |env| env.post("move", json!({ "path": "verso/data/books/a.json", "to": "documents" })).0),
-        ("move in", |env| env.post("move", json!({ "path": "documents/notes.txt", "to": "verso/data/books" })).0),
-        ("delete", |env| env.delete("verso/data/books/a.json", false).0),
-        ("delete a folder", |env| env.delete("verso/data/annotations", false).0),
+        ("upload", |env| env.put("verso-redesign/data/books/new.json", false, b"{}").0),
+        ("new folder", |env| env.post("mkdir", json!({ "path": "verso-redesign/data/annotations", "name": "x" })).0),
+        ("rename", |env| env.post("rename", json!({ "path": "verso-redesign/data/books/a.json", "name": "b.json" })).0),
+        ("move out", |env| {
+            env.post("move", json!({ "path": "verso-redesign/data/books/a.json", "to": "documents" })).0
+        }),
+        ("move in", |env| {
+            env.post("move", json!({ "path": "documents/notes.txt", "to": "verso-redesign/data/books" })).0
+        }),
+        ("delete", |env| env.delete("verso-redesign/data/books/a.json", false).0),
+        ("delete a folder", |env| env.delete("verso-redesign/data/annotations", false).0),
     ];
     for (name, op) in ops {
         let env = Env::with_developer(true);
-        fs::write(env.root.join("verso/data/books/a.json"), "{}").unwrap();
+        fs::write(env.root.join("verso-redesign/data/books/a.json"), "{}").unwrap();
         // A link from user content counts as live data too.
-        std::os::unix::fs::symlink(env.root.join("verso/data/books"), env.root.join("documents/states")).unwrap();
+        std::os::unix::fs::symlink(env.root.join("verso-redesign/data/books"), env.root.join("documents/states"))
+            .unwrap();
         assert!(!env.store.live_data_edited());
         let status = op(&env);
         assert!((200..300).contains(&status), "{name}: {status}");
         assert!(env.store.live_data_edited(), "{name}");
     }
     let env = Env::with_developer(true);
-    std::os::unix::fs::symlink(env.root.join("verso/data/books"), env.root.join("documents/states")).unwrap();
+    std::os::unix::fs::symlink(env.root.join("verso-redesign/data/books"), env.root.join("documents/states")).unwrap();
     assert_eq!(env.put("documents/states/linked.json", false, b"{}").0, 201);
     assert!(env.store.live_data_edited(), "through a link");
     // Without developer mode, nothing gets that far.
     let env = Env::new();
-    assert_eq!(env.put("verso/data/settings.json", true, b"{}").0, 403);
+    assert_eq!(env.put("verso-redesign/data/settings.json", true, b"{}").0, 403);
     assert!(!env.store.live_data_edited());
 }
 
 #[test]
 fn developers_cant_reach_live_data_or_caches_by_other_fat_spellings() {
     let env = Env::build(true, fat_listing);
-    for d in ["verso/data.", "verso/data/covers.", "verso/DATA~1"] {
+    for d in ["verso-redesign/data.", "verso-redesign/data/covers.", "verso-redesign/DATA~1"] {
         fs::create_dir_all(env.root.join(d)).unwrap();
     }
-    fs::write(env.root.join("verso/data./settings.json"), "{}").unwrap();
-    assert_eq!(env.put("verso/data./settings.json", true, b"x").0, 400);
-    assert_eq!(env.put("verso/data/covers./x.png", false, b"x").0, 400);
-    assert_eq!(env.put("verso/DATA~1/settings.json", false, b"x").0, 400);
-    assert_eq!(env.post("mkdir", json!({ "path": "verso/data", "name": "covers." })).0, 409);
-    assert_eq!(fs::read_to_string(env.root.join("verso/data./settings.json")).unwrap(), "{}");
+    fs::write(env.root.join("verso-redesign/data./settings.json"), "{}").unwrap();
+    assert_eq!(env.put("verso-redesign/data./settings.json", true, b"x").0, 400);
+    assert_eq!(env.put("verso-redesign/data/covers./x.png", false, b"x").0, 400);
+    assert_eq!(env.put("verso-redesign/DATA~1/settings.json", false, b"x").0, 400);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign/data", "name": "covers." })).0, 409);
+    assert_eq!(fs::read_to_string(env.root.join("verso-redesign/data./settings.json")).unwrap(), "{}");
     // Deeper names are only names.
-    assert_eq!(env.put("verso/data/books/a~1.json", false, b"{}").0, 201);
+    assert_eq!(env.put("verso-redesign/data/books/a~1.json", false, b"{}").0, 201);
 }
 
 #[test]
@@ -566,9 +585,9 @@ fn uploads_refuse_overwrites_without_the_flag() {
     assert!(env.root.join("documents/Russian").is_dir());
 
     // User content inside verso: dictionaries and exports.
-    assert_eq!(env.put("verso/data/dictionaries/Ozhegov/ozhegov.idx", false, b"idx").0, 201);
+    assert_eq!(env.put("verso-redesign/data/dictionaries/Ozhegov/ozhegov.idx", false, b"idx").0, 201);
     assert!(env.dictionaries_changed.load(Ordering::SeqCst));
-    assert_eq!(env.put("verso/data/exports/Other.md", false, b"# Other").0, 201);
+    assert_eq!(env.put("verso-redesign/data/exports/Other.md", false, b"# Other").0, 201);
     assert_eq!(env.put("fonts/Literata.ttf", false, b"font").0, 201);
     assert_eq!(env.put("missing/a.txt", false, b"x").0, 404);
     assert_eq!(env.put("documents/notes.txt/a", false, b"x").0, 400, "the parent is a file");
@@ -580,35 +599,35 @@ fn uploads_refuse_overwrites_without_the_flag() {
 #[test]
 fn new_paths_under_verso_stay_read_only() {
     let env = Env::new();
-    let settings = fs::read(env.root.join("verso/data/settings.json")).unwrap();
+    let settings = fs::read(env.root.join("verso-redesign/data/settings.json")).unwrap();
     for path in [
-        "verso/new.txt",
-        "verso/update/package.bin",
-        "verso/data/settings.json",
-        "verso/data/new.json",
-        "verso/data/books/abc.json",
-        "verso/bin/verso",
-        "extensions/verso/menu.json",
-        "documents/Verso.sh",
-        "documents/verso.sh",
-        "verso.txt/../verso/x",
+        "verso-redesign/new.txt",
+        "verso-redesign/update/package.bin",
+        "verso-redesign/data/settings.json",
+        "verso-redesign/data/new.json",
+        "verso-redesign/data/books/abc.json",
+        "verso-redesign/bin/verso",
+        "extensions/verso-redesign/menu.json",
+        "documents/Verso Redesign.sh",
+        "documents/verso redesign.sh",
+        "verso.txt/../verso-redesign/x",
     ] {
         let (status, body) = env.put(path, true, b"x");
         assert!(matches!(status, 400 | 403 | 404), "{path}: {status} {body}");
     }
-    assert_eq!(fs::read(env.root.join("verso/data/settings.json")).unwrap(), settings);
-    assert_eq!(fs::read_to_string(env.root.join("documents/Verso.sh")).unwrap(), "#!/bin/sh");
-    assert!(!env.root.join("verso/new.txt").exists());
+    assert_eq!(fs::read(env.root.join("verso-redesign/data/settings.json")).unwrap(), settings);
+    assert_eq!(fs::read_to_string(env.root.join("documents/Verso Redesign.sh")).unwrap(), "#!/bin/sh");
+    assert!(!env.root.join("verso-redesign/new.txt").exists());
     // A new folder under verso, or one named like Verso's in the root.
-    assert_eq!(env.post("mkdir", json!({ "path": "verso", "name": "update" })).0, 403);
-    assert_eq!(env.post("mkdir", json!({ "path": "verso/data", "name": "mine" })).0, 403);
-    assert_eq!(env.post("mkdir", json!({ "path": "", "name": "VERSO" })).0, 403);
-    assert_eq!(env.post("mkdir", json!({ "path": "extensions", "name": "Verso" })).0, 403);
-    assert_eq!(env.post("mkdir", json!({ "path": "documents", "name": "Verso.sh" })).0, 403);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign", "name": "update" })).0, 403);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign/data", "name": "mine" })).0, 403);
+    assert_eq!(env.post("mkdir", json!({ "path": "", "name": "VERSO-REDESIGN" })).0, 403);
+    assert_eq!(env.post("mkdir", json!({ "path": "extensions", "name": "Verso-Redesign" })).0, 403);
+    assert_eq!(env.post("mkdir", json!({ "path": "documents", "name": "Verso Redesign.sh" })).0, 403);
     assert_eq!(env.post("mkdir", json!({ "path": "", "name": "system" })).0, 403);
-    assert_eq!(env.post("mkdir", json!({ "path": "verso/data/exports", "name": "2026" })).0, 201);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign/data/exports", "name": "2026" })).0, 201);
     assert_eq!(env.post("mkdir", json!({ "path": "documents", "name": "Russian" })).0, 409);
-    assert!(!env.root.join("verso/update").exists());
+    assert!(!env.root.join("verso-redesign/update").exists());
     env.no_part_files();
 }
 
@@ -639,20 +658,20 @@ fn jailbreak_tools_are_read_only_outside_developer_mode() {
 fn mixed_case_paths_reach_the_same_class() {
     let env = Env::new();
     // Keep this spelling in directory listings on case-insensitive hosts too.
-    fs::rename(env.root.join("verso"), env.root.join("VERSO")).unwrap();
+    fs::rename(env.root.join("verso-redesign"), env.root.join("VERSO-REDESIGN")).unwrap();
     // As on FAT storage, where VERSO/data/settings.json is Verso's settings.
-    fs::create_dir_all(env.root.join("VERSO/data")).unwrap();
-    fs::write(env.root.join("VERSO/data/settings.json"), "{}").unwrap();
-    fs::create_dir_all(env.root.join("Verso/Data/Covers")).unwrap();
-    assert_eq!(env.put("VERSO/data/settings.json", true, b"{\"x\":1}").0, 403);
-    assert_eq!(env.put("VERSO/data/new.txt", false, b"x").0, 403);
-    assert_eq!(fs::read_to_string(env.root.join("VERSO/data/settings.json")).unwrap(), "{}");
-    assert_eq!(env.delete("VERSO/data/settings.json", false).0, 403);
-    assert_eq!(env.delete("VERSO", false).0, 403);
-    assert_eq!(env.post("rename", json!({ "path": "VERSO", "name": "mine" })).0, 403);
-    assert_eq!(env.list("Verso/Data/Covers").0, 404, "a cache, hidden");
-    assert_eq!(env.entry("", "VERSO")["writable"], false);
-    assert!(env.root.join("VERSO/data/settings.json").exists());
+    fs::create_dir_all(env.root.join("VERSO-REDESIGN/data")).unwrap();
+    fs::write(env.root.join("VERSO-REDESIGN/data/settings.json"), "{}").unwrap();
+    fs::create_dir_all(env.root.join("Verso-Redesign/Data/Covers")).unwrap();
+    assert_eq!(env.put("VERSO-REDESIGN/data/settings.json", true, b"{\"x\":1}").0, 403);
+    assert_eq!(env.put("VERSO-REDESIGN/data/new.txt", false, b"x").0, 403);
+    assert_eq!(fs::read_to_string(env.root.join("VERSO-REDESIGN/data/settings.json")).unwrap(), "{}");
+    assert_eq!(env.delete("VERSO-REDESIGN/data/settings.json", false).0, 403);
+    assert_eq!(env.delete("VERSO-REDESIGN", false).0, 403);
+    assert_eq!(env.post("rename", json!({ "path": "VERSO-REDESIGN", "name": "mine" })).0, 403);
+    assert_eq!(env.list("Verso-Redesign/Data/Covers").0, 404, "a cache, hidden");
+    assert_eq!(env.entry("", "VERSO-REDESIGN")["writable"], false);
+    assert!(env.root.join("VERSO-REDESIGN/data/settings.json").exists());
 }
 
 /// Lists a folder the way FAT storage would if the names ending in `.` or
@@ -666,55 +685,62 @@ fn fat_listing(dir: &Path) -> io::Result<Vec<String>> {
 #[test]
 fn other_fat_spellings_of_protected_folders_are_refused() {
     let env = Env::with_listing(fat_listing);
-    for d in ["verso./data", "EXTENS~1/verso", "extensions/verso.", "DOCUME~1", "LOST_F~1", "fonts/Old~1"] {
+    for d in [
+        "verso-redesign./data",
+        "EXTENS~1/verso-redesign",
+        "extensions/verso-redesign.",
+        "DOCUME~1",
+        "LOST_F~1",
+        "fonts/Old~1",
+    ] {
         fs::create_dir_all(env.root.join(d)).unwrap();
     }
     for f in [
-        "verso./data/settings.json",
-        "EXTENS~1/verso/menu.json",
-        "documents/Verso.sh.",
+        "verso-redesign./data/settings.json",
+        "EXTENS~1/verso-redesign/menu.json",
+        "documents/Verso Redesign.sh.",
         "documents/VERSO~1.SH",
-        "DOCUME~1/Verso.sh",
+        "DOCUME~1/Verso Redesign.sh",
         "voice.",
     ] {
         fs::write(env.root.join(f), "{}").unwrap();
     }
     // Existing paths through those spellings.
-    assert_eq!(env.put("verso./data/settings.json", true, b"x").0, 400);
-    assert_eq!(env.put("EXTENS~1/verso/menu.json", true, b"x").0, 400);
-    assert_eq!(env.put("extensions/verso./verso.sh", false, b"x").0, 400);
-    assert_eq!(env.put("DOCUME~1/Verso.sh", true, b"x").0, 400);
-    assert_eq!(env.put("documents/Verso.sh.", true, b"x").0, 409);
+    assert_eq!(env.put("verso-redesign./data/settings.json", true, b"x").0, 400);
+    assert_eq!(env.put("EXTENS~1/verso-redesign/menu.json", true, b"x").0, 400);
+    assert_eq!(env.put("extensions/verso-redesign./verso.sh", false, b"x").0, 400);
+    assert_eq!(env.put("DOCUME~1/Verso Redesign.sh", true, b"x").0, 400);
+    assert_eq!(env.put("documents/Verso Redesign.sh.", true, b"x").0, 409);
     assert_eq!(env.put("documents/VERSO~1.SH", true, b"x").0, 409);
-    assert_eq!(env.list("verso./data").0, 400);
+    assert_eq!(env.list("verso-redesign./data").0, 400);
     assert_eq!(env.delete("EXTENS~1", true).0, 400);
     assert_eq!(env.delete("DOCUME~1", true).0, 400);
-    assert_eq!(env.delete("documents/Verso.sh.", false).0, 400);
+    assert_eq!(env.delete("documents/Verso Redesign.sh.", false).0, 400);
     assert_eq!(env.delete("documents/VERSO~1.SH", false).0, 400);
-    assert_eq!(env.post("rename", json!({ "path": "verso.", "name": "mine" })).0, 400);
-    assert_eq!(env.post("rename", json!({ "path": "documents/Verso.sh.", "name": "x.sh" })).0, 400);
+    assert_eq!(env.post("rename", json!({ "path": "verso-redesign.", "name": "mine" })).0, 400);
+    assert_eq!(env.post("rename", json!({ "path": "documents/Verso Redesign.sh.", "name": "x.sh" })).0, 400);
     assert_eq!(env.post("rename", json!({ "path": "documents/VERSO~1.SH", "name": "x.sh" })).0, 400);
     assert_eq!(env.post("move", json!({ "path": "documents/VERSO~1.SH", "to": "fonts" })).0, 400);
     assert_eq!(env.post("mkdir", json!({ "path": "LOST_F~1", "name": "x" })).0, 400);
-    assert_eq!(env.post("move", json!({ "path": "documents/notes.txt", "to": "EXTENS~1/verso" })).0, 400);
+    assert_eq!(env.post("move", json!({ "path": "documents/notes.txt", "to": "EXTENS~1/verso-redesign" })).0, 400);
     // And where a link leads.
-    std::os::unix::fs::symlink(env.root.join("verso./data"), env.root.join("documents/data")).unwrap();
+    std::os::unix::fs::symlink(env.root.join("verso-redesign./data"), env.root.join("documents/data")).unwrap();
     assert_eq!(env.list("documents/data").0, 400);
     assert_eq!(env.put("documents/data/settings.json", true, b"x").0, 400);
     // New names that would reach something already there.
     assert_eq!(env.put("voice.", true, b"x").0, 409);
-    assert_eq!(env.post("mkdir", json!({ "path": "", "name": "verso." })).0, 409);
-    assert_eq!(env.post("mkdir", json!({ "path": "documents", "name": "Verso.sh." })).0, 409);
+    assert_eq!(env.post("mkdir", json!({ "path": "", "name": "verso-redesign." })).0, 409);
+    assert_eq!(env.post("mkdir", json!({ "path": "documents", "name": "Verso Redesign.sh." })).0, 409);
     assert_eq!(env.post("rename", json!({ "path": "fonts", "name": "EXTENS~1" })).0, 409);
-    assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "Verso.sh." })).0, 409);
+    assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "Verso Redesign.sh." })).0, 409);
     assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "VERSO~1.SH" })).0, 409);
     assert_eq!(env.post("move", json!({ "path": "fonts/Old~1", "to": "" })).0, 200, "not there yet");
     for f in [
-        "verso./data/settings.json",
-        "EXTENS~1/verso/menu.json",
-        "documents/Verso.sh.",
+        "verso-redesign./data/settings.json",
+        "EXTENS~1/verso-redesign/menu.json",
+        "documents/Verso Redesign.sh.",
         "documents/VERSO~1.SH",
-        "DOCUME~1/Verso.sh",
+        "DOCUME~1/Verso Redesign.sh",
         "voice.",
     ] {
         assert_eq!(fs::read_to_string(env.root.join(f)).unwrap(), "{}", "{f}");
@@ -723,16 +749,16 @@ fn other_fat_spellings_of_protected_folders_are_refused() {
     // Only the names classes depend on are checked.
     assert_eq!(env.put("documents/notes~1.txt", false, b"x").0, 201);
     assert_eq!(env.put("documents/Russian/notes~1.txt", false, b"x").0, 201);
-    assert_eq!(env.put("verso/data/exports/Book.", false, b"x").0, 201);
+    assert_eq!(env.put("verso-redesign/data/exports/Book.", false, b"x").0, 201);
 }
 
 #[test]
 fn names_that_are_only_names_elsewhere_stay_user_content() {
     // On storage that lists `verso.`, it is a folder of its own.
     let env = Env::new();
-    fs::create_dir_all(env.root.join("verso.")).unwrap();
-    assert_eq!(env.put("verso./notes.txt", false, b"x").0, 201);
-    assert_eq!(env.post("rename", json!({ "path": "verso.", "name": "mine" })).0, 200);
+    fs::create_dir_all(env.root.join("verso-redesign.")).unwrap();
+    assert_eq!(env.put("verso-redesign./notes.txt", false, b"x").0, 201);
+    assert_eq!(env.post("rename", json!({ "path": "verso-redesign.", "name": "mine" })).0, 200);
     assert!(env.root.join("mine/notes.txt").exists());
 }
 
@@ -740,40 +766,40 @@ fn names_that_are_only_names_elsewhere_stay_user_content() {
 fn verso_extensions_and_pinned_folders_cant_be_renamed_moved_or_deleted() {
     let env = Env::new();
     for path in [
-        "verso",
+        "verso-redesign",
         "extensions",
-        "extensions/verso",
+        "extensions/verso-redesign",
         "documents",
-        "documents/Verso.sh",
-        "verso/data",
-        "verso/data/dictionaries",
-        "verso/data/exports",
-        "verso/sleep",
+        "documents/Verso Redesign.sh",
+        "verso-redesign/data",
+        "verso-redesign/data/dictionaries",
+        "verso-redesign/data/exports",
+        "verso-redesign/sleep",
     ] {
         assert_eq!(env.post("rename", json!({ "path": path, "name": "renamed" })).0, 403, "rename {path}");
         assert_eq!(env.post("move", json!({ "path": path, "to": "fonts" })).0, 403, "move {path}");
         assert_eq!(env.delete(path, true).0, 403, "delete {path}");
     }
     assert_eq!(env.delete("", true).0, 403, "the root");
-    assert!(env.root.join("verso/data/dictionaries/Ozhegov").is_dir());
-    assert!(env.root.join("extensions/verso/menu.json").exists());
-    assert!(env.root.join("documents/Verso.sh").exists());
+    assert!(env.root.join("verso-redesign/data/dictionaries/Ozhegov").is_dir());
+    assert!(env.root.join("extensions/verso-redesign/menu.json").exists());
+    assert!(env.root.join("documents/Verso Redesign.sh").exists());
     // What's inside documents, the pinned folders and other extensions is the user's.
-    assert_eq!(env.post("rename", json!({ "path": "verso/data/exports/Book.md", "name": "Old.md" })).0, 200);
-    assert!(env.root.join("verso/data/exports/Old.md").exists());
-    assert_eq!(env.put("verso/sleep/beach.jpg", false, b"x").0, 201);
-    assert_eq!(env.delete("verso/sleep/beach.jpg", false).0, 200);
+    assert_eq!(env.post("rename", json!({ "path": "verso-redesign/data/exports/Book.md", "name": "Old.md" })).0, 200);
+    assert!(env.root.join("verso-redesign/data/exports/Old.md").exists());
+    assert_eq!(env.put("verso-redesign/sleep/beach.jpg", false, b"x").0, 201);
+    assert_eq!(env.delete("verso-redesign/sleep/beach.jpg", false).0, 200);
     assert_eq!(env.delete("extensions/koreader", true).0, 200);
     assert!(!env.root.join("extensions/koreader").exists());
     assert_eq!(env.post("rename", json!({ "path": "documents/Russian", "name": "Classics" })).0, 200);
     assert!(env.root.join("documents/Classics").is_dir());
-    assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "Verso.sh" })).0, 403);
-    assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "verso.sh" })).0, 403);
+    assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "Verso Redesign.sh" })).0, 403);
+    assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "verso redesign.sh" })).0, 403);
     assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "Classics" })).0, 409);
     assert_eq!(env.delete("documents/notes.txt", false).0, 200);
     assert!(!env.root.join("documents/notes.txt").exists());
     // A user folder can't be renamed to a protected name.
-    assert_eq!(env.post("rename", json!({ "path": "fonts", "name": "verso" })).0, 403);
+    assert_eq!(env.post("rename", json!({ "path": "fonts", "name": "verso-redesign" })).0, 403);
     assert_eq!(env.post("rename", json!({ "path": "fonts", "name": "LIBKH" })).0, 403);
     assert_eq!(env.post("rename", json!({ "path": "fonts", "name": "Fonts" })).0, 200);
     assert!(env.root.join("Fonts").is_dir());
@@ -782,32 +808,40 @@ fn verso_extensions_and_pinned_folders_cant_be_renamed_moved_or_deleted() {
 #[test]
 fn moves_check_the_source_and_destination() {
     let env = Env::new();
-    for to in ["verso", "verso/data", "verso/data/books", "extensions/verso", "libkh", "verso/cache"] {
+    for to in [
+        "verso-redesign",
+        "verso-redesign/data",
+        "verso-redesign/data/books",
+        "extensions/verso-redesign",
+        "libkh",
+        "verso-redesign/cache",
+    ] {
         let (status, body) = env.post("move", json!({ "path": "documents/notes.txt", "to": to }));
         assert!(matches!(status, 403 | 404), "{to}: {status} {body}");
     }
     assert!(env.root.join("documents/notes.txt").exists());
     assert_eq!(env.post("move", json!({ "path": "koreader", "to": "koreader/data" })).0, 400, "into itself");
     assert_eq!(env.post("move", json!({ "path": "documents/notes.txt", "to": "documents" })).0, 400);
-    let (status, moved) = env.post("move", json!({ "path": "documents/notes.txt", "to": "verso/data/exports" }));
+    let (status, moved) =
+        env.post("move", json!({ "path": "documents/notes.txt", "to": "verso-redesign/data/exports" }));
     assert_eq!(status, 200, "{moved}");
-    assert_eq!(moved["path"], "verso/data/exports/notes.txt");
+    assert_eq!(moved["path"], "verso-redesign/data/exports/notes.txt");
     assert!(env.library_changed.load(Ordering::SeqCst));
     fs::write(env.root.join("documents/notes.txt"), "again").unwrap();
-    assert_eq!(env.post("move", json!({ "path": "documents/notes.txt", "to": "verso/data/exports" })).0, 409);
-    assert_eq!(fs::read_to_string(env.root.join("verso/data/exports/notes.txt")).unwrap(), "notes");
+    assert_eq!(env.post("move", json!({ "path": "documents/notes.txt", "to": "verso-redesign/data/exports" })).0, 409);
+    assert_eq!(fs::read_to_string(env.root.join("verso-redesign/data/exports/notes.txt")).unwrap(), "notes");
     // Out of a pinned folder is fine: it's user content.
     assert_eq!(
-        env.post("move", json!({ "path": "verso/data/dictionaries/Ozhegov", "to": "koreader/data/dict" })).0,
+        env.post("move", json!({ "path": "verso-redesign/data/dictionaries/Ozhegov", "to": "koreader/data/dict" })).0,
         200
     );
     assert!(env.dictionaries_changed.load(Ordering::SeqCst));
     // Verso's files can't be moved out or replaced by moving into place.
-    assert_eq!(env.post("move", json!({ "path": "verso/verso.sh", "to": "documents" })).0, 403);
-    assert_eq!(env.post("move", json!({ "path": "verso/data/settings.json", "to": "documents" })).0, 403);
-    assert_eq!(env.post("move", json!({ "path": "documents/Verso.sh", "to": "fonts" })).0, 403);
-    fs::write(env.root.join("fonts/Verso.sh"), "other").unwrap();
-    assert_eq!(env.post("move", json!({ "path": "fonts/Verso.sh", "to": "documents" })).0, 403);
+    assert_eq!(env.post("move", json!({ "path": "verso-redesign/verso-redesign.sh", "to": "documents" })).0, 403);
+    assert_eq!(env.post("move", json!({ "path": "verso-redesign/data/settings.json", "to": "documents" })).0, 403);
+    assert_eq!(env.post("move", json!({ "path": "documents/Verso Redesign.sh", "to": "fonts" })).0, 403);
+    fs::write(env.root.join("fonts/Verso Redesign.sh"), "other").unwrap();
+    assert_eq!(env.post("move", json!({ "path": "fonts/Verso Redesign.sh", "to": "documents" })).0, 403);
 }
 
 #[test]
@@ -818,13 +852,13 @@ fn symlinks_are_checked_where_they_lead() {
     fs::write(outside.join("secret"), "secret").unwrap();
     std::os::unix::fs::symlink(&outside, env.root.join("documents/escape")).unwrap();
     std::os::unix::fs::symlink(outside.join("secret"), env.root.join("documents/secret")).unwrap();
-    std::os::unix::fs::symlink(env.root.join("verso/data"), env.root.join("documents/data")).unwrap();
-    std::os::unix::fs::symlink(env.root.join("verso/cache"), env.root.join("documents/cache")).unwrap();
+    std::os::unix::fs::symlink(env.root.join("verso-redesign/data"), env.root.join("documents/data")).unwrap();
+    std::os::unix::fs::symlink(env.root.join("verso-redesign/cache"), env.root.join("documents/cache")).unwrap();
     std::os::unix::fs::symlink(env.root.join("fonts"), env.root.join("documents/fonts")).unwrap();
     std::os::unix::fs::symlink(env.root.join("missing"), env.root.join("documents/broken")).unwrap();
 
     // Links out of the storage, broken links and links into caches aren't listed.
-    assert_eq!(env.names("documents", false), ["data", "fonts", "Russian", "notes.txt", "Verso.sh"]);
+    assert_eq!(env.names("documents", false), ["data", "fonts", "Russian", "notes.txt", "Verso Redesign.sh"]);
     assert_eq!(env.list("documents/escape").0, 403);
     assert_eq!(env.json("GET", "/api/files/download?path=documents/secret", b"").0, 403);
     assert_eq!(env.put("documents/escape/new", false, b"x").0, 403);
@@ -834,14 +868,14 @@ fn symlinks_are_checked_where_they_lead() {
     assert_eq!(env.list("documents/cache").0, 404);
 
     // A link into Verso's live data reads as live data: read-only.
-    let settings = fs::read(env.root.join("verso/data/settings.json")).unwrap();
+    let settings = fs::read(env.root.join("verso-redesign/data/settings.json")).unwrap();
     let (status, _, body) = env.req("GET", "/api/files/download?path=documents/data/settings.json", b"");
     assert_eq!((status, &body), (200, &settings));
     assert_eq!(env.put("documents/data/settings.json", true, b"{\"x\":1}").0, 403);
     assert_eq!(env.put("documents/data/new.txt", false, b"x").0, 403);
     assert_eq!(env.entry("documents", "data")["writable"], false);
     assert_eq!(env.delete("documents/data", true).0, 403);
-    assert_eq!(fs::read(env.root.join("verso/data/settings.json")).unwrap(), settings);
+    assert_eq!(fs::read(env.root.join("verso-redesign/data/settings.json")).unwrap(), settings);
 
     // A link to a user folder works like the folder; deleting it removes only the link.
     assert_eq!(env.put("documents/fonts/a.ttf", false, b"x").0, 201);
@@ -854,7 +888,7 @@ fn symlinks_are_checked_where_they_lead() {
 #[test]
 fn refuses_dot_dot_and_bad_names() {
     let env = Env::new();
-    for path in ["../outside", "documents/../verso/data/settings.json", "documents/./notes.txt", "a\0b"] {
+    for path in ["../outside", "documents/../verso-redesign/data/settings.json", "documents/./notes.txt", "a\0b"] {
         assert_eq!(env.list(path).0, 400, "{path:?}");
         assert_eq!(env.put(&format!("{path}/x"), false, b"x").0, 400, "{path:?}");
     }
@@ -903,7 +937,7 @@ fn koreader_and_library_folders_ask_twice() {
     // Other folders and files ask once.
     fs::create_dir_all(env.root.join("screenshots/2026")).unwrap();
     assert_eq!(env.delete("screenshots", false).0, 200);
-    assert_eq!(env.delete("verso/data/exports/Book.md", false).0, 200);
+    assert_eq!(env.delete("verso-redesign/data/exports/Book.md", false).0, 200);
     let events = env.activity.events.lock().unwrap();
     assert!(events.contains(&Activity::Deleted { name: "koreader".into() }));
 }
@@ -973,8 +1007,8 @@ fn upload_checks_answer_before_any_body_is_sent() {
     assert_eq!(check("documents/notes.txt", 1000, true).0, 200);
     let (status, body) = check("documents/Russian", 1000, true);
     assert_eq!((status, body["exists"].clone()), (409, Value::Null), "a folder can't be replaced");
-    assert_eq!(check("verso/bin/tool", 1000, false).0, 403);
-    assert_eq!(check("VERSO", 1000, false).0, 403);
+    assert_eq!(check("verso-redesign/bin/tool", 1000, false).0, 403);
+    assert_eq!(check("VERSO-REDESIGN", 1000, false).0, 403);
     assert_eq!(check("documents/a:b.txt", 1000, false).0, 400);
     assert_eq!(check("documents/Big.epub", 20 * 1024 * 1024 * 1024, false).0, 507);
     assert_eq!(env.json("GET", "/api/files/check?path=documents/x.txt", b"").0, 400, "the size is required");
@@ -1015,7 +1049,7 @@ fn listings_remove_parts_left_by_unfinished_uploads() {
     };
     part("documents/.verso-upload.part", Some(old));
     part("documents/.verso-upload.3.part", None);
-    part("verso/bin/.verso-upload.part", Some(old));
+    part("verso-redesign/bin/.verso-upload.part", Some(old));
     fs::write(env.root.join("documents/.verso-upload.txt"), "mine").unwrap();
     let names = env.names("documents", true);
     assert!(names.iter().all(|n| !n.ends_with(".part")), "{names:?}");
@@ -1024,8 +1058,8 @@ fn listings_remove_parts_left_by_unfinished_uploads() {
     assert!(!env.root.join("documents/.verso-upload.part").exists());
     assert!(env.root.join("documents/.verso-upload.3.part").exists());
     // Read-only folders are never changed.
-    env.names("verso/bin", true);
-    assert!(env.root.join("verso/bin/.verso-upload.part").exists());
+    env.names("verso-redesign/bin", true);
+    assert!(env.root.join("verso-redesign/bin/.verso-upload.part").exists());
     assert!(env.root.join("documents/.verso-upload.txt").exists());
 }
 
@@ -1090,4 +1124,17 @@ fn deep_folders_delete_on_a_small_stack() {
         .unwrap();
     removed.unwrap();
     assert!(!top.exists());
+}
+
+#[test]
+fn fork_scope_protects_stock_even_in_developer_mode_and_through_links() {
+    let env = Env::scoped(true, list_names, true);
+    let stock = env.root.join("documents/notes.txt");
+    std::os::unix::fs::symlink(&stock, env.root.join("verso-redesign/stock-link")).unwrap();
+    assert_eq!(env.put("documents/notes.txt", true, b"overwritten").0, 404);
+    assert!(matches!(env.put("verso-redesign/stock-link", true, b"overwritten").0, 403 | 404 | 409));
+    assert_eq!(env.delete("documents", true).0, 404);
+    assert_ne!(env.delete("", true).0, 200);
+    assert_eq!(fs::read(&stock).unwrap(), b"notes");
+    assert_eq!(env.put("verso-redesign/data/exports/copy.txt", false, b"copy").0, 201);
 }

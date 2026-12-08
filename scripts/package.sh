@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 done
 
 VERSION="$(cargo pkgid -p verso | sed 's/.*[#@]//')"
-OUT="${OUT:-target/package/$VERSION}"
+OUT="${OUT:-target/package/redesign/$VERSION}"
 [ "$KOBO" = 0 ] || OUT="$OUT/kobo"
 # OUT is deleted below: never the checkout, target/, or the staged files.
 out_abs="$(realpath -m "$OUT")"
@@ -72,7 +72,7 @@ fi
 cargo build --locked --quiet -p verso-update --bin verso-release
 if [ "$KOBO" = 1 ]; then
     scripts/stage.sh --kobo
-    set -- --components dist/kobo/components.json --stage target/package/stage-kobo --kobo --root-file dist/kobo/Verso.png
+    set -- --components dist/kobo/components.json --stage target/package/stage-kobo --kobo --root-file "target/package/redesign-kobo-root/Verso Redesign.png"
 else
     scripts/stage.sh
     set -- --components dist/components.json --stage target/package/stage --kpm dist/kindle/kpm
@@ -82,4 +82,4 @@ echo "==> packaging Verso $VERSION ($RELEASED) in $OUT"
 rm -rf "$OUT"
 target/debug/verso-release pack "$@" --out "$OUT" --version "$VERSION" --released "$RELEASED" --notes "$NOTES"
 ls -l "$OUT"
-echo "==> next: scripts/sign-release.sh, then publish"
+echo "==> next: scripts/sign-release.sh, local development package; network updates are disabled"

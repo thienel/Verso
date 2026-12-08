@@ -71,7 +71,7 @@ fn bench_with(server: Server, keeper: Option<Arc<Keeper>>) -> Bench {
     let root = tempfile::tempdir().unwrap();
     let now = Arc::new(AtomicU64::new(START));
     let link = Arc::new(AtomicU8::new(2));
-    let source = Source { url: server.url("/latest.json"), keys: vec![TEST_KEY.to_owned()] };
+    let source = Source { enabled: true, url: server.url("/latest.json"), keys: vec![TEST_KEY.to_owned()] };
     let awake = Arc::new(Mutex::new((false, Vec::new())));
     let free = Arc::new(AtomicU64::new(1 << 40));
     let (clock, wifi, get, set, space) = (now.clone(), link.clone(), awake.clone(), awake.clone(), free.clone());
@@ -118,7 +118,7 @@ impl Bench {
                 .map(|(id, hash)| InstalledComponent {
                     id: id.to_string(),
                     hash: hash.to_string(),
-                    install: format!("verso/{id}"),
+                    install: format!("verso-redesign/{id}"),
                     files: vec!["x".into()],
                 })
                 .collect(),
@@ -488,10 +488,10 @@ fn each_platform_reads_its_own_manifest() {
 
 #[test]
 fn sources_and_sizes() {
-    let s = Source { url: "http://localhost:8000/latest.json".into(), keys: vec![] };
+    let s = Source { enabled: true, url: "http://localhost:8000/latest.json".into(), keys: vec![] };
     assert!(!s.https_only());
     assert_eq!(s.signature_url(), "http://localhost:8000/latest.json.minisig");
-    assert!(Source { url: RELEASES_URL.into(), keys: vec![] }.https_only());
+    assert!(Source { enabled: true, url: RELEASES_URL.into(), keys: vec![] }.https_only());
     assert_eq!(file_size(6_095_497), "6.1 MB");
     assert_eq!(file_size(94), "0.1 MB");
     assert_eq!(file_size(2_400_000_000), "2.4 GB");
@@ -532,6 +532,10 @@ impl Bench {
     }
 }
 
+fn foreign_destination() -> DownloadState {
+    DownloadState::Failed(DownloadError::Storage("foreign fork destination".into()))
+}
+
 const CHARGED: Option<Battery> = Some(Battery { percent: 80, charging: false });
 
 #[test]
@@ -539,13 +543,8 @@ fn downloads_and_stages_the_offer_keeping_the_device_awake() {
     let b = bench(serve_release());
     b.install("0.2.0", false, &[("app", "old"), ("fonts", "old")]);
     b.check(true);
-    assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Ready(v("0.3.0")));
-    let staged = b.staged().unwrap();
-    assert_eq!(staged.components.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["app", "fonts"]);
-    assert_eq!(staged.installed.version, v("0.3.0"));
-    assert!(!staged.installed.dev);
-    let app = b.root.path().join(STAGED_DIR).join("app/verso");
-    assert_eq!(std::fs::read(app).unwrap().len(), 6);
+    assert_eq!(b.download("0.3.0", CHARGED), foreign_destination());
+    assert!(b.staged().is_none(), "even a signed official release is foreign");
     // Kept awake during the download only, and the marker is gone.
     assert_eq!(b.awake_changes(), [true, false]);
     assert!(!b.marker());
@@ -561,7 +560,7 @@ fn downloads_and_stages_the_offer_keeping_the_device_awake() {
 fn a_device_already_kept_awake_stays_so() {
     let b = bench(serve_release());
     b.awake.lock().unwrap().0 = true;
-    assert_eq!(b.download("0.3.0", None), DownloadState::Ready(v("0.3.0")));
+    assert_eq!(b.download("0.3.0", None), foreign_destination());
     assert!(b.awake_changes().is_empty());
     assert!(b.awake.lock().unwrap().0);
     assert!(!b.marker());
@@ -608,7 +607,7 @@ fn battery_and_wifi_are_checked_first() {
     assert!(b.awake_changes().is_empty(), "never kept awake");
     b.link.store(2, Ordering::Relaxed);
     let enough = Some(Battery { percent: 20, charging: false });
-    assert_eq!(b.download("0.3.0", enough), DownloadState::Ready(v("0.3.0")));
+    assert_eq!(b.download("0.3.0", enough), foreign_destination());
 }
 
 #[test]
@@ -640,7 +639,7 @@ fn cancel_stops_the_download_and_restores_keep_awake() {
     assert!(b.server.paths().is_empty());
     // Cancel without a download does nothing.
     b.updates.cancel_download();
-    assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Ready(v("0.3.0")));
+    assert_eq!(b.download("0.3.0", CHARGED), foreign_destination());
 
     // Cancel while Automatic Wi-Fi waits for a network: no waiting it out.
     let radio = FakeRadio::new(false);
@@ -684,7 +683,7 @@ fn the_download_thread_reports_back() {
     });
     assert!(b.updates.start(Job::Update(v("0.3.0")), CHARGED, &waker));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while b.updates.status().download != Some(DownloadState::Ready(v("0.3.0"))) {
+    while b.updates.status().download != Some(foreign_destination()) {
         assert!(Instant::now() < deadline, "{:?}", b.updates.status().download);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -701,11 +700,8 @@ fn installing_a_module_stages_only_it_and_keeps_the_version() {
     // The fonts module needs app 0.3.0.
     Arc::get_mut(&mut b.updates).unwrap().app = v("0.3.0");
     b.install("0.3.0", false, &[("app", &component_hash("app"))]);
-    assert_eq!(b.run_job(Job::InstallModule("fonts".into()), CHARGED), DownloadState::Ready(v("0.3.0")));
-    let staged = b.staged().unwrap();
-    assert_eq!((&staged.version, staged.from.as_ref()), (&v("0.3.0"), Some(&v("0.3.0"))));
-    assert_eq!(ids(&staged.components), ["fonts"]);
-    assert_eq!((&staged.installed.version, ids(&staged.installed.components)), (&v("0.3.0"), vec!["app", "fonts"]));
+    assert_eq!(b.run_job(Job::InstallModule("fonts".into()), CHARGED), foreign_destination());
+    assert!(b.staged().is_none(), "official module paths are not fork paths");
     // The release again, then only the module's archive, kept awake meanwhile.
     assert_eq!(b.server.paths(), ["/latest.json", "/latest.json.minisig", "/fonts-0.3.0.tar.gz"]);
     assert_eq!(b.awake_changes(), [true, false]);
@@ -739,7 +735,7 @@ fn removing_a_module_stages_no_download() {
     assert_eq!(remove("fonts"), DownloadState::Ready(v("0.3.0")));
     let staged = b.staged().unwrap();
     assert!(staged.components.is_empty());
-    assert_eq!(staged.remove, ["verso/fonts/x"]);
+    assert_eq!(staged.remove, ["verso-redesign/fonts/x"]);
     assert_eq!((&staged.installed.version, ids(&staged.installed.components)), (&v("0.3.0"), vec!["app"]));
     assert_eq!(b.server.paths().len(), fetched, "no network, with Wi-Fi off");
     assert!(b.awake_changes().is_empty());
@@ -855,7 +851,10 @@ fn whats_new_shows_once_after_an_update() {
     assert_eq!(shown(&b), None);
     // Nothing remembered, but the launcher says where the update came from.
     std::fs::remove_file(&seen).unwrap();
-    write(&b.root.path().join(launcher::PREVIOUS_PLAN), "verso-plan\t1\nversion\t0.1.0-beta.10\nfrom\t0.1.0-beta.8\n");
+    write(
+        &b.root.path().join(launcher::PREVIOUS_PLAN),
+        "verso-plan\t1\nidentity\tverso-redesign\nversion\t0.1.0-beta.10\nfrom\t0.1.0-beta.8\n",
+    );
     assert_eq!(shown(&b), Some((Some("0.1.0-beta.8".into()), 2)));
     // A development install remembers quietly.
     b.install("0.1.0-beta.10", true, &[]);
@@ -884,4 +883,21 @@ fn hints_offer_only_modules_downloads_would_install() {
     let ids = |launcher| offered(modules.clone(), launcher).into_iter().map(|m| m.id).collect::<Vec<_>>();
     assert_eq!(ids(true), ["fonts-serif"]);
     assert!(ids(false).is_empty(), "no launcher to install it");
+}
+
+#[test]
+fn configured_development_policy_cannot_be_enabled_by_a_server_override() {
+    let mut b = bench(serve_release());
+    Arc::get_mut(&mut b.updates).unwrap().source = Source::configured();
+    assert!(!b.updates.source.enabled);
+    assert!(!b.updates.begin(true));
+    assert!(!b.updates.begin(false));
+    assert!(!b.updates.begin_wake());
+    for job in [Job::Update(v("0.3.0")), Job::InstallModule("fonts".into()), Job::RemoveModule("fonts".into())] {
+        assert!(!b.updates.start(job, CHARGED, &Waker::new(|| {})));
+    }
+    assert!(b.updates.modules().is_empty());
+    assert!(fetch_release(&b.updates.source, b.updates.timeouts, &|| false).is_err());
+    assert!(b.server.paths().is_empty());
+    assert!(!can_install());
 }

@@ -106,17 +106,17 @@ pub fn kobo_archive_name(id: &str, version: &Version) -> String {
 
 /// The first-install zip's name.
 pub fn zip_name(version: &Version) -> String {
-    format!("verso-{version}.zip")
+    format!("verso-redesign-{version}.zip")
 }
 
 /// The Kobo's first-install zip's name.
 pub fn kobo_zip_name(version: &Version) -> String {
-    format!("verso-{version}-kobo.zip")
+    format!("verso-redesign-{version}-kobo.zip")
 }
 
 /// The KPM package's name.
 pub fn kpkg_name(version: &Version) -> String {
-    format!("verso-{version}.kpkg")
+    format!("verso-redesign-{version}.kpkg")
 }
 
 /// Lists the regular files under `dir`, sorted by path, with their sizes and
@@ -397,8 +397,8 @@ fn write_kpkg(kpm_dir: &Path, entries: &BTreeMap<String, (Vec<u8>, u32)>, versio
 
     let kpm_manifest = KpmManifest {
         manifest_version: 2,
-        id: "verso",
-        name: "Verso",
+        id: crate::identity::PREFIX,
+        name: crate::identity::DISPLAY,
         author: "Verso",
         description: "A fast, modern e-reader for jailbroken Kindles",
         version: [version.major, version.minor, version.patch],

@@ -5,8 +5,8 @@
 # a new version that fails to start (the shared part).
 #
 # Started from NickelMenu (.adds/nm/verso, which passes "nickelmenu"), KFMon
-# (opening Verso.png in the library; .adds/kfmon/config/verso.ini) or over
-# SSH. Installed at /mnt/onboard/.adds/verso/verso.sh.
+# (opening Verso Redesign.png in the library; .adds/kfmon/config/verso.ini) or over
+# SSH. Installed at /mnt/onboard/.adds/verso-redesign/verso-redesign.sh.
 #
 # Stopping Nickel, the environment taken from it, the Bluetooth switch and
 # restarting Nickel for each firmware line are ported from KOReader's
@@ -38,12 +38,25 @@ fi
 ONBOARD="${VERSO_STORAGE_ROOT:-/mnt/onboard}"
 # Components install under .adds, so Verso lives in .adds/verso.
 ROOT="${ONBOARD}/.adds"
-TMP="${VERSO_TMP:-/tmp}"
+TMP="${VERSO_TMP:-/tmp/verso-redesign}"
+export VERSO_TMP="${TMP}"
+[ ! -L "${TMP}" ] || exit 1
+mkdir -p "${TMP}" || exit 1
 SYS="${VERSO_SYSROOT:-}"
 FB_SYSFS="${VERSO_FB_SYSFS:-/sys/class/graphics/fb0}"
 DEVICE=Kobo
 
 # @include shared.sh
+
+no_links "${APP_DIR}" && no_links "${TMP}" && no_links "${LOG}" && no_links "${LOG}.old" || exit 1
+for marker in "${TMP}"/*; do no_links "${marker}" || exit 1; done
+# Stock cannot recognize the fork; the owner must serialize the reverse launch order.
+stock_pid="$(cat /tmp/verso-launcher.pid 2>/dev/null)"
+case "${stock_pid}" in '' | *[!0-9]*) stock_pid=0 ;; esac
+if pidof verso >/dev/null 2>&1 || { [ "${stock_pid}" -gt 1 ] && kill -0 "${stock_pid}" 2>/dev/null; }; then
+    log "stock Verso is active; close it before starting Verso Redesign"
+    exit 1
+fi
 
 # Since FW 4.17 Nickel imports the pictures in dot folders too, which would
 # fill its library with Verso's covers and sleep pictures. This keeps it out
@@ -63,7 +76,7 @@ take_lock || exit 0
 trap release_lock EXIT
 
 # Only one Verso at a time, including a process from an older launcher.
-if pidof verso >/dev/null 2>&1 || launcher_alive "$(cat "${PIDFILE}" 2>/dev/null)"; then
+if pidof verso-redesign >/dev/null 2>&1 || launcher_alive "$(cat "${PIDFILE}" 2>/dev/null)"; then
     log "Verso is already running"
     exit 0
 fi
@@ -199,12 +212,12 @@ note_framebuffer() {
 restore_found_framebuffer() {
     now_rotate="$(cat "${FB_SYSFS}/rotate" 2>/dev/null)"
     if [ -n "${FOUND_ROTATE}" ] && [ -n "${now_rotate}" ] && [ "${now_rotate}" != "${FOUND_ROTATE}" ]; then
-        "${APP_DIR}/verso" --restore-fb-rotate "${FOUND_ROTATE}" >>"${LOG}" 2>&1 || true
+        "${APP_DIR}/verso-redesign" --restore-fb-rotate "${FOUND_ROTATE}" >>"${LOG}" 2>&1 || true
         log "put framebuffer rotation ${now_rotate} back to ${FOUND_ROTATE}"
     fi
     now_bpp="$(cat "${FB_SYSFS}/bits_per_pixel" 2>/dev/null)"
     if [ -n "${FOUND_BPP}" ] && [ -n "${now_bpp}" ] && [ "${now_bpp}" != "${FOUND_BPP}" ]; then
-        "${APP_DIR}/verso" --restore-fb-bpp "${FOUND_BPP}" >>"${LOG}" 2>&1 || true
+        "${APP_DIR}/verso-redesign" --restore-fb-bpp "${FOUND_BPP}" >>"${LOG}" 2>&1 || true
         log "put framebuffer depth ${now_bpp} back to ${FOUND_BPP}"
     fi
 }
@@ -228,15 +241,15 @@ exclude_sync_folders() {
 }
 
 # Removes every copy of the two firewall rules that open port $1, in both
-# variants (crates/verso/src/platform/firewall.rs adds them, on a Kobo only
+# variants (crates/verso-redesign/src/platform/firewall.rs adds them, on a Kobo only
 # when INPUT blocks something; -m state where the kernel lacks conntrack).
 # Ported from the Kindle launcher; succeeds when it removed any.
 close_port() {
     removed=1
-    for rule in "INPUT -p tcp --dport $1 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
-        "OUTPUT -p tcp --sport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
-        "INPUT -p tcp --dport $1 -m state --state NEW,ESTABLISHED -j ACCEPT" \
-        "OUTPUT -p tcp --sport $1 -m state --state ESTABLISHED -j ACCEPT"; do
+    for rule in "VRD_IN -p tcp --dport $1 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
+        "VRD_OUT -p tcp --sport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
+        "VRD_IN -p tcp --dport $1 -m state --state NEW,ESTABLISHED -j ACCEPT" \
+        "VRD_OUT -p tcp --sport $1 -m state --state ESTABLISHED -j ACCEPT"; do
         n=0
         # shellcheck disable=SC2086 # the rule is split into words on purpose
         while [ "${n}" -lt 4 ] && iptables -D ${rule} 2>/dev/null; do
@@ -253,16 +266,16 @@ close_port() {
 # Dropbear: the pidfile is KOReader's too. (The Kindle leaves it on by
 # design.)
 stop_ssh() {
-    pid="$(cat "${TMP}/dropbear_koreader.pid" 2>/dev/null)"
+    pid="$(cat "${TMP}/ssh/dropbear.pid" 2>/dev/null)"
     case "${pid}" in "" | *[!0-9]*) return 0 ;; esac
-    [ "$(cat "${SYS}/proc/${pid}/comm" 2>/dev/null)" = dropbear ] || return 0
-    tr '\0' '\n' <"${SYS}/proc/${pid}/cmdline" 2>/dev/null | grep -qxF "${APP_DIR}/bin/dropbear" || return 0
+    [ "$(cat "${SYS}/proc/${pid}/comm" 2>/dev/null)" = vrd-dropbear ] || return 0
+    tr '\0' '\n' <"${SYS}/proc/${pid}/cmdline" 2>/dev/null | grep -qxF "${APP_DIR}/bin/vrd-dropbear" || return 0
     log "stopping the SSH server Verso left on"
     # Open sessions are its children and outlive it.
     pkill -TERM -P "${pid}" 2>/dev/null
     kill -TERM "${pid}" 2>/dev/null
-    rm -f "${TMP}/dropbear_koreader.pid"
-    rm -rf "${TMP}/verso-ssh"
+    rm -f "${TMP}/ssh/dropbear.pid"
+    rm -rf "${TMP}/ssh"
     close_port 2222
 }
 

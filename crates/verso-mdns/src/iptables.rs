@@ -23,6 +23,38 @@ pub fn remove(variants: &[&str]) {
 
 /// Runs `iptables OP RULE…`; its exit code, or `None` if it didn't run.
 fn run(op: &str, rule: &str) -> Option<i32> {
+    let (parent, rest) = rule.split_once(' ')?;
+    let chain = match parent {
+        "INPUT" => "VRD_IN",
+        "OUTPUT" => "VRD_OUT",
+        _ => return None,
+    };
+    if op == "-A" {
+        raw("-N", chain);
+        let jump = format!("{parent} -j {chain}");
+        match raw("-C", &jump) {
+            Some(0) => {}
+            Some(1) => {
+                if raw("-A", &jump) != Some(0) {
+                    return None;
+                }
+            }
+            _ => {
+                for _ in 0..4 {
+                    if raw("-D", &jump) != Some(0) {
+                        break;
+                    }
+                }
+                if raw("-A", &jump) != Some(0) {
+                    return None;
+                }
+            }
+        }
+    }
+    raw(op, &format!("{chain} {rest}"))
+}
+
+fn raw(op: &str, rule: &str) -> Option<i32> {
     Command::new("iptables")
         .arg(op)
         .args(rule.split_whitespace())

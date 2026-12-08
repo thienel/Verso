@@ -15,11 +15,11 @@ use verso_update::{
 fn specs() -> Vec<ComponentSpec> {
     serde_json::from_str(
         r#"[
-            {"id": "app", "install": "verso", "required": true},
-            {"id": "launcher", "install": "verso", "required": true},
+            {"id": "app", "install": "verso-redesign", "required": true},
+            {"id": "launcher", "install": "verso-redesign", "required": true},
             {"id": "scriptlet", "install": "documents", "required": true},
-            {"id": "fonts", "install": "verso/fonts", "required": true},
-            {"id": "extra", "install": "verso/fonts/extra", "required": false, "description": "Optional"}
+            {"id": "fonts", "install": "verso-redesign/fonts", "required": true},
+            {"id": "extra", "install": "verso-redesign/fonts/extra", "required": false, "description": "Optional"}
         ]"#,
     )
     .unwrap()
@@ -33,9 +33,9 @@ fn write(path: &Path, content: &[u8], mode: u32) {
 
 fn stage(root: &Path) -> PathBuf {
     let stage = root.join("stage");
-    write(&stage.join("app/verso"), b"\x7fELF app", 0o775);
-    write(&stage.join("launcher/verso.sh"), b"#!/bin/sh\n", 0o700);
-    write(&stage.join("scriptlet/Verso.sh"), b"#!/bin/sh\n# Name: Verso\n", 0o755);
+    write(&stage.join("app/verso-redesign"), b"\x7fELF app", 0o775);
+    write(&stage.join("launcher/verso-redesign.sh"), b"#!/bin/sh\n", 0o700);
+    write(&stage.join("scriptlet/Verso Redesign.sh"), b"#!/bin/sh\n# Name: Verso\n", 0o755);
     write(&stage.join("fonts/Literata-Regular.ttf"), &[7; 5000], 0o600);
     write(&stage.join("fonts/licences/OFL.txt"), b"SIL Open Font License", 0o644);
     write(&stage.join("extra/data.bin"), b"extra", 0o644);
@@ -96,8 +96,8 @@ fn packs_a_release() {
             "latest.json",
             "launcher-0.3.0.tar.gz",
             "scriptlet-0.3.0.tar.gz",
-            "verso-0.3.0.kpkg",
-            "verso-0.3.0.zip"
+            "verso-redesign-0.3.0.kpkg",
+            "verso-redesign-0.3.0.zip"
         ]
     );
     // latest.json is what pack returned, and parses with every check.
@@ -105,7 +105,7 @@ fn packs_a_release() {
     // The optional component is offered (the zip and .kpkg leave it out).
     let extra = m.component("extra").unwrap();
     assert!(!extra.required);
-    assert_eq!((extra.install.as_str(), extra.description.as_str()), ("verso/fonts/extra", "Optional"));
+    assert_eq!((extra.install.as_str(), extra.description.as_str()), ("verso-redesign/fonts/extra", "Optional"));
     let fonts = m.component("fonts").unwrap();
     assert_eq!(
         fonts.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
@@ -133,28 +133,28 @@ fn zip_installs_required_components() {
     let tmp = TempDir::new().unwrap();
     let out = tmp.path().join("out");
     let m = pack(&stage(tmp.path()), &out);
-    let mut zip = zip::ZipArchive::new(fs::File::open(out.join("verso-0.3.0.zip")).unwrap()).unwrap();
+    let mut zip = zip::ZipArchive::new(fs::File::open(out.join("verso-redesign-0.3.0.zip")).unwrap()).unwrap();
     let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
     assert_eq!(
         names,
         [
             "documents/",
-            "verso/",
-            "verso/fonts/",
-            "verso/fonts/licences/",
-            "verso/update/",
-            "documents/Verso.sh",
-            "verso/fonts/Literata-Regular.ttf",
-            "verso/fonts/licences/OFL.txt",
-            "verso/installed.json",
-            "verso/update/hand-install",
-            "verso/verso",
-            "verso/verso.sh"
+            "verso-redesign/",
+            "verso-redesign/fonts/",
+            "verso-redesign/fonts/licences/",
+            "verso-redesign/update/",
+            "documents/Verso Redesign.sh",
+            "verso-redesign/fonts/Literata-Regular.ttf",
+            "verso-redesign/fonts/licences/OFL.txt",
+            "verso-redesign/installed.json",
+            "verso-redesign/update/hand-install",
+            "verso-redesign/verso-redesign",
+            "verso-redesign/verso-redesign.sh"
         ]
     );
-    assert_eq!(zip.by_name("documents/Verso.sh").unwrap().unix_mode().unwrap() & 0o777, 0o755);
-    assert_eq!(zip.by_name("verso/verso").unwrap().unix_mode().unwrap() & 0o777, 0o755);
-    assert_eq!(zip.by_name("verso/installed.json").unwrap().unix_mode().unwrap() & 0o777, 0o644);
+    assert_eq!(zip.by_name("documents/Verso Redesign.sh").unwrap().unix_mode().unwrap() & 0o777, 0o755);
+    assert_eq!(zip.by_name("verso-redesign/verso-redesign").unwrap().unix_mode().unwrap() & 0o777, 0o755);
+    assert_eq!(zip.by_name("verso-redesign/installed.json").unwrap().unix_mode().unwrap() & 0o777, 0o644);
     let mut json = Vec::new();
     zip.by_name(INSTALLED_PATH).unwrap().read_to_end(&mut json).unwrap();
     let installed = Installed::parse(&json).unwrap();
@@ -185,25 +185,25 @@ fn kobo_release_names_its_archives_and_installs_under_adds() {
         zip: ZipLayout::Kobo { root_files: &root_files },
     })
     .unwrap();
-    assert!(!out.join("verso-0.3.0.zip").exists());
+    assert!(!out.join("verso-redesign-0.3.0.zip").exists());
     // Kobo archives are named apart from the Kindle's, which share a GitHub Release.
     for c in &manifest.components {
         assert_eq!(c.archive.url, format!("kobo-{}-0.3.0.tar.gz", c.id));
         assert!(out.join(&c.archive.url).is_file(), "{}", c.archive.url);
     }
-    let mut zip = zip::ZipArchive::new(fs::File::open(out.join("verso-0.3.0-kobo.zip")).unwrap()).unwrap();
+    let mut zip = zip::ZipArchive::new(fs::File::open(out.join("verso-redesign-0.3.0-kobo.zip")).unwrap()).unwrap();
     let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
     assert!(names.iter().all(|n| n == "Verso.png" || n.starts_with(".adds/")), "{names:?}");
     for name in [
-        ".adds/verso/verso",
-        ".adds/documents/Verso.sh",
-        ".adds/verso/installed.json",
-        ".adds/verso/update/hand-install",
+        ".adds/verso-redesign/verso-redesign",
+        ".adds/documents/Verso Redesign.sh",
+        ".adds/verso-redesign/installed.json",
+        ".adds/verso-redesign/update/hand-install",
     ] {
         assert!(names.iter().any(|n| n == name), "{name} missing from {names:?}");
     }
     assert_eq!(zip.by_name("Verso.png").unwrap().unix_mode().unwrap() & 0o777, 0o644);
-    assert_eq!(zip.by_name(".adds/verso/verso").unwrap().unix_mode().unwrap() & 0o777, 0o755);
+    assert_eq!(zip.by_name(".adds/verso-redesign/verso-redesign").unwrap().unix_mode().unwrap() & 0o777, 0o755);
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
     let out = tmp.path().join("out");
     let m = pack(&stage_dir, &out);
 
-    let kpkg_bytes = fs::read(out.join("verso-0.3.0.kpkg")).unwrap();
+    let kpkg_bytes = fs::read(out.join("verso-redesign-0.3.0.kpkg")).unwrap();
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(kpkg_bytes.as_slice()));
     let mut entries: Vec<(String, u32, Vec<u8>)> = Vec::new();
     for entry in tar.entries().unwrap() {
@@ -232,8 +232,8 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
     assert_eq!(entries[0].1, MODE_FILE);
     let kpm_manifest: serde_json::Value = serde_json::from_slice(&entries[0].2).unwrap();
     assert_eq!(kpm_manifest["manifest_version"], 2);
-    assert_eq!(kpm_manifest["id"], "verso");
-    assert_eq!(kpm_manifest["name"], "Verso");
+    assert_eq!(kpm_manifest["id"], "verso-redesign");
+    assert_eq!(kpm_manifest["name"], "Verso Redesign");
     assert_eq!(kpm_manifest["author"], "Verso");
     assert_eq!(kpm_manifest["version"], serde_json::json!([0, 3, 0]));
     assert_eq!(kpm_manifest["dependencies"], serde_json::json!([]));
@@ -248,19 +248,19 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
     assert_eq!(
         listed,
         [
-            "documents/Verso.sh",
-            "verso/fonts/Literata-Regular.ttf",
-            "verso/fonts/licences/OFL.txt",
-            "verso/installed.json",
-            "verso/update/hand-install",
-            "verso/verso",
-            "verso/verso.sh",
+            "documents/Verso Redesign.sh",
+            "verso-redesign/fonts/Literata-Regular.ttf",
+            "verso-redesign/fonts/licences/OFL.txt",
+            "verso-redesign/installed.json",
+            "verso-redesign/update/hand-install",
+            "verso-redesign/verso-redesign",
+            "verso-redesign/verso-redesign.sh",
         ]
     );
-    assert_eq!(by_path("payload/documents/Verso.sh").1, MODE_EXEC);
-    assert_eq!(by_path("payload/verso/verso").1, MODE_EXEC);
-    assert_eq!(by_path("payload/verso/installed.json").1, MODE_FILE);
-    let installed = Installed::parse(&by_path("payload/verso/installed.json").2).unwrap();
+    assert_eq!(by_path("payload/documents/Verso Redesign.sh").1, MODE_EXEC);
+    assert_eq!(by_path("payload/verso-redesign/verso-redesign").1, MODE_EXEC);
+    assert_eq!(by_path("payload/verso-redesign/installed.json").1, MODE_FILE);
+    let installed = Installed::parse(&by_path("payload/verso-redesign/installed.json").2).unwrap();
     assert!(!installed.dev);
     assert_eq!(installed.version, m.version);
 
@@ -268,7 +268,7 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
     let unpacked = tmp.path().join("unpacked");
     tar::Archive::new(flate2::read::GzDecoder::new(kpkg_bytes.as_slice())).unpack(&unpacked).unwrap();
     let root = tmp.path().join("kindle-root");
-    write(&root.join("verso/data/settings.json"), b"user", 0o644);
+    write(&root.join("verso-redesign/data/settings.json"), b"user", 0o644);
     let status = std::process::Command::new("/bin/sh")
         .arg(unpacked.join("install.sh"))
         .current_dir(&unpacked)
@@ -276,10 +276,10 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
         .status()
         .unwrap();
     assert!(status.success(), "install.sh from unpacked .kpkg failed");
-    assert_eq!(fs::read(root.join("verso/data/settings.json")).unwrap(), b"user");
-    assert!(root.join("documents/Verso.sh").is_file());
-    assert!(root.join("verso/installed.json").is_file());
-    assert!(root.join("verso/update/hand-install").is_file());
+    assert_eq!(fs::read(root.join("verso-redesign/data/settings.json")).unwrap(), b"user");
+    assert!(root.join("documents/Verso Redesign.sh").is_file());
+    assert!(root.join("verso-redesign/installed.json").is_file());
+    assert!(root.join("verso-redesign/update/hand-install").is_file());
 
     // Pre-release versions encode [major, minor, patch] in KPM's manifest.json
     // while keeping the full pre-release version inside installed.json.
@@ -296,7 +296,7 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
         zip: ZipLayout::Kindle,
     })
     .unwrap();
-    let pre_bytes = fs::read(pre_out.join("verso-0.1.0-beta.3.kpkg")).unwrap();
+    let pre_bytes = fs::read(pre_out.join("verso-redesign-0.1.0-beta.3.kpkg")).unwrap();
     let mut pre_tar = tar::Archive::new(flate2::read::GzDecoder::new(pre_bytes.as_slice()));
     let mut pre_manifest = None;
     let mut pre_installed = None;
@@ -307,7 +307,7 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
         entry.read_to_end(&mut data).unwrap();
         if path == "manifest.json" {
             pre_manifest = Some(serde_json::from_slice::<serde_json::Value>(&data).unwrap());
-        } else if path == "payload/verso/installed.json" {
+        } else if path == "payload/verso-redesign/installed.json" {
             pre_installed = Some(Installed::parse(&data).unwrap());
         }
     }
@@ -324,7 +324,7 @@ fn rebuilds_are_identical() {
     // with other permission bits that mean the same thing.
     std::thread::sleep(std::time::Duration::from_millis(20));
     let stage_b = stage(&tmp.path().join("b"));
-    fs::set_permissions(stage_b.join("app/verso"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(stage_b.join("app/verso-redesign"), fs::Permissions::from_mode(0o755)).unwrap();
     fs::set_permissions(stage_b.join("fonts/Literata-Regular.ttf"), fs::Permissions::from_mode(0o644)).unwrap();
     let b = pack(&stage_b, &tmp.path().join("out-b"));
     assert_eq!(a, b);
@@ -337,10 +337,12 @@ fn hash_changes_only_for_the_changed_component() {
     let base = hashes(&pack(&stage(&tmp.path().join("base")), &tmp.path().join("out-base")));
     type Change = Box<dyn Fn(&Path)>;
     let changes: Vec<(&str, Change)> = vec![
-        ("app", Box::new(|s| write(&s.join("app/verso"), b"\x7fELF app 2", 0o755))),
+        ("app", Box::new(|s| write(&s.join("app/verso-redesign"), b"\x7fELF app 2", 0o755))),
         (
             "launcher",
-            Box::new(|s| fs::set_permissions(s.join("launcher/verso.sh"), fs::Permissions::from_mode(0o644)).unwrap()),
+            Box::new(|s| {
+                fs::set_permissions(s.join("launcher/verso-redesign.sh"), fs::Permissions::from_mode(0o644)).unwrap()
+            }),
         ),
         ("fonts", Box::new(|s| write(&s.join("fonts/Literata-Italic.ttf"), b"i", 0o644))),
         ("fonts", Box::new(|s| fs::remove_file(s.join("fonts/licences/OFL.txt")).unwrap())),
@@ -435,7 +437,8 @@ fn check_archive_refuses_bad_archives() {
     let good = fs::read(out.join(&app.archive.url)).unwrap();
     release::check_archive(&good, app).unwrap();
     // The same content rebuilt by hand passes too.
-    release::check_archive(&tar_gz(&[("verso", tar::EntryType::Regular, b"\x7fELF app", 0o755)]), app).unwrap();
+    release::check_archive(&tar_gz(&[("verso-redesign", tar::EntryType::Regular, b"\x7fELF app", 0o755)]), app)
+        .unwrap();
 
     let regular = tar::EntryType::Regular;
     let cases: Vec<(&str, Vec<u8>)> = vec![
@@ -446,16 +449,22 @@ fn check_archive_refuses_bad_archives() {
             b[mid] ^= 0xff;
             b
         }),
-        ("not gzip", b"verso".to_vec()),
-        ("changed content", tar_gz(&[("verso", regular, b"\x7fELF evil", 0o755)])),
-        ("changed mode", tar_gz(&[("verso", regular, b"\x7fELF app", 0o644)])),
-        ("extra file", tar_gz(&[("verso", regular, b"\x7fELF app", 0o755), ("x", regular, b"", 0o644)])),
+        ("not gzip", b"verso-redesign".to_vec()),
+        ("changed content", tar_gz(&[("verso-redesign", regular, b"\x7fELF evil", 0o755)])),
+        ("changed mode", tar_gz(&[("verso-redesign", regular, b"\x7fELF app", 0o644)])),
+        ("extra file", tar_gz(&[("verso-redesign", regular, b"\x7fELF app", 0o755), ("x", regular, b"", 0o644)])),
         ("missing file", tar_gz(&[])),
-        ("twice", tar_gz(&[("verso", regular, b"\x7fELF app", 0o755), ("verso", regular, b"\x7fELF app", 0o755)])),
+        (
+            "twice",
+            tar_gz(&[
+                ("verso-redesign", regular, b"\x7fELF app", 0o755),
+                ("verso-redesign", regular, b"\x7fELF app", 0o755),
+            ]),
+        ),
         ("traversal", tar_gz(&[("../verso", regular, b"\x7fELF app", 0o755)])),
         ("absolute", tar_gz(&[("/verso", regular, b"\x7fELF app", 0o755)])),
-        ("link", tar_gz(&[("verso", tar::EntryType::Symlink, b"", 0o755)])),
-        ("folder", tar_gz(&[("verso", tar::EntryType::Directory, b"", 0o755)])),
+        ("link", tar_gz(&[("verso-redesign", tar::EntryType::Symlink, b"", 0o755)])),
+        ("folder", tar_gz(&[("verso-redesign", tar::EntryType::Directory, b"", 0o755)])),
     ];
     for (what, bytes) in cases {
         assert!(release::check_archive(&bytes, app).is_err(), "{what}");
@@ -478,7 +487,7 @@ fn verify_release_checks_signature_then_archives() {
     copy("fonts-0.3.0.tar.gz");
     // Extra artifacts like the zip and .kpkg alongside the signed manifest
     // must not break release verification.
-    fs::write(dir.join("verso-0.3.0.kpkg"), b"kpkg").unwrap();
+    fs::write(dir.join("verso-redesign-0.3.0.kpkg"), b"kpkg").unwrap();
     let m = release::verify_release(dir, &[key], Platform::Kindle).unwrap();
     assert_eq!(m.version.to_string(), "0.3.0");
 

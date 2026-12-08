@@ -246,7 +246,9 @@ const FB_BPP_MARKER: &str = "verso-fb-bpp";
 const HWTCON_CMD: &str = "/proc/hwtcon/cmd";
 
 fn marker_path(name: &str) -> std::path::PathBuf {
-    let tmp = std::env::var_os("VERSO_TMP").map(std::path::PathBuf::from).unwrap_or_else(|| "/tmp".into());
+    let tmp = std::env::var_os("VERSO_TMP")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::platform::storage::paths().temp.clone());
     tmp.join(name)
 }
 
@@ -899,7 +901,7 @@ impl Display {
 /// up for a few seconds before the device's home screen comes back.
 pub fn print_refusal(fd: i32, reason: &str) {
     let device = crate::platform::device_name();
-    let reports = if cfg!(feature = "kobo") { ".adds/verso/reports" } else { "verso/reports" };
+    let reports = if cfg!(feature = "kobo") { ".adds/verso-redesign/reports" } else { "verso-redesign/reports" };
     let lines = [
         format!("Verso can't run on this {device} yet:"),
         reason.to_owned(),

@@ -1,14 +1,14 @@
 {
 	"items": [
 	{
-		"name": "Verso",
+		"name": "Verso Redesign",
 		"priority": 0,
 		"items": [
 		{
-			"name": "Start Verso",
+			"name": "Start Verso Redesign",
 			"priority": 1,
 			"action": "/bin/sh",
-			"params": "/mnt/us/verso/verso.sh kual",
+			"params": "/mnt/us/verso-redesign/verso-redesign.sh kual",
 			"status": false,
 			"internal": "status Starting Verso"
 		},
@@ -16,7 +16,7 @@
 			"name": "Create problem report",
 			"priority": 2,
 			"action": "/bin/sh",
-			"params": "/mnt/us/verso/tools/report.sh report",
+			"params": "/mnt/us/verso-redesign/tools/report.sh report",
 			"status": true,
 			"internal": "status Creating problem report"
 		}

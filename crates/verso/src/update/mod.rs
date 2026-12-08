@@ -128,6 +128,7 @@ impl Paths {
 /// Where releases come from and which keys may sign them.
 #[derive(Clone, Debug)]
 pub struct Source {
+    pub(super) enabled: bool,
     /// The manifest; its signature is the same address plus `.minisig`.
     pub url: String,
     pub keys: Vec<String>,
@@ -141,7 +142,7 @@ impl Source {
     pub fn configured() -> Self {
         let url = manifest_url(std::env::var("VERSO_UPDATE_URL").ok().as_deref(), cfg!(feature = "kobo"));
         let keys = verso_update::release_keys().into_iter().map(str::to_owned).chain(test_key()).collect();
-        Self { url, keys }
+        Self { url, keys, enabled: verso_update::identity::NETWORK_UPDATES }
     }
 
     fn signature_url(&self) -> String {

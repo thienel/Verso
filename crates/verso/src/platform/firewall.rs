@@ -95,7 +95,7 @@ pub fn packets_in(port: u16) -> Option<u64> {
         return None;
     }
     let output = Command::new("iptables")
-        .args(["-L", "INPUT", "-n", "-v", "-x"])
+        .args(["-L", "VRD_IN", "-n", "-v", "-x"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

@@ -104,7 +104,7 @@ impl Bench {
             keep_awake: Box::new(|| None),
             free_space: Box::new(move |_| Ok(space.load(Ordering::Relaxed))),
         };
-        let source = Source { url: server.url("/catalog.json"), keys: vec![CATALOG_KEY.into()] };
+        let source = Source { enabled: true, url: server.url("/catalog.json"), keys: vec![CATALOG_KEY.into()] };
         let folder = Folder::new(store.dictionary_downloads_dir());
         let mut downloads = Downloads::with(folder, source, "0.2.0".parse().unwrap(), device, Service::shared(store));
         let short = Duration::from_millis(500);

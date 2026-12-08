@@ -30,6 +30,7 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 /// is set aside as `<name>.bad` (it's lost either way) and read as missing;
 /// in a frozen data folder it stays where it is.
 pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    anyhow::ensure!(verso_update::identity::writable(path), "unsafe record path: {}", path.display());
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -41,6 +42,7 @@ pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Resul
         Err(e) => {
             let mut bad = path.as_os_str().to_owned();
             bad.push(".bad");
+            anyhow::ensure!(verso_update::identity::writable(Path::new(&bad)), "redirected invalid record backup");
             log::warn!("setting aside invalid {}: {e}", path.display());
             std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))?;
             Ok(None)
@@ -119,6 +121,8 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     if frozen(path) {
         return Ok(());
     }
+    anyhow::ensure!(verso_update::identity::writable(path), "unsafe record path: {}", path.display());
+    anyhow::ensure!(verso_update::identity::writable(&tmp_path(path)), "redirected temporary record");
     let parent = path.parent().context("record has no parent directory")?;
     let mut known = FOLDERS.lock_unpoisoned().get(parent).copied();
     if known.is_none() {
@@ -181,6 +185,12 @@ pub(super) fn atomic_batch_with_progress(
     if frozen(dir) {
         progress(total, total);
         return (total, None);
+    }
+    for (i, (name, _)) in files.iter().enumerate() {
+        let path = dir.join(name);
+        if !verso_update::identity::writable(&path) || !verso_update::identity::writable(&tmp_path(&path)) {
+            return (0, Some((Some(i), anyhow::anyhow!("unsafe batch record destination"))));
+        }
     }
     if let [(name, bytes)] = files {
         return match atomic_bytes(&dir.join(name), bytes) {

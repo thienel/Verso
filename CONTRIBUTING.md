@@ -89,6 +89,11 @@ Copy any test EPUBs into the gitignored `testbooks/` folder (or pass
 
 ### Testing on a Kindle
 
+On this development branch, device access and installation require separate owner
+authorization. `scripts/deploy.sh`, including `--no-run`, is gated. First verify
+the local ZIP/KPM artifacts with `scripts/test-package.sh`; stock instructions
+below are upstream context, and do not authorize physical operations.
+
 If you have a jailbroken Kindle with SSH access (either Verso's developer SSH
 toggle or KOReader's SSH server on port 2222), configure a `Host kindle` entry
 in `~/.ssh/config` (using `verso.local` or the Kindle's IP) and run

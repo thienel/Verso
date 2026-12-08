@@ -19,7 +19,7 @@ if [ -n "${VERSO_LAUNCHER_BIN:-}" ]; then
     PATH="${VERSO_LAUNCHER_BIN}:${PATH}"
     pidof() { "${VERSO_LAUNCHER_BIN}/pidof" "$@"; }
 fi
-if pidof verso >/dev/null 2>&1; then
+if pidof verso-redesign >/dev/null 2>&1; then
     echo "verso uninstall: Verso is running; close it and try again" >&2
     exit 1
 fi
@@ -30,11 +30,29 @@ MODE="${1:-}"
 LIST="${PKG_DIR}/files.txt"
 PAYLOAD="${PKG_DIR}/payload"
 
+# Fork destinations are an authorization boundary, not only path syntax.
+owned_path() {
+    case "$1" in
+        '' | /* | *'//'* | .. | ../* | */.. | */../* | . | ./* | */. | */./*) return 1 ;;
+    esac
+    case "$1" in
+        verso-redesign/* | extensions/verso-redesign/* | 'documents/Verso Redesign.sh' | nm/verso-redesign | kfmon/config/verso-redesign.ini) return 0 ;;
+    esac
+    return 1
+}
+no_links() {
+    link_path="$1"
+    while [ -n "${link_path}" ] && [ "${link_path}" != / ]; do
+        [ ! -L "${link_path}" ] || return 1
+        link_path="${link_path%/*}"
+    done
+}
+
 is_safe_rel() {
     case "$1" in
         "" | /* | .. | ../* | */.. | */../* | . | ./* | */. | */./*) return 1 ;;
     esac
-    return 0
+    owned_path "$1" && no_links "${ROOT}/$1"
 }
 
 prune_parents() {
@@ -50,6 +68,14 @@ prune_parents() {
     done
 }
 
+no_links "${ROOT}/verso-redesign" && no_links "${ROOT}/extensions/verso-redesign" && no_links "${ROOT}/documents" || exit 1
+if [ -f "${LIST}" ]; then
+    while IFS= read -r rel; do
+        [ -n "${rel}" ] || continue
+        is_safe_rel "${rel}" && no_links "${PAYLOAD}/${rel}" || { echo "refusing foreign or redirected package path: ${rel}" >&2; exit 1; }
+    done <"${LIST}"
+fi
+
 if [ "${MODE}" = "upgrade" ]; then
     echo "Preparing Verso upgrade in ${ROOT}"
 else
@@ -61,9 +87,9 @@ if [ -f "${LIST}" ]; then
         [ -n "${rel}" ] || continue
         is_safe_rel "${rel}" || continue
         dst="${ROOT}/${rel}"
-        if [ "${rel}" = "documents/Verso.sh" ]; then
+        if [ "${rel}" = "documents/Verso Redesign.sh" ]; then
             if [ -f "${dst}" ]; then
-                if grep -q '^# Name: Verso$' "${dst}" 2>/dev/null ||
+                if grep -q '^# Name: Verso Redesign$' "${dst}" 2>/dev/null ||
                     { [ -f "${PAYLOAD}/${rel}" ] && cmp -s "${dst}" "${PAYLOAD}/${rel}" 2>/dev/null; }; then
                     rm -f "${dst}"
                 fi
@@ -76,19 +102,19 @@ if [ -f "${LIST}" ]; then
 fi
 
 if [ "${MODE}" != "upgrade" ]; then
-    if [ ! -e "${ROOT}/documents/Verso.sh" ]; then
-        rm -rf "${ROOT}/documents/Verso.sh.sdr"
+    if [ ! -e "${ROOT}/documents/Verso Redesign.sh" ]; then
+        rm -rf "${ROOT}/documents/Verso Redesign.sh.sdr"
     fi
-    rm -f "${ROOT}/verso/installed.json" "${ROOT}/verso/verso.log" "${ROOT}/verso/verso.log.old" \
-        "${ROOT}/verso/running"
-    rm -rf "${ROOT}/verso/update" "${ROOT}/verso/cache"
+    rm -f "${ROOT}/verso-redesign/installed.json" "${ROOT}/verso-redesign/verso-redesign.log" "${ROOT}/verso-redesign/verso-redesign.log.old" \
+        "${ROOT}/verso-redesign/running"
+    rm -rf "${ROOT}/verso-redesign/update" "${ROOT}/verso-redesign/cache"
     # App-managed folders (dist/components.json, dictionary packs, licenses).
     for dir in bin tools fonts wordforms data/cre dictionaries licenses; do
-        rm -rf "${ROOT:?}/verso/${dir}"
+        rm -rf "${ROOT:?}/verso-redesign/${dir}"
     done
-    rmdir "${ROOT}/extensions/verso" 2>/dev/null || true
-    rmdir "${ROOT}/verso/data" 2>/dev/null || true
-    rmdir "${ROOT}/verso" 2>/dev/null || true
+    rmdir "${ROOT}/extensions/verso-redesign" 2>/dev/null || true
+    rmdir "${ROOT}/verso-redesign/data" 2>/dev/null || true
+    rmdir "${ROOT}/verso-redesign" 2>/dev/null || true
 fi
 
 exit 0

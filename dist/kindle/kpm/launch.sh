@@ -1,7 +1,7 @@
 #!/bin/sh
 # KPM launch hook (`kpm launch verso` / `;kpm launch verso`).
-# Invokes /mnt/us/verso/verso.sh in a detached session, waiting for
-# SH_Integration to unload first when launched through it so verso.sh never
+# Invokes /mnt/us/verso-redesign/verso-redesign.sh in a detached session, waiting for
+# SH_Integration to unload first when launched through it so verso-redesign.sh never
 # races popAppHistory or pauses awesome mid-transition.
 #
 # For tests only: VERSO_STORAGE_ROOT replaces /mnt/us,
@@ -14,7 +14,7 @@ if [ -n "${VERSO_LAUNCHER_BIN:-}" ]; then
 fi
 
 ROOT="${VERSO_STORAGE_ROOT:-/mnt/us}"
-LAUNCHER="${ROOT}/verso/verso.sh"
+LAUNCHER="${ROOT}/verso-redesign/verso-redesign.sh"
 [ -f "${LAUNCHER}" ] || exit 1
 
 SH="${VERSO_LAUNCHER_SHELL:-/bin/sh}"

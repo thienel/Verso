@@ -5,9 +5,9 @@
 # version if a new one fails to start, with renames from the plan Verso staged, and starts Verso
 # again when it asks (Restart to apply).
 #
-# Started from the Kindle library (documents/Verso.sh), KUAL
-# (extensions/verso/menu.json), KPM (its launch.sh) or scripts/deploy.sh; each
-# passes its name as $1, for the log. Installed at /mnt/us/verso/verso.sh.
+# Started from the Kindle library (documents/Verso Redesign.sh), KUAL
+# (extensions/verso-redesign/menu.json), KPM (its launch.sh) or scripts/deploy.sh; each
+# passes its name as $1, for the log. Installed at /mnt/us/verso-redesign/verso-redesign.sh.
 #
 # This is the Kindle part: scripts/stage.sh --launcher kindle adds the part
 # every launcher shares (dist/launcher/shared.sh) where it says so below.
@@ -31,12 +31,25 @@ if [ -n "${VERSO_LAUNCHER_BIN}" ]; then
 fi
 
 ROOT="${VERSO_STORAGE_ROOT:-/mnt/us}"
-TMP="${VERSO_TMP:-/tmp}"
+TMP="${VERSO_TMP:-/tmp/verso-redesign}"
+export VERSO_TMP="${TMP}"
+[ ! -L "${TMP}" ] || exit 1
+mkdir -p "${TMP}" || exit 1
 FB="${VERSO_FB:-/dev/fb0}"
 FB_SYSFS="${VERSO_FB_SYSFS:-/sys/class/graphics/fb0}"
 DEVICE=Kindle
 
 # @include shared.sh
+
+no_links "${APP_DIR}" && no_links "${TMP}" && no_links "${LOG}" && no_links "${LOG}.old" || exit 1
+for marker in "${TMP}"/*; do no_links "${marker}" || exit 1; done
+# Stock cannot recognize the fork; the owner must serialize the reverse launch order.
+stock_pid="$(cat /tmp/verso-launcher.pid 2>/dev/null)"
+case "${stock_pid}" in '' | *[!0-9]*) stock_pid=0 ;; esac
+if pidof verso >/dev/null 2>&1 || { [ "${stock_pid}" -gt 1 ] && kill -0 "${stock_pid}" 2>/dev/null; }; then
+    log "stock Verso is active; close it before starting Verso Redesign"
+    exit 1
+fi
 
 FB_DUMP="${TMP}/verso-fb.dump"
 PRETTYVERSION="${VERSO_PRETTYVERSION:-/etc/prettyversion.txt}"
@@ -48,10 +61,10 @@ TITLE_BAR_TOOL="${TMP}/verso-titlebar-$$"
 TITLE_BAR_MARKER="${TMP}/verso-title-bar-height"
 TITLE_BAR_MIN=10
 
-# Wi-Fi transfer (crates/verso/src/transfer/mod.rs has the same names).
+# Wi-Fi transfer (crates/verso-redesign/src/transfer/mod.rs has the same names).
 TRANSFER_FIREWALL="${TMP}/verso-transfer-firewall"
 TRANSFER_PORT=80
-# Automatic Wi-Fi's launch state (crates/verso/src/platform/wifi/mod.rs).
+# Automatic Wi-Fi's launch state (crates/verso-redesign/src/platform/wifi/mod.rs).
 WIFI_RESTORE="${TMP}/verso-wifi-restore"
 # Amazon's screensaver modules Verso unloaded, one per line (see stop_drawing).
 SCREENSAVER_MARKER="${TMP}/verso-screensaver-unloaded"
@@ -63,7 +76,7 @@ take_lock || exit 0
 trap release_lock EXIT
 
 # Only one Verso at a time, including a process from an older launcher.
-if pidof verso >/dev/null 2>&1 || launcher_alive "$(cat "${PIDFILE}" 2>/dev/null)"; then
+if pidof verso-redesign >/dev/null 2>&1 || launcher_alive "$(cat "${PIDFILE}" 2>/dev/null)"; then
     log "Verso is already running"
     exit 0
 fi
@@ -109,13 +122,13 @@ verso_wake() {
 }
 
 # Removes every copy of the two firewall rules that open port $1, in both
-# variants (crates/verso/src/platform/firewall.rs adds them; older Kindles
+# variants (crates/verso-redesign/src/platform/firewall.rs adds them; older Kindles
 # take -m state instead of -m conntrack).
 close_port() {
-    for rule in "INPUT -p tcp --dport $1 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
-        "OUTPUT -p tcp --sport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
-        "INPUT -p tcp --dport $1 -m state --state NEW,ESTABLISHED -j ACCEPT" \
-        "OUTPUT -p tcp --sport $1 -m state --state ESTABLISHED -j ACCEPT"; do
+    for rule in "VRD_IN -p tcp --dport $1 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
+        "VRD_OUT -p tcp --sport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
+        "VRD_IN -p tcp --dport $1 -m state --state NEW,ESTABLISHED -j ACCEPT" \
+        "VRD_OUT -p tcp --sport $1 -m state --state ESTABLISHED -j ACCEPT"; do
         n=0
         # shellcheck disable=SC2086 # the rule is split into words on purpose
         while [ "${n}" -lt 4 ] && iptables -D ${rule} 2>/dev/null; do
@@ -127,7 +140,7 @@ close_port() {
 # Turns Bluetooth back on after a switch to airplane mode. It goes down about
 # a second after the switch, and a switch on sent before that is lost, so wait
 # for it to read off; if it never does, ask anyway
-# (crates/verso/src/platform/bluetooth.rs does the same).
+# (crates/verso-redesign/src/platform/bluetooth.rs does the same).
 restore_bluetooth() {
     n=0
     while [ "${n}" -lt 10 ] && [ "$(lipc-get-prop com.lab126.btfd BTstate 2>/dev/null)" = 1 ]; do
@@ -155,7 +168,7 @@ restore_wifi() {
             ;;
     esac
     if [ "${wireless}:${wifi}" != 1:1 ] &&
-        { pidof dropbear >/dev/null 2>&1 || pidof sshd >/dev/null 2>&1; }; then
+        { pidof vrd-dropbear >/dev/null 2>&1 || pidof dropbear >/dev/null 2>&1 || pidof sshd >/dev/null 2>&1; }; then
         log "an SSH server is running; leaving Wi-Fi as it is"
         return 0
     fi
@@ -378,7 +391,7 @@ log_active_app() {
 
 # What started us, for problem reports: only known names, so nothing else a
 # caller passes ends up in the log. Older KPM packages pass nothing. $2 is how
-# often documents/Verso.sh or KPM's launch.sh waited 0.1 s for the Home screen.
+# often documents/Verso Redesign.sh or KPM's launch.sh waited 0.1 s for the Home screen.
 case "${2:-}" in
     '' | *[!0-9]*) WAITED="" ;;
     *) WAITED=" (waited $2 of 50 times for Home)" ;;
@@ -408,8 +421,8 @@ lipc-set-prop com.lab126.pillow disableEnablePillow disable  # status bar
 # going back to a version without the tool can't strand the title bar.
 FIRMWARE="$(sed -n 's/^Kindle \([0-9.]*\).*/\1/p' "${PRETTYVERSION}" 2>/dev/null |
     awk -F. 'NR == 1 { printf("%d%03d%03d\n", $1, $2, $3) }')"
-if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin/verso-titlebar" ] &&
-    cp -f "${APP_DIR}/bin/verso-titlebar" "${TITLE_BAR_TOOL}"; then
+if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin/vrd-titlebar" ] &&
+    cp -f "${APP_DIR}/bin/vrd-titlebar" "${TITLE_BAR_TOOL}"; then
     TITLE_BAR_HEIGHT="$("${TITLE_BAR_TOOL}" shrink 2>>"${LOG}")"
     log "shrank the title bar from ${TITLE_BAR_HEIGHT:-an unknown height}"
     case "${TITLE_BAR_HEIGHT}" in

@@ -66,7 +66,7 @@ impl Desktop {
         let mut event_loop = EventLoop::<()>::with_user_event().build().context("can't open a window (no display?)")?;
         let mut sim = Sim::new(width as usize, height as usize, device.scale, device.color);
         sim.kaleido = device.kaleido;
-        sim.title = format!("Verso simulator · {}", device.label());
+        sim.title = format!("Verso Redesign simulator · {}", device.label());
         sim.light = device.initial_light();
         // Let winit create the window.
         let start = Instant::now();
@@ -319,7 +319,7 @@ impl Sim {
             auto_rotate: false,
             follower: None,
             light: None,
-            title: "Verso simulator".into(),
+            title: "Verso Redesign simulator".into(),
             dirty: true,
             error: None,
         }

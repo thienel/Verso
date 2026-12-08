@@ -9,6 +9,9 @@ impl Updates {
     /// platform's reading (None: unknown, allowed). False when a check or
     /// download is already running.
     pub fn start(self: &Arc<Self>, job: Job, battery: Option<Battery>, waker: &Waker) -> bool {
+        if !self.source.enabled {
+            return false;
+        }
         {
             let mut inner = self.lock();
             if inner.running {
@@ -47,6 +50,9 @@ impl Updates {
 
     /// The download worker's job.
     pub(super) fn run_download(&self, job: &Job, battery: Option<Battery>, waker: &Waker) {
+        if !self.source.enabled {
+            return;
+        }
         let started = Instant::now();
         let mut pacer = Pacer::default();
         let mut report = |step: Step| {

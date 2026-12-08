@@ -23,13 +23,13 @@ pub struct CrashNotice {
 impl CrashNotice {
     /// Display path relative to the Kindle's USB storage root.
     pub fn display_path(&self) -> String {
-        format!("verso/reports/{}", self.filename)
+        format!("verso-redesign/reports/{}", self.filename)
     }
 }
 
 /// Where crash and problem reports live (`<storage_root>/verso/reports`).
 pub fn reports_dir(data: &Path) -> PathBuf {
-    Paths::for_device(data).root.join("verso/reports")
+    Paths::for_device(data).root.join("verso-redesign/reports")
 }
 
 /// The marker file recording the newest crash report already seen by the user.
@@ -70,7 +70,7 @@ pub fn dismiss_crash(data: &Path, filename: &str) -> Result<()> {
 /// Locates `report.sh`: installed under `<storage_root>/verso/tools/report.sh`,
 /// with a checkout fallback on desktop so the simulator can run it too.
 fn report_script(storage_root: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
-    let installed = storage_root.join("verso/tools/report.sh");
+    let installed = storage_root.join("verso-redesign/tools/report.sh");
     if installed.is_file() {
         return Some((installed, None));
     }
@@ -126,6 +126,10 @@ impl Building {
 /// `verso/reports/`).
 pub fn create_report(data: &Path) -> Result<String> {
     let storage_root = Paths::for_device(data).root;
+    anyhow::ensure!(
+        verso_update::identity::writable(&storage_root.join("verso-redesign/reports")),
+        "redirected reports path"
+    );
     let (script, collector) = report_script(&storage_root)
         .context("report.sh not found; reinstall Verso to restore verso/tools/report.sh")?;
     let mut cmd = Command::new("sh");
@@ -169,7 +173,7 @@ mod tests {
     fn problem_report_has_all_sections_in_order_and_redacts_books() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
-        let app = root.join("verso");
+        let app = root.join(verso_update::identity::PREFIX);
         let data = app.join("data");
         let update = app.join("update");
         let prev = update.join("previous");
@@ -203,7 +207,7 @@ mod tests {
             .map(|i| format!("[old {i}] reading /mnt/us/documents/Tolkien/The Hobbit.epub"))
             .collect::<Vec<_>>()
             .join("\n");
-        fs::write(app.join("verso.log.old"), format!("{old_log}\n")).unwrap();
+        fs::write(app.join("verso-redesign.log.old"), format!("{old_log}\n")).unwrap();
 
         let cur_log = [
             "[2026-11-22T08:00:00.000Z INFO  verso] === Verso session ===",
@@ -261,8 +265,8 @@ mod tests {
             ("web app: received /mnt/us/Outside/Title.epub (files)", "web app: received <book 18> (files)"),
             ("web app: moved /mnt/us/Outside/E1 → /mnt/us/Outside/E2", "web app: moved <book 19> → <book 20>"),
             (
-                "web app: deleted /mnt/us/verso/data/dictionaries/x.ifo",
-                "web app: deleted /mnt/us/verso/data/dictionaries/x.ifo",
+                "web app: deleted /mnt/us/verso-redesign/data/dictionaries/x.ifo",
+                "web app: deleted /mnt/us/verso-redesign/data/dictionaries/x.ifo",
             ),
             ("loading /mnt/us/fonts/Font.ttf: bad", "loading /mnt/us/fonts/Font.ttf: bad"),
             ("[x] listing /mnt/us/Browsed: Denied (os error 13)", "[x] listing <book 21>: Denied (os error 13)"),
@@ -312,16 +316,16 @@ mod tests {
             ("opened /mnt/us/documents/Tale 2.fbz: parse", "opened <book 34>: parse"),
             ("opened /mnt/us/documents/Diary, 1999.txt: parse 2 ms", "opened <book 35>: parse 2 ms"),
             (
-                "opened /mnt/us/documents/A.txt, crash report /mnt/us/verso/reports/crash-20261122-120000.txt",
-                "opened <book 36>, crash report /mnt/us/verso/reports/crash-20261122-120000.txt",
+                "opened /mnt/us/documents/A.txt, crash report /mnt/us/verso-redesign/reports/crash-20261122-120000.txt",
+                "opened <book 36>, crash report /mnt/us/verso-redesign/reports/crash-20261122-120000.txt",
             ),
             (
-                "web app: received /mnt/us/documents/B.txt (files) /mnt/us/verso/reports/report-20261122-120000.txt",
-                "web app: received <book 37> (files) /mnt/us/verso/reports/report-20261122-120000.txt",
+                "web app: received /mnt/us/documents/B.txt (files) /mnt/us/verso-redesign/reports/report-20261122-120000.txt",
+                "web app: received <book 37> (files) /mnt/us/verso-redesign/reports/report-20261122-120000.txt",
             ),
         ];
         let lines: String = redacted.iter().map(|(line, _)| format!("{line}\n")).collect();
-        fs::write(app.join("verso.log"), format!("{cur_log}\n{lines}")).unwrap();
+        fs::write(app.join("verso-redesign.log"), format!("{cur_log}\n{lines}")).unwrap();
 
         // Also create a crash report first so section 3 includes it.
         let collector = write_fake_collector(root);
@@ -434,7 +438,7 @@ mod tests {
         assert!(text.contains("Ended: old") && !text.contains("'s Guide"), "old crash report:\n{text}");
 
         // 7. Original log on device still has real book names.
-        let raw_log = fs::read_to_string(app.join("verso.log")).unwrap();
+        let raw_log = fs::read_to_string(app.join("verso-redesign.log")).unwrap();
         assert!(raw_log.contains("The Hobbit.epub"));
         assert!(raw_log.contains("Война и мир.epub"));
     }
@@ -443,11 +447,14 @@ mod tests {
     fn crash_reports_rotate_to_newest_five_and_unseen_notice_tracks_dismissal() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
-        let app = root.join("verso");
+        let app = root.join(verso_update::identity::PREFIX);
         let data = app.join("data");
         fs::create_dir_all(&data).unwrap();
-        fs::write(app.join("verso.log"), "=== Verso session ===\nversion: 0.1.0 (deadbee)\n=== end session ===\n")
-            .unwrap();
+        fs::write(
+            app.join("verso-redesign.log"),
+            "=== Verso session ===\nversion: 0.1.0 (deadbee)\n=== end session ===\n",
+        )
+        .unwrap();
 
         let mut created = Vec::new();
         for i in 1..=7 {
@@ -481,7 +488,7 @@ mod tests {
         assert!(body.contains("version: 0.1.0 (deadbee)"));
 
         // Verify seen marker logic directly on a data dir whose device root has reports.
-        let dev_reports = data.join("device/verso/reports");
+        let dev_reports = data.join("device/verso-redesign/reports");
         fs::create_dir_all(&dev_reports).unwrap();
         fs::write(dev_reports.join("crash-20261122-120000.txt"), "old").unwrap();
         fs::write(dev_reports.join("crash-20261122-120005.txt"), "new").unwrap();
@@ -500,11 +507,12 @@ mod tests {
     fn diagnostics_and_crash_report_identify_kindle_model_without_leaking_serial() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
-        let app = root.join("verso");
+        let app = root.join(verso_update::identity::PREFIX);
         let data = app.join("data");
         fs::create_dir_all(&data).unwrap();
         fs::write(app.join("installed.json"), r#"{"format":1,"version":"0.1.0-beta.5","dev":false}"#).unwrap();
-        fs::write(app.join("verso.log"), "2026-11-24 19:47:47 launcher: starting Verso (0.1.0-beta.5)\n").unwrap();
+        fs::write(app.join("verso-redesign.log"), "2026-11-24 19:47:47 launcher: starting Verso (0.1.0-beta.5)\n")
+            .unwrap();
 
         let usid = root.join("usid");
         let pv = root.join("prettyversion.txt");

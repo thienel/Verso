@@ -17,7 +17,7 @@ pub const MAX_DETAILS: usize = 16_000;
 pub const MAX_MANIFEST_BYTES: usize = 1 << 20;
 pub const MAX_SIGNATURE_BYTES: usize = 4096;
 /// Where `installed.json` lives, relative to the storage root (`/mnt/us`).
-pub const INSTALLED_PATH: &str = "verso/installed.json";
+pub const INSTALLED_PATH: &str = "verso-redesign/installed.json";
 /// File modes a component may give its files: plain or executable.
 pub const MODE_FILE: u32 = 0o644;
 pub const MODE_EXEC: u32 = 0o755;
@@ -331,11 +331,11 @@ mod tests {
             notes: "Faster page turns.".into(),
             details: "## Reading\n- Faster page turns.".into(),
             components: vec![
-                component("app", "verso", vec![file("verso", b"binary", MODE_EXEC)]),
-                component("launcher", "verso", vec![file("verso.sh", b"#!/bin/sh", MODE_EXEC)]),
+                component("app", "verso-redesign", vec![file("verso-redesign", b"binary", MODE_EXEC)]),
+                component("launcher", "verso-redesign", vec![file("verso.sh", b"#!/bin/sh", MODE_EXEC)]),
                 component(
                     "fonts",
-                    "verso/fonts",
+                    "verso-redesign/fonts",
                     vec![file("A.ttf", b"a", MODE_FILE), file("LICENSE.txt", b"ofl", MODE_FILE)],
                 ),
             ],
@@ -425,7 +425,7 @@ mod tests {
         let mut m = manifest();
         let files =
             vec![file("OFL.txt", b"a", MODE_FILE), file("a.txt", b"b", MODE_FILE), file("ofl.txt", b"c", MODE_FILE)];
-        m.components[2] = component("fonts", "verso/fonts", files);
+        m.components[2] = component("fonts", "verso-redesign/fonts", files);
         assert!(m.validate().is_err());
     }
 
@@ -444,7 +444,7 @@ mod tests {
             c.hash = component_hash(&c.install, &c.files);
             assert!(m.validate().is_err(), "install {path:?}");
         }
-        assert!(is_safe_path("verso/data/cre/hyph/Russian_EnUS.pattern"));
+        assert!(is_safe_path("verso-redesign/data/cre/hyph/Russian_EnUS.pattern"));
         assert!(is_safe_path("Ру сский.txt"));
     }
 
@@ -452,19 +452,19 @@ mod tests {
     fn rejects_overlapping_components() {
         // Two components owning one file.
         let mut m = manifest();
-        m.components[1] = component("launcher", "verso", vec![file("verso", b"x", MODE_FILE)]);
+        m.components[1] = component("launcher", "verso-redesign", vec![file("verso-redesign", b"x", MODE_FILE)]);
         assert!(m.validate().is_err());
         // A file where another component needs a folder.
         let mut m = manifest();
-        m.components[1] = component("launcher", "verso/verso", vec![file("x", b"x", MODE_FILE)]);
+        m.components[1] = component("launcher", "verso-redesign/verso-redesign", vec![file("x", b"x", MODE_FILE)]);
         assert!(m.validate().is_err());
-        // The same, with a path sorting between them ("verso/verso.sh").
+        // The same, with a path sorting between them ("verso-redesign/verso.sh").
         let mut m = manifest();
-        m.components[2] = component("fonts", "verso/verso", vec![file("x", b"x", MODE_FILE)]);
+        m.components[2] = component("fonts", "verso-redesign/verso-redesign", vec![file("x", b"x", MODE_FILE)]);
         assert!(m.validate().is_err());
         // Sharing a folder is fine.
         let mut m = manifest();
-        m.components[1] = component("launcher", "verso", vec![file("versos", b"x", MODE_FILE)]);
+        m.components[1] = component("launcher", "verso-redesign", vec![file("versos", b"x", MODE_FILE)]);
         m.validate().unwrap();
     }
 }

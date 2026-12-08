@@ -81,10 +81,14 @@ const fn build_abi() -> &'static str {
 
 fn main() {
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
-        println!("Verso {} ({}, {})", env!("CARGO_PKG_VERSION"), env!("VERSO_GIT_COMMIT"), build_abi());
+        println!("Verso Redesign {} ({}, {})", env!("CARGO_PKG_VERSION"), env!("VERSO_GIT_COMMIT"), build_abi());
         return;
     }
     if std::env::args().nth(1).as_deref() == Some(document::prelayout::ARG) {
+        if let Err(e) = platform::storage::validate_session() {
+            eprintln!("Verso Redesign refused startup: {e:#}");
+            std::process::exit(1);
+        }
         logging::init_tagged("prelayout");
         if let Err(e) = document::prelayout::run_child() {
             log::error!("prelayout: {e:#}");
@@ -117,6 +121,10 @@ fn main() {
             platform::restore_fb_bpp(val);
         }
         return;
+    }
+    if let Err(e) = platform::storage::validate_session() {
+        eprintln!("Verso Redesign refused startup: {e:#}");
+        std::process::exit(1);
     }
     logging::init();
     log::info!(

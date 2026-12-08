@@ -392,6 +392,13 @@ impl Session {
             self.library_changed.clone(),
             self.dictionaries_changed.clone(),
         );
+        let file_scope = if cfg!(any(feature = "kindle", feature = "kobo")) {
+            crate::platform::storage::paths().app().to_path_buf()
+        } else {
+            self.device.files_root.join(verso_update::identity::PREFIX)
+        };
+        let files = files.within(file_scope);
+
         let translate = Translate::new(self.store.clone(), activity.clone());
         let progress_sync = ProgressSync::new(self.store.clone(), activity);
         Context {

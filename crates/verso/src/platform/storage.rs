@@ -39,7 +39,7 @@ pub struct DevicePaths {
     pub font_dirs: Vec<PathBuf>,
     /// The folder in `font_dirs` whose subfolders are font packs, installed
     /// from Settings → Updates & downloads → Downloads as
-    /// `verso/fonts/<pack>/`: each is scanned too. Only Verso's own folder:
+    /// `verso-redesign/fonts/<pack>/`: each is scanned too. Only Verso's own folder:
     /// subfolders of the user's `/mnt/us/fonts` would register fonts nobody
     /// set up and lay every book out again.
     pub font_packs: Option<PathBuf>,
@@ -61,7 +61,7 @@ pub struct DevicePaths {
 }
 
 impl DevicePaths {
-    /// Verso's own folder on a device (`/mnt/us/verso`, `.adds/verso`):
+    /// Verso's own folder on a device (`/mnt/us/verso-redesign`, `.adds/verso`):
     /// the one above `data`, holding the binary, `bin/`, `tools/` and
     /// `ssh/`.
     #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
@@ -76,6 +76,34 @@ pub fn paths() -> &'static DevicePaths {
     &PATHS
 }
 
+/// Validate effective writable destinations before engines, services or UI start.
+/// Copied preferences remain intact; unsafe absolute folders require an explicit
+/// copied-library override instead of silently enrolling the stock library.
+pub fn validate_session() -> Result<()> {
+    let p = paths();
+    for path in [&p.data, &p.cache, &p.temp, &p.sleep, &p.sleep_cache, &p.dictionary_downloads] {
+        anyhow::ensure!(verso_update::identity::writable(path), "unsafe writable path: {}", path.display());
+    }
+    for name in ["VERSO_DATA", "VERSO_CACHE", "VERSO_STORAGE", "VERSO_STORAGE_ROOT", "VERSO_SIM_FILES", "VERSO_TMP"] {
+        if let Some(path) = std::env::var_os(name) {
+            anyhow::ensure!(verso_update::identity::writable(Path::new(&path)), "unsafe {name}");
+        }
+    }
+    let store = crate::store::Store::new();
+    anyhow::ensure!(verso_update::identity::writable(&store.root()), "unsafe effective data root");
+    for path in store.library_folders() {
+        anyhow::ensure!(verso_update::identity::writable(&path), "unsafe library folder: {}", path.display());
+        #[cfg(any(feature = "kindle", feature = "kobo"))]
+        anyhow::ensure!(path.starts_with(p.app()), "library must contain copied books inside the fork install");
+    }
+    #[cfg(any(feature = "kindle", feature = "kobo"))]
+    {
+        let active = std::process::Command::new("pidof").args(["verso", "reader.lua"]).output()?;
+        anyhow::ensure!(active.stdout.is_empty(), "close the stock reader before starting the fork");
+    }
+    Ok(())
+}
+
 #[cfg(feature = "kobo")]
 fn device() -> DevicePaths {
     let mut paths = kobo(Path::new("/mnt/onboard"));
@@ -87,19 +115,18 @@ fn device() -> DevicePaths {
 }
 
 /// The Kobo's folders on its storage at `onboard`. Verso keeps everything in
-/// `.adds/verso`, the usual place for apps (KOReader is in `.adds/koreader`);
-/// the library is the whole storage, whose dot folders the scan skips.
-/// Components install relative to `.adds`, so `verso/` is that folder.
+/// `.adds/verso-redesign`, with copied books below its own folder. Components
+/// install relative to `.adds`; firmware and KOReader remain external inputs.
 #[cfg(any(feature = "kobo", test))]
 fn kobo(onboard: &Path) -> DevicePaths {
     let adds = onboard.join(".adds");
-    let verso = adds.join("verso");
+    let verso = adds.join(verso_update::identity::PREFIX);
     DevicePaths {
         storage: Some(onboard.into()),
         install_root: Some(adds.clone()),
-        library_folders: vec![onboard.into()],
-        browse_root: onboard.into(),
-        browse_start: onboard.into(),
+        library_folders: vec![verso.join("books")],
+        browse_root: verso.clone(),
+        browse_start: verso.clone(),
         data: verso.join("data"),
         wordforms: verso.join("wordforms"),
         dictionary_downloads: verso.join("dictionaries"),
@@ -112,7 +139,7 @@ fn kobo(onboard: &Path) -> DevicePaths {
         system_fonts: None,
         script_fonts: Some(verso.join("fonts/scripts")),
         koreader: Some(adds.join("koreader")),
-        temp: "/tmp".into(),
+        temp: verso_update::identity::RUNTIME.into(),
         sleep: verso.join("sleep"),
         sleep_cache: verso.join("cache/sleep"),
     }
@@ -124,22 +151,22 @@ fn device() -> DevicePaths {
     DevicePaths {
         storage: Some(us.into()),
         install_root: (!cfg!(test)).then(|| us.into()),
-        library_folders: vec![us.join("documents")],
-        browse_root: us.into(),
-        browse_start: us.into(),
-        data: us.join("verso/data"),
-        wordforms: us.join("verso/wordforms"),
-        dictionary_downloads: us.join("verso/dictionaries"),
-        engine_data: us.join("verso/data/cre"),
-        cache: us.join("verso/cache"),
-        font_dirs: vec![us.join("verso/fonts"), "/usr/java/lib/fonts".into(), us.join("fonts")],
-        font_packs: Some(us.join("verso/fonts")),
+        library_folders: vec![us.join("verso-redesign/books")],
+        browse_root: us.join("verso-redesign"),
+        browse_start: us.join("verso-redesign"),
+        data: us.join("verso-redesign/data"),
+        wordforms: us.join("verso-redesign/wordforms"),
+        dictionary_downloads: us.join("verso-redesign/dictionaries"),
+        engine_data: us.join("verso-redesign/data/cre"),
+        cache: us.join("verso-redesign/cache"),
+        font_dirs: vec![us.join("verso-redesign/fonts"), "/usr/java/lib/fonts".into(), us.join("fonts")],
+        font_packs: Some(us.join("verso-redesign/fonts")),
         system_fonts: Some("/usr/java/lib/fonts".into()),
-        script_fonts: Some(us.join("verso/fonts/scripts")),
+        script_fonts: Some(us.join("verso-redesign/fonts/scripts")),
         koreader: Some(us.join("koreader")),
-        temp: "/tmp".into(),
-        sleep: us.join("verso/sleep"),
-        sleep_cache: us.join("verso/cache/sleep"),
+        temp: verso_update::identity::RUNTIME.into(),
+        sleep: us.join("verso-redesign/sleep"),
+        sleep_cache: us.join("verso-redesign/cache/sleep"),
     }
 }
 
@@ -156,17 +183,19 @@ fn device() -> DevicePaths {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.clone().unwrap_or_default().join(".local/share"));
     DevicePaths {
-        library_folders: vec![storage.as_ref().map_or_else(|| repo.join("testbooks"), |s| s.join("documents"))],
+        library_folders: vec![
+            storage.as_ref().map_or_else(|| data_home.join("verso-redesign/books"), |s| s.join("verso-redesign/books")),
+        ],
         storage,
         install_root: None,
         browse_root: "/".into(),
         browse_start: home.unwrap_or_else(|| "/".into()),
-        data: data_home.join("verso"),
+        data: data_home.join(verso_update::identity::PREFIX),
         // The packs `scripts/build-wordforms.sh` writes.
-        wordforms: repo.join("target/wordforms"),
-        dictionary_downloads: data_home.join("verso-dictionaries"),
+        wordforms: data_home.join("verso-redesign/wordforms"),
+        dictionary_downloads: data_home.join("verso-redesign/dictionaries"),
         engine_data: repo.join("third_party/crengine/cr3gui/data"),
-        cache: std::env::temp_dir().join("verso-cache"),
+        cache: std::env::temp_dir().join("verso-redesign/cache"),
         font_dirs: vec![
             repo.join("assets/fonts"),
             repo.join("assets/fonts/sim-scripts"),
@@ -179,10 +208,10 @@ fn device() -> DevicePaths {
         system_fonts: Some(repo.join("assets/fonts/sim-scripts")),
         script_fonts: Some(repo.join("assets/font-packs/scripts")),
         koreader: None,
-        temp: std::env::temp_dir().join("verso-simulator"),
+        temp: std::env::temp_dir().join("verso-redesign/simulator"),
         // Inside Verso's own folders, not loose in the XDG data folder.
-        sleep: data_home.join("verso/sleep"),
-        sleep_cache: std::env::temp_dir().join("verso-cache/sleep"),
+        sleep: data_home.join("verso-redesign/sleep"),
+        sleep_cache: std::env::temp_dir().join("verso-redesign/cache/sleep"),
     }
 }
 
@@ -216,13 +245,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kobo_keeps_verso_in_its_app_folder_and_reads_books_from_all_storage() {
+    fn kobo_keeps_the_fork_and_its_copied_library_in_its_own_app_folder() {
         let onboard = Path::new("/mnt/onboard");
         let p = kobo(onboard);
         assert_eq!(p.storage.as_deref(), Some(onboard));
-        assert_eq!(p.library_folders, [onboard]);
-        assert_eq!((p.browse_root.as_path(), p.browse_start.as_path()), (onboard, onboard));
-        let verso = Path::new("/mnt/onboard/.adds/verso");
+        assert_eq!(p.library_folders, [onboard.join(".adds/verso-redesign/books")]);
+        assert_eq!((p.browse_root.as_path(), p.browse_start.as_path()), (p.app(), p.app()));
+        let verso = Path::new("/mnt/onboard/.adds/verso-redesign");
         for dir in [&p.data, &p.wordforms, &p.dictionary_downloads, &p.engine_data, &p.cache, &p.sleep, &p.sleep_cache]
         {
             assert!(dir.starts_with(verso), "{}", dir.display());

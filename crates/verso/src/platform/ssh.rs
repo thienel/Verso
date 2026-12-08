@@ -2,14 +2,13 @@
 //!
 //! Verso ships its own server: upstream Dropbear, plus OpenSSH's sftp-server
 //! for scp and sftp. scripts/build-ssh.sh builds them (with each platform's
-//! paths) and they install in verso/bin (`.adds/verso/bin` on a Kobo). Keys
-//! live in verso/ssh. A Kobo has no /dev/pts mounted, which sessions need
+//! paths) and they install in verso-redesign/bin (`.adds/verso-redesign/bin` on a Kobo). Keys
+//! live in verso-redesign/ssh. A Kobo has no /dev/pts mounted, which sessions need
 //! for a terminal, so starting the server mounts one there. It uses
-//! KOReader's port and pidfile, so either app sees and can stop a server the
-//! other one started. The server keeps running after Verso exits. While it
-//! runs, the mDNS responder (platform/mdns.rs) advertises `verso.local`, and
-//! in Automatic Wi-Fi mode it holds Wi-Fi (`SSH_HOLD`): whoever starts or
-//! stops it, or finds it running, tells the keeper.
+//! port 2222 with a private pidfile and key/runtime folders. An occupied
+//! endpoint is refused; another reader's server is never adopted or stopped.
+//! No credentials are imported automatically. The server keeps running after
+//! Kindle exit, with the fork's distinct mDNS identity.
 
 use anyhow::Result;
 
@@ -61,7 +60,7 @@ pub fn advertise(hostname: &str) {
 
 /// Copies `src` to `dst` through `atomic_bytes` so a power cut cannot leave
 /// a torn destination file.
-#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg(test)]
 fn copy_atomic(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     let bytes = std::fs::read(src)?;
     crate::store::atomic_bytes(dst, &bytes)
@@ -69,7 +68,7 @@ fn copy_atomic(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
 
 /// Takes over KOReader's keys on the first start, writing via `atomic_bytes`
 /// so a power cut cannot leave a torn key file that later starts never replace.
-#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg(test)]
 fn import_koreader_keys(keys: &std::path::Path, host_key: &std::path::Path, koreader: &std::path::Path) -> Result<()> {
     use anyhow::Context;
 
@@ -108,19 +107,19 @@ mod imp {
     /// The Settings row's reasons, with Verso's folder as people see it
     /// over USB.
     #[cfg(feature = "kindle")]
-    const NOT_INSTALLED: &str = "Not installed (verso/bin/dropbear is missing)";
+    const NOT_INSTALLED: &str = "Not installed (verso-redesign/bin/vrd-dropbear is missing)";
     #[cfg(feature = "kindle")]
-    const NO_KEYS: &str = "No SSH keys: add one to verso/ssh/authorized_keys";
+    const NO_KEYS: &str = "No SSH keys: add one to verso-redesign/ssh/authorized_keys";
     #[cfg(feature = "kobo")]
-    const NOT_INSTALLED: &str = "Not installed (.adds/verso/bin/dropbear is missing)";
+    const NOT_INSTALLED: &str = "Not installed (.adds/verso-redesign/bin/vrd-dropbear is missing)";
     #[cfg(feature = "kobo")]
-    const NO_KEYS: &str = "No SSH keys: add one to .adds/verso/ssh/authorized_keys";
+    const NO_KEYS: &str = "No SSH keys: add one to .adds/verso-redesign/ssh/authorized_keys";
 
     fn app() -> &'static Path {
         super::super::storage::paths().app()
     }
     fn binary() -> PathBuf {
-        app().join("bin/dropbear")
+        app().join("bin/vrd-dropbear")
     }
     fn ssh_dir() -> PathBuf {
         app().join("ssh")
@@ -134,21 +133,15 @@ mod imp {
     fn host_key() -> PathBuf {
         ssh_dir().join("dropbear_ed25519_host_key")
     }
-    /// KOReader's SSH folder. Its keys are taken over on the first start, so
-    /// `ssh` keeps working with the same keys and host fingerprint as
-    /// KOReader's server.
-    fn koreader_ssh() -> Option<PathBuf> {
-        Some(super::super::storage::paths().koreader.as_ref()?.join("settings/SSH"))
-    }
     /// dropbear only reads authorized_keys from a folder that nobody else can
     /// write to, and with an absolute path it checks every folder up to `/`.
     /// Everything on the user storage (and /tmp itself) is writable by all, so the
     /// server runs in this private folder with a copy of the keys, and is
     /// pointed at them with a relative path (`-D .`): then only this folder
     /// is checked.
-    const RUN_DIR: &str = "/tmp/verso-ssh";
-    /// KOReader's pidfile, so both apps agree on whether it's running.
-    const PIDFILE: &str = "/tmp/dropbear_koreader.pid";
+    const RUN_DIR: &str = "/tmp/verso-redesign/ssh";
+    /// The fork's private pidfile; never KOReader's or stock Verso's.
+    const PIDFILE: &str = "/tmp/verso-redesign/ssh/dropbear.pid";
 
     /// `restart` is between the old server and the new one. It still counts as
     /// running: a probe in that gap would drop the server's Wi-Fi hold, and
@@ -172,7 +165,7 @@ mod imp {
     pub fn advertise(hostname: &str) {
         let Some(pid) = running_pid() else { return };
         if !runs_replaced(pid, &binary().to_string_lossy()) {
-            mdns::ensure(hostname, pid, "dropbear");
+            mdns::ensure(hostname, pid, "vrd-dropbear");
             return;
         }
         // Takes a few seconds (the name is claimed again); not on the UI thread.
@@ -217,22 +210,20 @@ mod imp {
         }
     }
 
-    /// Verso's keys file, or KOReader's while Verso doesn't have one yet.
+    /// Only the fork's explicitly provisioned keys file.
     fn keys_source() -> Option<PathBuf> {
         let non_empty = |path: &Path| fs::metadata(path).is_ok_and(|m| m.len() > 0);
         let keys = keys();
-        if keys.exists() {
-            non_empty(&keys).then_some(keys)
-        } else {
-            koreader_ssh().map(|dir| dir.join("authorized_keys")).filter(|k| non_empty(k))
-        }
+        if keys.exists() { non_empty(&keys).then_some(keys) } else { None }
     }
 
-    /// The server's PID, if the pidfile names a live dropbear (ours or KOReader's).
+    /// The server's PID only when both comm and executable prove fork ownership.
     fn running_pid() -> Option<i32> {
         let pid: i32 = fs::read_to_string(PIDFILE).ok()?.trim().parse().ok()?;
         let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-        (comm.trim() == "dropbear").then_some(pid)
+        let exe = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        let ours = exe == binary() || runs_replaced(pid, &binary().to_string_lossy());
+        (pid > 1 && comm.trim() == "vrd-dropbear" && ours).then_some(pid)
     }
 
     pub fn start(hostname: &str) -> Result<()> {
@@ -243,6 +234,10 @@ mod imp {
         if let Some(reason) = unavailable() {
             bail!("{reason}");
         }
+        // Refuse occupied endpoints before touching keys or shared firewall state.
+        let available = std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT))
+            .context("SSH port is occupied; stop its owner before starting fork SSH")?;
+        drop(available);
         prepare_keys()?;
         #[cfg(feature = "kobo")]
         mount_devpts();
@@ -269,7 +264,7 @@ mod imp {
         if ok && wait_until(Duration::from_secs(2), || running_pid().is_some()) {
             log::info!("SSH server started on port {PORT}");
             if let Some(pid) = running_pid() {
-                mdns::ensure(hostname, pid, "dropbear");
+                mdns::ensure(hostname, pid, "vrd-dropbear");
                 // Claiming the name takes about a second; without a network
                 // there's nothing to wait for.
                 if local_address().is_some() {
@@ -282,15 +277,17 @@ mod imp {
         bail!("dropbear didn't start")
     }
 
-    /// Takes over KOReader's keys on the first start, then puts a private
-    /// copy of the keys where dropbear accepts them (see RUN_DIR).
+    /// Copies only the fork's explicitly provisioned keys into the private
+    /// runtime folder where Dropbear accepts them (see RUN_DIR).
     fn prepare_keys() -> Result<()> {
-        fs::create_dir_all(ssh_dir()).context("creating verso/ssh")?;
+        for path in [ssh_dir(), keys(), host_key(), PathBuf::from(RUN_DIR)] {
+            anyhow::ensure!(verso_update::identity::writable(&path), "unsafe SSH path: {}", path.display());
+        }
+        fs::create_dir_all(ssh_dir()).context("creating verso-redesign/ssh")?;
         let (keys, host_key) = (keys(), host_key());
-        let koreader = koreader_ssh().unwrap_or_default();
-        super::import_koreader_keys(&keys, &host_key, &koreader)?;
+        let _ = host_key; // Never import another reader's credentials implicitly.
         let _ = fs::remove_dir_all(RUN_DIR);
-        fs::DirBuilder::new().mode(0o700).create(RUN_DIR).context("creating the SSH run folder")?;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(RUN_DIR).context("creating the SSH run folder")?;
         let run_keys = Path::new(RUN_DIR).join("authorized_keys");
         fs::copy(&keys, &run_keys).context("copying SSH keys")?;
         let keys = run_keys;
@@ -390,7 +387,7 @@ mod tests {
     fn import_koreader_keys_writes_atomically_and_preserves_existing() {
         let dir = tempfile::tempdir().unwrap();
         let koreader = dir.path().join("koreader");
-        let verso = dir.path().join("verso");
+        let verso = dir.path().join("verso-redesign");
         fs::create_dir_all(&koreader).unwrap();
 
         let src_keys = b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest user@host\n";
