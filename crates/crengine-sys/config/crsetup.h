@@ -46,9 +46,11 @@
 #define GRAY_BACKBUFFER_BITS                 2
 #define GRAY_INVERSE                         0
 
-/* Streams (glibc has off64_t). */
+/* Linux has separate *64 APIs; Darwin's off_t and stat are already 64-bit. */
+#if defined(__linux__)
 #define HAVE_OFF64_T                         1
 #define HAVE_STAT64                          1
+#endif
 #ifndef _LARGEFILE64_SOURCE
 # define _LARGEFILE64_SOURCE                 1
 #endif
