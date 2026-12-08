@@ -437,7 +437,7 @@ mod imp {
         let onboard = paths.storage.as_deref().unwrap_or(Path::new("/mnt/onboard"));
         // Not current_exe(): once an update replaced the binary, that reads
         // "verso (deleted)".
-        let verso = app.join("verso");
+        let verso = app.join(verso_update::identity::PREFIX);
         let script = SETUP.script(on, &app.join("tools"), onboard, &verso).map_err(anyhow::Error::msg)?;
         // Into a file, not a pipe: wpa_supplicant and the DHCP client stay
         // behind as daemons, and a pipe they kept would never close.

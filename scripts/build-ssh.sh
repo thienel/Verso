@@ -2,8 +2,8 @@
 # Builds Verso's SSH server for the Kindle: upstream Dropbear and OpenSSH's
 # sftp-server (for scp and sftp), as small static armv7 binaries (musl libc)
 # with zig cc. scripts/deploy.sh runs this and installs the result in
-# /mnt/us/verso/bin. With --kobo, the same with the Kobo's folder
-# (/mnt/onboard/.adds/verso) in the paths Dropbear has built in.
+# /mnt/us/verso-redesign/bin. With --kobo, the same with the Kobo's folder
+# (/mnt/onboard/.adds/verso-redesign) in the paths Dropbear has built in.
 #
 # Output: target/kindle-ssh/bin/ or target/kobo-ssh/bin/ (the two programs
 # and their licences). Does nothing when the submodules, options and this
@@ -14,10 +14,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 OUT=target/kindle-ssh
-APP_DIR=/mnt/us/verso
+APP_DIR=/mnt/us/verso-redesign
 case "${1:-}" in
     "") ;;
-    --kobo) OUT=target/kobo-ssh; APP_DIR=/mnt/onboard/.adds/verso ;;
+    --kobo) OUT=target/kobo-ssh; APP_DIR=/mnt/onboard/.adds/verso-redesign ;;
     *) echo "usage: $0 [--kobo]" >&2; exit 2 ;;
 esac
 BIN="$OUT/bin"
@@ -63,7 +63,7 @@ git -C third_party/openssh-portable archive HEAD | tar -x -C "$BUILD/openssh"
 (
     cd "$BUILD/dropbear"
     # The options name the Kindle's folder.
-    sed "s|/mnt/us/verso/|$APP_DIR/|" "$ROOT/$OPTIONS" >localoptions.h
+    sed "s|/mnt/us/verso-redesign/|$APP_DIR/|" "$ROOT/$OPTIONS" >localoptions.h
     grep -q "\"$APP_DIR/ssh/" localoptions.h || { echo "build-ssh.sh: no paths to set in $OPTIONS" >&2; exit 1; }
     # shellcheck disable=SC2086
     ./configure --host=arm-linux-musleabihf --enable-static --disable-zlib $NO_RECORDS \

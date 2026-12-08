@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Where the last check's result lives, relative to the storage root.
-pub const STATE_PATH: &str = "verso/update/state.json";
+pub const STATE_PATH: &str = "verso-redesign/update/state.json";
 /// The component holding the app itself. Its version is the release version.
 pub const APP: &str = "app";
 /// Automatic checks run at most this often (seconds, whole hours)…
@@ -96,7 +96,7 @@ impl Module {
     /// Installs fonts, which crengine registers at start: every book lays
     /// out again once after the module is installed or removed.
     pub fn has_fonts(&self) -> bool {
-        self.install == "verso/fonts" || self.install.starts_with("verso/fonts/")
+        self.install == "verso-redesign/fonts" || self.install.starts_with("verso-redesign/fonts/")
     }
 }
 

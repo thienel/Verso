@@ -54,13 +54,13 @@ check() {
 }
 P="$W/pkg"
 mkdir -p "$P/kobo"
-for f in latest.json latest.json.minisig app-0.3.0.tar.gz verso-0.3.0.zip verso-0.3.0.kpkg \
-    kobo/latest.json kobo/latest.json.minisig kobo/kobo-app-0.3.0.tar.gz kobo/verso-0.3.0-kobo.zip; do
+for f in latest.json latest.json.minisig app-0.3.0.tar.gz verso-redesign-0.3.0.zip verso-redesign-0.3.0.kpkg \
+    kobo/latest.json kobo/latest.json.minisig kobo/kobo-app-0.3.0.tar.gz kobo/verso-redesign-0.3.0-kobo.zip; do
     echo "$f" >"$P/$f"
 done
 "$ASSETS" flat "$P" "$W/flat" >/dev/null 2>&1 || { echo "FAIL flat"; FAILED=1; }
 check "flat keeps the Kindle's names and renames the Kobo manifest" \
-    test "$(cd "$W/flat" && ls | tr '\n' ' ')" = "app-0.3.0.tar.gz kobo-app-0.3.0.tar.gz kobo-latest.json kobo-latest.json.minisig latest.json latest.json.minisig verso-0.3.0-kobo.zip verso-0.3.0.kpkg verso-0.3.0.zip "
+    test "$(cd "$W/flat" && ls | tr '\n' ' ')" = "app-0.3.0.tar.gz kobo-app-0.3.0.tar.gz kobo-latest.json kobo-latest.json.minisig latest.json latest.json.minisig verso-redesign-0.3.0-kobo.zip verso-redesign-0.3.0.kpkg verso-redesign-0.3.0.zip "
 check "kobo-latest.json is the Kobo's manifest" cmp -s "$W/flat/kobo-latest.json" "$P/kobo/latest.json"
 "$ASSETS" split "$W/flat" >/dev/null 2>&1 || { echo "FAIL split"; FAILED=1; }
 check "split restores the package layout" diff -r "$P" "$W/flat"
@@ -71,7 +71,7 @@ cp "$P/app-0.3.0.tar.gz" "$W/clash/kobo/"
 check "flat refuses a Kobo file with a Kindle name" \
     sh -c '! "$1" flat "$2" "$3" 2>/dev/null' - "$ASSETS" "$W/clash" "$W/clash-flat"
 check "the release text has a Kobo line with a Kobo release" \
-    sh -c '"$1" body "$2" "$3" | grep -qx "Kobo (.*): verso-0.3.0-kobo.zip"' - "$ASSETS" "$P/latest.json" "$P"
+    sh -c '"$1" body "$2" "$3" | grep -qx "Kobo (.*): verso-redesign-0.3.0-kobo.zip"' - "$ASSETS" "$P/latest.json" "$P"
 rm -r "$P/kobo"
 check "and none without" sh -c '! "$1" body "$2" "$3" | grep -q Kobo' - "$ASSETS" "$P/latest.json" "$P"
 

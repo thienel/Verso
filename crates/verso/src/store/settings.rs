@@ -9,6 +9,28 @@ use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Write only fields the edit changed. Reading a legacy or future preference
+/// may normalize its effective value; an unrelated save must keep its raw bytes'
+/// JSON meaning and unknown nested fields intact.
+pub(super) fn merge_edit(raw: &mut serde_json::Value, before: &serde_json::Value, after: &serde_json::Value) {
+    if before == after {
+        return;
+    }
+    if let (Some(raw), Some(before), Some(after)) = (raw.as_object_mut(), before.as_object(), after.as_object()) {
+        for (key, value) in after {
+            let old = before.get(key).unwrap_or(&serde_json::Value::Null);
+            if old != value {
+                merge_edit(raw.entry(key.clone()).or_insert(serde_json::Value::Null), old, value);
+            }
+        }
+        for key in before.keys().filter(|key| !after.contains_key(*key)) {
+            raw.remove(key);
+        }
+    } else {
+        *raw = after.clone();
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {

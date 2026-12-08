@@ -890,7 +890,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // The fake device roots the Files tab in its marker folder.
         let files_root = dir.path().join("markers");
-        let books_dir = files_root.join("documents");
+        let books_dir = files_root.join("verso-redesign/books");
         std::fs::create_dir_all(&books_dir).unwrap();
         let store = Store::at(dir.path().join("data"));
         store.save_library_folders(vec![books_dir.clone()]).unwrap();
@@ -931,7 +931,8 @@ mod tests {
         let cookie = login.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).unwrap().split(';').next().unwrap();
         let book = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"))
             .unwrap();
-        let put = send(format!("PUT /api/files?path=documents/New.epub HTTP/1.1\r\nCookie: {cookie}\r\n"), &book);
+        let put =
+            send(format!("PUT /api/files?path=verso-redesign/books/New.epub HTTP/1.1\r\nCookie: {cookie}\r\n"), &book);
         assert!(put.starts_with("HTTP/1.1 201"), "{put}");
         assert!(screen.session.library_changed());
         assert!(screen.library.current().books.is_empty(), "the Files tab doesn't touch the index itself");

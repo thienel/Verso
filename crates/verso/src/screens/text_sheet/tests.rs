@@ -59,7 +59,7 @@ fn module(id: &str, description: &str) -> Module {
         unpacked: 0,
         min_app: None,
         hash: String::new(),
-        install: format!("verso/fonts/{id}"),
+        install: format!("verso-redesign/fonts/{id}"),
     }
 }
 
@@ -303,7 +303,7 @@ fn all_eleven_controls_edit_typography_and_hold_repeats() {
 fn more_fonts_ends_the_last_page() {
     let t = Theme::for_dpi(300);
     let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
-    let words = Module { install: "verso/wordforms".into(), ..module("wordforms-ru", "Lookup") };
+    let words = Module { install: "verso-redesign/wordforms".into(), ..module("wordforms-ru", "Lookup") };
     assert!(MoreFonts::new(std::slice::from_ref(&words)).is_none());
     let more =
         MoreFonts::new(&[module("fonts-serif", "Charis and EB Garamond"), words, module("fonts-sans", "Atkinson")]);
@@ -321,8 +321,10 @@ fn more_fonts_ends_the_last_page() {
 
 #[test]
 fn menus_list_known_kindle_fonts_by_book_script_and_the_chosen_font() {
-    let folders =
-        [(Path::new("/usr/java/lib/fonts"), KINDLE_FONTS), (Path::new("/mnt/us/verso/fonts/scripts"), SCRIPTS_FONTS)];
+    let folders = [
+        (Path::new("/usr/java/lib/fonts"), KINDLE_FONTS),
+        (Path::new("/mnt/us/verso-redesign/fonts/scripts"), SCRIPTS_FONTS),
+    ];
     let face = |name: &str, dir: &str| FontFace { name: name.into(), file: Some(Path::new(dir).join("f.ttf")) };
     let kindle = |name: &str| face(name, "/usr/java/lib/fonts");
     let fonts = [
@@ -334,11 +336,11 @@ fn menus_list_known_kindle_fonts_by_book_script_and_the_chosen_font() {
         kindle("STBShusong"),
         kindle("STSongTC"),
         kindle("TBMincho"),
-        face("Literata", "/mnt/us/verso/fonts"),
+        face("Literata", "/mnt/us/verso-redesign/fonts"),
         face("Amazon Ember", "/mnt/us/fonts"),
-        face("Charis", "/mnt/us/verso/fonts/serif"),
-        face("Noto Serif Thai", "/mnt/us/verso/fonts/scripts"),
-        face("Padauk", "/mnt/us/verso/fonts/scripts"),
+        face("Charis", "/mnt/us/verso-redesign/fonts/serif"),
+        face("Noto Serif Thai", "/mnt/us/verso-redesign/fonts/scripts"),
+        face("Padauk", "/mnt/us/verso-redesign/fonts/scripts"),
     ];
     let names = |language: &str, current: &str| {
         let listed = menu_fonts(&fonts, &folders, language, current);

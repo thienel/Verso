@@ -668,7 +668,7 @@ fn back_from_the_koreader_import_every_state_and_home_are_reloaded() -> anyhow::
 }
 
 #[test]
-fn a_check_finishing_waits_for_the_finger_and_moves_nothing() -> anyhow::Result<()> {
+fn cached_official_update_notice_is_suppressed_in_the_fork() -> anyhow::Result<()> {
     let root = temp_root("update-notice");
     let state = verso_update::check::State {
         available: Some(Offer {
@@ -688,27 +688,7 @@ fn a_check_finishing_waits_for_the_finger_and_moves_nothing() -> anyhow::Result<
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), Store::at(root.clone()));
     books.refresh(&t);
-    assert!(books.notice.is_some() && books.update_dot, "the notice is there from the first frame");
-    let layout = (books.home_view.continue_rect, books.home_view.notice_rect);
-    // The library worker reports its first scan whenever it ends, which
-    // redraws the status line; let it finish so only the check changes.
-    wait_while(&mut books, &t, screen, |b| b.scanning || b.working);
-    with_cx(&t, screen, |cx| {
-        let finger = Point::new(screen.w / 2, screen.h / 2);
-        books.on_gesture(Gesture::Down(finger), cx);
-        // A check (here: Skip from elsewhere) changes the status while
-        // the finger is down: nothing on Home changes yet.
-        books.updates.skip(&"99.0.0".parse().unwrap());
-        *cx.needs_redraw = false;
-        books.on_background(cx);
-        assert!(books.notice.is_some(), "nothing changes under a finger");
-        assert!(!*cx.needs_redraw);
-        books.on_gesture(Gesture::Cancel(finger), cx);
-        books.on_background(cx);
-    });
-    assert!(books.notice.is_none(), "the notice goes once the finger lifts");
-    assert!(books.update_dot, "the Settings dot stays while an update exists");
-    assert_eq!((books.home_view.continue_rect, books.home_view.notice_rect), layout, "its spot stays reserved");
+    assert!(books.notice.is_none() && !books.update_dot, "cached official offers are disabled");
     std::fs::remove_dir_all(root).ok();
     Ok(())
 }

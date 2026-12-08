@@ -3,22 +3,22 @@
 # Plain POSIX sh + BusyBox awk: runs on the Kindle even when Verso cannot start.
 #
 #   sh report.sh crash <ended-description>
-#       Writes <root>/verso/reports/crash-<date>-<time>.txt (session header,
+#       Writes <root>/verso-redesign/reports/crash-<date>-<time>.txt (session header,
 #       last 300 redacted log lines, how Verso ended) and keeps the newest 5.
 #
 #   sh report.sh report [--output FILE]
-#       Writes <root>/verso/reports/report-<date>-<time>.txt (or FILE):
+#       Writes <root>/verso-redesign/reports/report-<date>-<time>.txt (or FILE):
 #         0. Sessions: how each started and ended, its timings and frame checks
 #         1. Verso version, commit and settings summary (no library folders/book names)
 #         2. Update state (installed, previous, trial, last rollback)
 #         3. Crash report list + newest crash report
-#         4. Tail of verso.log and verso.log.old (up to 1,000 lines, redacted)
+#         4. Tail of verso-redesign.log and verso-redesign.log.old (up to 1,000 lines, redacted)
 #         5. Hardware diagnostics (collect-diagnostics.sh)
 #         6. /tmp space and the mDNS responder's log (names redacted, addresses kept)
 #
 # Environment overrides (simulator / tests):
 #   VERSO_STORAGE_ROOT  replaces /mnt/us
-#   VERSO_DATA          replaces <root>/verso/data
+#   VERSO_DATA          replaces <root>/verso-redesign/data
 #   VERSO_COLLECTOR     replaces <tools>/collect-diagnostics.sh
 #   VERSO_BOOKS         colon-separated library folders to redact in addition to settings
 
@@ -29,15 +29,25 @@ export PATH
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${VERSO_STORAGE_ROOT:-/mnt/us}"
-APP_DIR="${ROOT}/verso"
+APP_DIR="${ROOT}/verso-redesign"
 DATA_DIR="${VERSO_DATA:-${APP_DIR}/data}"
 REPORTS_DIR="${APP_DIR}/reports"
 UPDATE_DIR="${APP_DIR}/update"
-LOG="${APP_DIR}/verso.log"
-LOG_OLD="${APP_DIR}/verso.log.old"
+LOG="${APP_DIR}/verso-redesign.log"
+LOG_OLD="${APP_DIR}/verso-redesign.log.old"
 SETTINGS="${DATA_DIR}/settings.json"
 INSTALLED="${APP_DIR}/installed.json"
 COLLECTOR="${VERSO_COLLECTOR:-${SCRIPT_DIR}/collect-diagnostics.sh}"
+
+# Reject redirected report roots and generated temporary files.
+no_links() {
+    check="$1"
+    while [ -n "${check}" ] && [ "${check}" != / ]; do
+        case "${check}" in /tmp | /var) ;; *) [ ! -L "${check}" ] || return 1 ;; esac
+        check="${check%/*}"
+    done
+}
+no_links "${REPORTS_DIR}" && no_links "${DATA_DIR}" || exit 1
 
 usage() {
     printf '%s\n' \
@@ -290,7 +300,7 @@ redact_stream() {
                 pos += base
                 base = pos + length(storage[i])
                 rest = substr(s, base + 1)
-                if (rest ~ /^(extensions\/)?verso([\/":]|$)/) continue
+                if (rest ~ /^(extensions\/)?verso-redesign([\/":]|$)/) continue
                 if (at == 0 || pos < at) {
                     at = pos
                     at_len = length(storage[i])
@@ -326,7 +336,7 @@ redact_stream() {
         if (find_path(s, wide)) s = substr(s, 1, at - 1)
         # Files in the verso folder (crash-*.txt, report-*.txt) are not books: a path ends before them.
         for (i = 1; i <= n_storage; i++) {
-            pos = index(s, storage[i] "/verso/")
+            pos = index(s, storage[i] "/verso-redesign/")
             if (pos > 0) s = substr(s, 1, pos - 1)
         }
         # The last book extension (.fb2.zip as .fb2), with what extends it (.zip, .part) unless it is a folder.
@@ -407,11 +417,11 @@ redact_stream() {
 }
 
 # Extracts the last === Verso session === ... === end session === block from
-# verso.log (plus any "session frontlight:" and "session motion sensor:" lines
+# verso-redesign.log (plus any "session frontlight:" and "session motion sensor:" lines
 # logged after it).
 extract_session_header() {
     if [ ! -r "${LOG}" ]; then
-        printf '%s\n' '[no verso.log found]'
+        printf '%s\n' '[no verso-redesign.log found]'
         return
     fi
     awk '
@@ -441,13 +451,13 @@ extract_session_header() {
                 if (frontlight != "") print frontlight
                 if (motion != "") print motion
             } else {
-                print "[no session header found in verso.log]"
+                print "[no session header found in verso-redesign.log]"
             }
         }
     ' "${LOG}" 2>/dev/null
 }
 
-# Extracts the last "version: ..." line from verso.log (including indented continuation lines).
+# Extracts the last "version: ..." line from verso-redesign.log (including indented continuation lines).
 last_session_version() {
     if [ -r "${LOG}" ]; then
         awk '/^[ \t]*version: / {
@@ -579,7 +589,7 @@ installed_summary() {
     ' "${INSTALLED}" 2>/dev/null
 }
 
-# Tails up to $1 lines across verso.log.old and verso.log combined.
+# Tails up to $1 lines across verso-redesign.log.old and verso-redesign.log combined.
 combined_log_tail() {
     limit=$1
     if [ ! -r "${LOG}" ] && [ ! -r "${LOG_OLD}" ]; then
@@ -596,11 +606,11 @@ combined_log_tail() {
     else
         rem=$((limit - cur_lines))
         if [ -r "${LOG_OLD}" ] && [ "${rem}" -gt 0 ]; then
-            printf '%s\n' '--- verso.log.old ---'
+            printf '%s\n' '--- verso-redesign.log.old ---'
             tail -n "${rem}" "${LOG_OLD}" 2>/dev/null
         fi
         if [ -r "${LOG}" ]; then
-            printf '%s\n' '--- verso.log ---'
+            printf '%s\n' '--- verso-redesign.log ---'
             cat "${LOG}" 2>/dev/null
         fi
     fi
@@ -653,6 +663,7 @@ do_crash() {
     mkdir -p "${REPORTS_DIR}" || exit 1
     out="$(unique_report_path crash)"
     tmp="${out}.tmp"
+    no_links "${out}" && no_links "${tmp}" || exit 1
     {
         printf '%s\n' 'Verso crash report - format 2'
         printf 'Created: %s (log times are UTC)\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
@@ -666,7 +677,7 @@ do_crash() {
         if [ -r "${LOG}" ]; then
             tail -n 300 "${LOG}" 2>/dev/null | redact_stream
         else
-            printf '%s\n' '[no verso.log found]'
+            printf '%s\n' '[no verso-redesign.log found]'
         fi
     } >"${tmp}" && mv -f "${tmp}" "${out}" || {
         rm -f "${tmp}"
@@ -685,6 +696,7 @@ do_report() {
         mkdir -p "$(dirname "${out}")" || exit 1
     fi
     tmp="${out}.tmp"
+    no_links "${out}" && no_links "${tmp}" || exit 1
     TAB="$(printf '\t')"
     {
         printf '%s\n' \
@@ -759,12 +771,12 @@ do_report() {
         # A full /tmp stops the mDNS responder.
         printf '\n== 6. /tmp and the mDNS responder ==\n'
         df -k /tmp 2>/dev/null || printf '%s\n' '[df failed]'
-        if [ -r /tmp/verso-mdns.log ]; then
-            printf '%s\n' '--- /tmp/verso-mdns.log (last 40 lines) ---'
-            tail -n 40 /tmp/verso-mdns.log 2>/dev/null |
+        if [ -r /tmp/verso-redesign/mdns.log ]; then
+            printf '%s\n' '--- /tmp/verso-redesign/mdns.log (last 40 lines) ---'
+            tail -n 40 /tmp/verso-redesign/mdns.log 2>/dev/null |
                 sed -e 's/[A-Za-z0-9-]*\.local/<name>.local/g'
         else
-            printf '%s\n' '[no /tmp/verso-mdns.log]'
+            printf '%s\n' '[no /tmp/verso-redesign/mdns.log]'
         fi
 
         printf '\n== End of problem report ==\n'

@@ -84,7 +84,7 @@ impl Updates {
 /// back (exit codes 85 and 86). Not under an older launcher, the simulator
 /// or a hand start; `VERSO_LAUNCHER_PROTOCOL=1` pretends, for captures.
 pub fn can_install() -> bool {
-    launcher::protocol() >= 1
+    verso_update::identity::NETWORK_UPDATES && launcher::protocol() >= 1
 }
 
 /// Why the launcher went back, in plain words for the rollback sheet.

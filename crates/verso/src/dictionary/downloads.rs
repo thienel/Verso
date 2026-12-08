@@ -53,6 +53,7 @@ const MAX_INSTALLED_BYTES: u64 = 4 << 20;
 /// Where the catalog comes from and which keys may sign it.
 #[derive(Clone, Debug)]
 pub struct Source {
+    pub(super) enabled: bool,
     pub url: String,
     pub keys: Vec<String>,
 }
@@ -67,7 +68,11 @@ impl Source {
             .filter(|_| cfg!(feature = "desktop"))
             .and_then(|path| std::fs::read_to_string(path).ok());
         let keys = verso_update::catalog_keys().into_iter().map(str::to_owned).chain(test_key).collect();
-        Self { url: url.unwrap_or_else(|| DEFAULT_URL.to_owned()), keys }
+        Self {
+            url: url.unwrap_or_else(|| DEFAULT_URL.to_owned()),
+            keys,
+            enabled: verso_update::identity::NETWORK_UPDATES,
+        }
     }
 
     fn signature_url(&self) -> String {
@@ -535,6 +540,9 @@ impl Downloads {
 
     /// Fetches the catalog in the background (the saved one shows first).
     pub fn fetch_catalog(self: &Arc<Self>, waker: &Waker) {
+        if !self.source.enabled {
+            return;
+        }
         {
             let mut state = self.lock();
             if state.status.fetching {
@@ -548,6 +556,9 @@ impl Downloads {
     /// Installs or updates pack `id` in the background. `battery` is the
     /// platform's reading (None: unknown, allowed).
     pub fn install(self: &Arc<Self>, id: &str, battery: Option<Battery>, waker: &Waker) {
+        if !self.source.enabled {
+            return;
+        }
         let job = Job::Install(id.into());
         if self.enqueue(&job) {
             self.queue(job, battery, waker);
@@ -556,6 +567,9 @@ impl Downloads {
 
     /// Removes pack `id` in the background.
     pub fn remove(self: &Arc<Self>, id: &str, waker: &Waker) {
+        if !self.source.enabled {
+            return;
+        }
         let job = Job::Remove(id.into());
         if self.enqueue(&job) {
             self.queue(job, None, waker);

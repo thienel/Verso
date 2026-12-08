@@ -34,7 +34,12 @@ const SYSTEM: [&str; 7] = ["libkh", "mrpackages", "system", ".active_content_san
 
 /// Folders whose contents are user content but which Verso needs in place:
 /// files go in and out, but they can't be renamed, moved or deleted.
-const PINNED: [&[&str]; 3] = [&["verso", "data", "dictionaries"], &["verso", "data", "exports"], &["verso", "sleep"]];
+const PINNED: [&[&str]; 4] = [
+    &["verso-redesign", "data", "dictionaries"],
+    &["verso-redesign", "data", "exports"],
+    &["verso-redesign", "sleep"],
+    &["verso-redesign", "books"],
+];
 
 /// KOReader's folders: deleting one (or a library folder) asks twice in the
 /// page, and the server wants `confirm=2`.
@@ -156,7 +161,7 @@ impl Layout {
     /// `rel` from Verso's folder on, starting with `verso`, if it is in there.
     fn in_verso(self, rel: &[String]) -> Option<&[String]> {
         let adds = self.adds();
-        (under(rel, adds) && rel.get(adds.len()).is_some_and(|c| c == "verso")).then(|| &rel[adds.len()..])
+        (under(rel, adds) && rel.get(adds.len()).is_some_and(|c| c == "verso-redesign")).then(|| &rel[adds.len()..])
     }
 
     /// A path given from Verso's folder on (`verso/sleep`), from the root.
@@ -183,8 +188,8 @@ pub fn classify(layout: Layout, rel: &[String]) -> Class {
             if SYSTEM.contains(&first.as_str()) {
                 return Class::System;
             }
-            if under(&rel, &["extensions", "verso"])
-                || under(&rel, &["documents", "verso.sh"])
+            if under(&rel, &["extensions", "verso-redesign"])
+                || under(&rel, &["documents", "verso redesign.sh"])
                 || JAILBREAK.iter().any(|p| under(&rel, p))
                 || (rel.len() == 2 && rel[0] == "documents" && rel[1].starts_with("kual") && rel[1].ends_with(".azw2"))
             {
@@ -212,14 +217,14 @@ fn classify_verso(rel: &[String]) -> Class {
     if PINNED.iter().any(|p| under(rel, p)) {
         return Class::User;
     }
-    if under(rel, &["verso", "cache"])
-        || ["covers", "cre", "dictionary-cache"].iter().any(|c| under(rel, &["verso", "data", c]))
+    if under(rel, &["verso-redesign", "cache"])
+        || ["covers", "cre", "dictionary-cache"].iter().any(|c| under(rel, &["verso-redesign", "data", c]))
     {
         return Class::Cache;
     }
-    if under(rel, &["verso", "data", "books"])
-        || under(rel, &["verso", "data", "annotations"])
-        || under(rel, &["verso", "data", "stats"])
+    if under(rel, &["verso-redesign", "data", "books"])
+        || under(rel, &["verso-redesign", "data", "annotations"])
+        || under(rel, &["verso-redesign", "data", "stats"])
         || (rel.len() == 3 && rel[1] == "data" && rel[2].ends_with(".json"))
     {
         return Class::LiveData;
@@ -240,15 +245,17 @@ fn holds_protected(layout: Layout, rel: &[String]) -> bool {
     let in_verso = |p: &[&str]| prefix_of(&[adds, p].concat());
     let launchers = match layout {
         Layout::Kindle => {
-            prefix_of(&["extensions", "verso"]) || prefix_of(&["documents"]) || SYSTEM.iter().any(|s| prefix_of(&[s]))
+            prefix_of(&["extensions", "verso-redesign"])
+                || prefix_of(&["documents"])
+                || SYSTEM.iter().any(|s| prefix_of(&[s]))
         }
         Layout::Kobo => {
-            prefix_of(&[".adds", "nm", "verso"])
+            prefix_of(&[".adds", "nm", "verso-redesign"])
                 || prefix_of(&[".adds", "kfmon", "config", "verso.ini"])
                 || KOBO_SYSTEM.iter().any(|s| prefix_of(&[s]))
         }
     };
-    rel.is_empty() || launchers || in_verso(&["verso"]) || PINNED.iter().any(|p| in_verso(p))
+    rel.is_empty() || launchers || in_verso(&["verso-redesign"]) || PINNED.iter().any(|p| in_verso(p))
 }
 
 /// How many leading parts of `rel` decide its class by their spelling: the
@@ -266,7 +273,7 @@ fn spelling_checked(layout: Layout, rel: &[String]) -> usize {
         {
             2
         }
-        (Layout::Kindle, Some(first)) if first.eq_ignore_ascii_case("verso") => 3,
+        (Layout::Kindle, Some(first)) if first.eq_ignore_ascii_case("verso-redesign") => 3,
         (Layout::Kobo, Some(first)) if first.eq_ignore_ascii_case(".adds") => 4,
         _ => 1,
     };
@@ -346,6 +353,7 @@ impl Target {
 /// Everything the Files API handlers need.
 pub struct Files {
     root: PathBuf,
+    scope: Option<PathBuf>,
     store: Store,
     space: Space,
     activity: Arc<dyn ActivitySink>,
@@ -373,6 +381,7 @@ impl Files {
         let layout = Layout::current();
         Self {
             root,
+            scope: None,
             store,
             space,
             activity,
@@ -383,6 +392,26 @@ impl Files {
             list: list_names,
         }
     }
+    /// Restrict every operation, including developer mode and symlink targets,
+    /// to this fork's files while retaining the platform classification table.
+    pub fn within(mut self, scope: PathBuf) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    fn class_for(&self, rel: &[String]) -> Class {
+        let path = rel.iter().fold(self.root.clone(), |path, name| path.join(name));
+        if let Some(scope) = &self.scope {
+            if scope.starts_with(&path) && path != *scope {
+                return Class::App;
+            }
+            if !path.starts_with(scope) {
+                return Class::Cache;
+            }
+        }
+        classify(self.layout, rel)
+    }
+
     /// Lists folders with `list` instead of reading them.
     #[cfg(test)]
     pub(super) fn listing_with(mut self, list: fn(&Path) -> io::Result<Vec<String>>) -> Self {
@@ -479,7 +508,7 @@ impl Files {
         if canon_rel != rel {
             self.check_spelling(canon_root, &canon_rel)?;
         }
-        let class = classify(self.layout, &rel).stricter(classify(self.layout, &canon_rel));
+        let class = self.class_for(&rel).stricter(self.class_for(&canon_rel));
         if !class.visible(self.developer) {
             return Err(err(404, "That no longer exists."));
         }
@@ -510,11 +539,11 @@ impl Files {
     }
 
     /// A new name in `folder`: its class both ways must allow writing.
-    fn child_class(folder: &Target, name: &str) -> Class {
+    fn child_class(&self, folder: &Target, name: &str) -> Class {
         let with = |rel: &[String]| {
             let mut rel = rel.to_vec();
             rel.push(name.to_owned());
-            classify(folder.layout, &rel)
+            self.class_for(&rel)
         };
         with(&folder.rel).stricter(with(&folder.canon_rel))
     }
@@ -722,7 +751,7 @@ impl Files {
         let name = rel.last()?.clone();
         let mut canon_rel = folder.canon_rel.clone();
         canon_rel.push(name.clone());
-        let class = classify(self.layout, &rel).stricter(classify(self.layout, &canon_rel));
+        let class = self.class_for(&rel).stricter(self.class_for(&canon_rel));
         if !class.visible(self.developer) {
             return None;
         }
@@ -752,10 +781,10 @@ impl Files {
         }
         for (label, path) in [
             ("Fonts", "fonts".to_owned()),
-            ("Dictionaries", self.layout.verso_path("verso/data/dictionaries")),
-            ("Exports", self.layout.verso_path("verso/data/exports")),
-            ("Sleep pictures", self.layout.verso_path("verso/sleep")),
-            ("Reports", self.layout.verso_path("verso/reports")),
+            ("Dictionaries", self.layout.verso_path("verso-redesign/data/dictionaries")),
+            ("Exports", self.layout.verso_path("verso-redesign/data/exports")),
+            ("Sleep pictures", self.layout.verso_path("verso-redesign/sleep")),
+            ("Reports", self.layout.verso_path("verso-redesign/reports")),
         ] {
             if self.root.join(&path).is_dir() {
                 out.push(json!({ "label": label, "path": path }));
@@ -845,7 +874,7 @@ impl Files {
         };
         let name = check_name(name)?.to_owned();
         let folder = self.writable_folder(&join(parent))?;
-        if !Self::child_class(&folder, &name).writable(self.developer) {
+        if !self.child_class(&folder, &name).writable(self.developer) {
             return Err(err(403, "This folder is read-only."));
         }
         self.check_new_name(&folder, &name)?;
@@ -911,7 +940,7 @@ impl Files {
             }
             Err(e) => return write_error("Couldn't save the file", e),
         }
-        self.wrote(&[Self::child_class(&folder, &name)]);
+        self.wrote(&[self.child_class(&folder, &name)]);
         self.changed(self.affects(&[&target]));
         let folder_name = folder.rel.last().cloned().unwrap_or_else(|| crate::platform::device_name().into());
         guard.finish(Activity::Received { name: name.clone(), folder: folder_name });
@@ -943,7 +972,7 @@ impl Files {
             Ok(folder) => folder,
             Err(response) => return response,
         };
-        let class = Self::child_class(&folder, &name);
+        let class = self.child_class(&folder, &name);
         if !class.writable(self.developer) {
             return err(403, "This folder is read-only.");
         }
@@ -1015,7 +1044,7 @@ impl Files {
         if name == source.name() {
             return Response::json(200, &self.entry_json(&source, &self.library_roots()));
         }
-        let class = Self::child_class(&parent, &name);
+        let class = self.child_class(&parent, &name);
         if !class.writable(self.developer) {
             return err(403, &format!("That name belongs to Verso or the {}.", crate::platform::device_name()));
         }
@@ -1070,7 +1099,7 @@ impl Files {
             return err(400, "A folder can't be moved inside itself.");
         }
         let name = source.name().to_owned();
-        let class = Self::child_class(&destination, &name);
+        let class = self.child_class(&destination, &name);
         if !class.writable(self.developer) {
             return err(403, "That folder is read-only.");
         }
@@ -1281,7 +1310,7 @@ pub fn simulator_root() -> PathBuf {
     if let Some(root) = std::env::var_os("VERSO_SIM_FILES") {
         return PathBuf::from(root);
     }
-    let root = std::env::temp_dir().join("verso-simulator-files");
+    let root = std::env::temp_dir().join("verso-redesign/simulator-files");
     if !root.exists() {
         for dir in [
             "documents",
@@ -1289,14 +1318,14 @@ pub fn simulator_root() -> PathBuf {
             "screenshots",
             "koreader",
             "extensions/verso",
-            "verso/data/dictionaries",
-            "verso/sleep",
+            "verso-redesign/data/dictionaries",
+            "verso-redesign/sleep",
         ] {
             let _ = fs::create_dir_all(root.join(dir));
         }
-        let _ = fs::create_dir_all(root.join("verso/data/exports"));
-        let _ = fs::write(root.join("verso/data/settings.json"), "{}\n");
-        let _ = fs::write(root.join("verso/verso.log"), "");
+        let _ = fs::create_dir_all(root.join("verso-redesign/data/exports"));
+        let _ = fs::write(root.join("verso-redesign/data/settings.json"), "{}\n");
+        let _ = fs::write(root.join("verso-redesign/verso.log"), "");
     }
     root
 }

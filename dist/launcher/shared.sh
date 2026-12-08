@@ -1,6 +1,6 @@
 # Verso launcher: the part every device's launcher shares. scripts/stage.sh
 # --launcher puts it in place of the "# @include shared.sh" line of
-# dist/<device>/verso/verso.sh, so each launcher stays one file (it runs from
+# dist/<device>/verso-redesign/verso-redesign.sh, so each launcher stays one file (it runs from
 # a copy in /tmp) and the update, trial and rollback logic never forks.
 #
 # Before that line the device part sets ROOT (the folder components install
@@ -14,8 +14,26 @@
 # version gets to start and VERSO_REFUSAL_WAIT the 8 s an "unsupported"
 # message stays up.
 
-APP_DIR="${ROOT}/verso"
-LOG="${APP_DIR}/verso.log"
+# Fork destinations are an authorization boundary, not only path syntax.
+owned_path() {
+    case "$1" in
+        '' | /* | *'//'* | .. | ../* | */.. | */../* | . | ./* | */. | */./*) return 1 ;;
+    esac
+    case "$1" in
+        verso-redesign/* | extensions/verso-redesign/* | 'documents/Verso Redesign.sh' | nm/verso-redesign | kfmon/config/verso-redesign.ini) return 0 ;;
+    esac
+    return 1
+}
+no_links() {
+    link_path="$1"
+    while [ -n "${link_path}" ] && [ "${link_path}" != / ]; do
+        [ ! -L "${link_path}" ] || return 1
+        link_path="${link_path%/*}"
+    done
+}
+
+APP_DIR="${ROOT}/verso-redesign"
+LOG="${APP_DIR}/verso-redesign.log"
 PIDFILE="${TMP}/verso-launcher.pid"
 LOCKFILE="${TMP}/verso-launcher.lock"
 OWNERFILE="${TMP}/verso-launcher-$$.owner"
@@ -36,7 +54,7 @@ STARTED="${TMP}/verso-started"
 HUNG="${TMP}/verso-hung-$$"
 START_TIMEOUT="${VERSO_START_TIMEOUT:-120}"
 # What Verso found and changed of the framebuffer, while it has it changed
-# (crates/verso/src/platform/eink/display.rs): driver night mode, the
+# (crates/verso-redesign/src/platform/eink/display.rs): driver night mode, the
 # rotation it turned upright and the bit depth it switched.
 FB_GRAYSCALE_MARKER="${TMP}/verso-fb-grayscale"
 FB_ROTATE_MARKER="${TMP}/verso-fb-rotate"
@@ -46,7 +64,7 @@ EXIT_GO_BACK=86
 EXIT_RESTART=87
 EXIT_UNSUPPORTED=88
 EXIT_PASSCODE=89
-# The screens to reopen after a passcode unlock (crates/verso/src/screens/books/resume.rs).
+# The screens to reopen after a passcode unlock (crates/verso-redesign/src/screens/books/resume.rs).
 REOPEN="${TMP}/verso-reopen"
 REFUSAL_WAIT="${VERSO_REFUSAL_WAIT:-8}"
 TAB="$(printf '\t')"
@@ -59,6 +77,7 @@ export VERSO_STARTED_MARKER="${STARTED}"
 # Run from a copy in /tmp. If this file were replaced on the storage (by a
 # deploy or an update) while running, the rest of this run could break.
 run_from_tmp() {
+    no_links "${SELF}" || return 1
     if [ "$0" != "${SELF}" ]; then
         cp -f "$0" "${SELF}" && exec "${VERSO_LAUNCHER_SHELL:-/bin/sh}" "${SELF}" "$@"
         # If the copy failed, carry on from the original.
@@ -126,13 +145,18 @@ launcher_alive() {
     case "$1" in '' | *[!0-9]*) return 1 ;; esac
     kill -0 "$1" 2>/dev/null || return 1
     [ -r "/proc/$1/cmdline" ] || return 0
-    tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -q verso
+    tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | awk -v app="${APP_DIR}/verso-redesign.sh" -v tmp="${TMP}/verso-launcher-" '
+        $0 == app || (index($0, tmp) == 1 && substr($0, length(tmp) + 1) ~ /^[0-9]+[.]sh$/) { found=1 }
+        END { exit !found }
+    '
+
 }
 
 # Takes the launcher lock; returns 1 if another launcher holds it. The owner
 # is prepared before claiming the lock, so even a kill at the instant of
 # acquisition leaves a recoverable owner. A hard link is atomic on /tmp.
 take_lock() {
+    no_links "${OWNERFILE}" && no_links "${LOCKFILE}" || return 1
     echo $$ >"${OWNERFILE}"
     ln "${OWNERFILE}" "${LOCKFILE}" 2>/dev/null && return 0
     # Serialise stale-lock removal: two contenders must not both decide that
@@ -181,7 +205,7 @@ restore_fb() {
     case "${orig}" in
         '' | *[!0-9]*) ;;
         *)
-            "${APP_DIR}/verso" "$2" "${orig}" >>"${LOG}" 2>&1 || true
+            "${APP_DIR}/verso-redesign" "$2" "${orig}" >>"${LOG}" 2>&1 || true
             log "restored framebuffer $3 to ${orig} after exit"
             ;;
     esac
@@ -207,6 +231,7 @@ restore_framebuffer() {
 
 # Writes a file durably: synced, then renamed into place.
 write_file() {
+    no_links "$1" && no_links "$1.tmp" || return 1
     printf '%s\n' "$2" >"$1.tmp" && sync && mv -f "$1.tmp" "$1" && sync
 }
 
@@ -246,6 +271,26 @@ plan_value() {
     sed -n "s/^$1${TAB}//p" "$2" 2>/dev/null | head -n 1
 }
 
+validate_plan() {
+    [ -f "$1" ] && no_links "$1" || return 1
+    [ "$(head -n 1 "$1")" = "verso-plan${TAB}1" ] || return 1
+    [ "$(plan_value identity "$1")" = verso-redesign ] || return 1
+    while IFS="${TAB}" read -r op a b extra; do
+        case "${op}" in
+            install | replace)
+                case "${a}" in verso-redesign/update/staged/*) ;; *) return 1 ;; esac
+                owned_path "${a}" && owned_path "${b}" && [ -z "${extra}" ] || return 1
+                no_links "${ROOT}/${a}" && no_links "${ROOT}/${b}" &&
+                    no_links "${PREVIOUS}/files/${b}" && no_links "${PREVIOUS}/files/${b}.tmp" && no_links "${PREVIOUS}/added/${b}" || return 1 ;;
+            remove)
+                owned_path "${a}" && [ -z "${b}${extra}" ] && no_links "${ROOT}/${a}" &&
+                    no_links "${PREVIOUS}/files/${a}" || return 1 ;;
+            verso-plan | identity | version | from) ;;
+            *) return 1 ;;
+        esac
+    done <"$1"
+}
+
 # The job a journal names, if any; the furthest along if a rename left two.
 journal_job() {
     for job in cleanup rollback install; do
@@ -283,7 +328,7 @@ LOG_SIZE=0
 # one renamed over it, so its path is never empty.
 install_moves() {
     plan="${PREVIOUS}/plan.txt"
-    [ -f "${plan}" ] || return 1
+    validate_plan "${plan}" || { log "refusing a foreign or redirected recovery plan"; return 1; }
     while IFS="${TAB}" read -r op a b; do
         if [ "${op}" = remove ] && [ -f "${ROOT}/${a}" ]; then
             put "${ROOT}/${a}" "${PREVIOUS}/files/${a}" || return 1
@@ -319,7 +364,7 @@ install_moves() {
 # the removed files come back.
 rollback_moves() {
     plan="${PREVIOUS}/plan.txt"
-    [ -f "${plan}" ] || return 1
+    validate_plan "${plan}" || { log "refusing a foreign or redirected recovery plan"; return 1; }
     while IFS="${TAB}" read -r op a b; do
         case "${op}" in install | replace) ;; *) continue ;; esac
         old="${PREVIOUS}/files/${b}"
@@ -348,6 +393,7 @@ rollback_moves() {
 # couldn't begin.
 install_update() {
     [ -f "${STAGED}/staged.json" ] || return 1
+    validate_plan "${STAGED}/plan.txt" || { log "refusing a foreign or redirected staged plan"; return 1; }
     if [ "$(head -n 1 "${STAGED}/plan.txt" 2>/dev/null)" != "verso-plan${TAB}1" ]; then
         log "the staged update has no plan this launcher can read; removing it"
         rm -rf "${STAGED}"
@@ -483,6 +529,16 @@ recover() {
 # an interrupted job, go back from a version that didn't start twice in a row,
 # install a staged update.
 prepare() {
+    no_links "${APP_DIR}" && no_links "${UPDATE_DIR}" && no_links "${STAGED}" && no_links "${PREVIOUS}" || return 1
+    for state in "${UPDATE_DIR}"/journal-* "${TRIAL}" "${TRIAL}.tmp" "${ROLLBACK}" "${ROLLBACK}.new" "${HAND_INSTALL}"; do
+        no_links "${state}" || return 1
+    done
+    # Validate before even clearing hand-install state or moving journals.
+    for candidate in "${STAGED}/plan.txt" "${PREVIOUS}/plan.txt"; do
+        if [ -e "${candidate}" ] || [ -L "${candidate}" ]; then
+            validate_plan "${candidate}" || { log "refusing unsafe update state"; return 1; }
+        fi
+    done
     if [ -f "${HAND_INSTALL}" ]; then
         log "installed from zip; clearing old update state"
         rm -rf "${STAGED}" "${UPDATE_DIR}/download" "${PREVIOUS}" "${TRIAL}" "${ROLLBACK}" "${ROLLBACK}.new" "${UPDATE_DIR}"/journal-*
@@ -568,7 +624,7 @@ run_verso() {
     START_EPOCH="$(date +%s 2>/dev/null || echo 0)"
     log "starting Verso${VER:+ (${VER})}"
     VERSO_LOG_START="$(stat -c %s "${LOG}" 2>/dev/null || echo 0)"
-    ./verso >>"${LOG}" 2>&1 &
+    ./verso-redesign >>"${LOG}" 2>&1 &
     VERSO_PID=$!
     if [ "${ON_TRIAL}" = yes ]; then
         watch_start &

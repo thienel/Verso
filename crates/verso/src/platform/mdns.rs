@@ -1,6 +1,6 @@
 //! Lets computers on the Wi-Fi find the device as `verso.local` while the
 //! SSH server runs or Wi-Fi transfer is open, through the bundled responder
-//! (crates/verso-mdns, installed as verso/bin/verso-mdns). The responder
+//! (crates/verso-mdns, installed as verso-redesign/bin/vrd-mdns). The responder
 //! watches the process it serves and exits when it does: the SSH server
 //! (whoever stops it, Verso or KOReader), or Verso itself for Wi-Fi
 //! transfer, so it can't outlive a crash.
@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 use super::process::{alive, runs_replaced, spawn_detached, wait_until};
 
 fn binary() -> PathBuf {
-    super::storage::paths().app().join("bin/verso-mdns")
+    super::storage::paths().app().join("bin/vrd-mdns")
 }
 /// A few lines per run: start, address, the name won, why it stopped.
-const LOG: &str = "/tmp/verso-mdns.log";
+const LOG: &str = "/tmp/verso-redesign/mdns.log";
 
 /// Starts the responder for the process `pid` called `name` (the SSH
 /// server), unless it's already running the current build.
@@ -36,7 +36,8 @@ pub fn ensure(label: &str, pid: i32, name: &str) {
         log::warn!("mDNS: {} is missing; not advertising a name", binary.display());
         return;
     }
-    let label = if verso_mdns::valid_label(label) { label } else { verso_mdns::DEFAULT_LABEL };
+    let fork_label = label == verso_mdns::DEFAULT_LABEL || label.starts_with("verso-redesign-");
+    let label = if fork_label && verso_mdns::valid_label(label) { label } else { verso_mdns::DEFAULT_LABEL };
     let log = open_log().map_or_else(Stdio::null, Stdio::from);
     let mut command = Command::new(binary);
     command.args(["--watch", &pid.to_string(), "--watch-name", name]);
@@ -82,7 +83,7 @@ pub fn start_for_verso(label: &str) -> Option<i32> {
     if verso_mdns::running_pid().is_some() {
         return None;
     }
-    ensure(label, std::process::id() as i32, "verso");
+    ensure(label, std::process::id() as i32, verso_update::identity::PREFIX);
     if !wait_until(PIDFILE_GRACE, || verso_mdns::running_pid().is_some()) {
         log::warn!("mDNS: the responder didn't start; is /tmp full? (see {LOG})");
         return None;

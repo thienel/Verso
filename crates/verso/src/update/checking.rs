@@ -11,6 +11,11 @@ pub fn fetch_release(
     timeouts: Timeouts,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Manifest, CheckError> {
+    if !source.enabled {
+        return Err(CheckError::Release(verso_update::Error::Manifest(
+            "Updates are disabled in Verso Redesign development builds.".into(),
+        )));
+    }
     let client = Client::new(timeouts.connect, timeouts.total, source.https_only());
     let manifest = client.get(&source.url, MAX_MANIFEST_BYTES as u64)?;
     if cancelled() {
@@ -82,6 +87,9 @@ impl Updates {
 
     /// Starts or restarts the wait; true when a thread should start.
     pub(super) fn begin_wake(&self) -> bool {
+        if !self.source.enabled {
+            return false;
+        }
         let until = Instant::now() + self.timeouts.wake_window;
         let mut inner = self.inner.lock_unpoisoned();
         inner.wake_until.replace(until).is_none()
@@ -119,6 +127,9 @@ impl Updates {
 
     /// Records the request; true when a worker should start.
     pub(super) fn begin(&self, manual: bool) -> bool {
+        if !self.source.enabled {
+            return false;
+        }
         let mut inner = self.inner.lock_unpoisoned();
         if inner.downloading {
             // The download fetches the release again anyway.

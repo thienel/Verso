@@ -57,9 +57,9 @@ impl Updates {
         let installed = inner.installed.as_ref().and_then(Option::as_ref);
         Status {
             checking: inner.checking,
-            state: inner.state.clone(),
+            state: if self.source.enabled { inner.state.clone() } else { State::default() },
             current: installed.map_or_else(|| self.app.clone(), |i| i.version.clone()),
-            dev: installed.is_none_or(|i| i.dev),
+            dev: !self.source.enabled || installed.is_none_or(|i| i.dev),
             problem: inner.problem.clone(),
             download: inner.download.clone(),
             cancelling: inner.downloading && self.cancel.load(Ordering::Relaxed),
@@ -71,6 +71,9 @@ impl Updates {
     /// manifest's modules and what can be done with each
     /// (`State::module_states`).
     pub fn modules(&self) -> Vec<(Module, ModuleState)> {
+        if !self.source.enabled {
+            return Vec::new();
+        }
         let inner = self.lock();
         let installed = inner.installed.as_ref().and_then(Option::as_ref);
         inner.state.module_states(installed, &self.app).into_iter().map(|(m, s)| (m.clone(), s)).collect()

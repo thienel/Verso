@@ -80,7 +80,7 @@ body() {
     [ -s "$notes" ] || die "missing release notes: $notes"
     cat "$notes"
     [ ! -s "${notes%.txt}.github.md" ] || { echo; cat "${notes%.txt}.github.md"; }
-    for zip in "$dir"/verso-*-kobo.zip "$dir"/kobo/verso-*-kobo.zip; do
+    for zip in "$dir"/verso-redesign-*-kobo.zip "$dir"/kobo/verso-redesign-*-kobo.zip; do
         [ -f "$zip" ] || continue
         printf '\nKobo (experimental, not yet tested on a real Kobo): %s\n' "${zip##*/}"
         break

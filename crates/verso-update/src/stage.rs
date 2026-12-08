@@ -15,11 +15,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// Update files, relative to the storage root (`/mnt/us`).
-pub const UPDATE_DIR: &str = "verso/update";
+pub const UPDATE_DIR: &str = "verso-redesign/update";
 /// Archives while they download (and partial ones, kept for a retry).
-pub const DOWNLOAD_DIR: &str = "verso/update/download";
+pub const DOWNLOAD_DIR: &str = "verso-redesign/update/download";
 /// Unpacked components, one folder per component id, and [`STAGED_FILE`].
-pub const STAGED_DIR: &str = "verso/update/staged";
+pub const STAGED_DIR: &str = "verso-redesign/update/staged";
 /// Written last into [`STAGED_DIR`]: the staged update is complete.
 pub const STAGED_FILE: &str = "staged.json";
 /// Written into [`STAGED_DIR`] before [`STAGED_FILE`]: the new
@@ -31,7 +31,7 @@ pub const STAGED_INSTALLED: &str = "installed.json";
 pub const PLAN_FILE: &str = "plan.txt";
 /// Present while Verso keeps the Kindle awake for a download; the launcher
 /// turns the setting back off if Verso exits without doing so.
-pub const AWAKE_MARKER: &str = "verso/update/awake";
+pub const AWAKE_MARKER: &str = "verso-redesign/update/awake";
 
 /// A staged update, as `staged.json` records it. The launcher moves each
 /// component's files from `staged/<id>/<path>` to `<install>/<path>`,
@@ -151,7 +151,7 @@ impl Staged {
     /// would leave nothing to start Verso, or to finish the update, with.
     /// The last `install` is the new `installed.json`.
     pub fn plan_text(&self) -> String {
-        let mut text = format!("verso-plan\t{PLAN_FORMAT}\nversion\t{}\n", self.version);
+        let mut text = format!("verso-plan\t{PLAN_FORMAT}\nidentity\tverso-redesign\nversion\t{}\n", self.version);
         if let Some(from) = &self.from {
             text.push_str(&format!("from\t{from}\n"));
         }
@@ -173,6 +173,15 @@ impl Staged {
     /// into place, and `dir` synced before `staged.json` and after. Every
     /// staged file and folder must be synced first (`unpack` does).
     pub fn write(&self, dir: &Path) -> io::Result<()> {
+        let owned =
+            |c: &InstalledComponent| c.files.iter().all(|f| crate::identity::owns(&format!("{}/{f}", c.install)));
+        if !crate::identity::no_symlinks(dir)
+            || !self.components.iter().all(owned)
+            || !self.installed.components.iter().all(owned)
+            || !self.remove.iter().all(|p| crate::identity::owns(p))
+        {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "foreign fork destination"));
+        }
         let mut installed = serde_json::to_vec_pretty(&self.installed).map_err(io::Error::other)?;
         installed.push(b'\n');
         write_synced(dir, STAGED_INSTALLED, &installed)?;
@@ -225,6 +234,10 @@ pub const ENTRY_COMPONENTS: [&str; 5] = ["launcher", "kual", "scriptlet", "nicke
 /// post-rename sync of the renamed inode (on Linux VFAT, `sync_dir` alone does
 /// not write the inode's size and start cluster into the target entry).
 fn write_synced(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    if !crate::identity::no_symlinks(&dir.join(name)) || !crate::identity::no_symlinks(&dir.join(format!("{name}.tmp")))
+    {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "redirected staged record"));
+    }
     let tmp = dir.join(format!("{name}.tmp"));
     let mut file = File::create(&tmp)?;
     file.write_all(bytes)?;
@@ -365,10 +378,10 @@ mod tests {
     fn component(files: Vec<FileEntry>) -> Component {
         Component {
             id: "fonts".into(),
-            hash: component_hash("verso/fonts", &files),
+            hash: component_hash("verso-redesign/fonts", &files),
             required: true,
             min_app: None,
-            install: "verso/fonts".into(),
+            install: "verso-redesign/fonts".into(),
             name: String::new(),
             description: String::new(),
             archive: Archive { url: "fonts.tar.gz".into(), size: 0, sha256: sha256_hex(b"") },
@@ -567,27 +580,27 @@ mod tests {
         let old = release(
             "0.2.0",
             vec![
-                comp("app", "verso", &["verso"]),
-                comp("fonts", "verso/fonts", &["A.ttf", "B.ttf", "OFL.txt"]),
-                comp("data", "verso/data", &["x.bin", "moved.bin"]),
+                comp("app", "verso-redesign", &["verso-redesign"]),
+                comp("fonts", "verso-redesign/fonts", &["A.ttf", "B.ttf", "OFL.txt"]),
+                comp("data", "verso-redesign/data", &["x.bin", "moved.bin"]),
             ],
         );
         let mut installed = Installed::from_manifest(&old, &["app", "fonts", "data"], true);
         installed.components.push(InstalledComponent {
             id: "gone".into(),
             hash: "h".into(),
-            install: "verso/gone".into(),
+            install: "verso-redesign/gone".into(),
             files: vec!["g".into()],
         });
         // fonts drops B.ttf and moves folder for OFL; data's moved.bin goes to app.
         let new = release(
             "0.3.0",
             vec![
-                comp("app", "verso", &["data/moved.bin", "verso"]),
-                comp("fonts", "verso/fonts2", &["A.ttf", "OFL.txt"]),
-                comp("data", "verso/data", &["x.bin"]),
-                comp("launcher", "verso", &["verso.sh"]),
-                comp("scriptlet", "documents", &["Verso.sh"]),
+                comp("app", "verso-redesign", &["data/moved.bin", "verso-redesign"]),
+                comp("fonts", "verso-redesign/fonts2", &["A.ttf", "OFL.txt"]),
+                comp("data", "verso-redesign/data", &["x.bin"]),
+                comp("launcher", "verso-redesign", &["verso.sh"]),
+                comp("scriptlet", "documents", &["Verso Redesign.sh"]),
             ],
         );
         let staged = Staged::plan(
@@ -601,13 +614,21 @@ mod tests {
             ["app", "fonts", "launcher", "scriptlet"]
         );
         // "gone" isn't in the release any more: its files go too.
-        assert_eq!(staged.remove, ["verso/fonts/A.ttf", "verso/fonts/B.ttf", "verso/fonts/OFL.txt", "verso/gone/g"]);
+        assert_eq!(
+            staged.remove,
+            [
+                "verso-redesign/fonts/A.ttf",
+                "verso-redesign/fonts/B.ttf",
+                "verso-redesign/fonts/OFL.txt",
+                "verso-redesign/gone/g"
+            ]
+        );
         let after = &staged.installed;
         assert!(!after.dev);
         assert_eq!(after.version.to_string(), "0.3.0");
         let ids: Vec<&str> = after.components.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["app", "fonts", "data", "launcher", "scriptlet"]);
-        assert_eq!(after.component("fonts").unwrap().install, "verso/fonts2");
+        assert_eq!(after.component("fonts").unwrap().install, "verso-redesign/fonts2");
         assert_eq!(after.component("data").unwrap(), installed.component("data").unwrap(), "unchanged stays");
         // data's moved.bin is still listed by the old data record, and now
         // owned by app too: it isn't removed.
@@ -618,22 +639,25 @@ mod tests {
         // record.
         assert_eq!(
             staged.plan_text(),
-            "verso-plan\t1\nversion\t0.3.0\nfrom\t0.2.0\n\
-             remove\tverso/fonts/A.ttf\nremove\tverso/fonts/B.ttf\nremove\tverso/fonts/OFL.txt\nremove\tverso/gone/g\n\
-             install\tverso/update/staged/app/data/moved.bin\tverso/data/moved.bin\n\
-             install\tverso/update/staged/app/verso\tverso/verso\n\
-             install\tverso/update/staged/fonts/A.ttf\tverso/fonts2/A.ttf\n\
-             install\tverso/update/staged/fonts/OFL.txt\tverso/fonts2/OFL.txt\n\
-             replace\tverso/update/staged/launcher/verso.sh\tverso/verso.sh\n\
-             replace\tverso/update/staged/scriptlet/Verso.sh\tdocuments/Verso.sh\n\
-             install\tverso/update/staged/installed.json\tverso/installed.json\n"
+            "verso-plan\t1\nidentity\tverso-redesign\nversion\t0.3.0\nfrom\t0.2.0\n\
+             remove\tverso-redesign/fonts/A.ttf\nremove\tverso-redesign/fonts/B.ttf\nremove\tverso-redesign/fonts/OFL.txt\nremove\tverso-redesign/gone/g\n\
+             install\tverso-redesign/update/staged/app/data/moved.bin\tverso-redesign/data/moved.bin\n\
+             install\tverso-redesign/update/staged/app/verso-redesign\tverso-redesign/verso-redesign\n\
+             install\tverso-redesign/update/staged/fonts/A.ttf\tverso-redesign/fonts2/A.ttf\n\
+             install\tverso-redesign/update/staged/fonts/OFL.txt\tverso-redesign/fonts2/OFL.txt\n\
+             replace\tverso-redesign/update/staged/launcher/verso.sh\tverso-redesign/verso.sh\n\
+             replace\tverso-redesign/update/staged/scriptlet/Verso Redesign.sh\tdocuments/Verso Redesign.sh\n\
+             install\tverso-redesign/update/staged/installed.json\tverso-redesign/installed.json\n"
         );
 
         // Nothing installed: everything staged, nothing removed.
         let fresh = Staged::plan(&new, &ids_of(&new), None);
         assert!(fresh.remove.is_empty());
         assert_eq!(fresh.installed.components.len(), 5);
-        assert!(fresh.plan_text().starts_with("verso-plan\t1\nversion\t0.3.0\ninstall\t"), "no from line");
+        assert!(
+            fresh.plan_text().starts_with("verso-plan\t1\nidentity\tverso-redesign\nversion\t0.3.0\ninstall\t"),
+            "no from line"
+        );
     }
 
     #[test]
@@ -641,9 +665,9 @@ mod tests {
         let old = release(
             "0.2.0",
             vec![
-                comp("app", "verso", &["verso"]),
-                comp("fonts", "verso/fonts", &["A.ttf", "OFL.txt"]),
-                comp("wordforms-ru", "verso/wordforms", &["ru.vwf"]),
+                comp("app", "verso-redesign", &["verso-redesign"]),
+                comp("fonts", "verso-redesign/fonts", &["A.ttf", "OFL.txt"]),
+                comp("wordforms-ru", "verso-redesign/wordforms", &["ru.vwf"]),
             ],
         );
         let mut installed = Installed::from_manifest(&old, &["app", "wordforms-ru"], false);
@@ -651,14 +675,15 @@ mod tests {
         installed.components.push(InstalledComponent {
             id: "old-pack".into(),
             hash: "h".into(),
-            install: "verso/old".into(),
+            install: "verso-redesign/old".into(),
             files: vec!["o".into()],
         });
         // A newer release that adds an optional font pack sharing a folder
         // and a licence file name with "fonts".
         let mut new = release(
             "0.2.1",
-            [old.components.clone(), vec![comp("fonts-serif", "verso/fonts/serif", &["OFL.txt", "S.ttf"])]].concat(),
+            [old.components.clone(), vec![comp("fonts-serif", "verso-redesign/fonts/serif", &["OFL.txt", "S.ttf"])]]
+                .concat(),
         );
         new.components[3].required = false;
         let add = Staged::install_module(&new, &new.components[3], &installed);
@@ -674,7 +699,10 @@ mod tests {
         for c in &installed.components {
             assert_eq!(add.installed.component(&c.id), Some(c), "{} untouched", c.id);
         }
-        assert!(add.plan_text().starts_with("verso-plan\t1\nversion\t0.2.0\nfrom\t0.2.0\ninstall\t"));
+        assert!(
+            add.plan_text()
+                .starts_with("verso-plan\t1\nidentity\tverso-redesign\nversion\t0.2.0\nfrom\t0.2.0\ninstall\t")
+        );
 
         // Removing it again: only remove lines, and only its files.
         let removed = Staged::remove_module(&add.installed, "fonts-serif").unwrap();
@@ -683,13 +711,13 @@ mod tests {
             ("0.2.0".into(), Some("0.2.0".into()))
         );
         assert!(removed.components.is_empty());
-        assert_eq!(removed.remove, ["verso/fonts/serif/OFL.txt", "verso/fonts/serif/S.ttf"]);
+        assert_eq!(removed.remove, ["verso-redesign/fonts/serif/OFL.txt", "verso-redesign/fonts/serif/S.ttf"]);
         assert_eq!(removed.installed, installed);
         assert_eq!(
             removed.plan_text(),
-            "verso-plan\t1\nversion\t0.2.0\nfrom\t0.2.0\n\
-             remove\tverso/fonts/serif/OFL.txt\nremove\tverso/fonts/serif/S.ttf\n\
-             install\tverso/update/staged/installed.json\tverso/installed.json\n"
+            "verso-plan\t1\nidentity\tverso-redesign\nversion\t0.2.0\nfrom\t0.2.0\n\
+             remove\tverso-redesign/fonts/serif/OFL.txt\nremove\tverso-redesign/fonts/serif/S.ttf\n\
+             install\tverso-redesign/update/staged/installed.json\tverso-redesign/installed.json\n"
         );
         assert_eq!(Staged::remove_module(&installed, "fonts-serif"), None, "not installed");
     }
@@ -701,7 +729,7 @@ mod tests {
     #[test]
     fn writes_staged_json_last_and_atomically() {
         let dir = tempfile::tempdir().unwrap();
-        let m = release("0.3.0", vec![comp("app", "verso", &["verso"])]);
+        let m = release("0.3.0", vec![comp("app", "verso-redesign", &["verso-redesign"])]);
         let staged = Staged::plan(&m, &ids_of(&m), None);
         staged.write(dir.path()).unwrap();
         let mut names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests the launcher's update switch-over, journal and rollback
-# (dist/kindle/verso/verso.sh with dist/launcher/shared.sh) on a pretend Kindle: a
+# (dist/kindle/verso/verso-redesign.sh with dist/launcher/shared.sh) on a pretend Kindle: a
 # storage root in a work folder, fake Kindle commands (nothing on this
 # machine is paused or restarted) and fake Verso versions that do what each
 # case needs: start, ask for the update, crash, panic, hang, lose power.
@@ -12,7 +12,7 @@
 #                                            one point of one sweep, files kept
 #   scripts/test-launcher.sh LAUNCHER WORKDIR  (the Kindle run; no Kobo cases)
 #
-# The Kobo cases at the end run dist/kobo/verso/verso.sh the same way, with
+# The Kobo cases at the end run dist/kobo/verso/verso-redesign.sh the same way, with
 # a pretend firmware under a sysroot (VERSO_SYSROOT) for each firmware line.
 #
 # Power loss: the launcher's mv, rm, cp, mkdir and sync go through counting
@@ -57,7 +57,7 @@ R="${W}/root"
 # Kobo cases (and the fake Verso staging an update in one): components
 # install under .adds on the pretend Kobo's storage.
 [ -n "${VERSO_TEST_KOBO:-}" ] && R="${W}/onboard/.adds"
-U="${R}/verso/update"
+U="${R}/verso-redesign/update"
 TAB="$(printf '\t')"
 
 # --- Fixtures ------------------------------------------------------------------
@@ -157,7 +157,10 @@ if [ "$1" = "dropbear" ] && [ -f "${VERSO_TEST_DIR}/ssh-running" ]; then
     echo 4343
     exit 0
 fi
-if [ "$1" = "verso" ] && [ -f "${VERSO_TEST_DIR}/verso-running" ]; then
+if [ "$1" = "verso" ] && [ -f "${VERSO_TEST_DIR}/stock-running" ]; then
+    echo 4545; exit 0
+fi
+if [ "$1" = "verso-redesign" ] && [ -f "${VERSO_TEST_DIR}/verso-running" ]; then
     echo 4444
     exit 0
 fi
@@ -300,62 +303,62 @@ EOF
 # scriptlet, removes a font, adds one, and turns the hyph folder into a file.
 install_files() {
     d="$1"
-    mkdir -p "${d}/verso/fonts" "${d}/verso/cre" "${d}/verso/tools" "${d}/extensions/verso" "${d}/documents"
-    echo "user settings" >"${d}/verso/settings.json"
+    mkdir -p "${d}/verso-redesign/fonts" "${d}/verso-redesign/cre" "${d}/verso-redesign/tools" "${d}/extensions/verso-redesign" "${d}/documents"
+    echo "user settings" >"${d}/verso-redesign/settings.json"
     echo "a book" >"${d}/documents/book.epub"
-    echo "user font" >"${d}/verso/fonts/Mine.ttf"
+    echo "user font" >"${d}/verso-redesign/fonts/Mine.ttf"
     if [ -f "${HERE}/../dist/kindle/verso/tools/report.sh" ]; then
-        cp "${HERE}/../dist/kindle/verso/tools/report.sh" "${d}/verso/tools/report.sh"
-        chmod 755 "${d}/verso/tools/report.sh"
+        cp "${HERE}/../dist/kindle/verso/tools/report.sh" "${d}/verso-redesign/tools/report.sh"
+        chmod 755 "${d}/verso-redesign/tools/report.sh"
     fi
     if [ "$2" = 1 ]; then
-        make_app 0.1.0 >"${d}/verso/verso"
-        cp "${W}/launcher-1.sh" "${d}/verso/verso.sh"
-        echo A1 >"${d}/verso/fonts/A.ttf"
-        echo B1 >"${d}/verso/fonts/B.ttf"
-        mkdir -p "${d}/verso/cre/hyph"
-        echo pattern >"${d}/verso/cre/hyph/a.pat"
-        echo menu1 >"${d}/extensions/verso/menu.json"
-        echo scriptlet1 >"${d}/documents/Verso.sh"
-        echo "installed 0.1.0" >"${d}/verso/installed.json"
+        make_app 0.1.0 >"${d}/verso-redesign/verso-redesign"
+        cp "${W}/launcher-1.sh" "${d}/verso-redesign/verso-redesign.sh"
+        echo A1 >"${d}/verso-redesign/fonts/A.ttf"
+        echo B1 >"${d}/verso-redesign/fonts/B.ttf"
+        mkdir -p "${d}/verso-redesign/cre/hyph"
+        echo pattern >"${d}/verso-redesign/cre/hyph/a.pat"
+        echo menu1 >"${d}/extensions/verso-redesign/menu.json"
+        echo scriptlet1 >"${d}/documents/Verso Redesign.sh"
+        echo "installed 0.1.0" >"${d}/verso-redesign/installed.json"
     else
-        make_app 0.2.0 >"${d}/verso/verso"
-        cp "${W}/launcher-2.sh" "${d}/verso/verso.sh"
-        echo A2 >"${d}/verso/fonts/A.ttf"
-        echo C2 >"${d}/verso/fonts/C.ttf"
-        echo hyph2 >"${d}/verso/cre/hyph"
-        echo menu2 >"${d}/extensions/verso/menu.json"
-        echo scriptlet2 >"${d}/documents/Verso.sh"
-        echo "installed 0.2.0" >"${d}/verso/installed.json"
+        make_app 0.2.0 >"${d}/verso-redesign/verso-redesign"
+        cp "${W}/launcher-2.sh" "${d}/verso-redesign/verso-redesign.sh"
+        echo A2 >"${d}/verso-redesign/fonts/A.ttf"
+        echo C2 >"${d}/verso-redesign/fonts/C.ttf"
+        echo hyph2 >"${d}/verso-redesign/cre/hyph"
+        echo menu2 >"${d}/extensions/verso-redesign/menu.json"
+        echo scriptlet2 >"${d}/documents/Verso Redesign.sh"
+        echo "installed 0.2.0" >"${d}/verso-redesign/installed.json"
     fi
-    chmod 755 "${d}/verso/verso" "${d}/verso/verso.sh" "${d}/documents/Verso.sh"
+    chmod 755 "${d}/verso-redesign/verso-redesign" "${d}/verso-redesign/verso-redesign.sh" "${d}/documents/Verso Redesign.sh"
 }
 
 # Version 2, staged the way Verso stages it (crates/verso-update/src/stage.rs).
 stage_v2() {
     s="${U}/staged"
     mkdir -p "${s}/app" "${s}/launcher" "${s}/fonts" "${s}/crengine-data" "${s}/kual" "${s}/scriptlet"
-    make_app 0.2.0 >"${s}/app/verso"
-    cp "${W}/launcher-2.sh" "${s}/launcher/verso.sh"
-    echo scriptlet2 >"${s}/scriptlet/Verso.sh"
-    chmod 755 "${s}/app/verso" "${s}/launcher/verso.sh" "${s}/scriptlet/Verso.sh"
+    make_app 0.2.0 >"${s}/app/verso-redesign"
+    cp "${W}/launcher-2.sh" "${s}/launcher/verso-redesign.sh"
+    echo scriptlet2 >"${s}/scriptlet/Verso Redesign.sh"
+    chmod 755 "${s}/app/verso-redesign" "${s}/launcher/verso-redesign.sh" "${s}/scriptlet/Verso Redesign.sh"
     echo A2 >"${s}/fonts/A.ttf"
     echo C2 >"${s}/fonts/C.ttf"
     echo hyph2 >"${s}/crengine-data/hyph"
     echo menu2 >"${s}/kual/menu.json"
     echo "installed 0.2.0" >"${s}/installed.json"
     {
-        printf 'verso-plan\t1\nversion\t0.2.0\nfrom\t0.1.0\n'
-        printf 'remove\tverso/cre/hyph/a.pat\nremove\tverso/fonts/B.ttf\n'
-        p="verso/update/staged"
-        printf 'install\t%s/app/verso\tverso/verso\n' "${p}"
-        printf 'replace\t%s/launcher/verso.sh\tverso/verso.sh\n' "${p}"
-        printf 'install\t%s/fonts/A.ttf\tverso/fonts/A.ttf\n' "${p}"
-        printf 'install\t%s/fonts/C.ttf\tverso/fonts/C.ttf\n' "${p}"
-        printf 'install\t%s/crengine-data/hyph\tverso/cre/hyph\n' "${p}"
-        printf 'replace\t%s/kual/menu.json\textensions/verso/menu.json\n' "${p}"
-        printf 'replace\t%s/scriptlet/Verso.sh\tdocuments/Verso.sh\n' "${p}"
-        printf 'install\t%s/installed.json\tverso/installed.json\n' "${p}"
+        printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.2.0\nfrom\t0.1.0\n'
+        printf 'remove\tverso-redesign/cre/hyph/a.pat\nremove\tverso-redesign/fonts/B.ttf\n'
+        p="verso-redesign/update/staged"
+        printf 'install\t%s/app/verso-redesign\tverso-redesign/verso-redesign\n' "${p}"
+        printf 'replace\t%s/launcher/verso-redesign.sh\tverso-redesign/verso-redesign.sh\n' "${p}"
+        printf 'install\t%s/fonts/A.ttf\tverso-redesign/fonts/A.ttf\n' "${p}"
+        printf 'install\t%s/fonts/C.ttf\tverso-redesign/fonts/C.ttf\n' "${p}"
+        printf 'install\t%s/crengine-data/hyph\tverso-redesign/cre/hyph\n' "${p}"
+        printf 'replace\t%s/kual/menu.json\textensions/verso-redesign/menu.json\n' "${p}"
+        printf 'replace\t%s/scriptlet/Verso Redesign.sh\tdocuments/Verso Redesign.sh\n' "${p}"
+        printf 'install\t%s/installed.json\tverso-redesign/installed.json\n' "${p}"
     } >"${s}/plan.txt"
     echo '{"format":1}' >"${s}/staged.json"
 }
@@ -368,9 +371,9 @@ stage_module() {
     echo S1 >"${s}/fonts-serif/S.ttf"
     echo "installed 0.1.0 with serif" >"${s}/installed.json"
     {
-        printf 'verso-plan\t1\nversion\t0.1.0\nfrom\t0.1.0\n'
-        printf 'install\tverso/update/staged/fonts-serif/S.ttf\tverso/fonts/serif/S.ttf\n'
-        printf 'install\tverso/update/staged/installed.json\tverso/installed.json\n'
+        printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.1.0\nfrom\t0.1.0\n'
+        printf 'install\tverso-redesign/update/staged/fonts-serif/S.ttf\tverso-redesign/fonts/serif/S.ttf\n'
+        printf 'install\tverso-redesign/update/staged/installed.json\tverso-redesign/installed.json\n'
     } >"${s}/plan.txt"
     echo '{"format":1}' >"${s}/staged.json"
 }
@@ -382,9 +385,9 @@ stage_removal() {
     mkdir -p "${s}"
     echo "installed 0.1.0 without B" >"${s}/installed.json"
     {
-        printf 'verso-plan\t1\nversion\t0.1.0\nfrom\t0.1.0\n'
-        printf 'remove\tverso/fonts/B.ttf\n'
-        printf 'install\tverso/update/staged/installed.json\tverso/installed.json\n'
+        printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.1.0\nfrom\t0.1.0\n'
+        printf 'remove\tverso-redesign/fonts/B.ttf\n'
+        printf 'install\tverso-redesign/update/staged/installed.json\tverso-redesign/installed.json\n'
     } >"${s}/plan.txt"
     echo '{"format":1}' >"${s}/staged.json"
 }
@@ -402,15 +405,15 @@ fi
 snapshot() {
     (
         cd "$1" || exit 1
-        files="$(find . -type f ! -path './verso/update/*' ! -path './verso/reports/*' ! -name 'verso.log*' | sort)"
-        [ -z "${files}" ] || printf '%s\n' "${files}" | xargs cksum
+        files="$(find . -type f ! -path './verso-redesign/update/*' ! -path './verso-redesign/reports/*' ! -name 'verso-redesign.log*' | sort)"
+        [ -z "${files}" ] || printf '%s\n' "${files}" | while IFS= read -r file; do cksum "$file"; done
     )
 }
 
 # A fresh pretend Kindle with version 1 installed; $1 = 2 for version 2
 # installed by an update (previous/ holding version 1's files).
 fresh() {
-    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
+    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/stock-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs"
     : >"${W}/runs"
@@ -434,22 +437,22 @@ launch() {
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
             VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             VERSO_BOOT_ID="${W}/boot-id" VERSO_PRETTYVERSION="${W}/prettyversion" \
-            setsid ${SH} "${R}/verso/verso.sh" </dev/null >/dev/null 2>&1 &
+            setsid ${SH} "${R}/verso-redesign/verso-redesign.sh" </dev/null >/dev/null 2>&1 &
         wait $!
     ) 2>/dev/null
 }
 
-# Runs the library scriptlet (documents/Verso.sh) like SH_Integration does.
-# Verso.sh detaches and returns immediately; call wait_scriptlet to wait for
+# Runs the library scriptlet (documents/Verso Redesign.sh) like SH_Integration does.
+# Verso Redesign.sh detaches and returns immediately; call wait_scriptlet to wait for
 # the launched verso.sh to complete.
 launch_scriptlet() {
-    cp "${SCRIPTLET}" "${R}/documents/Verso.sh"
-    chmod 755 "${R}/documents/Verso.sh"
+    cp "${SCRIPTLET}" "${R}/documents/Verso Redesign.sh"
+    chmod 755 "${R}/documents/Verso Redesign.sh"
     (
         VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
             VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
-            ${SH} "${R}/documents/Verso.sh" </dev/null >/dev/null 2>&1
+            ${SH} "${R}/documents/Verso Redesign.sh" </dev/null >/dev/null 2>&1
     )
 }
 
@@ -526,7 +529,7 @@ previous_is_v1() {
     (
         cd "${U}/previous/files" 2>/dev/null || exit 0
         files="$(find . -type f | sort)"
-        [ -z "${files}" ] || printf '%s\n' "${files}" | xargs cksum
+        [ -z "${files}" ] || printf '%s\n' "${files}" | while IFS= read -r file; do cksum "$file"; done
     ) >"${W}/got-prev.snap"
     cmp -s "${W}/got-prev.snap" "${W}/expect-prev.snap" || {
         fail "previous/ isn't version 1's replaced files:"
@@ -569,18 +572,18 @@ snapshot "${R}" >"${W}/expect-1.snap"
 rm -rf "${W}/v2" && install_files "${W}/v2" 2
 snapshot "${W}/v2" >"${W}/expect-2.snap"
 (
-    mkdir -p "${W}/prev/verso/fonts" "${W}/prev/verso/cre/hyph" "${W}/prev/extensions/verso" "${W}/prev/documents"
+    mkdir -p "${W}/prev/verso-redesign/fonts" "${W}/prev/verso-redesign/cre/hyph" "${W}/prev/extensions/verso-redesign" "${W}/prev/documents"
     cd "${W}/prev" || exit 1
-    make_app 0.1.0 >verso/verso
-    cp "${W}/launcher-1.sh" verso/verso.sh
-    echo scriptlet1 >documents/Verso.sh
-    chmod 755 verso/verso verso/verso.sh documents/Verso.sh
-    echo A1 >verso/fonts/A.ttf
-    echo B1 >verso/fonts/B.ttf
-    echo pattern >verso/cre/hyph/a.pat
-    echo menu1 >extensions/verso/menu.json
-    echo "installed 0.1.0" >verso/installed.json
-    find . -type f | sort | xargs cksum
+    make_app 0.1.0 >verso-redesign/verso-redesign
+    cp "${W}/launcher-1.sh" verso-redesign/verso-redesign.sh
+    echo scriptlet1 >"documents/Verso Redesign.sh"
+    chmod 755 verso-redesign/verso-redesign verso-redesign/verso-redesign.sh "documents/Verso Redesign.sh"
+    echo A1 >verso-redesign/fonts/A.ttf
+    echo B1 >verso-redesign/fonts/B.ttf
+    echo pattern >verso-redesign/cre/hyph/a.pat
+    echo menu1 >extensions/verso-redesign/menu.json
+    echo "installed 0.1.0" >verso-redesign/installed.json
+    find . -type f | sort | while IFS= read -r file; do cksum "$file"; done
 ) >"${W}/expect-prev.snap"
 rm -rf "${W}/prev" "${W}/v2"
 
@@ -596,15 +599,46 @@ installed_is 1
 ui_restored_once
 no_update_state
 ! grep -q 'iptables\|preventScreenSaver' "${W}/calls" || fail "touched the firewall or keep-awake"
-grep -q "Verso ended: bye (code 0)" "${R}/verso/verso.log" || fail "clean exit not logged as bye"
-grep -q "launched from an unknown source" "${R}/verso/verso.log" || fail "launch without a name not logged"
-grep -q "active app at pause: com.lab126.KPPMainApp$" "${R}/verso/verso.log" || fail "the active app isn't logged"
-! grep -q "has no end" "${R}/verso/verso.log" || fail "a first launch said the last session has no end"
-absent "${R}/verso/running"
-[ -z "$(ls "${R}/verso/reports"/crash-*.txt 2>/dev/null)" ] || fail "clean exit created a crash report"
+grep -q "Verso ended: bye (code 0)" "${R}/verso-redesign/verso-redesign.log" || fail "clean exit not logged as bye"
+grep -q "launched from an unknown source" "${R}/verso-redesign/verso-redesign.log" || fail "launch without a name not logged"
+grep -q "active app at pause: com.lab126.KPPMainApp$" "${R}/verso-redesign/verso-redesign.log" || fail "the active app isn't logged"
+! grep -q "has no end" "${R}/verso-redesign/verso-redesign.log" || fail "a first launch said the last session has no end"
+absent "${R}/verso-redesign/running"
+[ -z "$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null)" ] || fail "clean exit created a crash report"
 # Only the visible screen was saved, and put back.
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
 absent "${W}/tmp/verso-fb.dump"
+
+begin "fork refuses stock activity before touching firmware"
+fresh
+: >"${W}/stock-running"
+launch
+runs_are ""
+! grep -q 'killall\|lipc-set-prop' "${W}/calls" || fail "touched firmware while stock was active"
+
+for boundary in install remove previous symlink journal; do
+    begin "fork refuses foreign ${boundary} state"
+    fresh
+    mkdir -p "${R}/verso/data" "${R}/verso/fonts"
+    echo stock >"${R}/verso/data/settings.json"
+    stage_v2
+    case "${boundary}" in
+        install) printf 'install\tverso-redesign/update/staged/app/verso-redesign\tverso/data/settings.json\n' >>"${U}/staged/plan.txt" ;;
+        remove) printf 'remove\tverso/data/settings.json\n' >>"${U}/staged/plan.txt" ;;
+        previous)
+            mkdir -p "${U}/previous"
+            cp "${U}/staged/plan.txt" "${U}/previous/plan.txt"
+            printf 'remove\tverso/data/settings.json\n' >>"${U}/previous/plan.txt" ;;
+        symlink)
+            rm -rf "${R}/verso-redesign/fonts"
+            ln -s "${R}/verso/fonts" "${R}/verso-redesign/fonts" ;;
+        journal) ln -s "${R}/verso/data/settings.json" "${U}/journal-install" ;;
+    esac
+    launch
+    runs_are ""
+    [ "$(cat "${R}/verso/data/settings.json")" = stock ] || fail "modified stock state"
+    [ ! -e "${R}/verso/fonts/A.ttf" ] || fail "followed a link into stock fonts"
+done
 
 begin "Amazon's screensaver unloaded while Verso runs"
 fresh
@@ -636,8 +670,8 @@ launch
 
 begin "title bar shrunk below firmware 5.12.4"
 fresh
-mkdir -p "${R}/verso/bin"
-cat >"${R}/verso/bin/verso-titlebar" <<'EOF'
+mkdir -p "${R}/verso-redesign/bin"
+cat >"${R}/verso-redesign/bin/vrd-titlebar" <<'EOF'
 #!/bin/sh
 echo "titlebar $*" >>"${VERSO_TEST_DIR}/calls"
 # Height: 41, or what a test left in titlebar-height (1 when a bar is still shrunk).
@@ -645,7 +679,7 @@ echo "titlebar $*" >>"${VERSO_TEST_DIR}/calls"
 [ "$1" = restore ] && [ -f "${VERSO_TEST_DIR}/titlebar-restore-fails" ] && exit 1
 exit 0
 EOF
-chmod 755 "${R}/verso/bin/verso-titlebar"
+chmod 755 "${R}/verso-redesign/bin/vrd-titlebar"
 echo "Kindle 5.12.2.2 (2955280010)" >"${W}/prettyversion"
 launch
 runs_are "0.1.0"
@@ -664,15 +698,15 @@ done
 
 begin "title bar still shrunk by a launch that never restored it"
 fresh
-mkdir -p "${R}/verso/bin"
-cat >"${R}/verso/bin/verso-titlebar" <<'EOF'
+mkdir -p "${R}/verso-redesign/bin"
+cat >"${R}/verso-redesign/bin/vrd-titlebar" <<'EOF'
 #!/bin/sh
 echo "titlebar $*" >>"${VERSO_TEST_DIR}/calls"
 [ "$1" = shrink ] && { cat "${VERSO_TEST_DIR}/titlebar-height" 2>/dev/null || echo 41; }
 [ "$1" = restore ] && [ -f "${VERSO_TEST_DIR}/titlebar-restore-fails" ] && exit 1
 exit 0
 EOF
-chmod 755 "${R}/verso/bin/verso-titlebar"
+chmod 755 "${R}/verso-redesign/bin/vrd-titlebar"
 echo "Kindle 5.12.2.2 (2955280010)" >"${W}/prettyversion"
 # The restore fails, as when the launcher is killed first: the height stays noted.
 : >"${W}/titlebar-restore-fails"
@@ -690,7 +724,7 @@ absent "${W}/tmp/verso-title-bar-height"
 : >"${W}/calls"
 launch
 ! grep -q '^titlebar restore' "${W}/calls" || fail "restored an unknown height: $(cat "${W}/calls")"
-grep -q "height is unknown" "${R}/verso/verso.log" || fail "unknown height not logged"
+grep -q "height is unknown" "${R}/verso-redesign/verso-redesign.log" || fail "unknown height not logged"
 absent "${W}/tmp/verso-title-bar-height"
 
 begin "no room in /tmp to save the screen"
@@ -700,19 +734,19 @@ launch
 runs_are "0.1.0"
 ui_restored_once
 [ "$(cat "${W}/fb")" = abcdefghijklmnopqrstuvwx ] || fail "screen written back: $(cat "${W}/fb")"
-grep -q "not saving the screen: 16000 KiB free" "${R}/verso/verso.log" || fail "skipped save not logged"
+grep -q "not saving the screen: 16000 KiB free" "${R}/verso-redesign/verso-redesign.log" || fail "skipped save not logged"
 
 if [ -f "${SCRIPTLET}" ]; then
     begin "scriptlet headers and SH_Integration handoff"
     fresh
     # readScriptHeader in SH_Integration stops after 6 lines.
     hdr="$(head -n 6 "${SCRIPTLET}")"
-    printf '%s\n' "${hdr}" | grep -qx "# Name: Verso" || fail "missing '# Name: Verso' in first 6 lines"
+    printf '%s\n' "${hdr}" | grep -qx "# Name: Verso Redesign" || fail "missing '# Name: Verso' in first 6 lines"
     printf '%s\n' "${hdr}" | grep -qx "# Author: Verso" || fail "missing '# Author: Verso' in first 6 lines"
     printf '%s\n' "${hdr}" | grep -qx "# DontUseFBInk" || fail "missing '# DontUseFBInk' in first 6 lines"
     printf '%s\n' "${hdr}" | grep -q "^# Icon: data:image/png;base64," || fail "missing '# Icon:' data URI in first 6 lines"
     : >"${W}/sh-active"
-    launch_scriptlet || fail "Verso.sh exited non-zero"
+    launch_scriptlet || fail "Verso Redesign.sh exited non-zero"
     usleep 250000 2>/dev/null || sleep 0.25 2>/dev/null || sleep 1
     [ ! -s "${W}/calls" ] || fail "verso.sh paused Kindle UI before SH_Integration unloaded: $(cat "${W}/calls")"
     rm -f "${W}/sh-active"
@@ -721,18 +755,18 @@ if [ -f "${SCRIPTLET}" ]; then
     ui_restored_once
     absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid"
     [ -z "$(ls "${W}/tmp"/verso-launcher* 2>/dev/null)" ] || fail "leftover launcher tmp files: $(ls "${W}/tmp"/verso-launcher*)"
-    grep -q "launched from library (waited [1-9][0-9]* of 50 times for Home)" "${R}/verso/verso.log" ||
-        fail "library launch and its wait not logged: $(grep 'launched from' "${R}/verso/verso.log")"
+    grep -q "launched from library (waited [1-9][0-9]* of 50 times for Home)" "${R}/verso-redesign/verso-redesign.log" ||
+        fail "library launch and its wait not logged: $(grep 'launched from' "${R}/verso-redesign/verso-redesign.log")"
 
     begin "scriptlet repeated launches leave clean state"
     fresh
     for i in 1 2 3; do
-        launch_scriptlet || fail "Verso.sh failed on run ${i}"
+        launch_scriptlet || fail "Verso Redesign.sh failed on run ${i}"
         wait_scriptlet "${i}" || fail "scriptlet run ${i} did not finish"
     done
     runs_are "0.1.0 0.1.0 0.1.0"
-    [ "$(grep -c "launched from library (waited 0 of 50 times for Home)" "${R}/verso/verso.log")" = 3 ] ||
-        fail "library launches not logged: $(grep 'launched from' "${R}/verso/verso.log")"
+    [ "$(grep -c "launched from library (waited 0 of 50 times for Home)" "${R}/verso-redesign/verso-redesign.log")" = 3 ] ||
+        fail "library launches not logged: $(grep 'launched from' "${R}/verso-redesign/verso-redesign.log")"
     [ "$(grep -c 'killall -STOP awesome' "${W}/calls")" = 3 ] || fail "expected 3 UI pauses"
     [ "$(grep -c 'appmgrd start' "${W}/calls")" = 3 ] || fail "expected 3 UI restores"
     [ "$(grep -c 'killall -CONT volumd' "${W}/calls")" = 3 ] || fail "expected 3 volumd resumes"
@@ -746,42 +780,42 @@ if [ -d "${KPM_DIR}" ]; then
         pkg="$1"
         ver="$2"
         rm -rf "${pkg}"
-        mkdir -p "${pkg}/payload/documents" "${pkg}/payload/extensions/verso" \
-            "${pkg}/payload/verso/bin" "${pkg}/payload/verso/data/cre/hyph" \
-            "${pkg}/payload/verso/fonts" "${pkg}/payload/verso/update" \
-            "${pkg}/payload/verso/wordforms"
+        mkdir -p "${pkg}/payload/documents" "${pkg}/payload/extensions/verso-redesign" \
+            "${pkg}/payload/verso-redesign/bin" "${pkg}/payload/verso-redesign/data/cre/hyph" \
+            "${pkg}/payload/verso-redesign/fonts" "${pkg}/payload/verso-redesign/update" \
+            "${pkg}/payload/verso-redesign/wordforms"
         cp "${KPM_DIR}/install.sh" "${KPM_DIR}/launch.sh" "${KPM_DIR}/uninstall.sh" "${pkg}/"
         chmod 755 "${pkg}/install.sh" "${pkg}/launch.sh" "${pkg}/uninstall.sh"
         if [ "${ver}" = 1 ]; then
-            make_app 0.1.0 >"${pkg}/payload/verso/verso"
-            cp "${W}/launcher-1.sh" "${pkg}/payload/verso/verso.sh"
-            printf '#!/bin/sh\n# Name: Verso\n# v1\n' >"${pkg}/payload/documents/Verso.sh"
-            echo "config v1" >"${pkg}/payload/extensions/verso/config.xml"
-            echo "menu v1" >"${pkg}/payload/extensions/verso/menu.json"
-            echo "mdns v1" >"${pkg}/payload/verso/bin/verso-mdns"
-            echo "css v1" >"${pkg}/payload/verso/data/cre/epub.css"
-            echo "pat v1" >"${pkg}/payload/verso/data/cre/hyph/en.pat"
-            echo "literata v1" >"${pkg}/payload/verso/fonts/Literata-Regular.ttf"
-            echo "old font v1" >"${pkg}/payload/verso/fonts/Old.ttf"
-            echo "ru v1" >"${pkg}/payload/verso/wordforms/ru.vwf"
-            echo '{"format":1,"version":"0.1.0","dev":false,"components":[]}' >"${pkg}/payload/verso/installed.json"
+            make_app 0.1.0 >"${pkg}/payload/verso-redesign/verso-redesign"
+            cp "${W}/launcher-1.sh" "${pkg}/payload/verso-redesign/verso-redesign.sh"
+            printf '#!/bin/sh\n# Name: Verso Redesign\n# v1\n' >"${pkg}/payload/documents/Verso Redesign.sh"
+            echo "config v1" >"${pkg}/payload/extensions/verso-redesign/config.xml"
+            echo "menu v1" >"${pkg}/payload/extensions/verso-redesign/menu.json"
+            echo "mdns v1" >"${pkg}/payload/verso-redesign/bin/vrd-mdns"
+            echo "css v1" >"${pkg}/payload/verso-redesign/data/cre/epub.css"
+            echo "pat v1" >"${pkg}/payload/verso-redesign/data/cre/hyph/en.pat"
+            echo "literata v1" >"${pkg}/payload/verso-redesign/fonts/Literata-Regular.ttf"
+            echo "old font v1" >"${pkg}/payload/verso-redesign/fonts/Old.ttf"
+            echo "ru v1" >"${pkg}/payload/verso-redesign/wordforms/ru.vwf"
+            echo '{"format":1,"version":"0.1.0","dev":false,"components":[]}' >"${pkg}/payload/verso-redesign/installed.json"
         else
-            make_app 0.2.0 >"${pkg}/payload/verso/verso"
-            cp "${W}/launcher-2.sh" "${pkg}/payload/verso/verso.sh"
-            printf '#!/bin/sh\n# Name: Verso\n# v2\n' >"${pkg}/payload/documents/Verso.sh"
-            echo "config v2" >"${pkg}/payload/extensions/verso/config.xml"
-            echo "menu v2" >"${pkg}/payload/extensions/verso/menu.json"
-            echo "mdns v2" >"${pkg}/payload/verso/bin/verso-mdns"
-            echo "css v2" >"${pkg}/payload/verso/data/cre/epub.css"
-            echo "pat v2" >"${pkg}/payload/verso/data/cre/hyph/en.pat"
-            echo "literata v2" >"${pkg}/payload/verso/fonts/Literata-Regular.ttf"
-            echo "new font v2" >"${pkg}/payload/verso/fonts/New.ttf"
-            echo "ru v2" >"${pkg}/payload/verso/wordforms/ru.vwf"
-            echo '{"format":1,"version":"0.2.0","dev":false,"components":[]}' >"${pkg}/payload/verso/installed.json"
+            make_app 0.2.0 >"${pkg}/payload/verso-redesign/verso-redesign"
+            cp "${W}/launcher-2.sh" "${pkg}/payload/verso-redesign/verso-redesign.sh"
+            printf '#!/bin/sh\n# Name: Verso Redesign\n# v2\n' >"${pkg}/payload/documents/Verso Redesign.sh"
+            echo "config v2" >"${pkg}/payload/extensions/verso-redesign/config.xml"
+            echo "menu v2" >"${pkg}/payload/extensions/verso-redesign/menu.json"
+            echo "mdns v2" >"${pkg}/payload/verso-redesign/bin/vrd-mdns"
+            echo "css v2" >"${pkg}/payload/verso-redesign/data/cre/epub.css"
+            echo "pat v2" >"${pkg}/payload/verso-redesign/data/cre/hyph/en.pat"
+            echo "literata v2" >"${pkg}/payload/verso-redesign/fonts/Literata-Regular.ttf"
+            echo "new font v2" >"${pkg}/payload/verso-redesign/fonts/New.ttf"
+            echo "ru v2" >"${pkg}/payload/verso-redesign/wordforms/ru.vwf"
+            echo '{"format":1,"version":"0.2.0","dev":false,"components":[]}' >"${pkg}/payload/verso-redesign/installed.json"
         fi
-        : >"${pkg}/payload/verso/update/hand-install"
-        chmod 755 "${pkg}/payload/verso/verso" "${pkg}/payload/verso/verso.sh" \
-            "${pkg}/payload/documents/Verso.sh" "${pkg}/payload/verso/bin/verso-mdns"
+        : >"${pkg}/payload/verso-redesign/update/hand-install"
+        chmod 755 "${pkg}/payload/verso-redesign/verso-redesign" "${pkg}/payload/verso-redesign/verso-redesign.sh" \
+            "${pkg}/payload/documents/Verso Redesign.sh" "${pkg}/payload/verso-redesign/bin/vrd-mdns"
         (cd "${pkg}/payload" && find . -type f | sed 's|^\./||' | sort) >"${pkg}/files.txt"
     }
 
@@ -794,82 +828,82 @@ if [ -d "${KPM_DIR}" ]; then
     make_kpm_pkg "${W}/kpm-v1" 1
     make_kpm_pkg "${W}/kpm-v2" 2
 
-    begin "kpm install.sh installs required files and preserves verso/data and verso/ssh"
+    begin "kpm install.sh installs required files and preserves verso-redesign/data and verso-redesign/ssh"
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls"
-    mkdir -p "${R}/verso/data/books" "${R}/verso/ssh" "${R}/verso/fonts" \
+    mkdir -p "${R}/verso-redesign/data/books" "${R}/verso-redesign/ssh" "${R}/verso-redesign/fonts" \
         "${R}/documents" "${R}/extensions/other" "${W}/tmp"
-    echo "user settings" >"${R}/verso/data/settings.json"
-    echo "book state" >"${R}/verso/data/books/b1.json"
-    echo "ssh-ed25519 AAAA" >"${R}/verso/ssh/authorized_keys"
-    echo "user font" >"${R}/verso/fonts/User.ttf"
+    echo "user settings" >"${R}/verso-redesign/data/settings.json"
+    echo "book state" >"${R}/verso-redesign/data/books/b1.json"
+    echo "ssh-ed25519 AAAA" >"${R}/verso-redesign/ssh/authorized_keys"
+    echo "user font" >"${R}/verso-redesign/fonts/User.ttf"
     echo "a book" >"${R}/documents/book.epub"
     echo "other ext" >"${R}/extensions/other/menu.json"
     kpm_run "${W}/kpm-v1" install.sh || fail "install.sh exited non-zero"
-    present "${R}/verso/verso" "${R}/verso/verso.sh" "${R}/verso/installed.json" \
-        "${R}/verso/update/hand-install" "${R}/documents/Verso.sh" \
-        "${R}/extensions/verso/config.xml" "${R}/extensions/verso/menu.json" \
-        "${R}/verso/bin/verso-mdns" "${R}/verso/data/cre/epub.css" \
-        "${R}/verso/fonts/Literata-Regular.ttf" "${R}/verso/fonts/Old.ttf" \
-        "${R}/verso/wordforms/ru.vwf"
-    [ -x "${R}/verso/verso" ] && [ -x "${R}/verso/verso.sh" ] && [ -x "${R}/documents/Verso.sh" ] ||
+    present "${R}/verso-redesign/verso-redesign" "${R}/verso-redesign/verso-redesign.sh" "${R}/verso-redesign/installed.json" \
+        "${R}/verso-redesign/update/hand-install" "${R}/documents/Verso Redesign.sh" \
+        "${R}/extensions/verso-redesign/config.xml" "${R}/extensions/verso-redesign/menu.json" \
+        "${R}/verso-redesign/bin/vrd-mdns" "${R}/verso-redesign/data/cre/epub.css" \
+        "${R}/verso-redesign/fonts/Literata-Regular.ttf" "${R}/verso-redesign/fonts/Old.ttf" \
+        "${R}/verso-redesign/wordforms/ru.vwf"
+    [ -x "${R}/verso-redesign/verso-redesign" ] && [ -x "${R}/verso-redesign/verso-redesign.sh" ] && [ -x "${R}/documents/Verso Redesign.sh" ] ||
         fail "installed executables lost +x bit"
-    [ "$(cat "${R}/verso/data/settings.json")" = "user settings" ] || fail "settings.json modified"
-    [ "$(cat "${R}/verso/data/books/b1.json")" = "book state" ] || fail "book state modified"
-    [ "$(cat "${R}/verso/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys modified"
-    [ "$(cat "${R}/verso/fonts/User.ttf")" = "user font" ] || fail "user font modified"
+    [ "$(cat "${R}/verso-redesign/data/settings.json")" = "user settings" ] || fail "settings.json modified"
+    [ "$(cat "${R}/verso-redesign/data/books/b1.json")" = "book state" ] || fail "book state modified"
+    [ "$(cat "${R}/verso-redesign/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys modified"
+    [ "$(cat "${R}/verso-redesign/fonts/User.ttf")" = "user font" ] || fail "user font modified"
     [ "$(cat "${R}/documents/book.epub")" = "a book" ] || fail "book modified"
     [ -z "$(find "${R}" -name '*.kpm-tmp')" ] || fail "staging files left: $(find "${R}" -name '*.kpm-tmp')"
 
-    begin "kpm upgrade replaces app files without touching verso/data or verso/ssh"
+    begin "kpm upgrade replaces app files without touching verso-redesign/data or verso-redesign/ssh"
     kpm_run "${W}/kpm-v1" uninstall.sh upgrade || fail "uninstall.sh upgrade exited non-zero"
     kpm_run "${W}/kpm-v2" install.sh upgrade || fail "install.sh upgrade exited non-zero"
-    present "${R}/verso/verso" "${R}/verso/verso.sh" "${R}/verso/installed.json" \
-        "${R}/verso/update/hand-install" "${R}/documents/Verso.sh" \
-        "${R}/extensions/verso/menu.json" "${R}/verso/fonts/New.ttf"
-    absent "${R}/verso/fonts/Old.ttf"
-    grep -q '"0.2.0"' "${R}/verso/installed.json" || fail "installed.json not updated to 0.2.0"
-    grep -q '# v2' "${R}/documents/Verso.sh" || fail "Verso.sh not updated to v2"
-    [ "$(cat "${R}/verso/data/cre/epub.css")" = "css v2" ] || fail "crengine-data not updated to v2"
-    [ "$(cat "${R}/verso/data/settings.json")" = "user settings" ] || fail "settings.json touched by upgrade"
-    [ "$(cat "${R}/verso/data/books/b1.json")" = "book state" ] || fail "book state touched by upgrade"
-    [ "$(cat "${R}/verso/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys touched by upgrade"
-    [ "$(cat "${R}/verso/fonts/User.ttf")" = "user font" ] || fail "user font touched by upgrade"
+    present "${R}/verso-redesign/verso-redesign" "${R}/verso-redesign/verso-redesign.sh" "${R}/verso-redesign/installed.json" \
+        "${R}/verso-redesign/update/hand-install" "${R}/documents/Verso Redesign.sh" \
+        "${R}/extensions/verso-redesign/menu.json" "${R}/verso-redesign/fonts/New.ttf"
+    absent "${R}/verso-redesign/fonts/Old.ttf"
+    grep -q '"0.2.0"' "${R}/verso-redesign/installed.json" || fail "installed.json not updated to 0.2.0"
+    grep -q '# v2' "${R}/documents/Verso Redesign.sh" || fail "Verso Redesign.sh not updated to v2"
+    [ "$(cat "${R}/verso-redesign/data/cre/epub.css")" = "css v2" ] || fail "crengine-data not updated to v2"
+    [ "$(cat "${R}/verso-redesign/data/settings.json")" = "user settings" ] || fail "settings.json touched by upgrade"
+    [ "$(cat "${R}/verso-redesign/data/books/b1.json")" = "book state" ] || fail "book state touched by upgrade"
+    [ "$(cat "${R}/verso-redesign/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys touched by upgrade"
+    [ "$(cat "${R}/verso-redesign/fonts/User.ttf")" = "user font" ] || fail "user font touched by upgrade"
 
     begin "kpm refuses to install or uninstall while Verso runs"
     : >"${W}/verso-running"
     ! kpm_run "${W}/kpm-v1" install.sh upgrade || fail "install.sh ran while Verso runs"
     ! kpm_run "${W}/kpm-v2" uninstall.sh || fail "uninstall.sh ran while Verso runs"
     rm -f "${W}/verso-running"
-    grep -q '"0.2.0"' "${R}/verso/installed.json" || fail "installed.json changed while Verso runs"
-    present "${R}/verso/verso" "${R}/documents/Verso.sh" "${R}/extensions/verso/menu.json"
+    grep -q '"0.2.0"' "${R}/verso-redesign/installed.json" || fail "installed.json changed while Verso runs"
+    present "${R}/verso-redesign/verso-redesign" "${R}/documents/Verso Redesign.sh" "${R}/extensions/verso-redesign/menu.json"
 
     begin "kpm full uninstall removes app, KUAL, scriptlet and what updates added, keeping user data"
-    mkdir -p "${R}/documents/Verso.sh.sdr" "${R}/verso/cache" "${R}/verso/update/staged"
-    echo "thumb" >"${R}/documents/Verso.sh.sdr/icon.png"
-    echo "cache" >"${R}/verso/cache/book.cr3"
-    echo "plan" >"${R}/verso/update/staged/plan.txt"
-    echo "log" >"${R}/verso/verso.log"
+    mkdir -p "${R}/documents/Verso Redesign.sh.sdr" "${R}/verso-redesign/cache" "${R}/verso-redesign/update/staged"
+    echo "thumb" >"${R}/documents/Verso Redesign.sh.sdr/icon.png"
+    echo "cache" >"${R}/verso-redesign/cache/book.cr3"
+    echo "plan" >"${R}/verso-redesign/update/staged/plan.txt"
+    echo "log" >"${R}/verso-redesign/verso-redesign.log"
     # Files that updates and Downloads added, which no package lists.
     for f in bin/sftp-server tools/report.sh fonts/serif/Charis.ttf wordforms/de.vwf data/cre/hyph/de.pat \
         dictionaries/wordnet/wordnet.ifo licenses/OFL.txt; do
-        mkdir -p "${R}/verso/${f%/*}"
-        echo "added by an update" >"${R}/verso/${f}"
+        mkdir -p "${R}/verso-redesign/${f%/*}"
+        echo "added by an update" >"${R}/verso-redesign/${f}"
     done
-    mkdir -p "${R}/verso/sleep" "${R}/verso/reports"
-    echo "picture" >"${R}/verso/sleep/cat.png"
-    echo "report" >"${R}/verso/reports/report-1.txt"
+    mkdir -p "${R}/verso-redesign/sleep" "${R}/verso-redesign/reports"
+    echo "picture" >"${R}/verso-redesign/sleep/cat.png"
+    echo "report" >"${R}/verso-redesign/reports/report-1.txt"
     kpm_run "${W}/kpm-v2" uninstall.sh || fail "uninstall.sh exited non-zero"
-    absent "${R}/verso/verso" "${R}/verso/verso.sh" "${R}/verso/installed.json" \
-        "${R}/verso/update" "${R}/verso/cache" "${R}/verso/verso.log" \
-        "${R}/verso/bin" "${R}/verso/tools" "${R}/verso/fonts" "${R}/verso/wordforms" \
-        "${R}/verso/data/cre" "${R}/verso/dictionaries" "${R}/verso/licenses" \
-        "${R}/extensions/verso" "${R}/documents/Verso.sh" "${R}/documents/Verso.sh.sdr"
-    present "${W}/kpm-v2/uninstall.sh" "${R}/verso/data/settings.json" "${R}/verso/data/books/b1.json" \
-        "${R}/verso/ssh/authorized_keys" "${R}/verso/sleep/cat.png" "${R}/verso/reports/report-1.txt" \
+    absent "${R}/verso-redesign/verso-redesign" "${R}/verso-redesign/verso-redesign.sh" "${R}/verso-redesign/installed.json" \
+        "${R}/verso-redesign/update" "${R}/verso-redesign/cache" "${R}/verso-redesign/verso-redesign.log" \
+        "${R}/verso-redesign/bin" "${R}/verso-redesign/tools" "${R}/verso-redesign/fonts" "${R}/verso-redesign/wordforms" \
+        "${R}/verso-redesign/data/cre" "${R}/verso-redesign/dictionaries" "${R}/verso-redesign/licenses" \
+        "${R}/extensions/verso-redesign" "${R}/documents/Verso Redesign.sh" "${R}/documents/Verso Redesign.sh.sdr"
+    present "${W}/kpm-v2/uninstall.sh" "${R}/verso-redesign/data/settings.json" "${R}/verso-redesign/data/books/b1.json" \
+        "${R}/verso-redesign/ssh/authorized_keys" "${R}/verso-redesign/sleep/cat.png" "${R}/verso-redesign/reports/report-1.txt" \
         "${R}/documents/book.epub" "${R}/extensions/other/menu.json"
-    [ "$(cat "${R}/verso/data/settings.json")" = "user settings" ] || fail "settings.json damaged on uninstall"
-    [ "$(cat "${R}/verso/data/books/b1.json")" = "book state" ] || fail "book state damaged on uninstall"
-    [ "$(cat "${R}/verso/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys damaged on uninstall"
+    [ "$(cat "${R}/verso-redesign/data/settings.json")" = "user settings" ] || fail "settings.json damaged on uninstall"
+    [ "$(cat "${R}/verso-redesign/data/books/b1.json")" = "book state" ] || fail "book state damaged on uninstall"
+    [ "$(cat "${R}/verso-redesign/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys damaged on uninstall"
 
     begin "kpm launch.sh invokes verso.sh cleanly"
     fresh
@@ -883,7 +917,7 @@ if [ -d "${KPM_DIR}" ]; then
     ) || fail "launch.sh exited non-zero"
     wait_scriptlet 1 || fail "launch.sh did not finish running verso.sh"
     runs_are "0.1.0"
-    grep -q "launched from kpm" "${R}/verso/verso.log" || fail "KPM launch not logged"
+    grep -q "launched from kpm" "${R}/verso-redesign/verso-redesign.log" || fail "KPM launch not logged"
     ui_restored_once
     # Launch while SH_Integration is active must wait until it unloads.
     : >"${W}/calls"
@@ -904,7 +938,7 @@ if [ -d "${KPM_DIR}" ]; then
     absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid"
     [ -z "$(ls "${W}/tmp"/verso-launcher* 2>/dev/null)" ] || fail "leftover launcher tmp files: $(ls "${W}/tmp"/verso-launcher*)"
     # Missing verso.sh fails cleanly.
-    rm -f "${R}/verso/verso.sh"
+    rm -f "${R}/verso-redesign/verso-redesign.sh"
     if (cd "${W}/kpm-v1" && VERSO_STORAGE_ROOT="${R}" ${SH} ./launch.sh </dev/null >/dev/null 2>&1); then
         fail "launch.sh should fail when verso.sh is missing"
     fi
@@ -915,17 +949,17 @@ begin "a session without an end is noted at the next launch"
 fresh
 echo powerloss >"${W}/queue-0.1.0"
 launch
-present "${R}/verso/running"
+present "${R}/verso-redesign/running"
 launch
-grep -q "the last session, started 20.*Z, has no end; the Kindle hasn't restarted since" "${R}/verso/verso.log" ||
+grep -q "the last session, started 20.*Z, has no end; the Kindle hasn't restarted since" "${R}/verso-redesign/verso-redesign.log" ||
     fail "a killed launcher isn't noted"
 echo powerloss >"${W}/queue-0.1.0"
 launch
 reboot
 launch
-grep -q "has no end; the Kindle has restarted since" "${R}/verso/verso.log" || fail "a restart isn't noted"
+grep -q "has no end; the Kindle has restarted since" "${R}/verso-redesign/verso-redesign.log" || fail "a restart isn't noted"
 launch
-[ "$(grep -c "has no end" "${R}/verso/verso.log")" = 2 ] || fail "a session that ended was noted too"
+[ "$(grep -c "has no end" "${R}/verso-redesign/verso-redesign.log")" = 2 ] || fail "a session that ended was noted too"
 
 begin "crash report on signal exit"
 fresh
@@ -933,9 +967,9 @@ echo crash >"${W}/queue-0.1.0"
 launch
 runs_are "0.1.0"
 ui_restored_once
-grep -q "launcher: env:" "${R}/verso/verso.log" || fail "launcher env line missing"
-grep -q "Verso ended: crash (SIGSEGV, code 139)" "${R}/verso/verso.log" || fail "SIGSEGV not logged by name"
-crash_file="$(ls "${R}/verso/reports"/crash-*.txt 2>/dev/null | head -n 1)"
+grep -q "launcher: env:" "${R}/verso-redesign/verso-redesign.log" || fail "launcher env line missing"
+grep -q "Verso ended: crash (SIGSEGV, code 139)" "${R}/verso-redesign/verso-redesign.log" || fail "SIGSEGV not logged by name"
+crash_file="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | head -n 1)"
 [ -n "${crash_file}" ] || fail "no crash report created on SIGSEGV"
 grep -q "Ended: crash (SIGSEGV, code 139)" "${crash_file}" || fail "crash report missing Ended line"
 grep -q "== Device identity ==" "${crash_file}" || fail "crash report missing Device identity section"
@@ -947,14 +981,14 @@ echo silent_crash >"${W}/queue-0.1.0"
 launch
 runs_are "0.1.0"
 ui_restored_once
-grep -q "launcher: env:.*host libc:" "${R}/verso/verso.log" || fail "launcher env missing host libc label"
-crash_file="$(ls "${R}/verso/reports"/crash-*.txt 2>/dev/null | head -n 1)"
+grep -q "launcher: env:.*host libc:" "${R}/verso-redesign/verso-redesign.log" || fail "launcher env missing host libc label"
+crash_file="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | head -n 1)"
 [ -n "${crash_file}" ] || fail "no crash report created on silent SIGSEGV"
 grep -q "0B logged" "${crash_file}" || fail "expected 0B logged marker"
 grep -q "dmesg (filtered):" "${crash_file}" || fail "filtered dmesg missing"
 grep -q "unhandled fault at 0x0" "${crash_file}" || fail "dmesg fault line missing"
 ! grep -q "unrelated wifi message" "${crash_file}" || fail "unrelated dmesg line leaked"
-! grep -qE "ld\.so probe|LD_DEBUG" "${R}/verso/verso.log" "${crash_file}" || fail "ld.so probe ran unexpectedly"
+! grep -qE "ld\.so probe|LD_DEBUG" "${R}/verso-redesign/verso-redesign.log" "${crash_file}" || fail "ld.so probe ran unexpectedly"
 ! grep -q "version-probe" "${W}/calls" || fail "verso --version probe was invoked on crash"
 
 begin "crash report on panic exit"
@@ -963,8 +997,8 @@ echo panic >"${W}/queue-0.1.0"
 launch
 runs_are "0.1.0"
 ui_restored_once
-grep -q "Verso ended: panic (SIGABRT, code 134)" "${R}/verso/verso.log" || fail "panic not classified"
-crash_file="$(ls "${R}/verso/reports"/crash-*.txt 2>/dev/null | head -n 1)"
+grep -q "Verso ended: panic (SIGABRT, code 134)" "${R}/verso-redesign/verso-redesign.log" || fail "panic not classified"
+crash_file="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | head -n 1)"
 [ -n "${crash_file}" ] || fail "no crash report created on panic"
 grep -q "Ended: panic (SIGABRT, code 134)" "${crash_file}" || fail "panic report missing Ended line"
 grep -q "panicked at" "${crash_file}" || fail "panic report missing panic message"
@@ -975,7 +1009,7 @@ for i in 1 2 3 4 5 6 7; do
     echo crash >"${W}/queue-0.1.0"
     launch
 done
-n_reports="$(ls "${R}/verso/reports"/crash-*.txt 2>/dev/null | wc -l | tr -d ' ')"
+n_reports="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | wc -l | tr -d ' ')"
 [ "${n_reports}" = 5 ] || fail "expected 5 crash reports after 7 crashes, got ${n_reports}"
 
 begin "unsupported screen: problem report, then the Kindle UI"
@@ -984,21 +1018,22 @@ echo unsupported >"${W}/queue-0.1.0"
 launch
 runs_are "0.1.0"
 ui_restored_once
-grep -q "Verso ended: unsupported (code 88)" "${R}/verso/verso.log" || fail "unsupported exit not logged"
-report_file="$(ls "${R}/verso/reports"/report-*.txt 2>/dev/null | head -n 1)"
+grep -q "Verso ended: unsupported (code 88)" "${R}/verso-redesign/verso-redesign.log" || fail "unsupported exit not logged"
+report_file="$(ls "${R}/verso-redesign/reports"/report-*.txt 2>/dev/null | head -n 1)"
 [ -n "${report_file}" ] || fail "no problem report written"
 grep -q "isn't supported yet: 32 bpp" "${report_file}" || fail "report lacks Verso's reason"
-[ -z "$(ls "${R}/verso/reports"/crash-*.txt 2>/dev/null)" ] || fail "unsupported exit counted as a crash"
+[ -z "$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null)" ] || fail "unsupported exit counted as a crash"
 
 begin "Wi-Fi transfer left on"
 fresh
 # Port 80 opened twice (a rule piled up), also the way older Kindles take it
 # (-m state), and SSH's port 22, which stays.
-open80="INPUT -p tcp --dport 80 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"
-printf '%s\n' "${open80}" "OUTPUT -p tcp --sport 80 -m conntrack --ctstate ESTABLISHED -j ACCEPT" "${open80}" \
-    "INPUT -p tcp --dport 80 -m state --state NEW,ESTABLISHED -j ACCEPT" \
-    "OUTPUT -p tcp --sport 80 -m state --state ESTABLISHED -j ACCEPT" \
-    "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" >"${W}/rules"
+open80="VRD_IN -p tcp --dport 80 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"
+printf '%s\n' "${open80}" "VRD_OUT -p tcp --sport 80 -m conntrack --ctstate ESTABLISHED -j ACCEPT" "${open80}" \
+    "VRD_IN -p tcp --dport 80 -m state --state NEW,ESTABLISHED -j ACCEPT" \
+    "VRD_OUT -p tcp --sport 80 -m state --state ESTABLISHED -j ACCEPT" \
+    "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
+    "INPUT -p tcp --dport 80 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" >"${W}/rules"
 : >"${W}/tmp/verso-transfer-firewall"
 echo crash >"${W}/queue-0.1.0"
 launch
@@ -1006,7 +1041,8 @@ runs_are "0.1.0"
 ui_restored_once
 absent "${W}/tmp/verso-transfer-firewall"
 ! grep -q 'preventScreenSaver' "${W}/calls" || fail "touched keep-awake"
-[ "$(cat "${W}/rules")" = "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" ] ||
+[ "$(cat "${W}/rules")" = "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+INPUT -p tcp --dport 80 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" ] ||
     fail "firewall rules left: $(cat "${W}/rules")"
 
 begin "Automatic Wi-Fi: a crash restores the launch state"
@@ -1020,7 +1056,7 @@ absent "${W}/tmp/verso-wifi-restore"
 [ "$(grep -E 'wirelessEnable|wifid' "${W}/calls" | tr '\n' '|')" = \
     "lipc-set-prop -i com.lab126.cmd wirelessEnable 1|lipc-set-prop -i com.lab126.wifid enable 1|" ] ||
     fail "Wi-Fi not restored in order: $(cat "${W}/calls")"
-grep -q "restored Wi-Fi to its launch state" "${R}/verso/verso.log" || fail "restore not logged"
+grep -q "restored Wi-Fi to its launch state" "${R}/verso-redesign/verso-redesign.log" || fail "restore not logged"
 
 begin "Automatic Wi-Fi: going back to airplane mode keeps Bluetooth on"
 fresh
@@ -1043,7 +1079,7 @@ launch
 runs_are "0.1.0"
 absent "${W}/tmp/verso-wifi-restore"
 ! grep -qE 'wirelessEnable|wifid' "${W}/calls" || fail "Wi-Fi switched: $(cat "${W}/calls")"
-grep -q "an SSH server is running; leaving Wi-Fi" "${R}/verso/verso.log" || fail "kept Wi-Fi not logged"
+grep -q "an SSH server is running; leaving Wi-Fi" "${R}/verso-redesign/verso-redesign.log" || fail "kept Wi-Fi not logged"
 
 begin "Automatic Wi-Fi: with SSH running, Wi-Fi is still turned back on"
 fresh
@@ -1051,7 +1087,7 @@ echo "1 1" >"${W}/wifi-launch-state"
 : >"${W}/ssh-running"
 launch
 runs_are "0.1.0"
-grep -q "restored Wi-Fi to its launch state" "${R}/verso/verso.log" || fail "not restored"
+grep -q "restored Wi-Fi to its launch state" "${R}/verso-redesign/verso-redesign.log" || fail "not restored"
 
 begin "Automatic Wi-Fi: no marker, no change"
 fresh
@@ -1067,8 +1103,8 @@ runs_are "0.1.0"
 [ "$(grep -E 'wirelessEnable|wifid' "${W}/calls" | tr '\n' '|')" = \
     "lipc-set-prop -i com.lab126.wifid enable 1|lipc-set-prop -i com.lab126.cmd wirelessEnable 0|" ] ||
     fail "Wi-Fi not restored in order: $(cat "${W}/calls")"
-restored="$(grep -n 'restored Wi-Fi' "${R}/verso/verso.log" | head -n 1 | cut -d: -f1)"
-started="$(grep -n 'starting Verso' "${R}/verso/verso.log" | head -n 1 | cut -d: -f1)"
+restored="$(grep -n 'restored Wi-Fi' "${R}/verso-redesign/verso-redesign.log" | head -n 1 | cut -d: -f1)"
+started="$(grep -n 'starting Verso' "${R}/verso-redesign/verso-redesign.log" | head -n 1 | cut -d: -f1)"
 [ -n "${restored}" ] && [ "${restored}" -lt "${started}" ] || fail "not restored before Verso started"
 
 begin "driver night mode left on"
@@ -1107,13 +1143,13 @@ previous_is_v1
 no_update_state
 absent "${U}/rollback.json"
 ui_restored_once
-grep -q "installed Verso 0.2.0" "${R}/verso/verso.log" || fail "no 'installed' line in the log"
-grep -q "launcher version 2" "${R}/verso/verso.log" && fail "the new launcher ran in the same session"
+grep -q "installed Verso 0.2.0" "${R}/verso-redesign/verso-redesign.log" || fail "no 'installed' line in the log"
+grep -q "launcher version 2" "${R}/verso-redesign/verso-redesign.log" && fail "the new launcher ran in the same session"
 # The next start runs the new launcher, and nothing more is installed.
 : >"${W}/runs"
 launch
 runs_are "0.2.0"
-grep -q "launcher version 2" "${R}/verso/verso.log" || fail "the new launcher didn't take over"
+grep -q "launcher version 2" "${R}/verso-redesign/verso-redesign.log" || fail "the new launcher didn't take over"
 installed_is 2
 previous_is_v1
 
@@ -1135,7 +1171,7 @@ runs_are "0.1.0"
 installed_is 1
 no_update_state
 absent "${U}/previous"
-grep -q "the staged update is missing" "${R}/verso/verso.log" || fail "no 'missing' line in the log"
+grep -q "the staged update is missing" "${R}/verso-redesign/verso-redesign.log" || fail "no 'missing' line in the log"
 
 begin "an update that can't go on trial is undone"
 fresh
@@ -1178,15 +1214,15 @@ ui_restored_once
 
 begin "rollback removes first-time scriptlet addition"
 fresh
-rm -f "${R}/documents/Verso.sh"
+rm -f "${R}/documents/Verso Redesign.sh"
 echo stage >"${W}/queue-0.1.0"
 echo crash >"${W}/default-0.2.0"
 launch
 runs_are "0.1.0 0.2.0 0.1.0"
-absent "${R}/documents/Verso.sh" "${U}/previous"
+absent "${R}/documents/Verso Redesign.sh" "${U}/previous"
 no_update_state
 rollback_says '"from":"0.2.0"' '"to":"0.1.0"' '"reason":"exit"'
-[ "$(cat "${R}/verso/installed.json")" = "installed 0.1.0" ] || fail "installed.json wasn't restored"
+[ "$(cat "${R}/verso-redesign/installed.json")" = "installed 0.1.0" ] || fail "installed.json wasn't restored"
 present "${R}/documents/book.epub"
 
 begin "panic"
@@ -1275,7 +1311,7 @@ installed_is 1
 no_update_state
 ui_restored_once
 [ "$(tr '\n' ' ' <"${W}/protocol")" = "4 4 " ] || fail "protocol told: $(cat "${W}/protocol")"
-grep -q "restarting Verso" "${R}/verso/verso.log" || fail "no 'restarting' line in the log"
+grep -q "restarting Verso" "${R}/verso-redesign/verso-redesign.log" || fail "no 'restarting' line in the log"
 
 begin "passcode: the Kindle's PIN dialog, then Verso again"
 fresh
@@ -1292,8 +1328,8 @@ grep -q '^restore-fb-rotate 1$' "${W}/calls" || fail "the PIN dialog came up on 
 wait_line="$(grep -n '^lipc-wait-event' "${W}/calls" | head -n 1 | cut -d: -f1)"
 cont_line="$(grep -n '^killall -CONT awesome$' "${W}/calls" | head -n 1 | cut -d: -f1)"
 [ "${wait_line}" -lt "${cont_line}" ] || fail "listened for the unlock only after the PIN dialog could show"
-grep -q "passcode: unlocked; starting Verso again" "${R}/verso/verso.log" || fail "no unlock line in the log"
-grep -q "Verso ended: bye (code 89)" "${R}/verso/verso.log" || fail "a passcode exit not logged as bye"
+grep -q "passcode: unlocked; starting Verso again" "${R}/verso-redesign/verso-redesign.log" || fail "no unlock line in the log"
+grep -q "Verso ended: bye (code 89)" "${R}/verso-redesign/verso-redesign.log" || fail "a passcode exit not logged as bye"
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
 absent "${W}/tmp/verso-reopen"
 
@@ -1304,7 +1340,7 @@ echo passcode >"${W}/queue-0.1.0"
 launch
 runs_are "0.1.0"
 ui_restored_once
-grep -q "lost track of the unlock (code 255)" "${R}/verso/verso.log" || fail "no line about the missing unlock"
+grep -q "lost track of the unlock (code 255)" "${R}/verso-redesign/verso-redesign.log" || fail "no line about the missing unlock"
 absent "${W}/tmp/verso-reopen"
 
 begin "passcode: unlock on a Kindle without JunoStatusBarDriver"
@@ -1317,7 +1353,7 @@ runs_are "0.1.0 0.1.0"
 [ "$(grep -c 'killall -STOP awesome' "${W}/calls")" = 2 ] || fail "the Kindle UI wasn't paused again after unlock"
 [ "$(grep -c 'killall -CONT awesome' "${W}/calls")" = 2 ] || fail "the Kindle UI didn't draw for the PIN dialog"
 grep -q 'killall -CONT volumd' "${W}/calls" || fail "volumd wasn't resumed"
-grep -q "passcode: unlocked; starting Verso again" "${R}/verso/verso.log" || fail "no unlock line without status bar"
+grep -q "passcode: unlocked; starting Verso again" "${R}/verso-redesign/verso-redesign.log" || fail "no unlock line without status bar"
 
 begin "passcode: SIGTERM while waiting for unlock cleans up"
 fresh
@@ -1361,8 +1397,8 @@ ui_restored_once
 
 # Version 1's files apart from installed.json and the given paths.
 others_are_v1() {
-    snapshot "${R}" | grep -v -e ' ./verso/installed.json$' "$@" >"${W}/got.snap"
-    grep -v -e ' ./verso/installed.json$' "$@" "${W}/expect-1.snap" >"${W}/want.snap"
+    snapshot "${R}" | grep -v -e ' ./verso-redesign/installed.json$' "$@" >"${W}/got.snap"
+    grep -v -e ' ./verso-redesign/installed.json$' "$@" "${W}/expect-1.snap" >"${W}/want.snap"
     cmp -s "${W}/want.snap" "${W}/got.snap" || {
         fail "other files changed:"
         diff "${W}/want.snap" "${W}/got.snap" | sed 's/^/    /' | head -n 20
@@ -1376,10 +1412,10 @@ launch
 runs_are "0.1.0 0.1.0"
 no_update_state
 absent "${U}/rollback.json"
-[ "$(cat "${R}/verso/fonts/serif/S.ttf" 2>/dev/null)" = S1 ] || fail "the module's file isn't installed"
-[ "$(cat "${R}/verso/installed.json")" = "installed 0.1.0 with serif" ] || fail "installed.json wasn't switched"
-others_are_v1 -e ' ./verso/fonts/serif/S.ttf$'
-grep -q "installed Verso 0.1.0" "${R}/verso/verso.log" || fail "no 'installed' line in the log"
+[ "$(cat "${R}/verso-redesign/fonts/serif/S.ttf" 2>/dev/null)" = S1 ] || fail "the module's file isn't installed"
+[ "$(cat "${R}/verso-redesign/installed.json")" = "installed 0.1.0 with serif" ] || fail "installed.json wasn't switched"
+others_are_v1 -e ' ./verso-redesign/fonts/serif/S.ttf$'
+grep -q "installed Verso 0.1.0" "${R}/verso-redesign/verso-redesign.log" || fail "no 'installed' line in the log"
 ui_restored_once
 
 begin "module removal keeps the version"
@@ -1388,10 +1424,10 @@ echo stage-removal >"${W}/queue-0.1.0"
 launch
 runs_are "0.1.0 0.1.0"
 no_update_state
-absent "${U}/rollback.json" "${R}/verso/fonts/B.ttf"
-[ "$(cat "${U}/previous/files/verso/fonts/B.ttf" 2>/dev/null)" = B1 ] || fail "the removed file isn't kept in previous/"
-[ "$(cat "${R}/verso/installed.json")" = "installed 0.1.0 without B" ] || fail "installed.json wasn't switched"
-others_are_v1 -e ' ./verso/fonts/B.ttf$'
+absent "${U}/rollback.json" "${R}/verso-redesign/fonts/B.ttf"
+[ "$(cat "${U}/previous/files/verso-redesign/fonts/B.ttf" 2>/dev/null)" = B1 ] || fail "the removed file isn't kept in previous/"
+[ "$(cat "${R}/verso-redesign/installed.json")" = "installed 0.1.0 without B" ] || fail "installed.json wasn't switched"
+others_are_v1 -e ' ./verso-redesign/fonts/B.ttf$'
 
 for kind in module removal; do
     begin "a ${kind} that doesn't start is undone"
@@ -1414,20 +1450,20 @@ runs_are "0.1.0"
 installed_is 1
 ui_restored_once
 
-begin "unreadable plan"
+begin "unreadable plan is retained and refused"
 fresh
 stage_v2
 printf 'verso-plan\t9\n' >"${U}/staged/plan.txt"
 launch
-runs_are "0.1.0"
+runs_are ""
 installed_is 1
-absent "${U}/staged"
+present "${U}/staged"
 
 begin "hand install clears old update state"
 fresh
 stage_v2
 mkdir -p "${U}/previous" "${U}/download"
-printf 'verso-plan\t1\nversion\t0.1.0\nfrom\t0.0.9\n' >"${U}/previous/plan.txt"
+printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.1.0\nfrom\t0.0.9\n' >"${U}/previous/plan.txt"
 printf '2\n' >"${U}/trial"
 printf '{"format":1,"from":"0.2.0","to":"0.1.0","reason":"hang","status":null,"time":0,"log":[]}\n' >"${U}/rollback.json"
 : >"${U}/journal-install"
@@ -1443,9 +1479,9 @@ if [ "$(id -u)" != 0 ]; then
     begin "install fails halfway"
     fresh
     echo stage >"${W}/queue-0.1.0"
-    chmod 555 "${R}/extensions/verso"
+    chmod 555 "${R}/extensions/verso-redesign"
     launch
-    chmod 755 "${R}/extensions/verso"
+    chmod 755 "${R}/extensions/verso-redesign"
     runs_are "0.1.0 0.1.0"
     installed_is 1
     no_update_state
@@ -1455,9 +1491,9 @@ if [ "$(id -u)" != 0 ]; then
     begin "install fails before replacing directory with file"
     fresh
     echo stage >"${W}/queue-0.1.0"
-    chmod 555 "${R}/verso/cre"
+    chmod 555 "${R}/verso-redesign/cre"
     launch
-    chmod 755 "${R}/verso/cre"
+    chmod 755 "${R}/verso-redesign/cre"
     runs_are "0.1.0 0.1.0"
     installed_is 1
     no_update_state
@@ -1472,14 +1508,14 @@ if [ "$(id -u)" != 0 ]; then
     : >"${W}/runs"
     : >"${W}/calls"
     : >"${U}/journal-rollback" # going back was under way
-    chmod 555 "${R}/extensions/verso"
+    chmod 555 "${R}/extensions/verso-redesign"
     launch
     runs_are ""
     present "${U}/journal-rollback"
     grep -q "^eips_v2 text --scale 5 -x 60 -y 160 Verso could not finish$" "${W}/calls" || fail "the screen didn't say why"
-    ls "${R}/verso/reports/"*report* >/dev/null 2>&1 || fail "no problem report"
+    ls "${R}/verso-redesign/reports/"*report* >/dev/null 2>&1 || fail "no problem report"
     ui_restored_once
-    chmod 755 "${R}/extensions/verso"
+    chmod 755 "${R}/extensions/verso-redesign"
     : >"${W}/calls"
     launch
     runs_are "0.1.0"
@@ -1492,7 +1528,7 @@ else
 fi
 
 begin "fscrypt EPERM across documents/: update, crash rollback and go back"
-# Kernel 4.9 rejects rename(2) across encrypted documents/ and unencrypted verso/ with EPERM.
+# Kernel 4.9 rejects rename(2) across encrypted documents/ and unencrypted verso-redesign/ with EPERM.
 fresh
 : >"${W}/deny-docs-rename"
 echo stage >"${W}/queue-0.1.0"
@@ -1501,8 +1537,8 @@ runs_are "0.1.0 0.2.0"
 installed_is 2
 previous_is_v1
 no_update_state
-! grep -q "Operation not permitted" "${R}/verso/verso.log" || fail "cross-docs rename failed on update"
-absent "${R}/documents/.Verso.sh.tmp"
+! grep -q "Operation not permitted" "${R}/verso-redesign/verso-redesign.log" || fail "cross-docs rename failed on update"
+absent "${R}/documents/.Verso Redesign.sh.tmp"
 
 fresh
 : >"${W}/deny-docs-rename"
@@ -1512,8 +1548,8 @@ launch
 runs_are "0.1.0 0.2.0 0.1.0"
 installed_is 1
 no_update_state
-absent "${U}/previous" "${R}/documents/.Verso.sh.tmp"
-! grep -q "Operation not permitted" "${R}/verso/verso.log" || fail "cross-docs rename failed on crash rollback"
+absent "${U}/previous" "${R}/documents/.Verso Redesign.sh.tmp"
+! grep -q "Operation not permitted" "${R}/verso-redesign/verso-redesign.log" || fail "cross-docs rename failed on crash rollback"
 
 fresh
 : >"${W}/deny-docs-rename"
@@ -1523,19 +1559,19 @@ launch
 runs_are "0.1.0 0.2.0 0.1.0"
 installed_is 1
 no_update_state
-absent "${U}/previous" "${R}/documents/.Verso.sh.tmp"
-! grep -q "Operation not permitted" "${R}/verso/verso.log" || fail "cross-docs rename failed on go back"
+absent "${U}/previous" "${R}/documents/.Verso Redesign.sh.tmp"
+! grep -q "Operation not permitted" "${R}/verso-redesign/verso-redesign.log" || fail "cross-docs rename failed on go back"
 
 fresh
 : >"${W}/deny-docs-rename"
-rm -f "${R}/documents/Verso.sh"
+rm -f "${R}/documents/Verso Redesign.sh"
 echo stage >"${W}/queue-0.1.0"
 echo crash >"${W}/default-0.2.0"
 launch
 runs_are "0.1.0 0.2.0 0.1.0"
-absent "${R}/documents/Verso.sh" "${R}/documents/.Verso.sh.tmp" "${U}/previous"
+absent "${R}/documents/Verso Redesign.sh" "${R}/documents/.Verso Redesign.sh.tmp" "${U}/previous"
 no_update_state
-! grep -q "Operation not permitted" "${R}/verso/verso.log" || fail "cross-docs rename failed on first-time scriptlet rollback"
+! grep -q "Operation not permitted" "${R}/verso-redesign/verso-redesign.log" || fail "cross-docs rename failed on first-time scriptlet rollback"
 
 # Power loss before every step of a job, then a normal start: the job is
 # finished (or undone) and nothing is lost.
@@ -1550,7 +1586,7 @@ sweep_step() {
     ${setup}
     COUNT_STEPS=1 launch "${n}"
     # KUAL and the library scriptlet can always start the launcher, which finishes the job.
-    present "${R}/verso/verso.sh" "${R}/extensions/verso/menu.json" "${R}/documents/Verso.sh"
+    present "${R}/verso-redesign/verso-redesign.sh" "${R}/extensions/verso-redesign/menu.json" "${R}/documents/Verso Redesign.sh"
     reboot
     launch
     ${verify}
@@ -1584,7 +1620,7 @@ sweep() {
             (
                 W="${w_parent}/w-${j}"
                 R="${W}/root"
-                U="${R}/verso/update"
+                U="${R}/verso-redesign/update"
                 mkdir -p "${W}"
                 cp "${w_parent}/launcher-1.sh" "${w_parent}/launcher-2.sh" \
                     "${w_parent}/expect-1.snap" "${w_parent}/expect-2.snap" \
@@ -1684,7 +1720,7 @@ make_kobo_bin() {
 case "$1" in
     nickel) [ -f "${VERSO_TEST_DIR}/nickel-running" ] && echo 1234 && exit 0 ;;
     udevd) echo 1300 && exit 0 ;;
-    verso) [ -f "${VERSO_TEST_DIR}/verso-running" ] && echo 4444 && exit 0 ;;
+    verso-redesign) [ -f "${VERSO_TEST_DIR}/verso-running" ] && echo 4444 && exit 0 ;;
 esac
 exit 1
 EOF
@@ -1730,8 +1766,8 @@ kobo_fresh() {
     printf '[PowerOptions]\nAutoOffMinutes=60\n\n[FeatureSettings]\nFullBookPageRefresh=6\n' >"${W}/onboard/.kobo/Kobo/Kobo eReader.conf"
     echo 32 >"${W}/sysfs/bits_per_pixel"
     echo 3 >"${W}/sysfs/rotate"
-    mkdir -p "${R}/verso/tools"
-    printf '#!/bin/sh\necho "wifi-off ${WIFI_MODULE}" >>"${VERSO_TEST_DIR}/calls"\n' >"${R}/verso/tools/wifi-off.sh"
+    mkdir -p "${R}/verso-redesign/tools"
+    printf '#!/bin/sh\necho "wifi-off ${WIFI_MODULE}" >>"${VERSO_TEST_DIR}/calls"\n' >"${R}/verso-redesign/tools/wifi-off.sh"
     : >"${W}/nickel-running"
 }
 
@@ -1742,7 +1778,7 @@ kobo_launch() {
             VERSO_STORAGE_ROOT="${W}/onboard" VERSO_SYSROOT="${W}/sys" VERSO_TMP="${W}/tmp" \
             VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/kbin" VERSO_LAUNCHER_SHELL="${SH}" \
             VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 VERSO_BOOT_ID="${W}/boot-id" \
-            setsid ${SH} "${R}/verso/verso.sh" nickelmenu </dev/null >/dev/null 2>&1 &
+            setsid ${SH} "${R}/verso-redesign/verso-redesign.sh" nickelmenu </dev/null >/dev/null 2>&1 &
         wait $!
     ) 2>/dev/null
 }
@@ -1766,7 +1802,7 @@ not_called() {
 }
 
 logged() {
-    grep -qF -- "$1" "${R}/verso/verso.log" || fail "the log lacks '$1'"
+    grep -qF -- "$1" "${R}/verso-redesign/verso-redesign.log" || fail "the log lacks '$1'"
 }
 
 # Nickel was stopped (Bluetooth first), Verso got Nickel's environment, and
@@ -1792,7 +1828,7 @@ nickel_started_fw4() {
 
 if [ -n "${KOBO_LAUNCHER:-}" ]; then
     R="${W}/onboard/.adds"
-    U="${R}/verso/update"
+    U="${R}/verso-redesign/update"
     conf="${W}/onboard/.kobo/Kobo/Kobo eReader.conf"
     exclude='ExcludeSyncFolders=(\\.(?!kobo|adobe).+|([^.][^/]*/)+\\..+)'
     cp "${KOBO_LAUNCHER}" "${W}/launcher-1.sh"
@@ -1860,21 +1896,21 @@ log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
     # pidfile is KOReader's too, so a foreign one stays).
     begin "kobo: SSH server left on"
     kobo_fresh 5
-    mkdir -p "${W}/tmp/verso-ssh" "${S}/proc/4194303"
-    echo 4194303 >"${W}/tmp/dropbear_koreader.pid"
-    echo dropbear >"${S}/proc/4194303/comm"
-    printf '%s\0-F\0' "${R}/verso/bin/dropbear" >"${S}/proc/4194303/cmdline"
+    mkdir -p "${W}/tmp/ssh" "${S}/proc/4194303"
+    echo 4194303 >"${W}/tmp/ssh/dropbear.pid"
+    echo vrd-dropbear >"${S}/proc/4194303/comm"
+    printf '%s\0-F\0' "${R}/verso-redesign/bin/vrd-dropbear" >"${S}/proc/4194303/cmdline"
     kobo_launch
-    absent "${W}/tmp/dropbear_koreader.pid"
-    absent "${W}/tmp/verso-ssh"
+    absent "${W}/tmp/ssh/dropbear.pid"
+    absent "${W}/tmp/ssh"
     logged "stopping the SSH server"
     kobo_fresh 5
-    mkdir -p "${S}/proc/4194303"
-    echo 4194303 >"${W}/tmp/dropbear_koreader.pid"
-    echo dropbear >"${S}/proc/4194303/comm"
+    mkdir -p "${S}/proc/4194303" "${W}/tmp/ssh"
+    echo 4194303 >"${W}/tmp/ssh/dropbear.pid"
+    echo vrd-dropbear >"${S}/proc/4194303/comm"
     printf '%s\0-F\0' "/mnt/onboard/.adds/koreader/dropbear" >"${S}/proc/4194303/cmdline"
     kobo_launch
-    [ -f "${W}/tmp/dropbear_koreader.pid" ] || fail "stopped KOReader's SSH server"
+    [ -f "${W}/tmp/ssh/dropbear.pid" ] || fail "stopped KOReader's SSH server"
 
     begin "kobo: firmware 6"
     kobo_fresh 6
@@ -1910,7 +1946,7 @@ log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
     not_called '^reboot'
     not_called '^wifi-off'
     present "${W}/tmp/nickel-hardware-status"
-    absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid" "${R}/verso/running"
+    absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid" "${R}/verso-redesign/running"
     logged "Nickel is still running after 4 s; not starting Verso"
     logged "Nickel is still running; not starting another"
     kobo_fresh 6
@@ -1928,13 +1964,15 @@ log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
 
     begin "kobo: Wi-Fi transfer left on"
     kobo_fresh 4
-    printf '%s\n' "${open80}" "OUTPUT -p tcp --sport 80 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
-        "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" >"${W}/rules"
+    printf '%s\n' "${open80}" "VRD_OUT -p tcp --sport 80 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
+        "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
+    "INPUT -p tcp --dport 80 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" >"${W}/rules"
     : >"${W}/tmp/verso-transfer-firewall"
     echo crash >"${W}/default-0.1.0"
     kobo_launch
     absent "${W}/tmp/verso-transfer-firewall"
-    [ "$(cat "${W}/rules")" = "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" ] ||
+    [ "$(cat "${W}/rules")" = "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT
+INPUT -p tcp --dport 80 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" ] ||
         fail "firewall rules left: $(cat "${W}/rules")"
     logged "closed port 80"
     # Nothing added (INPUT let everything in): nothing to remove, nothing logged.
@@ -1942,7 +1980,7 @@ log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
     : >"${W}/tmp/verso-transfer-firewall"
     kobo_launch
     absent "${W}/tmp/verso-transfer-firewall"
-    ! grep -qF "closed port 80" "${R}/verso/verso.log" || fail "logged a port it didn't close"
+    ! grep -qF "closed port 80" "${R}/verso-redesign/verso-redesign.log" || fail "logged a port it didn't close"
 
     begin "kobo: update rollback"
     kobo_fresh 4

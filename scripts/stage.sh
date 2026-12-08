@@ -128,31 +128,33 @@ done
 BIN="target/armv7-unknown-linux-musleabihf/$PROFILE"
 
 rm -rf "$STAGE"
-copy app "$BIN/verso"
+copy app "$BIN/verso" verso-redesign
 copy app LICENSE
 copy app NOTICE.md
 mkdir -p "$STAGE/launcher"
-assemble_launcher "$PLATFORM" >"$STAGE/launcher/verso.sh"
-chmod 755 "$STAGE/launcher/verso.sh"
+assemble_launcher "$PLATFORM" >"$STAGE/launcher/verso-redesign.sh"
+chmod 755 "$STAGE/launcher/verso-redesign.sh"
 copy launcher dist/kindle/verso/tools/report.sh tools/report.sh
 copy launcher scripts/collect-diagnostics.sh tools/collect-diagnostics.sh
-copy tools "$BIN/verso-mdns"
+copy tools "$BIN/verso-mdns" vrd-mdns
 if [ "$PLATFORM" = kobo ]; then
     copy launcher dist/kobo/verso/tools/wifi-on.sh tools/wifi-on.sh
     copy launcher dist/kobo/verso/tools/wifi-off.sh tools/wifi-off.sh
-    copy nickelmenu dist/kobo/nm/verso
-    copy kfmon dist/kobo/kfmon/config/verso.ini
+    mkdir -p target/package/redesign-kobo-root
+    cp dist/kobo/Verso.png "target/package/redesign-kobo-root/Verso Redesign.png"
+    copy nickelmenu dist/kobo/nm/verso verso-redesign
+    copy kfmon dist/kobo/kfmon/config/verso.ini verso-redesign.ini
     check_kindle_elf "$BIN/verso" "$BIN/verso-mdns"
 else
     copy kual dist/kindle/extensions/verso/config.xml
     copy kual dist/kindle/extensions/verso/menu.json
-    copy scriptlet dist/kindle/documents/Verso.sh
-    copy tools "$BIN/verso-titlebar"
+    copy scriptlet dist/kindle/documents/Verso.sh "Verso Redesign.sh"
+    copy tools "$BIN/verso-titlebar" vrd-titlebar
     check_kindle_elf "$BIN/verso" "$BIN/verso-mdns" "$BIN/verso-titlebar"
 fi
 check_kindle_elf "$SSH/dropbear" "$SSH/sftp-server"
 for f in dropbear sftp-server LICENSE-dropbear LICENCE-openssh; do
-    copy tools "$SSH/$f"
+    case "$f" in dropbear) copy tools "$SSH/$f" vrd-dropbear ;; sftp-server) copy tools "$SSH/$f" vrd-sftp ;; *) copy tools "$SSH/$f" ;; esac
 done
 for f in epub.css html5.css hyph; do
     copy crengine-data "$CRE/$f"

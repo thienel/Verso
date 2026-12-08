@@ -9,7 +9,7 @@ const BUILT_IN: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/release_no
 
 /// The file under the storage root that holds the last version whose
 /// "What's new" was seen (or skipped quietly).
-pub const SEEN_PATH: &str = "verso/update/seen-version";
+pub const SEEN_PATH: &str = "verso-redesign/update/seen-version";
 
 /// At most this many versions' notes on the sheet, newest first.
 const MAX_VERSIONS: usize = 5;

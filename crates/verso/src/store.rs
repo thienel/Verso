@@ -48,6 +48,9 @@ fn is_zero(n: &u64) -> bool {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BookState {
+    /// Preserve fields written by a newer reader when updating known records.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
     pub position: Position,
     pub page: usize,
     pub progress: u32,
@@ -426,7 +429,8 @@ impl Store {
     #[cfg(test)]
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
         let _guard = self.settings_write.lock_unpoisoned();
-        self.write_settings_locked(s).map(|_| ())
+        let before = self.settings_to_edit()?;
+        self.write_settings_locked(&before, s).map(|_| ())
     }
     /// Keeps the name the mDNS responder won (`verso-2` if another device
     /// had `verso`), so the Kindle is found by the same name next time.
@@ -444,11 +448,21 @@ impl Store {
     pub fn update_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(u64, u64)> {
         let _guard = self.settings_write.lock_unpoisoned();
         let mut settings = self.settings_to_edit()?;
+        let before = settings.clone();
         edit(&mut settings);
-        self.write_settings_locked(&settings)
+        self.write_settings_locked(&before, &settings)
     }
-    fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
-        atomic(&self.root.join("settings.json"), s)?;
+    fn write_settings_locked(&self, before: &Settings, s: &Settings) -> Result<(u64, u64)> {
+        let path = self.root.join("settings.json");
+        let after = serde_json::to_value(s)?;
+        let value = match read_to_edit::<serde_json::Value>(&path)? {
+            Some(mut raw) => {
+                settings::merge_edit(&mut raw, &serde_json::to_value(before)?, &after);
+                raw
+            }
+            None => after,
+        };
+        atomic(&path, &value)?;
         *self.settings_cache.lock_unpoisoned() = Some(normalize_settings(s.clone()));
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
@@ -1171,6 +1185,50 @@ mod tests {
         store.update_settings(|s| s.page_flash = 3)?;
         assert_eq!(std::fs::read(dir.path().join("settings.json.bad"))?, b"[1]");
         assert_eq!(store.settings().page_flash, 3);
+        Ok(())
+    }
+    #[test]
+    fn redirected_records_and_batch_temps_never_touch_foreign_data() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let foreign = dir.path().join("stock");
+        std::fs::create_dir(&foreign)?;
+        let record = foreign.join("record.json");
+        std::fs::write(&record, b"authoritative")?;
+        let data = dir.path().join("verso-redesign/data");
+        std::fs::create_dir_all(&data)?;
+        std::os::unix::fs::symlink(&foreign, data.join("books"))?;
+        let store = Store::at(data.clone());
+        assert!(store.save_book("record", &BookState::default()).is_err());
+        std::os::unix::fs::symlink(&record, data.join("settings.json.tmp"))?;
+        assert!(store.update_settings(|s| s.page_flash = 4).is_err());
+        let files = vec![("first.json".into(), b"{}".to_vec()), ("settings.json".into(), b"{}".to_vec())];
+        assert!(atomic_batch(&data, &files).1.is_some());
+        assert!(!data.join("first.json").exists());
+        assert_eq!(std::fs::read(record)?, b"authoritative");
+        Ok(())
+    }
+    #[test]
+    fn copied_preferences_keep_unknown_and_untouched_raw_values() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let raw = serde_json::json!({
+            "hostname": "legacy host!", "keyboard_layouts": ["en", "future"],
+            "future": {"secret": "synthetic"}, "typography": {"font_size": 77, "future": 42}
+        });
+        std::fs::write(dir.path().join("settings.json"), serde_json::to_vec(&raw)?)?;
+        store.update_settings(|s| s.page_flash = 3)?;
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join("settings.json"))?)?;
+        for key in ["hostname", "keyboard_layouts", "future", "typography"] {
+            assert_eq!(saved[key], raw[key], "{key}");
+        }
+        assert_eq!(saved["page_flash"], 3);
+        std::fs::create_dir_all(dir.path().join("books"))?;
+        std::fs::write(dir.path().join("books/copy.json"), br#"{"page":2,"future":{"keep":true}}"#)?;
+        let mut book = store.book_to_edit("copy")?;
+        book.page = 3;
+        store.save_book("copy", &book)?;
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join("books/copy.json"))?)?;
+        assert_eq!(saved["future"], serde_json::json!({"keep":true}));
         Ok(())
     }
     #[test]

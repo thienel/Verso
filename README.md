@@ -1,5 +1,13 @@
 # Verso
 
+This development branch installs as **Verso Redesign**, under
+`/mnt/us/verso-redesign`, with separate data, caches, helpers and launcher entries.
+Network app/module/catalog updates are disabled; upstream integration uses Git.
+Use copied books in `verso-redesign/books`. Reader sessions must be serialized:
+the fork refuses active stock Verso, but stock cannot recognize the fork.
+Device deployment is gated pending explicit owner authorization. The upstream
+project description and attribution below remain the reference for this codebase.
+
 A fast, modern e-reader for jailbroken Kindles, written in Rust. It reads
 EPUB, FB2, PDF, CBZ/CBT comics, Markdown and plain text.
 

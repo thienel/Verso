@@ -22,9 +22,9 @@ esac
 
 ssh -o ConnectTimeout=10 "${VERSO_KINDLE_HOST:-kindle}" sh -s <<'EOF'
 set -eu
-V=/mnt/us/verso
+V=/mnt/us/verso-redesign
 STATE=$V/update/state.json
-if pgrep -f "$V/verso( |\$)" >/dev/null; then
+if pgrep -f "$V/verso-redesign( |\$)" >/dev/null; then
     echo "Verso is running; quit it first" >&2
     exit 1
 fi

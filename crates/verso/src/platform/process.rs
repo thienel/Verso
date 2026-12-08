@@ -68,9 +68,6 @@ pub fn alive(pid: i32) -> bool {
     std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
-/// Where an update moves replaced files (`update/previous/`).
-const UPDATE_DIR: &str = "/mnt/us/verso/update/";
-
 /// Whether `pid` runs an older copy of `binary`: the file was replaced
 /// since it started (deploy.sh renames a new one over it), or an update
 /// moved it aside. Then it should be restarted on the new binary.
@@ -81,10 +78,14 @@ pub fn runs_replaced(pid: i32, binary: &str) -> bool {
 /// [`runs_replaced`] for the process's `/proc/<pid>/exe` link. Another
 /// program of the same name (say, KOReader's dropbear) is never "ours".
 fn replaced_exe(exe: &str, binary: &str) -> bool {
-    match exe.strip_suffix(" (deleted)") {
-        Some(path) => path == binary || path.starts_with(UPDATE_DIR),
-        None => exe != binary && exe.starts_with(UPDATE_DIR),
-    }
+    let deleted = exe.ends_with(" (deleted)");
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+    let binary_path = std::path::Path::new(binary);
+    let previous = binary_path.parent().and_then(|bin| bin.parent()).and_then(|app| {
+        let root = app.parent()?;
+        Some(app.join("update/previous/files").join(binary_path.strip_prefix(root).ok()?))
+    });
+    (deleted && exe == binary) || previous.is_some_and(|path| path == std::path::Path::new(exe))
 }
 
 #[cfg(test)]
@@ -93,11 +94,17 @@ mod tests {
 
     #[test]
     fn tells_replaced_binaries() {
-        let ours = "/mnt/us/verso/bin/dropbear";
+        let ours = "/mnt/us/verso-redesign/bin/dropbear";
         assert!(!replaced_exe(ours, ours), "current");
-        assert!(replaced_exe("/mnt/us/verso/bin/dropbear (deleted)", ours), "renamed over");
-        assert!(replaced_exe("/mnt/us/verso/update/previous/files/verso/bin/dropbear", ours), "moved aside");
-        assert!(replaced_exe("/mnt/us/verso/update/previous/files/verso/bin/dropbear (deleted)", ours));
+        assert!(replaced_exe("/mnt/us/verso-redesign/bin/dropbear (deleted)", ours), "renamed over");
+        assert!(
+            replaced_exe("/mnt/us/verso-redesign/update/previous/files/verso-redesign/bin/dropbear", ours),
+            "moved aside"
+        );
+        assert!(replaced_exe(
+            "/mnt/us/verso-redesign/update/previous/files/verso-redesign/bin/dropbear (deleted)",
+            ours
+        ));
         assert!(!replaced_exe("/mnt/us/koreader/dropbear", ours), "KOReader's");
         assert!(!replaced_exe("/mnt/us/koreader/dropbear (deleted)", ours), "KOReader's, updated");
     }

@@ -23,12 +23,12 @@ mod run;
 pub use run::{Options, run};
 
 /// Holds the running responder's PID, locked while it runs, so there is only ever one.
-pub const PID_FILE: &str = "/tmp/verso-mdns.pid";
+pub const PID_FILE: &str = "/tmp/verso-redesign/mdns.pid";
 /// The name the responder won, e.g. `verso` or `verso-2` after a conflict.
-pub const NAME_FILE: &str = "/tmp/verso-mdns.name";
+pub const NAME_FILE: &str = "/tmp/verso-redesign/mdns.name";
 /// The responder's process name, as `/proc/<pid>/comm` shows it.
-pub const PROCESS_NAME: &str = "verso-mdns";
-pub const DEFAULT_LABEL: &str = "verso";
+pub const PROCESS_NAME: &str = "vrd-mdns";
+pub const DEFAULT_LABEL: &str = "verso-redesign";
 
 /// A name we can advertise as `<label>.local`: 1–63 lowercase letters,
 /// digits and hyphens, not starting or ending with a hyphen.
@@ -114,7 +114,13 @@ pub fn interface_address(name: &str) -> Option<InterfaceAddr> {
 pub fn running_pid() -> Option<i32> {
     let pid: i32 = std::fs::read_to_string(PID_FILE).ok()?.trim().parse().ok()?;
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    (comm.trim() == PROCESS_NAME).then_some(pid)
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let exe = exe.to_str()?.strip_suffix(" (deleted)").unwrap_or(exe.to_str()?);
+    let ours = ["/mnt/us", "/mnt/onboard/.adds"].iter().any(|root| {
+        exe == format!("{root}/verso-redesign/bin/vrd-mdns")
+            || exe == format!("{root}/verso-redesign/update/previous/files/verso-redesign/bin/vrd-mdns")
+    });
+    (pid > 1 && comm.trim() == PROCESS_NAME && ours).then_some(pid)
 }
 
 /// The name the running responder has won, if it has won one yet.
