@@ -139,11 +139,11 @@ PY
 scripts/release-assets.sh flat "$W/out" "$W/assets" || fail "the Kindle and Kobo releases don't fit one GitHub Release"
 echo "ok: the Kindle and Kobo releases fit one GitHub Release"
 
-S=target/package/stage
+S=target/package/redesign-stage
 scripts/stage.sh --check-elf "$S/app/verso-redesign" "$S/tools/vrd-mdns" "$S/tools/vrd-titlebar" \
     "$S/tools/vrd-dropbear" "$S/tools/vrd-sftp" || fail "a staged Kindle binary fails the ELF guard"
 echo "ok: the five staged Kindle binaries pass the ELF guard"
-K=target/package/stage-kobo
+K=target/package/redesign-stage-kobo
 scripts/stage.sh --check-elf "$K/app/verso-redesign" "$K/tools/vrd-mdns" "$K/tools/vrd-dropbear" "$K/tools/vrd-sftp" ||
     fail "a staged Kobo binary fails the ELF guard"
 echo "ok: the four staged Kobo binaries pass the ELF guard"

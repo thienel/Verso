@@ -687,7 +687,7 @@ runs_are "0.1.0"
 got="$(grep -E 'titlebar|awesome|appmgrd' "${W}/calls" | tr '\n' '|')"
 [ "${got}" = "titlebar shrink|killall -STOP awesome|killall -CONT awesome|lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home|titlebar restore 41|" ] ||
     fail "title bar calls out of order: ${got}"
-[ -z "$(ls "${W}/tmp"/verso-titlebar-* 2>/dev/null)" ] || fail "the tool's copy was left in /tmp"
+[ -z "$(ls -d "${W}/tmp"/titlebar-* 2>/dev/null)" ] || fail "the tool's session directory was left in /tmp"
 absent "${W}/tmp/verso-title-bar-height"
 for fw in 5.12.4 5.13.6; do
     : >"${W}/calls"
