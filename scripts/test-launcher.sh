@@ -1673,6 +1673,12 @@ make_kobo_bin() {
     for c in mv rm cp mkdir sync iptables; do
         cp "${W}/bin/${c}" "${KB}/${c}"
     done
+    # Kobo resets PATH too; its fake app needs the same GNU semantics.
+    if [ "$(uname -s)" = Darwin ]; then
+        for c in stat sed; do
+            ln -s "$(command -v "g${c}")" "${KB}/${c}"
+        done
+    fi
     cat >"${KB}/pidof" <<'EOF'
 #!/bin/sh
 case "$1" in
