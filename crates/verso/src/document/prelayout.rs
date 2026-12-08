@@ -684,23 +684,29 @@ impl Drop for Runner {
 }
 
 /// Starts this same executable as the child, at the lowest CPU and I/O
-/// priority, killed by the kernel if the app dies without stopping it.
+/// priority. On Linux the kernel also kills it if the app dies without
+/// stopping it; on other hosts Runner owns its shutdown.
 fn spawn(job: &Job) -> Result<Child> {
     let parent = std::process::id();
+    #[cfg(target_os = "linux")]
     let mut command = Command::new("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let mut command = Command::new(std::env::current_exe().context("locating the pre-layout executable")?);
     command.arg(ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
     // SAFETY: prctl, getppid, setpriority, syscall and _exit are
     // async-signal-safe, as required between fork and exec.
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(move || {
+            #[cfg(target_os = "linux")]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            // The app died before prctl took effect.
+            // The app died before the child was ready (on Linux, before prctl).
             if libc::getppid() as u32 != parent {
                 libc::_exit(0);
             }
             libc::setpriority(libc::PRIO_PROCESS, 0, 19);
             // IOPRIO_WHO_PROCESS, this process, IOPRIO_CLASS_IDLE.
+            #[cfg(target_os = "linux")]
             libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
             Ok(())
         });
