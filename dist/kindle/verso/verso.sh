@@ -54,7 +54,8 @@ fi
 FB_DUMP="${TMP}/verso-fb.dump"
 PRETTYVERSION="${VERSO_PRETTYVERSION:-/etc/prettyversion.txt}"
 # Shrinks the title bar on old firmware (see the pause), run from a copy.
-TITLE_BAR_TOOL="${TMP}/verso-titlebar-$$"
+TITLE_BAR_DIR="${TMP}/titlebar-$$"
+TITLE_BAR_TOOL="${TITLE_BAR_DIR}/vrd-titlebar"
 # The bar's real height while it's shrunk, so a launch after one that was
 # killed (and never restored it) can still put it back. Under /tmp, as the
 # bar goes back to normal at a reboot. Below TITLE_BAR_MIN px it's shrunk.
@@ -213,6 +214,7 @@ restore() {
         fi
     fi
     rm -f "${TITLE_BAR_TOOL}"
+    rmdir "${TITLE_BAR_DIR}" 2>/dev/null || true
     if [ "$(cat "${PIDFILE}" 2>/dev/null)" = "$$" ]; then
         rm -f "${PIDFILE}"
     fi
@@ -422,6 +424,7 @@ lipc-set-prop com.lab126.pillow disableEnablePillow disable  # status bar
 FIRMWARE="$(sed -n 's/^Kindle \([0-9.]*\).*/\1/p' "${PRETTYVERSION}" 2>/dev/null |
     awk -F. 'NR == 1 { printf("%d%03d%03d\n", $1, $2, $3) }')"
 if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin/vrd-titlebar" ] &&
+    no_links "${TITLE_BAR_TOOL}" && mkdir -p "${TITLE_BAR_DIR}" &&
     cp -f "${APP_DIR}/bin/vrd-titlebar" "${TITLE_BAR_TOOL}"; then
     TITLE_BAR_HEIGHT="$("${TITLE_BAR_TOOL}" shrink 2>>"${LOG}")"
     log "shrank the title bar from ${TITLE_BAR_HEIGHT:-an unknown height}"

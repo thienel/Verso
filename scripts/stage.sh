@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Puts each release component's files in target/package/stage/<id>/, laid out
+# Puts each release component's files in target/package/redesign-stage/<id>/, laid out
 # as they are installed under the component's folder (dist/components.json).
 # Builds nothing: run it after the builds in scripts/package.sh or
 # scripts/deploy.sh, which both use it.
 #
 #   scripts/stage.sh [--profile PROFILE]           the Kindle's components
 #   scripts/stage.sh --kobo [--profile PROFILE]    the Kobo's, in
-#                                                  target/package/stage-kobo
+#                                                  target/package/redesign-stage-kobo
 #                                                  (dist/kobo/components.json)
 #   scripts/stage.sh --launcher kindle|kobo        print a device's launcher
 #   scripts/stage.sh --check-elf PATH...           the ELF guard alone
@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-STAGE=target/package/stage
+STAGE=target/package/redesign-stage
 PLATFORM=kindle
 PROFILE=""
 # The SSH server has each platform's paths built in (scripts/build-ssh.sh).
@@ -117,7 +117,7 @@ usage() {
 }
 while [ "$#" -gt 0 ]; do
     case "$1" in
-    --kobo) PLATFORM=kobo; STAGE=target/package/stage-kobo; SSH=target/kobo-ssh/bin; shift ;;
+    --kobo) PLATFORM=kobo; STAGE=target/package/redesign-stage-kobo; SSH=target/kobo-ssh/bin; shift ;;
     --profile) [ "$#" -ge 2 ] || usage; PROFILE="$2"; shift 2 ;;
     *) usage ;;
     esac
