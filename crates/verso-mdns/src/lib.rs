@@ -11,8 +11,10 @@
 //! The library half is what Verso needs to talk to a running responder: the
 //! file paths and name rules, and the firewall rules both open (`iptables`).
 
+#[cfg(any(target_os = "linux", test))]
 mod dns;
 pub mod iptables;
+#[cfg(any(target_os = "linux", test))]
 mod responder;
 #[cfg(target_os = "linux")]
 mod run;

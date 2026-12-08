@@ -135,6 +135,7 @@ impl Responder {
         self.won.as_deref()
     }
 
+    #[cfg(target_os = "linux")]
     pub fn link(&self) -> Option<Link> {
         self.link
     }

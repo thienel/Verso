@@ -3,6 +3,7 @@
 //! Advertises `LABEL.local` until the watched process exits or a signal
 //! arrives. Verso starts it with the SSH server; see the library docs.
 
+#[cfg(target_os = "linux")]
 fn main() {
     let mut options = verso_mdns::Options { label: String::new(), watch: None, watch_name: None, firewall: None };
     let mut args = std::env::args().skip(1);
@@ -20,6 +21,13 @@ fn main() {
     std::process::exit(verso_mdns::run(options));
 }
 
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("verso-mdns is only supported on Linux");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "linux")]
 fn usage() -> ! {
     eprintln!(
         "usage: verso-mdns [--watch PID [--watch-name NAME]] [--firewall INTERFACE] LABEL\n\
