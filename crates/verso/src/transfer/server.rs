@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -62,7 +63,9 @@ impl Default for Timeouts {
 
 pub struct Server {
     shared: Arc<Shared>,
-    listener: Arc<TcpListener>,
+    listener: Option<Arc<TcpListener>>,
+    #[cfg(test)]
+    addr: SocketAddr,
     accept: Option<JoinHandle<()>>,
 }
 
@@ -166,12 +169,18 @@ impl Server {
                 .spawn(move || accept_loop(&listener, &shared, &handler))?
         };
         log::info!("web app: serving on {addr}");
-        Ok(Server { shared, listener, accept: Some(accept) })
+        Ok(Server {
+            shared,
+            listener: Some(listener),
+            #[cfg(test)]
+            addr,
+            accept: Some(accept),
+        })
     }
 
     #[cfg(test)]
     pub fn addr(&self) -> SocketAddr {
-        self.listener.local_addr().unwrap()
+        self.addr
     }
 
     /// When the last request ended, while none is in progress.
@@ -187,10 +196,31 @@ impl Server {
         let Some(accept) = self.accept.take() else { return };
         let started = Instant::now();
         self.shared.cancel.store(true, Ordering::SeqCst);
+        self.shared.changed.notify_all();
+        let listener = self.listener.take().expect("running listener");
         // Wakes the blocked accept (Linux returns EINVAL from it).
         // SAFETY: shutdown(2) on the listener's open descriptor.
-        unsafe { libc::shutdown(self.listener.as_raw_fd(), libc::SHUT_RDWR) };
-        self.shared.changed.notify_all();
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR)
+        };
+        #[cfg(not(target_os = "linux"))]
+        {
+            // Darwin cannot shut down a listening socket. Wake accept with a
+            // local connection; its cancellation check drops it without serving.
+            let mut wake = listener.local_addr().expect("bound listener");
+            if wake.ip().is_unspecified() {
+                wake.set_ip(if wake.is_ipv4() {
+                    std::net::Ipv4Addr::LOCALHOST.into()
+                } else {
+                    std::net::Ipv6Addr::LOCALHOST.into()
+                });
+            }
+            let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
+        }
+        // The accept thread owns the last descriptor until it returns, so the
+        // port is closed when join completes, even on hosts without shutdown.
+        drop(listener);
         let _ = accept.join();
         let (open, threads) = {
             let mut conns = self.shared.conns();
@@ -708,7 +738,8 @@ mod tests {
         assert!(!handler.dir.join("upload.part").exists());
     }
 
-    /// Connects from `from`, one of the loopback addresses.
+    /// Linux routes the whole 127/8 range to loopback without extra aliases.
+    #[cfg(target_os = "linux")]
     fn connect_from(server: &Server, from: std::net::Ipv4Addr) -> TcpStream {
         use std::os::fd::FromRawFd;
         let SocketAddr::V4(to) = server.addr() else { unreachable!() };
@@ -734,15 +765,22 @@ mod tests {
     }
 
     #[test]
-    fn limits_connections_and_tracks_activity() {
+    fn limits_connections_from_one_address() {
+        let (server, _handler, _dir) = server(Timeouts::default());
+        let _idle = (0..MAX_PER_CLIENT).map(|_| connect(&server)).collect::<Vec<_>>();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut extra = connect(&server);
+        let started = Instant::now();
+        assert!(closed(&mut extra) && started.elapsed() < Duration::from_secs(2), "kept beyond the per-address limit");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn limits_total_connections_and_tracks_activity() {
         let (server, _handler, _dir) = server(Timeouts::default());
         let [a, b, c] = [1, 2, 3].map(|n| std::net::Ipv4Addr::new(127, 0, 0, n));
         let mut idle = (0..MAX_PER_CLIENT).map(|_| connect_from(&server, a)).collect::<Vec<_>>();
         std::thread::sleep(Duration::from_millis(100));
-        // One address beyond its share is closed at once.
-        let mut extra = connect_from(&server, a);
-        let started = Instant::now();
-        assert!(closed(&mut extra) && started.elapsed() < Duration::from_secs(2), "kept beyond the per-address limit");
         idle.extend((0..MAX_CONNECTIONS - MAX_PER_CLIENT).map(|_| connect_from(&server, b)));
         std::thread::sleep(Duration::from_millis(100));
         let mut waiting = connect_from(&server, c);

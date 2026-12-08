@@ -638,6 +638,8 @@ fn jailbreak_tools_are_read_only_outside_developer_mode() {
 #[test]
 fn mixed_case_paths_reach_the_same_class() {
     let env = Env::new();
+    // Keep this spelling in directory listings on case-insensitive hosts too.
+    fs::rename(env.root.join("verso"), env.root.join("VERSO")).unwrap();
     // As on FAT storage, where VERSO/data/settings.json is Verso's settings.
     fs::create_dir_all(env.root.join("VERSO/data")).unwrap();
     fs::write(env.root.join("VERSO/data/settings.json"), "{}").unwrap();
@@ -1033,7 +1035,9 @@ fn a_case_only_rename_goes_through_a_temporary_name_where_the_new_one_seems_take
     let (from, to) = (dir.path().join("notes.txt"), dir.path().join("Notes.txt"));
     fs::write(&from, "mine").unwrap();
     // Stands in for case-insensitive storage, where `to` finds `from` itself.
-    std::os::unix::fs::symlink(&from, &to).unwrap();
+    if !to.exists() {
+        std::os::unix::fs::symlink(&from, &to).unwrap();
+    }
     super::recase(&from, &to).unwrap();
     assert!(fs::symlink_metadata(&to).unwrap().is_file());
     assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
@@ -1070,7 +1074,11 @@ fn deep_folders_delete_on_a_small_stack() {
     // Connection threads have a small stack; a recursive walk ran out.
     let dir = tempfile::tempdir().unwrap();
     let top = dir.path().join("top");
-    let bottom = (0..1000).fold(top.clone(), |path, _| path.join("a"));
+    // Darwin's PATH_MAX is shorter than Linux's. Keep the same small stack
+    // and use the deepest representable tree, up to the original 1000 levels.
+    let depth = 1000.min((libc::PATH_MAX as usize).saturating_sub(top.as_os_str().len() + 3) / 2);
+    assert!(depth >= 256, "the temporary root is too long for the deep-tree check");
+    let bottom = (0..depth).fold(top.clone(), |path, _| path.join("a"));
     fs::create_dir_all(&bottom).unwrap();
     fs::write(bottom.join("f"), "x").unwrap();
     let walk = top.clone();
