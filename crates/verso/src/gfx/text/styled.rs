@@ -428,6 +428,7 @@ impl TextRenderer {
                 .weight(weight)
                 .style(if italic { fontdb::Style::Italic } else { fontdb::Style::Normal })
                 .letter_spacing(base.tracking)
+                .font_features(base.font_features())
                 .metadata(style.0 as usize | ((gray as usize) << 8))
         };
         let default_attrs = attrs(SpanStyle::default());

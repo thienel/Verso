@@ -123,7 +123,8 @@ impl Theme {
             TypeRole::BookTitle => (23.0, Weight::SemiBold, Family::Serif, INK, -0.025, 1.12),
             TypeRole::Section => (9.0, Weight::Medium, Family::Sans, SECONDARY, 0.05, 1.15),
         };
-        TextStyle::new(self.pt(pt), weight, family).gray(gray).tracking(tracking).leading(leading)
+        let style = TextStyle::new(self.pt(pt), weight, family).gray(gray).tracking(tracking).leading(leading);
+        if matches!(role, TypeRole::Value) { style.tabular_numbers() } else { style }
     }
 
     pub fn space(&self, space: Space) -> i32 {
