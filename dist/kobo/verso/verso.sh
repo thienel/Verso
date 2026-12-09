@@ -41,7 +41,6 @@ ROOT="${ONBOARD}/.adds"
 TMP="${VERSO_TMP:-/tmp/verso-redesign}"
 export VERSO_TMP="${TMP}"
 [ ! -L "${TMP}" ] || exit 1
-mkdir -p "${TMP}" || exit 1
 SYS="${VERSO_SYSROOT:-}"
 FB_SYSFS="${VERSO_FB_SYSFS:-/sys/class/graphics/fb0}"
 DEVICE=Kobo
@@ -49,6 +48,7 @@ DEVICE=Kobo
 # @include shared.sh
 
 no_links "${APP_DIR}" && no_links "${TMP}" && no_links "${LOG}" && no_links "${LOG}.old" || exit 1
+mkdir -p "${TMP}" || exit 1
 for marker in "${TMP}"/*; do no_links "${marker}" || exit 1; done
 # Stock cannot recognize the fork; the owner must serialize the reverse launch order.
 stock_pid="$(cat /tmp/verso-launcher.pid 2>/dev/null)"

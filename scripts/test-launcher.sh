@@ -6,6 +6,7 @@
 # case needs: start, ask for the update, crash, panic, hang, lose power.
 #
 #   scripts/test-launcher.sh                 all cases, with /bin/sh
+#   VERSO_TEST_FORK_PATHS=1 scripts/test-launcher.sh  fork destination/runtime guards only
 #   VERSO_TEST_SHELL="busybox sh" scripts/test-launcher.sh
 #   STEP_EVERY=3 scripts/test-launcher.sh    every third power-loss point only
 #   SWEEP=install STEP_FROM=17 STEP_EVERY=1000 KEEP=1 scripts/test-launcher.sh
@@ -434,7 +435,7 @@ launch() {
     : >"${W}/steps"
     (
         COUNT_STEPS="${COUNT_STEPS:-}" CRASH_AT="${1:-}" VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
-            VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
+            VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${TEST_TMP:-${W}/tmp}" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
             VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             VERSO_BOOT_ID="${W}/boot-id" VERSO_PRETTYVERSION="${W}/prettyversion" \
             setsid ${SH} "${R}/verso-redesign/verso-redesign.sh" </dev/null >/dev/null 2>&1 &
@@ -640,6 +641,84 @@ for boundary in install remove previous symlink journal fat-alias; do
     [ "$(cat "${R}/verso/data/settings.json")" = stock ] || fail "modified stock state"
     [ ! -e "${R}/verso/fonts/A.ttf" ] || fail "followed a link into stock fonts"
 done
+
+# Map only the fixed firmware anchors in a fixture copy of the assembled
+# launcher. Production has no environment override for this trust boundary.
+runtime_alias_fixture() {
+    fresh
+    rm -rf "${W}/var" "${W}/foreign-tmp"
+    mkdir -p "${W}/var/tmp" "${W}/foreign-tmp"
+    rmdir "${W}/tmp"
+    ln -s "${W}/var/tmp" "${W}/tmp"
+    TEST_TMP="${W}/tmp/verso-redesign"
+    sed 's@no_links_with_tmp "$1" /tmp /var/tmp@no_links_with_tmp "$1" "${VERSO_TEST_DIR}/tmp" "${VERSO_TEST_DIR}/var/tmp"@' \
+        "${W}/launcher-1.sh" >"${R}/verso-redesign/verso-redesign.sh"
+    echo stock >"${W}/foreign-tmp/sentinel"
+}
+
+begin "firmware tmp alias starts and restores the assembled launcher"
+runtime_alias_fixture
+launch
+runs_are "0.1.0"
+ui_restored_once
+absent "${TEST_TMP}/verso-launcher.lock" "${TEST_TMP}/verso-launcher.pid" "${R}/verso-redesign/running"
+[ "$(cat "${W}/foreign-tmp/sentinel")" = stock ] || fail "modified foreign data"
+
+for boundary in unexpected relative broken newline target ancestor runtime pid log sibling stock traversal; do
+    begin "firmware tmp alias refuses ${boundary} redirection before writes"
+    runtime_alias_fixture
+    case "${boundary}" in
+        unexpected) rm "${W}/tmp"; ln -s "${W}/foreign-tmp" "${W}/tmp" ;;
+        relative) rm "${W}/tmp"; ln -s var/tmp "${W}/tmp" ;;
+        broken) rm "${W}/tmp"; ln -s "${W}/missing-tmp" "${W}/tmp" ;;
+        newline)
+            rm "${W}/tmp"
+            newline_target="$(printf '%s\nx' "${W}/var/tmp")"
+            ln -s "${newline_target%x}" "${W}/tmp"
+            ;;
+        target) rmdir "${W}/var/tmp"; ln -s "${W}/foreign-tmp" "${W}/var/tmp" ;;
+        ancestor)
+            rmdir "${W}/var/tmp" "${W}/var"
+            mkdir "${W}/foreign-tmp/tmp"
+            ln -s "${W}/foreign-tmp" "${W}/var"
+            ;;
+        runtime) ln -s "${W}/foreign-tmp" "${TEST_TMP}" ;;
+        pid) mkdir "${TEST_TMP}"; ln -s "${W}/foreign-tmp/sentinel" "${TEST_TMP}/verso-launcher.pid" ;;
+        log) ln -s "${W}/foreign-tmp/sentinel" "${R}/verso-redesign/verso-redesign.log" ;;
+        sibling) TEST_TMP="${W}/tmp/verso-redesign-other" ;;
+        stock) TEST_TMP="${W}/tmp/verso" ;;
+        traversal) TEST_TMP="${W}/tmp/verso-redesign/../outside" ;;
+    esac
+    launch
+    runs_are ""
+    [ ! -s "${W}/calls" ] || fail "touched firmware before rejecting a path"
+    [ "$(cat "${W}/foreign-tmp/sentinel")" = stock ] || fail "modified foreign data"
+    [ "$(find "${W}/foreign-tmp" -type f | wc -l | tr -d ' ')" = 1 ] || fail "wrote into a redirected target"
+    case "${boundary}" in
+        runtime | pid) ;; # This directory/link was deliberately seeded.
+        *) [ ! -d "${TEST_TMP}" ] || fail "created runtime before validating ancestors" ;;
+    esac
+done
+if [ -n "${KOBO_LAUNCHER:-}" ]; then
+    begin "assembled Kobo rejects redirected tmp before creating runtime"
+    runtime_alias_fixture
+    rm "${W}/tmp"
+    ln -s "${W}/foreign-tmp" "${W}/tmp"
+    sed 's@no_links_with_tmp "$1" /tmp /var/tmp@no_links_with_tmp "$1" "${VERSO_TEST_DIR}/tmp" "${VERSO_TEST_DIR}/var/tmp"@' \
+        "${KOBO_LAUNCHER}" >"${W}/kobo-guard.sh"
+    VERSO_TEST_DIR="${W}" VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${TEST_TMP}" \
+        VERSO_LAUNCHER_BIN="${W}/bin" ${SH} "${W}/kobo-guard.sh" >/dev/null 2>&1
+    [ "$?" -ne 0 ] || fail "Kobo accepted a redirected runtime"
+    [ ! -d "${TEST_TMP}" ] || fail "Kobo created runtime before validating ancestors"
+    [ ! -s "${W}/calls" ] || fail "Kobo touched firmware before rejecting a path"
+fi
+TEST_TMP=""
+
+if [ -n "${VERSO_TEST_FORK_PATHS:-}" ]; then
+    echo "${CASES} focused fork path cases, ${FAILED} failed"
+    [ "${FAILED}" -eq 0 ]
+    exit $?
+fi
 
 begin "Amazon's screensaver unloaded while Verso runs"
 fresh
