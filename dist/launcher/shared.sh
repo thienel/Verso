@@ -25,12 +25,29 @@ owned_path() {
     esac
     return 1
 }
-no_links() {
+# Only the verified firmware alias may precede the fork runtime directory.
+# Anchor arguments keep filesystem fixtures separate from the real /tmp.
+no_links_with_tmp() {
     link_path="$1"
     while [ -n "${link_path}" ] && [ "${link_path}" != / ]; do
-        [ ! -L "${link_path}" ] || return 1
+        if [ -L "${link_path}" ]; then
+            [ "${link_path}" = "$2" ] || return 1
+            case "$1" in "$2"/verso-redesign | "$2"/verso-redesign/*) ;; *) return 1 ;; esac
+            case "$1" in */../* | */.. | */./* | */. | *//*) return 1 ;; esac
+            # Keep a sentinel so command substitution cannot trim a target's
+            # trailing newline into the approved spelling.
+            [ "$(readlink "$2" && printf x)" = "$(printf '%s\nx' "$3")" ] && [ -d "$3" ] || return 1
+            link_target="$3"
+            while [ -n "${link_target}" ] && [ "${link_target}" != / ]; do
+                [ ! -L "${link_target}" ] || return 1
+                link_target="${link_target%/*}"
+            done
+        fi
         link_path="${link_path%/*}"
     done
+}
+no_links() {
+    no_links_with_tmp "$1" /tmp /var/tmp
 }
 
 APP_DIR="${ROOT}/verso-redesign"

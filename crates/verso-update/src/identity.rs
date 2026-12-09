@@ -25,12 +25,23 @@ fn unambiguous(part: &str) -> bool {
     !part.ends_with(['.', ' ']) && !part.contains('~')
 }
 
-/// Refuse any existing symlink in a writable path, including its ancestors.
-/// This keeps a copied install from redirecting writes into stock storage.
+/// Refuse redirected paths, allowing only the verified firmware /tmp alias
+/// above this fork's runtime directory. The canonical target must be link-free.
 pub fn no_symlinks(path: &Path) -> bool {
+    no_symlinks_with_tmp(path, Path::new("/tmp"), Path::new("/var/tmp"))
+}
+
+fn no_symlinks_with_tmp(path: &Path, alias: &Path, target: &Path) -> bool {
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
     path.ancestors().all(|p| {
         (cfg!(target_os = "macos") && matches!(p.to_str(), Some("/tmp" | "/var")))
-            || !std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+            || !is_link(p)
+            || (p == alias
+                && path.starts_with(alias.join(PREFIX))
+                && !path.components().any(|c| c == Component::ParentDir)
+                && std::fs::read_link(alias).is_ok_and(|p| p.as_os_str() == target.as_os_str())
+                && target.is_dir()
+                && target.ancestors().all(|p| !is_link(p)))
     })
 }
 
@@ -52,6 +63,52 @@ pub fn writable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firmware_tmp_alias_stays_inside_the_fork_runtime() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let alias = root.join("tmp");
+        let target = root.join("var/tmp");
+        let runtime = alias.join(PREFIX);
+        std::fs::create_dir_all(target.join(PREFIX)).unwrap();
+        symlink(&target, &alias).unwrap();
+        assert!(no_symlinks_with_tmp(&runtime.join("new/pid"), &alias, &target));
+        for p in
+            [alias.clone(), alias.join("verso"), alias.join("verso-redesign-other/pid"), runtime.join("../outside/pid")]
+        {
+            assert!(!no_symlinks_with_tmp(&p, &alias, &target), "{}", p.display());
+        }
+
+        let foreign = root.join("stock");
+        std::fs::create_dir(&foreign).unwrap();
+        for p in [target.join(PREFIX).join("nested"), target.join(PREFIX).join("pid")] {
+            symlink(&foreign, &p).unwrap();
+            assert!(!no_symlinks_with_tmp(&alias.join(PREFIX).join(p.file_name().unwrap()), &alias, &target));
+            std::fs::remove_file(p).unwrap();
+        }
+        std::fs::remove_dir(target.join(PREFIX)).unwrap();
+        symlink(&foreign, target.join(PREFIX)).unwrap();
+        assert!(!no_symlinks_with_tmp(&runtime.join("pid"), &alias, &target));
+        std::fs::remove_file(target.join(PREFIX)).unwrap();
+
+        std::fs::remove_file(&alias).unwrap();
+        for unexpected in [foreign.clone(), root.join("missing"), root.join("var/tmp\n")] {
+            symlink(unexpected, &alias).unwrap();
+            assert!(!no_symlinks_with_tmp(&runtime.join("pid"), &alias, &target));
+            std::fs::remove_file(&alias).unwrap();
+        }
+        symlink(&target, &alias).unwrap();
+        std::fs::remove_dir(&target).unwrap();
+        symlink(&foreign, &target).unwrap();
+        assert!(!no_symlinks_with_tmp(&runtime.join("pid"), &alias, &target));
+        std::fs::remove_file(&target).unwrap();
+        std::fs::remove_dir(root.join("var")).unwrap();
+        std::fs::create_dir(foreign.join("tmp")).unwrap();
+        symlink(&foreign, root.join("var")).unwrap();
+        assert!(!no_symlinks_with_tmp(&runtime.join("pid"), &alias, &target));
+    }
 
     #[test]
     fn foreign_and_redirected_destinations_are_refused() {
