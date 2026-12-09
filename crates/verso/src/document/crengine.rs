@@ -13,11 +13,15 @@ use anyhow::{Context, Result, bail};
 use crengine_sys as sys;
 
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
+/// crengine flags every FB2 `<body>` after the first with `NonLinear`, but
+/// Verso loads `epub.css` rather than `fb2.css`; this turns that attribute
+/// into the non-linear flow hint for FB2 books only.
+const FB2_CSS: &str = "body[NonLinear] { -cr-hint: non-linear; }\n";
 
 use super::{
-    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageMap, PageMapEntry, Paragraphs,
-    Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry,
-    Typography, ViewerImage, ViewerPixels,
+    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry,
+    Paragraphs, Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange,
+    TextShaping, TocEntry, Typography, ViewerImage, ViewerPixels,
 };
 use crate::geom::Rect;
 use crate::gfx::ColorMode;
@@ -28,10 +32,21 @@ fn screen_rect(r: &sys::VersoCreRect) -> Rect {
 
 /// crengine's gamma table without correction; `Typography::contrast` steps from it.
 const GAMMA_NONE: c_int = 15;
-/// Characters per synthetic page when a book provides no page map.
-const SYNTHETIC_PAGE_CHARS: c_int = 1024;
-/// Upper limit for crengine's on-disk document cache.
-const CACHE_MAX_BYTES: c_int = 64 << 20;
+/// Target ceiling for crengine's on-disk document cache (256 MiB), capped at
+/// a quarter of free space on the cache filesystem.
+const CACHE_MAX_BYTES: u64 = 256 << 20;
+/// Fallback cache limit when free space on the cache filesystem can't be read.
+const CACHE_FALLBACK_BYTES: c_int = 64 << 20;
+/// Never let the cache claim more than this fraction of free space.
+const CACHE_FREE_DIVISOR: u64 = 4;
+
+/// Picks crengine's cache limit from the filesystem's free space: up to
+/// [`CACHE_MAX_BYTES`], capped at a quarter of free space (and `c_int::MAX`).
+pub(crate) fn cache_limit_for(free_bytes: Option<u64>) -> c_int {
+    let Some(free) = free_bytes else { return CACHE_FALLBACK_BYTES };
+    let cap = CACHE_MAX_BYTES.min(free / CACHE_FREE_DIVISOR).min(c_int::MAX as u64);
+    cap as c_int
+}
 /// The font list's file in crengine's cache folder, which crengine leaves
 /// alone (it only removes `.cr3` files it doesn't list).
 const FONT_LIST: &str = "fonts.list";
@@ -98,7 +113,7 @@ fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(u
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_nanos() as u64);
-            let file = cstr(&path)?;
+            let Ok(file) = cstr(&path) else { continue };
             if let Some(entry) =
                 known.get(path.as_path()).filter(|f| f.len == meta.len() && f.modified_ns == modified_ns)
                 && let Ok(faces) = CString::new(entry.faces.as_str())
@@ -232,6 +247,14 @@ pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) ->
 
 impl CreEngine {
     pub fn new(paths: Paths, dpi: u32) -> Result<Self> {
+        let free = paths.cache.as_deref().and_then(|dir| {
+            let _ = std::fs::create_dir_all(dir);
+            crate::update::download::free_space(dir).ok()
+        });
+        Self::with_cache_limit(paths, dpi, cache_limit_for(free))
+    }
+
+    pub(crate) fn with_cache_limit(paths: Paths, dpi: u32, cache_max_bytes: c_int) -> Result<Self> {
         let started = Instant::now();
         let hyph = cstr(&paths.engine_data.join("hyph"))?;
         let cache = match &paths.cache {
@@ -243,7 +266,7 @@ impl CreEngine {
         };
         let cache_ptr = cache.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
         unsafe { sys::verso_cre_set_logger(log_message) };
-        if unsafe { sys::verso_cre_init(hyph.as_ptr(), cache_ptr, CACHE_MAX_BYTES) } != 0 {
+        if unsafe { sys::verso_cre_init(hyph.as_ptr(), cache_ptr, cache_max_bytes) } != 0 {
             bail!("crengine failed to start");
         }
         let fonts_started = Instant::now();
@@ -257,10 +280,12 @@ impl CreEngine {
         let engine = Self { paths, dpi, faces, available_faces, fallback: RefCell::new(String::new()) };
         engine.apply_fallback("");
         log::info!(
-            "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, font hash {:08x}",
+            "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, \
+             font hash {:08x}, cache limit {} MiB",
             fonts_started.elapsed(),
             started.elapsed(),
-            unsafe { sys::verso_cre_font_list_hash() }
+            unsafe { sys::verso_cre_font_list_hash() },
+            cache_max_bytes >> 20
         );
         Ok(engine)
     }
@@ -292,6 +317,20 @@ impl CreEngine {
         if self.paths.cache.is_some() {
             anyhow::ensure!(unsafe { sys::verso_cre_cache_reload() } == 0, "couldn't reload the book cache index");
         }
+        Ok(())
+    }
+
+    /// Keeps MRU index 0 pinned in crengine's cache index so background
+    /// pre-layout never evicts or displaces the reader's last-opened book.
+    pub fn keep_cache_top(&self, keep: bool) {
+        unsafe { sys::verso_cre_cache_keep_top(keep as c_int) };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_cache_for_test(&self, dir: &Path, max_bytes: c_int) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let c = cstr(dir)?;
+        anyhow::ensure!(unsafe { sys::verso_cre_cache_init(c.as_ptr(), max_bytes) } == 0, "couldn't switch book cache");
         Ok(())
     }
 
@@ -349,6 +388,11 @@ impl CreEngine {
                 let md_css = CString::new(MARKDOWN_CSS)?;
                 if sys::verso_cre_append_stylesheet(raw, md_css.as_ptr()) != 0 {
                     log::warn!("could not append Markdown stylesheet");
+                }
+            } else if format == Some(BookFormat::Fb2) {
+                let fb2_css = CString::new(FB2_CSS)?;
+                if sys::verso_cre_append_stylesheet(raw, fb2_css.as_ptr()) != 0 {
+                    log::warn!("could not append FB2 stylesheet");
                 }
             }
             sys::verso_cre_set_shaping(
@@ -615,6 +659,7 @@ impl Document for CreDocument {
             start_rtl: endpoints & 4 != 0,
             end_rtl: endpoints & 8 != 0,
             rects,
+            context: if mode == 0 { self.selection_context()? } else { None },
         }))
     }
 
@@ -747,6 +792,59 @@ impl Document for CreDocument {
         Some((offsets, length))
     }
 
+    fn resolve_toc(&mut self, restart: bool, budget: std::time::Duration) -> Result<bool> {
+        // Entries per call: on a huge book the Kindle took 2–6 ms each.
+        const STEP: c_int = 8;
+        let started = Instant::now();
+        let mut restart = restart;
+        loop {
+            let r = unsafe { sys::verso_cre_toc_resolve(self.raw, c_int::from(restart), STEP) };
+            anyhow::ensure!(r >= 0, "couldn't work out the contents' pages");
+            if r == 1 {
+                return Ok(true);
+            }
+            restart = false;
+            if started.elapsed() >= budget {
+                return Ok(false);
+            }
+        }
+    }
+
+    fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
+        self.counted = true;
+        let n = unsafe { sys::verso_cre_hidden_ranges(self.raw, std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![sys::VersoCreRange::default(); n as usize];
+        let got = unsafe { sys::verso_cre_hidden_ranges(self.raw, buf.as_mut_ptr(), n) }.clamp(0, n) as usize;
+        buf.truncate(got);
+        buf.into_iter().map(|r| (r.start, r.end)).collect()
+    }
+
+    fn page_list(&mut self) -> PageList {
+        let n = unsafe { sys::verso_cre_pages(self.raw, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return PageList::default();
+        }
+        // Only a book with non-linear flows has pages outside the main one.
+        let with_flows = self.has_non_linear_flows();
+        let mut starts = vec![0u16; n as usize];
+        let mut flows = vec![0u16; if with_flows { n as usize } else { 0 }];
+        let flows_out = if with_flows { flows.as_mut_ptr() } else { std::ptr::null_mut() };
+        let got = unsafe { sys::verso_cre_pages(self.raw, starts.as_mut_ptr(), flows_out, n) }.clamp(0, n) as usize;
+        starts.truncate(got);
+        flows.truncate(got);
+        if flows.iter().all(|&f| f == 0) {
+            flows.clear();
+        }
+        PageList { starts, flows }
+    }
+
+    fn has_non_linear_flows(&mut self) -> bool {
+        unsafe { sys::verso_cre_has_non_linear_flows(self.raw) != 0 }
+    }
+
     fn toc(&mut self) -> Result<Vec<TocEntry>> {
         let n = unsafe { sys::verso_cre_toc_count(self.raw) };
         anyhow::ensure!(n >= 0, "couldn't read contents");
@@ -767,6 +865,11 @@ impl Document for CreDocument {
                     sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_LEVEL, std::ptr::null_mut(), 0)
                 }
                 .max(1) as usize,
+                y: u16::try_from(unsafe {
+                    sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_Y, std::ptr::null_mut(), 0)
+                })
+                .ok()
+                .filter(|&y| y <= 10_000),
             });
         }
         entries.sort_by_key(|e| e.page);
@@ -774,11 +877,27 @@ impl Document for CreDocument {
     }
 
     fn page_map(&mut self) -> PageMap {
-        self.read_page_map(SYNTHETIC_PAGE_CHARS)
-    }
-
-    fn kept_page_map(&mut self) -> PageMap {
-        self.read_page_map(0)
+        let n = unsafe { sys::verso_cre_pagemap_count(self.raw) };
+        let mut entries = Vec::with_capacity(n.max(0) as usize);
+        for i in 0..n {
+            let page = unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_PAGE, std::ptr::null_mut(), 0)
+            };
+            if page < 0 {
+                continue;
+            }
+            let Ok(raw) = read_string(|buf, len| unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_LABEL, buf, len)
+            }) else {
+                continue;
+            };
+            let label = super::clean_label(&raw);
+            if label.is_empty() {
+                continue;
+            }
+            entries.push(PageMapEntry { label, page: page as usize });
+        }
+        PageMap { entries }
     }
 
     fn metadata(&mut self) -> Metadata {
@@ -857,36 +976,6 @@ fn cstr(path: &Path) -> Result<CString> {
 }
 
 impl CreDocument {
-    /// The page map; `synthetic_chars` 0 reads only one the book or the
-    /// cache has, without building a synthetic one (empty when there is none).
-    fn read_page_map(&mut self, synthetic_chars: c_int) -> PageMap {
-        let mut is_doc_provided: c_int = 0;
-        let n = unsafe { sys::verso_cre_pagemap_count(self.raw, synthetic_chars, &mut is_doc_provided) };
-        if n <= 0 {
-            return PageMap::default();
-        }
-        let mut entries = Vec::with_capacity(n as usize);
-        for i in 0..n {
-            let page = unsafe {
-                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_PAGE, std::ptr::null_mut(), 0)
-            };
-            if page < 0 {
-                continue;
-            }
-            let Ok(raw) = read_string(|buf, len| unsafe {
-                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_LABEL, buf, len)
-            }) else {
-                continue;
-            };
-            let label = super::clean_label(&raw);
-            if label.is_empty() {
-                continue;
-            }
-            entries.push(PageMapEntry { label, page: page as usize });
-        }
-        PageMap { publisher: is_doc_provided != 0, entries }
-    }
-
     /// Writes the layout to the cache file now (closing saves later changes
     /// too), so a process killed after this keeps the layout.
     pub fn save_cache(&mut self) -> Result<()> {
@@ -1195,6 +1284,35 @@ impl CreDocument {
         }
         let rects = self.selection_rects().ok()?;
         Some((rects, if lined { self.selection_lines() } else { Vec::new() }))
+    }
+
+    /// The lookup context of the last word select.
+    fn selection_context(&self) -> Result<Option<super::LookupContext>> {
+        let (mut anchor, mut spaced) = (0, 0);
+        let n = unsafe { sys::verso_cre_selection_context(self.raw, &mut anchor, &mut spaced) };
+        anyhow::ensure!((0..=64).contains(&n) && (0..n.max(1)).contains(&anchor), "invalid lookup context");
+        if n == 0 {
+            return Ok(None);
+        }
+        let mut text = String::new();
+        let mut units = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let field =
+                |field| read_string(|buf, len| unsafe { sys::verso_cre_selection_unit(self.raw, i, field, buf, len) });
+            if i > 0 && spaced != 0 {
+                text.push(' ');
+            }
+            let start = text.len();
+            text.push_str(&field(sys::VERSO_CRE_SELECTION_TEXT)?);
+            units.push(super::ContextUnit {
+                span: start..text.len(),
+                range: TextRange {
+                    start: Position(field(sys::VERSO_CRE_SELECTION_START)?),
+                    end: Position(field(sys::VERSO_CRE_SELECTION_END)?),
+                },
+            });
+        }
+        Ok(Some(super::LookupContext { text, units, anchor: anchor as usize }))
     }
 
     /// The screen rectangles of the last select or annotation geometry.

@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 
 use crate::page_layout::{PageLayout, PageNumbers};
+use crate::reader::hidden::Hidden;
 
 pub use crengine::{CreDocument, CreEngine};
 
@@ -299,6 +300,30 @@ pub struct Selection {
     /// were laid out right to left: each handle sits on its endpoint's logical edge.
     pub start_rtl: bool,
     pub end_rtl: bool,
+    /// What a long-press ([`SelectionQuery::Word`]) found around the selected
+    /// unit, for dictionary lookup to find a longer match; `None` for other
+    /// queries and documents without it.
+    pub context: Option<LookupContext>,
+}
+
+/// The units around a long-pressed word, in reading order within its
+/// paragraph: grapheme clusters in scripts written without spaces (Chinese,
+/// Japanese, Thai, Lao, Khmer, Burmese), where the selection is one cluster,
+/// and words in the same clause otherwise. Furigana are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookupContext {
+    /// The units' text: words joined by one space, clusters joined directly.
+    pub text: String,
+    pub units: Vec<ContextUnit>,
+    /// The selected unit's index.
+    pub anchor: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextUnit {
+    /// Its bytes in [`LookupContext::text`].
+    pub span: std::ops::Range<usize>,
+    pub range: TextRange,
 }
 
 /// The text under a highlight rectangle, for placing underlines and
@@ -384,6 +409,19 @@ pub struct TocEntry {
     pub level: usize,
     pub page: usize,
     pub position: Position,
+    /// Where the entry starts, in ten-thousandths of the book's height (the
+    /// units of `PageList::starts`); None when unknown.
+    pub y: Option<u16>,
+}
+
+/// The pages of a layout, for main page numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageList {
+    /// Where each page starts, in ten-thousandths of the book's height.
+    pub starts: Vec<u16>,
+    /// Each page's flow (0 main text, above 0 a non-linear flow); empty when
+    /// every page is main text.
+    pub flows: Vec<u16>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -392,12 +430,11 @@ pub struct PageMapEntry {
     pub page: usize,
 }
 
-/// Stable book page numbers: either from the publisher (EPUB page-list /
-/// pageMap / NCX pageList) or synthetic (~1024 chars per page), sorted by
-/// screen page.
+/// The publisher's page numbers (EPUB page-list / pageMap / NCX pageList),
+/// sorted by screen page. Empty when the book has none: everything that
+/// would show book pages shows screen pages then.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageMap {
-    pub publisher: bool,
     pub entries: Vec<PageMapEntry>,
 }
 
@@ -492,14 +529,33 @@ impl PageMap {
 pub struct PageNumbering<'a> {
     pub map: &'a PageMap,
     pub mode: PageNumbers,
+    /// Hidden pages: screen page numbers count main pages only, and a hidden
+    /// page shows its place in its run. `Hidden::none()` for raw numbers
+    /// (highlights and exports).
+    pub hidden: &'a Hidden,
 }
 
 impl PageNumbering<'_> {
+    /// Screen pages: `Screen` mode, or a book without a page map.
+    fn screen(self) -> bool {
+        self.mode == PageNumbers::Screen || self.map.is_empty()
+    }
+
+    /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
+    /// hidden page).
     pub fn point_label(self, screen_page: usize) -> Option<String> {
+        if self.screen() {
+            return Some(self.hidden.point_label(screen_page));
+        }
         self.map.point_label(self.mode, screen_page)
     }
 
+    /// `PageMap::position_label`, with main screen page numbers and total
+    /// (`"[i / n]"` on a hidden page).
     pub fn position_label(self, screen_page: usize, screen_pages: usize) -> Option<String> {
+        if self.screen() && screen_pages > 0 {
+            return Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages));
+        }
         self.map.position_label(self.mode, screen_page, screen_pages)
     }
 }
@@ -597,15 +653,29 @@ pub trait Document {
     /// Text offsets of `positions` (e.g. chapter starts) and the book's
     /// text length. None when the book has no text.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
-    fn toc(&mut self) -> Result<Vec<TocEntry>>;
-    /// The page map: the publisher's, else a synthetic one (built when
-    /// the book has none, which can take seconds).
-    fn page_map(&mut self) -> PageMap {
-        PageMap::default()
+    /// Merged, sorted `[start, end)` character-offset ranges of marked
+    /// non-linear blocks (footnotes, endnotes, `linear="no"` spine items).
+    /// Empty when the format has none (e.g. PDF).
+    fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
+        Vec::new()
     }
-    /// The page map only if the book or its cache already has one; never
-    /// builds a synthetic one.
-    fn kept_page_map(&mut self) -> PageMap {
+    /// Where each page of the current layout starts and its flow, in one
+    /// pass over the pages. Empty where the format has neither (e.g. PDF).
+    fn page_list(&mut self) -> PageList {
+        PageList::default()
+    }
+    /// Whether the engine recorded any non-linear flows for this document.
+    fn has_non_linear_flows(&mut self) -> bool {
+        false
+    }
+    fn toc(&mut self) -> Result<Vec<TocEntry>>;
+    /// Works out the contents' pages for about `budget` (`restart` after a
+    /// layout); true once `toc()` reads them without more work.
+    fn resolve_toc(&mut self, _restart: bool, _budget: std::time::Duration) -> Result<bool> {
+        Ok(true)
+    }
+    /// The publisher's page map; empty when the book has none.
+    fn page_map(&mut self) -> PageMap {
         PageMap::default()
     }
     fn metadata(&mut self) -> Metadata;

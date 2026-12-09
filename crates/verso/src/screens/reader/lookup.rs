@@ -1,6 +1,7 @@
 //! Selection and lookup glue: `selection_context`, `selected_rect`,
 //! `handle_cover`, `selection_released` and `open_passage_actions` for the
-//! selection; `lookup` opens the card, with `dictionary_service`,
+//! selection; `lookup` opens the card and `fit_selection` resizes the
+//! selection to its match, with `dictionary_service`,
 //! `dictionary_selection`, `online_languages` and `save_choice`.
 use super::*;
 
@@ -15,12 +16,11 @@ impl Reader {
     pub(super) fn dictionary_selection(&self, state: &crate::store::BookState) -> crate::dictionary::sets::Selection {
         crate::dictionary::sets::Selection { book_set: state.dictionary_set.clone(), language: self.book_language() }
     }
-    /// Saves something chosen in the lookup card with the book.
-    pub(super) fn save_choice(&mut self, choose: impl FnOnce(&mut crate::store::BookState)) -> anyhow::Result<()> {
-        self.flush_position()?;
-        let mut state = self.store.book_to_edit(&self.id)?;
-        choose(&mut state);
-        self.store.save_book(&self.id, &state)
+    /// Saves something chosen in the lookup card with the book, through the
+    /// position FIFO like every write about it, and waits so a failure can
+    /// be shown and the next card reads it back.
+    pub(super) fn save_choice(&mut self, choice: crate::store::position::Choice) -> anyhow::Result<()> {
+        self.persistence.save_choice(choice)
     }
     /// The overlay drawn over the selection, which hides the handles of lines
     /// under it.
@@ -64,7 +64,9 @@ impl Reader {
         let languages = self.online_languages(&state, &settings);
         let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages);
         let offer = self.store.updates().offer("wordforms-ru");
-        let mut lookup = Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs)
+        // A long-pressed word (not a drag) comes with the units around it.
+        let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);
+        let mut lookup = Lookup::in_context(query, context, service, cx.theme, self.screen, word, selection, tabs)
             .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
             .with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {
@@ -72,6 +74,16 @@ impl Reader {
         }
         self.overlay = Overlay::Lookup(Box::new(lookup));
         cx.redraw();
+    }
+    /// Resizes the book's selection to the span the card's shown dictionary
+    /// matched, which may be longer or shorter than the long-pressed word.
+    pub(super) fn fit_selection(&mut self) {
+        let Overlay::Lookup(lookup) = &self.overlay else { return };
+        if let Some(units) = lookup.book_units()
+            && let Some(context) = self.selection_context()
+        {
+            self.selection.fit(units, context, &self.worker);
+        }
     }
     pub(super) fn selection_released(&mut self, cx: &mut EventCx) {
         if let Some(text) = self.selection.take_released() {

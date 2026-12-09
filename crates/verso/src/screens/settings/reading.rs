@@ -39,7 +39,7 @@ pub(super) fn tap_zones_summary(s: &Settings) -> String {
     join(&[Some(ZONE_NAMES[zones_index(s.tap_zones)].into()), (!s.rtl_page_turns).then(|| "RTL off".into())])
 }
 
-pub(super) fn page_numbers_summary(s: &Settings) -> String {
+pub(super) fn pages_summary(s: &Settings) -> String {
     PAGE_NUMBER_NAMES[page_numbers_index(s.page_numbers())].into()
 }
 
@@ -71,15 +71,23 @@ impl Page for ReadingPage {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         let s = store.settings();
-        let mut switches = Vec::new();
+        let mut rest = vec![
+            Row::link("highlights", PageId::Highlights.title())
+                .value(PageId::Highlights.summary(store))
+                .opens(PageId::Highlights),
+            Row::link("progress_sync", PageId::ProgressSync.title())
+                .value(PageId::ProgressSync.summary(store))
+                .keywords(&["bookorbit", "server", "position"])
+                .opens(PageId::ProgressSync),
+        ];
         if store.has_page_buttons() {
-            switches.push(
+            rest.push(
                 Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
                     .note("Each button turns the other way.")
                     .keywords(&["reverse", "keys"]),
             );
         }
-        switches.push(
+        rest.push(
             Row::switch("koreader", "Check KOReader progress", s.koreader_progress)
                 .note("When you open a book, offer KOReader’s newer position.")
                 .keywords(&["sync", "position"]),
@@ -90,23 +98,12 @@ impl Page for ReadingPage {
                 Row::link("page_layout", PageId::PageLayout.title())
                     .value(PageId::PageLayout.summary(store))
                     .opens(PageId::PageLayout),
-                Row::link("page_numbers", PageId::PageNumbers.title())
-                    .value(PageId::PageNumbers.summary(store))
-                    .opens(PageId::PageNumbers),
-            ]),
-            Section::new(vec![
+                Row::link("pages", PageId::Pages.title()).value(PageId::Pages.summary(store)).opens(PageId::Pages),
                 Row::link("tap_zones", PageId::TapZones.title())
                     .value(PageId::TapZones.summary(store))
                     .opens(PageId::TapZones),
-                Row::link("highlights", PageId::Highlights.title())
-                    .value(PageId::Highlights.summary(store))
-                    .opens(PageId::Highlights),
-                Row::link("progress_sync", PageId::ProgressSync.title())
-                    .value(PageId::ProgressSync.summary(store))
-                    .keywords(&["bookorbit", "server", "position"])
-                    .opens(PageId::ProgressSync),
             ]),
-            Section::new(switches),
+            Section::new(rest),
         ]
     }
 
@@ -117,8 +114,8 @@ impl Page for ReadingPage {
             ("page_layout", RowEvent::Tap) => {
                 return Action::Push(PageId::PageLayout.open(cx.theme, cx.screen, &self.env));
             }
-            ("page_numbers", RowEvent::Tap) => {
-                return Action::Push(PageId::PageNumbers.open(cx.theme, cx.screen, &self.env));
+            ("pages", RowEvent::Tap) => {
+                return Action::Push(PageId::Pages.open(cx.theme, cx.screen, &self.env));
             }
             ("tap_zones", RowEvent::Tap) => {
                 return Action::Push(PageId::TapZones.open(cx.theme, cx.screen, &self.env));
@@ -138,19 +135,20 @@ impl Page for ReadingPage {
 }
 
 /// Settings → Reading → Page numbers: Screen pages or Book pages.
-pub(super) struct PageNumbersPage {
+/// U2 retains the exclusion settings on disk but defers their controls and effects.
+pub(super) struct PagesPage {
     store: Store,
 }
 
-impl PageNumbersPage {
+impl PagesPage {
     pub(super) fn new(store: Store) -> Self {
         Self { store }
     }
 }
 
-impl Page for PageNumbersPage {
+impl Page for PagesPage {
     fn id(&self) -> PageId {
-        PageId::PageNumbers
+        PageId::Pages
     }
 
     fn sections(&self) -> Vec<Section> {
@@ -171,9 +169,12 @@ impl Page for PageNumbersPage {
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
-        if let ("page_numbers", RowEvent::Choose(i)) = (id, event) {
-            save(&self.store, cx, "page numbers", |s| s.page_numbers = Some(PageNumbers::ALL[i]));
-        }
+        match (id, event) {
+            ("page_numbers", RowEvent::Choose(i)) => {
+                save(&self.store, cx, "page numbers", |s| s.page_numbers = Some(PageNumbers::ALL[i]))
+            }
+            _ => false,
+        };
         Action::None
     }
 }
@@ -365,11 +366,23 @@ mod tests {
             assert_eq!(store.settings().koreader_progress, on);
             draw(&mut page, &t, screen);
         }
-        let mut numbers = SettingsPage::new(&t, screen, store.clone(), PageNumbersPage::new(store.clone()));
+        let mut numbers = SettingsPage::new(&t, screen, store.clone(), PagesPage::new(store.clone()));
         draw(&mut numbers, &t, screen);
         let book = numbers.control("page_numbers").columns(2, 0)[1];
         tap(&mut numbers, &t, screen, book);
         assert_eq!(store.settings().page_numbers(), PageNumbers::Book);
+        // Deferred preferences survive unrelated settings changes; their controls
+        // and row handlers are absent.
+        store
+            .update_settings(|s| {
+                s.hide_notes = true;
+                s.skip_hidden = true;
+            })
+            .unwrap();
+        assert!(!numbers.row_ids().contains(&"hide_notes") && !numbers.row_ids().contains(&"skip_hidden"));
+
+        assert!(store.settings().hide_notes && store.settings().skip_hidden);
+        assert_eq!(pages_summary(&store.settings()), "Book pages");
         let buttons = store.clone().with_page_buttons(true);
         let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(env(&buttons)));
         draw(&mut page, &t, screen);

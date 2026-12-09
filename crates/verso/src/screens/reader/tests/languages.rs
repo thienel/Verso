@@ -212,6 +212,7 @@ fn an_untagged_books_shaping_follows_its_library_title() {
     assert_eq!(r.effective_shaping(), TextShaping::Full);
     // The engine names it in Latin: the shaping opening chose stays.
     let opened = Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Metadata { title: "Rihla".into(), ..Metadata::default() },
         toc: vec![],
@@ -221,6 +222,8 @@ fn an_untagged_books_shaping_follows_its_library_title() {
         part: 0,
         lost: false,
         pdf: None,
+        flows: vec![],
+        starts: vec![],
     };
     test_cx(&theme, |cx| r.receive(opened, cx));
     assert_eq!(r.metadata.title, "Rihla");

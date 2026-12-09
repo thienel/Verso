@@ -206,6 +206,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
     };
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: 1,
             metadata: Metadata::default(),
             toc: Vec::new(),
@@ -215,6 +216,8 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         },
         &mut cx,
     );
@@ -315,6 +318,13 @@ fn end_reader(name: &str, pages: usize, at: usize, saved: BookState) -> (Reader,
 }
 
 fn tap_side(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action {
+    let action = tap_unpresented(r, theme, forward, next);
+    r.after_present();
+    action
+}
+
+/// `tap_side` without the frame reaching the screen.
+fn tap_unpresented(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action {
     r.cache.insert(test_page(1, next), (r.target, 0));
     let p = crate::geom::Point::new(if forward { 550 } else { 50 }, 400);
     let mut action = Action::None;
@@ -322,7 +332,6 @@ fn tap_side(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action
         r.on_gesture(Gesture::Down(p), cx);
         action = r.on_gesture(Gesture::Tap(p), cx);
     });
-    r.after_present();
     action
 }
 
@@ -373,6 +382,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     test_cx(&theme, |cx| {
         opened.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 1,
                 metadata: Metadata::default(),
                 toc: Vec::new(),
@@ -382,6 +392,8 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -390,8 +402,15 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     opened.after_present();
     not_marked(&mut opened, "the position restored on open");
 
+    // Like its position, the mark waits for the page to reach the screen:
+    // a sleep before then saves neither, the frame after waking both.
+    r.after_present();
+    tap_unpresented(&mut r, &theme, true, 4);
+    r.on_sleep();
+    let state = r.store.book("book");
+    assert!(!state.finished && state.page == 3, "nothing saved for an unseen page");
     // A forward turn onto the last page marks it, with nothing drawn but the page.
-    tap_side(&mut r, &theme, true, 4);
+    r.after_present();
     assert!(matches!(r.overlay, Overlay::None));
     let state = saved_state(&mut r);
     assert!(state.finished && !state.rereading && state.status_at > 0 && state.page == 4);
@@ -442,8 +461,13 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     tap_at(&mut r, &theme, undo.center());
     r.next_book(crate::document::prelayout::next_in_folder(&index, &folder.join("Book 2.epub")).cloned());
 
-    // Reached by a jump, so not yet marked: the tap past marks it.
-    let (undo, _, next) = open(&mut r);
+    // Reached by a jump, so not yet marked: the tap past marks it, once
+    // the sheet is on screen.
+    tap_unpresented(&mut r, &theme, true, 4);
+    assert!(!saved_state(&mut r).finished, "not before the sheet shows");
+    r.after_present();
+    let Overlay::End(sheet) = &r.overlay else { panic!("the sheet opens") };
+    let (undo, _, next) = sheet.buttons();
     assert!(next.is_some(), "the folder has a next book");
     assert_eq!(r.next_book.as_ref().map(|b| b.metadata.title.as_str()), Some("The Book 10"));
     let marked = saved_state(&mut r);
@@ -663,6 +687,7 @@ fn an_untitled_book_is_named_by_its_file() {
     let (mut r, _) = test_reader("untitled");
     r.book_path = Some("/books/Field Notes.pdf".into());
     let opened = |title: &str| Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Metadata { title: title.into(), ..Metadata::default() },
         toc: vec![],
@@ -672,6 +697,8 @@ fn an_untitled_book_is_named_by_its_file() {
         part: 0,
         lost: false,
         pdf: None,
+        flows: vec![],
+        starts: vec![],
     };
     test_cx(&theme, |cx| r.receive(opened(""), cx));
     assert_eq!(r.metadata.title, "Field Notes");

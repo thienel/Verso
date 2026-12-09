@@ -110,6 +110,11 @@ fn incremental_discovery_failures_moves_and_missing_subtrees() -> Result<()> {
     let changed = run(&root, &moved.index, false);
     assert_eq!(changed.metadata_reads, 1);
     assert_eq!(changed.index.books.iter().find(|b| b.path == moved_path).unwrap().id, id);
+    // A changed book whose metadata can't be read keeps what was shown.
+    std::fs::write(&moved_path, b"broken mid-edit")?;
+    let unreadable = run(&root, &changed.index, false);
+    let book = unreadable.index.books.iter().find(|b| b.path == moved_path).unwrap();
+    assert_eq!((book.metadata.title.as_str(), book.error.is_some()), ("Edited", true));
     let hidden_root = root.with_extension("unavailable");
     std::fs::rename(&root, &hidden_root)?;
     let inaccessible = run(&root, &changed.index, false);
@@ -535,6 +540,44 @@ fn checkpoints_can_resume_and_worker_stops_without_consuming_results() -> Result
     }
     drop(worker); // Does not block on an unconsumed result channel.
     std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn an_index_that_cant_be_read_is_never_saved_over() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let library = dir.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    fixture(&library.join("book.epub"), "<package/>", &[])?;
+    let store = Store::at(dir.path().join("state"));
+    let saved = dir.path().join("state/library.json");
+    std::fs::create_dir_all(saved.parent().unwrap())?;
+    // A newer Verso's index, which doesn't parse as this one.
+    let newer = br#"{"version":99,"books":[{"renamed":true}]}"#;
+    std::fs::write(&saved, newer)?;
+    let worker = Worker::new(store.clone(), vec![library.clone()], Waker::new(|| {}));
+    let finished = |errors: bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = worker.take_status()
+                && !status.working
+                && status.errors.is_empty() != errors
+            {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the pass never finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let status = finished(true);
+    assert!(status.errors.iter().any(|e| e.contains("Couldn't read the library index")), "{:?}", status.errors);
+    assert_eq!(std::fs::read(&saved)?, newer, "neither the checkpoint nor the pass saved");
+    // The next pass reads the file again; gone now, the scan is saved.
+    std::fs::remove_file(&saved)?;
+    worker.rescan();
+    finished(false);
+    drop(worker);
+    assert_eq!(store.library().books.len(), 1);
     Ok(())
 }
 

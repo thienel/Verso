@@ -30,7 +30,8 @@
 //!   pulls or sends on its triggers. Automatic checking asks at an open or
 //!   a wake only while that moment's toggle (`check_on_open`,
 //!   `check_on_wake`) is on.
-//! - Network errors back off (1, 5, 15 min, or the server's `Retry-After`)
+//! - Network errors back off (1, 5, 15 min, or the server's longer
+//!   `Retry-After`, at most an hour)
 //!   and keep `pending`; the thread retries a flush when the back-off ends.
 //!   A 401 stops automatic sync until the login changes. *Sync now* tries
 //!   regardless of both.
@@ -63,6 +64,9 @@ use std::time::{Duration, Instant};
 
 /// Network errors wait this long before the next try, step by step.
 const BACKOFF: [Duration; 3] = [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
+/// The longest `Retry-After` honoured: the header is the server's to set,
+/// and a huge value would overflow `Instant` (an abort) or stop sync.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 /// How long sleep's send may take, all requests together.
 pub const SLEEP_SEND: Duration = Duration::from_secs(3);
 /// Replies waiting to be taken; older ones are dropped (a pull for a book
@@ -268,10 +272,11 @@ impl Service {
         let (tx, rx) = mpsc::channel();
         let thread_shared = shared.clone();
         let spawned = std::thread::Builder::new().name("verso-sync".into()).spawn(move || {
-            let state = State::load(&path);
+            let state = load_state(&path);
             Worker {
                 path,
-                state,
+                loaded: state.is_some(),
+                state: state.unwrap_or_default(),
                 hooks,
                 server: None,
                 deadline: None,
@@ -460,15 +465,21 @@ impl Backoff {
     fn blocked(&self, now: Instant) -> bool {
         self.until.is_some_and(|until| now < until)
     }
-    /// `retry_after`: the server's wish, which wins over the steps.
+    /// `retry_after`: the server's wish, which may lengthen the step up to
+    /// [`MAX_RETRY_AFTER`] but never shorten it (a `0` would retry in a loop).
     fn fail(&mut self, now: Instant, retry_after: Option<Duration>) {
         let step = BACKOFF[self.failures.min(BACKOFF.len() - 1)];
         self.failures += 1;
-        self.until = Some(now + retry_after.unwrap_or(step));
+        self.until = Some(now + retry_after.map_or(step, |wish| wish.clamp(step, MAX_RETRY_AFTER.max(step))));
     }
     fn succeed(&mut self) {
         *self = Self::default();
     }
+}
+
+/// `sync-state.json`, or None (logged) when it can't be read.
+fn load_state(path: &Path) -> Option<State> {
+    State::load(path).map_err(|e| log::warn!("sync: {e:#}; reading it again before the next job")).ok()
 }
 
 /// An error for the log: a network error's text can name the server.
@@ -529,7 +540,9 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
         opened.push(OpenedBook {
             id: book.id,
             path: book.path,
-            local: Local { position: state.position, progress: state.progress, at: state.last_opened },
+            // The percentage of the whole text, as the reader pushes it, not
+            // the main-text one Home shows.
+            local: Local { progress: state.raw_progress(), position: state.position, at: state.last_opened },
         });
     }
     Some(opened)
@@ -547,6 +560,9 @@ enum SendOutcome {
 struct Worker {
     path: PathBuf,
     state: State,
+    /// `state` came from `sync-state.json`. Until it does (the file
+    /// couldn't be read), jobs wait and nothing is saved.
+    loaded: bool,
     hooks: Hooks,
     /// Built for this login and request timeout.
     server: Option<(Login, Option<Duration>, Box<dyn Server>)>,
@@ -599,6 +615,14 @@ impl Worker {
         if !config.has_login() {
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::NoLogin) });
+            }
+            return;
+        }
+        if !self.loaded() {
+            // Positions stay in `books/<id>.json`: the next open or close
+            // queues them again.
+            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+                self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
             }
             return;
         }
@@ -699,6 +723,17 @@ impl Worker {
                 self.reply(Reply::Answered { id, result });
             }
         }
+    }
+
+    /// Whether `state` is the saved one, reading the file again if it
+    /// couldn't be read before.
+    fn loaded(&mut self) -> bool {
+        if !self.loaded
+            && let Some(state) = load_state(&self.path)
+        {
+            (self.state, self.loaded) = (state, true);
+        }
+        self.loaded
     }
 
     /// Checking is Automatic, and no 401 for this login.
@@ -1006,6 +1041,9 @@ impl Worker {
     }
 
     fn save(&self) {
+        if !self.loaded {
+            return;
+        }
         if let Err(e) = self.state.save(&self.path) {
             log::warn!("sync: saving {}: {e:#}", super::state::FILE);
         }
