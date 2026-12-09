@@ -31,6 +31,7 @@ FIXTURES = ROOT / 'crates/verso/tests/fixtures'
 DEVICES = {
     'basic-167': (600, 800, 167),
     'basic-300': (1072, 1448, 300),
+    'pw5': (1236, 1648, 300),
     'pw6': (1272, 1696, 300),
     'colorsoft': (1264, 1680, 300),
     'scribe': (1860, 2480, 300),
@@ -309,9 +310,9 @@ def menu_point(size, dpi, anchor, count, index):
 
 # Folders, state and running.
 
-def out_dir(name, clean=False):
+def out_dir(name, clean=False, *, root=None):
     """screenshots/<name>/ (gitignored), emptied first if `clean`."""
-    out = ROOT / 'screenshots' / name
+    out = (Path(root) if root is not None else ROOT / 'screenshots') / name
     if clean:
         shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)

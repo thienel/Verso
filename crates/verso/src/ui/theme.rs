@@ -1,6 +1,9 @@
 //! Verso's look: grays, type scale, spacing and sizes. Defined in millimetres
 //! and points and converted for the screen's density,
-//! so the same design works on any e-reader.
+//! so the same design works on any e-reader. `text` maps frozen redesign
+//! roles to physical sizes; existing fields keep incumbent screens stable
+//! until their implementation batch adopts a role. Neither path changes
+//! document typography or scales with viewport width.
 
 use crate::gfx::{Family, TextStyle, Weight};
 
@@ -25,6 +28,40 @@ pub const FILL: u8 = 0xee;
 pub const PAPER: u8 = 0xff;
 /// The flat offset behind pop-up menus.
 pub const SHADOW: u8 = 0x88;
+
+/// Frozen UI palette mapped to the nearest exact 16-level panel gray.
+/// Dark polarity is still applied by Writer, not by these tokens.
+pub const LABEL: u8 = 0x22; // #1f1f1f
+pub const SECONDARY: u8 = 0x66;
+pub const DISABLED_TEXT: u8 = 0x88; // #8c8c8c
+pub const DISABLED_BORDER: u8 = 0xcc;
+pub const DIVIDER: u8 = 0xcc; // #d4d4d4
+pub const RULE: u8 = 0xdd; // #e3e3e3
+pub const ROW: u8 = 0xee; // #f2f2f2
+
+/// Shared redesign roles, not document formatting settings. Context-specific
+/// title fitting and dense-control exceptions remain with their screen owner.
+#[derive(Clone, Copy, Debug)]
+pub enum TypeRole {
+    Metadata,
+    Secondary,
+    Body,
+    Label,
+    Value,
+    Heading,
+    ScreenTitle,
+    BookTitle,
+    Section,
+}
+
+/// Physical whitespace between related labels, controls, groups and sections.
+#[derive(Clone, Copy, Debug)]
+pub enum Space {
+    Label,
+    Related,
+    Group,
+    Section,
+}
 
 /// Every size in pixels for one screen density.
 #[derive(Clone, Debug)]
@@ -71,6 +108,33 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Physical proposals for I2.1 owner review. At 300 dpi the 10.5 pt
+    /// label is 44 px, independently of portrait, landscape or panel width.
+    /// The frozen 13 px label is an optical reference, never a global scale.
+    pub fn text(&self, role: TypeRole) -> TextStyle {
+        let (pt, weight, family, gray, tracking, leading) = match role {
+            TypeRole::Metadata => (9.0, Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
+            TypeRole::Secondary => (10.0, Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
+            TypeRole::Body => (10.5, Weight::Regular, Family::Sans, INK, 0.0, 1.5),
+            TypeRole::Label => (10.5, Weight::Medium, Family::Sans, LABEL, 0.0, 1.2),
+            TypeRole::Value => (11.5, Weight::SemiBold, Family::Sans, INK, 0.0, 1.2),
+            TypeRole::Heading => (13.0, Weight::SemiBold, Family::Sans, INK, -0.015, 1.2),
+            TypeRole::ScreenTitle => (16.5, Weight::SemiBold, Family::Serif, INK, -0.015, 1.12),
+            TypeRole::BookTitle => (23.0, Weight::SemiBold, Family::Serif, INK, -0.025, 1.12),
+            TypeRole::Section => (9.0, Weight::Medium, Family::Sans, SECONDARY, 0.05, 1.15),
+        };
+        TextStyle::new(self.pt(pt), weight, family).gray(gray).tracking(tracking).leading(leading)
+    }
+
+    pub fn space(&self, space: Space) -> i32 {
+        self.mm(match space {
+            Space::Label => 1.0,
+            Space::Related => 2.0,
+            Space::Group => 3.0,
+            Space::Section => 4.0,
+        })
+    }
+
     pub fn for_dpi(dpi: u32) -> Self {
         let dpi = dpi as f32;
         let mm = |v: f32| (v * dpi / 25.4).round() as i32;
@@ -144,11 +208,37 @@ mod tests {
         assert_eq!(t.mm(25.4), 167);
         // Hairlines never vanish on low-density screens.
         assert_eq!(Theme::for_dpi(60).hairline, 1);
+        for dpi in [167, 300] {
+            let t = Theme::for_dpi(dpi);
+            // Width and orientation never enter the physical role mapping.
+            let label = t.text(TypeRole::Label);
+            let mm = label.size * 25.4 / dpi as f32;
+            assert!((mm - 10.5 * 25.4 / 72.0).abs() <= 0.5 * 25.4 / dpi as f32);
+            assert!(t.text(TypeRole::Metadata).size < label.size);
+            assert!(label.size < t.text(TypeRole::Heading).size);
+            assert!(t.space(Space::Label) < t.space(Space::Section));
+        }
     }
 
     #[test]
     fn grays_are_on_the_16_level_scale() {
-        for g in [INK, INK2, INK3, LINE, FILL, PAPER, SHADOW] {
+        for g in [
+            INK,
+            INK_FILL,
+            INK2,
+            INK3,
+            LINE,
+            FILL,
+            PAPER,
+            SHADOW,
+            LABEL,
+            SECONDARY,
+            DISABLED_TEXT,
+            DISABLED_BORDER,
+            DIVIDER,
+            RULE,
+            ROW,
+        ] {
             assert_eq!(g % 0x11, 0, "{g:#x}");
         }
     }

@@ -47,7 +47,7 @@ time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 
 | Font | Where | License |
 | --- | --- | --- |
-| Inter (the interface) | `assets/fonts/Inter-*`, `Inter-LICENSE.txt` | SIL Open Font License 1.1 |
+| Inter (the interface; Regular, Medium, SemiBold) | `assets/fonts/Inter-*`, `Inter-LICENSE.txt`, `Inter-Medium-SOURCE.txt` | SIL Open Font License 1.1 |
 | Literata (books) | `assets/fonts/Literata-*`, `Literata-LICENSE.txt` | SIL Open Font License 1.1 |
 | URW base 14 fonts (built into MuPDF for PDFs that don't embed theirs) | `third_party/mupdf/resources/fonts/urw/` (`OFL.txt`) | SIL Open Font License 1.1 |
 | Noto Sans (a subset, for phonetic letters and marks) | `assets/fonts/NotoSans-IPA.ttf`, `NotoSans-LICENSE.txt` | SIL Open Font License 1.1 |

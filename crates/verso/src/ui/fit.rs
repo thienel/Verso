@@ -11,6 +11,10 @@ use crate::ui::theme::Theme;
 /// as (width, height, dpi).
 pub const SCREENS: [(i32, i32, u32); 4] = [(1272, 1696, 300), (1696, 1272, 300), (600, 800, 167), (800, 600, 167)];
 
+/// I2.1 changed specimens only; do not broaden incumbent screen acceptance.
+pub const FOUNDATION_SCREENS: [(i32, i32, u32); 4] =
+    [(1236, 1648, 300), (1648, 1236, 300), (600, 800, 167), (1860, 2480, 300)];
+
 /// One sheet as `check` sees it.
 pub struct Parts {
     pub name: &'static str,

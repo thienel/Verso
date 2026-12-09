@@ -30,6 +30,8 @@ pub mod styled_sheet;
 pub mod text_sheet;
 pub mod top_drawer;
 pub mod transfer;
+#[cfg(feature = "desktop")]
+pub mod typography;
 pub mod untested;
 pub mod update;
 
