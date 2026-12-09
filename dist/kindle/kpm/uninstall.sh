@@ -32,6 +32,7 @@ PAYLOAD="${PKG_DIR}/payload"
 
 # Fork destinations are an authorization boundary, not only path syntax.
 owned_path() {
+    case "$1" in *'~'* | *./* | *. | *' '/* | *' ') return 1 ;; esac
     case "$1" in
         '' | /* | *'//'* | .. | ../* | */.. | */../* | . | ./* | */. | */./*) return 1 ;;
     esac

@@ -616,7 +616,7 @@ launch
 runs_are ""
 ! grep -q 'killall\|lipc-set-prop' "${W}/calls" || fail "touched firmware while stock was active"
 
-for boundary in install remove previous symlink journal; do
+for boundary in install remove previous symlink journal fat-alias; do
     begin "fork refuses foreign ${boundary} state"
     fresh
     mkdir -p "${R}/verso/data" "${R}/verso/fonts"
@@ -632,6 +632,7 @@ for boundary in install remove previous symlink journal; do
         symlink)
             rm -rf "${R}/verso-redesign/fonts"
             ln -s "${R}/verso/fonts" "${R}/verso-redesign/fonts" ;;
+        fat-alias) printf 'remove\tverso-redesign/.. /verso/data/settings.json\n' >>"${U}/staged/plan.txt" ;;
         journal) ln -s "${R}/verso/data/settings.json" "${U}/journal-install" ;;
     esac
     launch

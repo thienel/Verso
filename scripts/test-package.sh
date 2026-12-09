@@ -83,9 +83,10 @@ def hook(name, success):
     stock_ok(root)
 hook('install.sh', True)
 assert (root / 'verso-redesign/verso-redesign').is_file()
-for name in ['install.sh', 'uninstall.sh']:
-    listing.write_text(original + 'verso/data/settings.json\n')
-    hook(name, False)
+for forbidden in ['verso/data/settings.json', 'verso-redesign/.. /verso/data/settings.json']:
+    for name in ['install.sh', 'uninstall.sh']:
+        listing.write_text(original + forbidden + '\n')
+        hook(name, False)
 listing.write_text(original)
 # Reject an existing generated-temp link before cp could follow it.
 temp = root / 'verso-redesign/.verso-redesign.kpm-tmp'
