@@ -34,6 +34,7 @@ pub use scripts::{is_rtl_script, is_traditional_chinese, script_for_language};
 pub mod styled;
 
 const INTER_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf");
+const INTER_MEDIUM: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Medium.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../../assets/fonts/Inter-SemiBold.ttf");
 const LITERATA_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Literata-Regular.ttf");
 const LITERATA_SEMIBOLD: &[u8] = include_bytes!("../../../../assets/fonts/Literata-SemiBold.ttf");
@@ -93,7 +94,18 @@ impl Family {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weight {
     Regular,
+    Medium,
     SemiBold,
+}
+
+impl Weight {
+    fn font_weight(self) -> fontdb::Weight {
+        match self {
+            Self::Regular => fontdb::Weight::NORMAL,
+            Self::Medium => fontdb::Weight::MEDIUM,
+            Self::SemiBold => fontdb::Weight::SEMIBOLD,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -113,11 +125,13 @@ pub struct TextStyle {
     pub gray: u8,
     /// Extra space between letters, in em (0.08 = 8% of the font size).
     pub tracking: f32,
+    /// Baseline distance as a multiple of size; independent of glyph cap height.
+    pub leading: f32,
 }
 
 impl TextStyle {
     pub const fn new(size: f32, weight: Weight, family: Family) -> Self {
-        Self { size, weight, family, gray: 0, tracking: 0.0 }
+        Self { size, weight, family, gray: 0, tracking: 0.0, leading: 1.25 }
     }
 
     pub const fn gray(self, gray: u8) -> Self {
@@ -142,9 +156,13 @@ impl TextStyle {
         Self { tracking, ..self }
     }
 
+    pub const fn leading(self, leading: f32) -> Self {
+        Self { leading, ..self }
+    }
+
     /// Distance between baselines of wrapped lines.
     pub fn line_height(&self) -> f32 {
-        (self.size * 1.25).round()
+        (self.size * self.leading).round()
     }
 }
 
@@ -156,6 +174,7 @@ struct Params {
     weight: Weight,
     family: Family,
     tracking: u32,
+    leading: u32,
     width: Option<u32>,
     /// 0 = no limit.
     max_lines: usize,
@@ -169,6 +188,7 @@ impl Params {
             weight: style.weight,
             family: style.family,
             tracking: style.tracking.to_bits(),
+            leading: style.leading.to_bits(),
             width: width.map(|w| w.to_bits()),
             max_lines,
             align,
@@ -253,10 +273,10 @@ impl Families {
         }
     }
 
-    /// The weight `family` is shaped at: Inter's Regular or SemiBold, or
-    /// the interface font's nearest (SemiBold is usually its Bold).
-    fn weight(&self, family: Family, semibold: bool) -> fontdb::Weight {
-        let want = if semibold { fontdb::Weight::SEMIBOLD } else { fontdb::Weight::NORMAL };
+    /// The requested Inter weight, or the custom interface font's nearest
+    /// available upright weight (a tie chooses the heavier face).
+    fn weight(&self, family: Family, weight: Weight) -> fontdb::Weight {
+        let want = weight.font_weight();
         match (&self.ui, family) {
             (Some(ui), Family::Sans) => {
                 // A tie goes to the heavier face.
@@ -320,6 +340,7 @@ impl TextRenderer {
         let mut db = fontdb::Database::new();
         for data in [
             INTER_REGULAR,
+            INTER_MEDIUM,
             INTER_SEMIBOLD,
             LITERATA_REGULAR,
             LITERATA_SEMIBOLD,
@@ -811,7 +832,7 @@ impl TextRenderer {
             self.ensure_scripts(para);
         }
         let style = sample.style;
-        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
+        let weight = self.families.weight(style.family, style.weight);
         let attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
         let size = self.families.size(&style);
         let align = if sample.justify { Align::Justified } else { Align::Left };
@@ -929,7 +950,7 @@ impl TextRenderer {
         if max_lines > 0 && width.is_some() {
             buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(max_lines)));
         }
-        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
+        let weight = self.families.weight(style.family, style.weight);
         let mut attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
         if style.tracking != 0.0 {
             attrs = attrs.letter_spacing(style.tracking);
@@ -1135,11 +1156,12 @@ mod tests {
     }
 
     #[test]
-    fn all_six_embedded_faces_are_available() {
+    fn embedded_faces_are_available() {
         let mut t = TextRenderer::new();
         let faces: Vec<_> = t.fonts.db().faces().map(|f| (f.families[0].0.clone(), f.weight.0, f.style)).collect();
         for (name, weight, style) in [
             ("Inter", 400, fontdb::Style::Normal),
+            ("Inter", 500, fontdb::Style::Normal),
             ("Inter", 600, fontdb::Style::Normal),
             ("Literata", 400, fontdb::Style::Normal),
             ("Literata", 600, fontdb::Style::Normal),
@@ -1152,6 +1174,15 @@ mod tests {
             );
         }
         let regular = t.width("Verso", STYLE);
+        for weight in [Weight::Regular, Weight::Medium, Weight::SemiBold] {
+            let buffer = t.shape("Hyphenation Tiếng Việt", STYLE.weight(weight), None, 0, HAlign::Left);
+            for glyph in buffer.layout_runs().flat_map(|run| run.glyphs.iter()) {
+                let face = t.fonts.db().face(glyph.font_id).unwrap();
+                assert_ne!(glyph.glyph_id, 0);
+                assert_eq!(face.families[0].0, "Inter");
+                assert_eq!(face.weight, weight.font_weight(), "a real face, not synthetic weight");
+            }
+        }
         let bold = t.width("Verso", STYLE.weight(Weight::SemiBold));
         assert!(bold > regular, "semibold should be wider: {bold} vs {regular}");
         let serif = t.width("Verso", STYLE.family(Family::Serif));
@@ -1232,12 +1263,17 @@ mod tests {
     fn an_interface_font_replaces_inter_with_inters_capital_height() {
         let mut t = TextRenderer::new();
         let inter_w = t.width("Verso", STYLE);
+        let book = t.book_family("Literata", None);
+        let document_w = t.width("Independent document typography", STYLE.family(book));
+        let serif_w = t.width("Moby-Dick", STYLE.family(Family::Serif));
         let inter_caps = [40.0, 160.0].map(|size| cap_rows(&mut t, size));
         assert!(t.set_ui_font(Some(("Literata", &literata()))));
         assert!(t.glyphs.image_cache.is_empty(), "Inter's glyphs are dropped");
         // A width cached before the switch isn't reused.
         let w = t.width("Verso", STYLE);
         assert!((w - inter_w).abs() > 1.0, "Literata {w} vs Inter {inter_w}");
+        assert_eq!(t.width("Independent document typography", STYLE.family(book)), document_w);
+        assert_eq!(t.width("Moby-Dick", STYLE.family(Family::Serif)), serif_w);
         // Literata's capitals are 4% lower than Inter's: only scaling keeps
         // them within a pixel at 160 px.
         for (size, inter_cap) in [40.0, 160.0].into_iter().zip(inter_caps) {
@@ -1259,6 +1295,9 @@ mod tests {
             .map(|g| t.fonts.db().face(g.font_id).map(|f| (f.families[0].0.clone(), f.weight.0)).unwrap())
             .collect();
         assert!(faces.iter().all(|f| *f == ("Charis".to_owned(), 700)), "{faces:?}");
+        // Charis has 400/700: Medium must use the nearer 400; a missing
+        // 500 face must not change family or silently request SemiBold.
+        assert_eq!(t.families.weight(Family::Sans, Weight::Medium), fontdb::Weight::NORMAL);
     }
 
     #[test]
@@ -1287,6 +1326,23 @@ mod tests {
     fn tracking_widens_text() {
         let mut t = TextRenderer::new();
         assert!(t.width("BUTTONS", STYLE.tracking(0.08)) > t.width("BUTTONS", STYLE) + 10.0);
+    }
+
+    #[test]
+    fn leading_changes_measurement_and_drawing_without_reusing_cached_geometry() {
+        let mut t = TextRenderer::new();
+        let text = "One line\nA second line";
+        let compact = STYLE.leading(1.12);
+        let prose = STYLE.leading(1.5);
+        let a = t.measure(text, compact, Some(300.0));
+        let b = t.measure(text, prose, Some(300.0));
+        assert_eq!(a.0, b.0);
+        assert!(b.1 > a.1 + 20.0);
+        assert_eq!(t.measure(text, compact, Some(300.0)), a);
+        let mut canvas = Canvas::new(300, b.1.ceil() as u32);
+        let bounds = canvas.bounds();
+        t.draw(&mut canvas, text, prose, bounds, HAlign::Left);
+        assert!(ink(&canvas).iter().any(|&v| v < 64));
     }
 
     #[test]

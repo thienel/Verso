@@ -5,7 +5,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer, TextStyle};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme};
+use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, INK, INK_FILL, INK3, LINE, PAPER, Theme, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,12 @@ impl Button {
         self.rect
     }
 
+    /// Touch geometry is independent of the visible control. The caller
+    /// must reserve it without overlapping a neighbouring target.
+    pub fn hit_rect(&self) -> Rect {
+        self.hit
+    }
+
     pub fn is_pressed(&self) -> bool {
         self.press.is_down()
     }
@@ -112,12 +118,21 @@ impl Button {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
+        self.draw_style(cx, cx.theme.button, INK3, LINE);
+    }
+
+    /// Adopt a semantic Theme role without changing incumbent button callers.
+    pub fn draw_with_role(&self, cx: &mut DrawCx, role: TypeRole) {
+        self.draw_style(cx, cx.theme.text(role), DISABLED_TEXT, DISABLED_BORDER);
+    }
+
+    fn draw_style(&self, cx: &mut DrawCx, style: TextStyle, disabled_text: u8, disabled_border: u8) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);
         let pressed = self.press.is_down();
         let fg = if !self.enabled {
-            cx.canvas.stroke_rounded_rect(r, radius, border, LINE);
-            INK3
+            cx.canvas.stroke_rounded_rect(r, radius, border, disabled_border);
+            disabled_text
         } else if pressed {
             // Inverted: a primary button turns white with an outline.
             cx.hint(r, RefreshMode::Fast);
@@ -143,7 +158,7 @@ impl Button {
                 }
             }
         };
-        let style = t.button.gray(fg);
+        let style = style.gray(fg);
         let Some(icon) = self.icon else {
             let (style, pad) = fit_label(cx.text, &self.label, style, r.w, t);
             cx.line(&self.label, style, r.inset_xy(pad, 0), HAlign::Center);
