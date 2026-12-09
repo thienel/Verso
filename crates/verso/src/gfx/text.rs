@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cosmic_text::{
-    Align, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, Fallback, Family as CtFamily, FontSystem, LineIter, Metrics,
-    PhysicalGlyph, Shaping, SwashCache, SwashContent, Wrap, fontdb,
+    Align, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, Fallback, Family as CtFamily, FeatureTag, FontFeatures,
+    FontSystem, LineIter, Metrics, PhysicalGlyph, Shaping, SwashCache, SwashContent, Wrap, fontdb,
 };
 use unicode_script::Script;
 
@@ -127,11 +127,13 @@ pub struct TextStyle {
     pub tracking: f32,
     /// Baseline distance as a multiple of size; independent of glyph cap height.
     pub leading: f32,
+    /// OpenType tabular figures for numeric UI values, not prose or book settings.
+    pub tabular: bool,
 }
 
 impl TextStyle {
     pub const fn new(size: f32, weight: Weight, family: Family) -> Self {
-        Self { size, weight, family, gray: 0, tracking: 0.0, leading: 1.25 }
+        Self { size, weight, family, gray: 0, tracking: 0.0, leading: 1.25, tabular: false }
     }
 
     pub const fn gray(self, gray: u8) -> Self {
@@ -160,6 +162,18 @@ impl TextStyle {
         Self { leading, ..self }
     }
 
+    pub const fn tabular_numbers(self) -> Self {
+        Self { tabular: true, ..self }
+    }
+
+    fn font_features(self) -> FontFeatures {
+        let mut features = FontFeatures::new();
+        if self.tabular {
+            features.enable(FeatureTag::new(b"tnum"));
+        }
+        features
+    }
+
     /// Distance between baselines of wrapped lines.
     pub fn line_height(&self) -> f32 {
         (self.size * self.leading).round()
@@ -175,6 +189,7 @@ struct Params {
     family: Family,
     tracking: u32,
     leading: u32,
+    tabular: bool,
     width: Option<u32>,
     /// 0 = no limit.
     max_lines: usize,
@@ -189,6 +204,7 @@ impl Params {
             family: style.family,
             tracking: style.tracking.to_bits(),
             leading: style.leading.to_bits(),
+            tabular: style.tabular,
             width: width.map(|w| w.to_bits()),
             max_lines,
             align,
@@ -833,7 +849,10 @@ impl TextRenderer {
         }
         let style = sample.style;
         let weight = self.families.weight(style.family, style.weight);
-        let attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
+        let attrs = Attrs::new()
+            .family(CtFamily::Name(self.families.name(style.family)))
+            .weight(weight)
+            .font_features(style.font_features());
         let size = self.families.size(&style);
         let align = if sample.justify { Align::Justified } else { Align::Left };
         for &para in paragraphs {
@@ -951,7 +970,10 @@ impl TextRenderer {
             buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(max_lines)));
         }
         let weight = self.families.weight(style.family, style.weight);
-        let mut attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
+        let mut attrs = Attrs::new()
+            .family(CtFamily::Name(self.families.name(style.family)))
+            .weight(weight)
+            .font_features(style.font_features());
         if style.tracking != 0.0 {
             attrs = attrs.letter_spacing(style.tracking);
         }
@@ -1343,6 +1365,25 @@ mod tests {
         let bounds = canvas.bounds();
         t.draw(&mut canvas, text, prose, bounds, HAlign::Left);
         assert!(ink(&canvas).iter().any(|&v| v < 64));
+    }
+
+    #[test]
+    fn numeric_role_uses_real_tabular_figures_without_changing_prose_or_cached_widths() {
+        let mut text = TextRenderer::new();
+        for custom in [false, true] {
+            if custom {
+                assert!(text.set_ui_font(Some(("Literata", &literata()))));
+            }
+            let value = crate::ui::theme::Theme::for_dpi(300).text(crate::ui::theme::TypeRole::Value);
+            let proportional = TextStyle { tabular: false, ..value };
+            let narrow = text.width("1111", proportional);
+            assert!(text.width("8888", proportional) > narrow + 5.0);
+            let width = text.width("0000", value);
+            for digit in '0'..='9' {
+                assert!((text.width(&digit.to_string().repeat(4), value) - width).abs() < 0.01);
+            }
+            assert_eq!(text.width("1111", proportional), narrow);
+        }
     }
 
     #[test]
