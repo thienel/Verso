@@ -148,6 +148,12 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     assert_eq!(fs::read(&path).unwrap(), b"{broken");
     let repaired = vec![crate::dictionary::Preference { id: "b.ifo".into(), disabled: false }];
     atomic(&path, &repaired).unwrap();
+    // An edit chosen on the defaults is refused once the file reads again.
+    let reply = wait_client(
+        &f.worker,
+        f.worker.edit(Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true }),
+    );
+    assert!(reply.change_error.is_some());
     let reply = f.reply(f.worker.lookup("word".into(), true)).0;
     assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
     assert!(reply.warnings.is_empty(), "{:?}", reply.warnings);
@@ -171,6 +177,26 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     f.worker.flush().unwrap();
     let saved: Preferences = serde_json::from_slice(&fs::read(f.store.dictionary_preferences()).unwrap()).unwrap();
     assert_eq!(saved.set("set").name, "Set");
+    // A file unreadable at load whose replacement failed to save too is read
+    // again before a later edit or flush replaces it.
+    let kept = fs::read(&path).unwrap();
+    for later_flush in [true, false] {
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let worker = Worker::new(Store::at(f.root.clone()), Waker::new(|| {}));
+        let reply = wait_client(&worker, worker.edit(Edit::Create { id: "lost".into(), name: "Lost".into() }));
+        assert!(reply.save_error.is_some());
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, &kept).unwrap();
+        if later_flush {
+            assert!(worker.flush().is_err());
+        } else {
+            let reply = wait_client(&worker, worker.edit(Edit::Create { id: "other".into(), name: "Other".into() }));
+            assert!(reply.change_error.is_some());
+        }
+        worker.flush().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), kept);
+    }
 }
 
 #[test]

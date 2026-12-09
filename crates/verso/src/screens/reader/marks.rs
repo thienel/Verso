@@ -1,7 +1,7 @@
 //! Highlights, notes and bookmarks: `open_highlights`, `draft`,
 //! `save_highlight`, `note_selection`, `export_names`, `annotation_event`;
 //! `bookmark_page`, `page_bookmarked`, `redraw_for_annotations`,
-//! `toggle_bookmark`, `mark_changed`, `mark_rect`, `bookmark_corner`.
+//! `toggle_bookmark`, `mark_rect`, `bookmark_corner`.
 use super::*;
 
 impl Reader {
@@ -13,7 +13,7 @@ impl Reader {
             cx.theme,
             self.screen,
             &self.annotations,
-            self.page_numbering(),
+            self.notes_numbering(),
             ids,
             here,
             &self.store.settings().keyboard_layouts,
@@ -112,7 +112,11 @@ impl Reader {
                     // A removed bookmark's mark goes when the list closes,
                     // which draws the page again.
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        let numbering = PageNumbering {
+                            map: &self.page_map,
+                            mode: self.settings.page_numbers(),
+                            hidden: Hidden::none(),
+                        };
                         view.after_remove(&self.annotations, numbering, cx.theme);
                     }
                 }
@@ -140,7 +144,11 @@ impl Reader {
                     }
                     annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note).map(|_| {
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                            let numbering = PageNumbering {
+                                map: &self.page_map,
+                                mode: self.settings.page_numbers(),
+                                hidden: Hidden::none(),
+                            };
                             view.refresh_keep(&self.annotations, numbering);
                             view.close_note(cx.theme);
                         }
@@ -153,7 +161,11 @@ impl Reader {
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
                 Ok(_) => {
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        let numbering = PageNumbering {
+                            map: &self.page_map,
+                            mode: self.settings.page_numbers(),
+                            hidden: Hidden::none(),
+                        };
                         view.refresh_keep(&self.annotations, numbering);
                         view.detail(i);
                     }
@@ -181,7 +193,11 @@ impl Reader {
                             cx.toast("Couldn’t remember the highlight style", None);
                         }
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                            let numbering = PageNumbering {
+                                map: &self.page_map,
+                                mode: self.settings.page_numbers(),
+                                hidden: Hidden::none(),
+                            };
                             view.refresh_keep(&self.annotations, numbering);
                         }
                     }
@@ -224,8 +240,7 @@ impl Reader {
         match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {
             Err(message) => cx.toast(message, None),
             // Added when the page's opening words arrive (`Reply::Opening`).
-            Ok(annotations::Toggle::Requested) => {}
-            Ok(annotations::Toggle::Removed) => self.mark_changed(),
+            Ok(annotations::Toggle::Requested | annotations::Toggle::Removed) => {}
             Ok(annotations::Toggle::Confirm) => {
                 let several = self.annotations.bookmarks_on(page).len() > 1;
                 let message = if several {
@@ -245,11 +260,6 @@ impl Reader {
             }
         }
         cx.redraw();
-    }
-    /// The mark appeared or went: over the bare page only its corner is
-    /// updated, fast. Under an overlay the page is drawn again when it closes.
-    pub(super) fn mark_changed(&mut self) {
-        self.mark_fast = matches!(self.overlay, Overlay::None);
     }
     /// Page geometry for the open book: fixed-page geometry for PDFs and
     /// comics (ignoring reflowable text margins), reflowable geometry otherwise.

@@ -1,10 +1,21 @@
 //! Moving through the book. Turns: `step`, `go`, `go_to`, `go_to_part`,
 //! `commit_turn`. The end: `at_end`, `turned_forward_onto`, `mark_finished`,
-//! `open_end`, `leave_book`. Jumps and the way back: `jump_position`,
+//! `open_end`, `send_page_status`, `leave_book`. Jumps and the way back: `jump_position`,
 //! `here`, `jump_away`, `back_visible`, `back_label`, `go_back`. Links and
 //! pictures on the page: `follow_link`, `link_arrived`, `hold_image`,
 //! `image_arrived`.
 use super::*;
+
+/// A status change that waits for its page or sheet to reach the screen,
+/// like the page's position: a sleep or close before then must not save
+/// "finished" over a place the reader never saw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PageStatus {
+    /// The shown page came by a forward turn (`turned_forward_onto`).
+    TurnedForward,
+    /// The end sheet opened (`mark_finished`).
+    End,
+}
 
 impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
@@ -23,24 +34,26 @@ impl Reader {
             self.go_to_part(page, part, true, cx);
         }
     }
-    /// The last page is on screen, laid out, with no turn under way.
+    /// The last page a turn reaches (the last main page when skipping
+    /// hidden sections from it) is on screen, laid out, with no turn under way.
     fn at_end(&self) -> bool {
         !self.layout.busy()
             && !self.pending_turn
             && self.pages > 0
-            && self.target + 1 == self.pages
+            && self.turn_page(true).is_none()
             && self
                 .shown
                 .as_ref()
                 .is_some_and(|p| p.generation == self.cache.generation && self.is_target(p) && p.part + 1 >= p.parts)
     }
     /// A forward page turn showed `page`. Onto the last part of the last
-    /// page it marks the book finished (like `at_end`); the session's first
-    /// one elsewhere in a finished book starts a re-read, and in a did-not-finish
-    /// book resumes it. Jumps never come here.
+    /// main page, or a hidden page after it, it marks the book finished; the
+    /// session's first one elsewhere in a finished book starts a re-read, and
+    /// in a did-not-finish book resumes it. Jumps never come here.
     pub(super) fn turned_forward_onto(&mut self, page: &Page) {
         let first = !std::mem::replace(&mut self.turned_forward, true);
-        if page.number + 1 >= self.pages && page.part + 1 >= page.parts {
+        let last = self.bars.hidden.last_main_page(self.pages);
+        if page.number > last || page.number == last && page.part + 1 >= page.parts {
             self.mark_finished();
         } else if first && self.finished && !self.rereading {
             self.rereading = true;
@@ -61,8 +74,21 @@ impl Reader {
         self.did_not_finish = false;
         self.persistence.status(Status::Finished(crate::update::unix_now()));
     }
+    /// Sends the status the presented page or sheet set; called from
+    /// `after_present` after its position.
+    pub(super) fn send_page_status(&mut self) {
+        match self.page_status.take() {
+            Some(PageStatus::TurnedForward) => {
+                if let Some(page) = self.shown.clone() {
+                    self.turned_forward_onto(&page);
+                }
+            }
+            Some(PageStatus::End) => self.mark_finished(),
+            None => {}
+        }
+    }
     fn open_end(&mut self, cx: &mut EventCx) {
-        self.mark_finished();
+        self.page_status = Some(PageStatus::End);
         let next_title = self.next_book.as_ref().map(book_title);
         let title = if self.metadata.title.is_empty() {
             self.book_path.as_deref().map(file_title).unwrap_or_default()
@@ -221,7 +247,8 @@ impl Reader {
     }
     /// A footnote opens over the page it's marked on; any other link jumps,
     /// with the way back offered. Only for the tap still waiting, while its
-    /// page is shown with nothing over it.
+    /// page is shown with nothing over it and no selection under way (a hold
+    /// that started meanwhile keeps its touch).
     pub(super) fn link_arrived(
         &mut self,
         request: LinkRequest,
@@ -230,7 +257,7 @@ impl Reader {
     ) {
         let Some((_, marker)) = self.link_pending.take_if(|(pending, _)| *pending == request) else { return };
         let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
-        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
             return;
         }
         match result {
@@ -269,7 +296,7 @@ impl Reader {
         true
     }
     /// The held picture opens full screen, while its page is still shown
-    /// with nothing over it.
+    /// with nothing over it and no selection under way.
     pub(super) fn image_arrived(
         &mut self,
         request: ImageRequest,
@@ -280,7 +307,7 @@ impl Reader {
             return;
         }
         let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
-        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
             return;
         }
         match result {

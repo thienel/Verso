@@ -463,7 +463,10 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   shows your current page. Entry numbers and your current page follow
   **Settings → Reading → Page numbers**. A table longer than two pages opens
   folded to the top level, except around the entry you're reading. Tap `▸` or
-  `▾` to open or fold a section, and tap a title to go there.
+  `▾` to open or fold a section, and tap a title to go there. In a very large
+  book, the contents can arrive a few seconds after the first page, when the
+  book opens or after you change the text. Until then, Contents shows
+  "Loading contents…" and the bars show no chapter.
 - **Search in book:** matches appear as they're found, each with its chapter,
   page (following **Page numbers**) and surrounding text. Tap a match to jump
   to it and step between results from the bar at the bottom. A search typed
@@ -489,6 +492,13 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 - **End of book:** turning to the last page marks the book **Finished**.
   Tapping forward once more opens the **Finished** sheet, with **Undo**, **Next**
   (the next book in the folder, if there is one) and **Home**.
+
+### Leaving notes out of progress
+
+Verso Redesign keeps all pages in progress, page numbering and page turns.
+The upstream exclusion controls are deferred pending scoped product review.
+Existing global and per-book choices and excluded-section records are retained;
+this build does not apply or prune them.
 
 ---
 
@@ -546,9 +556,9 @@ books reopen instantly.
     chapter title, page / total and percent) each have three slots: left,
     centre and right. Tap any slot to choose what goes there (such as chapter
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
-    *Book page* shows the publisher's page numbers when the EPUB has them, and
-    otherwise steady pages of about 1,024 characters that don't change with
-    your font settings. The bar items stay independent of **Page numbers**, so
+    *Book page* shows the publisher's page numbers, which don't change with
+    your font settings. Only some EPUBs have them. In a book without them,
+    *Book page* shows screen pages instead. The bar items stay independent of **Page numbers**, so
     you can still show screen pages, book pages, or both in the bars. Time
     left starts from a typical reading speed and is marked with *~* until
     Verso has timed a few pages of your reading. After that, it uses your own
@@ -565,8 +575,8 @@ books reopen instantly.
 - **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill
   show *Screen pages* (default) or *Book pages*. *Book pages* uses the
-  publisher's page numbers when the book has them, and otherwise steady pages
-  of about 1,024 characters. Front matter before the first numbered page leaves
+  publisher's page numbers when the book has them. A book without them shows
+  screen pages instead. Front matter before the first numbered page leaves
   the page number blank rather than mixing in screen pages. PDFs and comics
   always show screen pages.
 - **Full page refresh** (**Settings → Display → Full page refresh**) sets how
@@ -594,6 +604,11 @@ books reopen instantly.
 - **Single word:** long-press a word and lift your finger to open the
   dictionary card. The card also has *Highlight*, *Note*, *Search* and
   *Extend*.
+- **Longer matches:** dictionaries can find phrases around a long-pressed word,
+  including words in Chinese, Japanese, Thai and Vietnamese. The definition can
+  show a different headword, but the original selection, card query and actions
+  stay tied to what you selected. Choosing another dictionary does not resize
+  the selection or change the text sent to online tabs.
 - **Passage:** long-press and drag across the text, or adjust the handles after
   you lift your finger, to open the floating bar: **Highlight**, **Note**,
   **Search**, **Dict**, **Wiki**, **Translate** and **Extend**. To select
@@ -665,7 +680,8 @@ dictionaries straight from Verso or add your own **StarDict** files.
 
 - **Get dictionaries:** open **Settings → Dictionaries & translation → Get
   dictionaries**, or go there from **Manage dictionaries**. It lists free packs
-  (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus), with your books'
+  (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus, plus Chinese–English
+  (CC-CEDICT), Vietnamese–English and Thai–English), with your books'
   languages first. You can search for a language by its English or native name.
   Packs download in the background and pick up where they left off if
   interrupted. They unpack into `/mnt/us/verso/dictionaries/` and are ready the
@@ -694,6 +710,11 @@ headwords automatically:
 - **English:** built-in rules, plus WordNet 3.0's list of irregular forms.
 - **Russian:** the OpenCorpora pack from [Downloads](#downloads), which handles
   `ё`/`е` and stress marks.
+- **Arabic and Hebrew:** vowel marks are ignored, so fully vocalized text
+  matches plain dictionary entries.
+- **German, Dutch, Scandinavian languages, Afrikaans and Finnish:** an
+  unlisted compound such as *Lebensversicherung* is split into its parts,
+  shown under "Parts of" in the card.
 - **Other languages:** copy **Hunspell** `.aff` and `.dic` files, in UTF-8 or
   ISO-8859-1, into `/mnt/us/verso/data/hunspell/` or one subfolder below it.
   Name them by language, for example `de_DE.aff` and `de_DE.dic`. Each file
@@ -1095,14 +1116,14 @@ read through the text file before sharing it publicly.
 
 ---
 
-## 12. Known limitations in 0.2
+## 12. Known limitations
 
 - **Text files and KOReader:** KOReader lays a `.txt` out as preformatted text, so
   its reading position can't be matched in Verso. Verso doesn't offer or import
   KOReader progress for text files. FB2 books are matched like EPUBs.
 - **PDFs and comics:** PDFs don't support text selection, highlights or
-  dictionary lookup. Comics and manga read left to right only; there's no
-  right-to-left mode.
+  dictionary lookup. Comics and manga always turn pages left to right, so
+  right-to-left manga isn't supported yet.
 - **Right-to-left text files:** an Arabic or Hebrew `.txt` book must be saved
   as UTF-8 or UTF-16. Older Arabic and Hebrew encodings aren't recognised in
   text files.

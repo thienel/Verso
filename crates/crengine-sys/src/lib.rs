@@ -30,6 +30,7 @@ pub const VERSO_CRE_TOC_NAME: c_int = 0;
 pub const VERSO_CRE_TOC_POSITION: c_int = 1;
 pub const VERSO_CRE_TOC_PAGE: c_int = 2;
 pub const VERSO_CRE_TOC_LEVEL: c_int = 3;
+pub const VERSO_CRE_TOC_Y: c_int = 4;
 
 // `verso_cre_pagemap_entry` fields.
 pub const VERSO_CRE_PAGEMAP_LABEL: c_int = 0;
@@ -85,6 +86,13 @@ pub struct VersoCreTypography {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VersoCreRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct VersoCrePageInfo {
     pub page: c_int,
@@ -125,6 +133,14 @@ unsafe extern "C" {
     pub fn verso_cre_page_opening_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_bookmark_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
     pub fn verso_cre_selection_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_selection_context(doc: *mut VersoCreDoc, anchor: *mut c_int, spaced: *mut c_int) -> c_int;
+    pub fn verso_cre_selection_unit(
+        doc: *mut VersoCreDoc,
+        index: c_int,
+        field: c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
     pub fn verso_cre_page_links(
         doc: *mut VersoCreDoc,
         page: c_int,
@@ -169,6 +185,8 @@ unsafe extern "C" {
     pub fn verso_cre_init(hyph_dir: *const c_char, cache_dir: *const c_char, cache_max_bytes: c_int) -> c_int;
     pub fn verso_cre_hyphenate(lang: *const c_char, word: *const c_char, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_cache_reload() -> c_int;
+    pub fn verso_cre_cache_init(cache_dir: *const c_char, cache_max_bytes: c_int) -> c_int;
+    pub fn verso_cre_cache_keep_top(keep: c_int);
     pub fn verso_cre_save_cache(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_register_font(path: *const c_char) -> c_int;
     pub fn verso_cre_describe_font(path: *const c_char, buf: *mut c_char, len: c_int) -> c_int;
@@ -239,6 +257,9 @@ unsafe extern "C" {
     pub fn verso_cre_progress(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_text_offset(doc: *mut VersoCreDoc, position: *const c_char) -> std::os::raw::c_longlong;
     pub fn verso_cre_text_length(doc: *mut VersoCreDoc) -> std::os::raw::c_longlong;
+    pub fn verso_cre_hidden_ranges(doc: *mut VersoCreDoc, out: *mut VersoCreRange, capacity: c_int) -> c_int;
+    pub fn verso_cre_pages(doc: *mut VersoCreDoc, starts: *mut u16, flows: *mut u16, capacity: c_int) -> c_int;
+    pub fn verso_cre_has_non_linear_flows(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_typography(doc: *mut VersoCreDoc, t: *const VersoCreTypography) -> c_int;
     pub fn verso_cre_partial_begin(doc: *mut VersoCreDoc, position: *const c_char) -> c_int;
     pub fn verso_cre_partial_active(doc: *mut VersoCreDoc) -> c_int;
@@ -246,6 +267,7 @@ unsafe extern "C" {
     pub fn verso_cre_partial_finish(doc: *mut VersoCreDoc, t: *const VersoCreTypography) -> c_int;
     pub fn verso_cre_gamma(gamma_index: c_int) -> c_int;
     pub fn verso_cre_toc_count(doc: *mut VersoCreDoc) -> c_int;
+    pub fn verso_cre_toc_resolve(doc: *mut VersoCreDoc, restart: c_int, count: c_int) -> c_int;
     pub fn verso_cre_toc_entry(
         doc: *mut VersoCreDoc,
         index: c_int,
@@ -253,11 +275,7 @@ unsafe extern "C" {
         buf: *mut c_char,
         len: c_int,
     ) -> c_int;
-    pub fn verso_cre_pagemap_count(
-        doc: *mut VersoCreDoc,
-        synthetic_chars: c_int,
-        out_is_doc_provided: *mut c_int,
-    ) -> c_int;
+    pub fn verso_cre_pagemap_count(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_pagemap_entry(
         doc: *mut VersoCreDoc,
         index: c_int,

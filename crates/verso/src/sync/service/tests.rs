@@ -81,9 +81,14 @@ fn setup(direction: Option<Direction>) -> Setup {
 
 /// The same, with Wi-Fi's rules in `reach`.
 pub(crate) fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Setup {
+    setup_then(direction, reach, |_| ())
+}
+
+/// `setup_with`, running `before` on the data folder before the service starts.
+fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOnce(&Path)) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().to_path_buf();
-    let mut state = State::load(&State::path(&data));
+    let mut state = State::load(&State::path(&data)).unwrap();
     state.device_id = "KINDLE".into();
     state.save(&State::path(&data)).unwrap();
     let path = data.join("a.epub");
@@ -113,6 +118,7 @@ pub(crate) fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Set
         seen: Box::new(move |_| lock(&read).clone()),
         opened_books: Box::new(move || lock(&library).clone()),
     };
+    before(&data);
     let service = Arc::new(Service::with(State::path(&data), hooks));
     Setup { _dir: dir, data, book, fake, config, stored, opened, service }
 }
@@ -130,7 +136,7 @@ impl Setup {
         self.service.wait_idle();
     }
     pub(crate) fn state(&self) -> State {
-        State::load(&State::path(&self.data))
+        State::load(&State::path(&self.data)).unwrap()
     }
     pub(crate) fn record(&self, device_id: &str, timestamp: u64) {
         self.record_for("a.epub", device_id, timestamp);
@@ -164,6 +170,28 @@ fn a_newer_remote_from_another_device_blocks_the_push() {
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests(), ["GET a.epub"], "read, and not overwritten");
     assert!(t.state().pending.is_empty(), "dropped from pending: the next open offers the phone's position");
+}
+
+/// A state file that can't be read is read again before each job; until
+/// it reads, nothing is sent under a new device id or saved over it.
+#[test]
+fn an_unreadable_state_file_is_read_again_and_never_saved_over() {
+    let unreadable = |data: &Path| {
+        let path = State::path(data);
+        std::fs::rename(&path, data.join("saved")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+    };
+    let t = setup_then(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)), unreadable);
+    t.push("/body/p[1]");
+    assert_eq!(t.sync_now(), Err(SyncError::Storage));
+    assert!(t.fake.requests().is_empty());
+    let path = State::path(&t.data);
+    assert!(path.is_dir(), "not saved over");
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(t.data.join("saved"), &path).unwrap();
+    t.push("/body/p[2]");
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[2]"]);
+    assert_eq!(lock(&t.fake.records)["a.epub"].device_id, "KINDLE", "the saved device id");
 }
 
 #[test]
@@ -486,7 +514,7 @@ fn answers_go_to_their_asker_and_never_pile_up() {
 }
 
 #[test]
-fn network_errors_back_off_in_steps_and_retry_after_wins() {
+fn network_errors_back_off_in_steps_and_retry_after_only_lengthens_them() {
     let now = Instant::now();
     let mut backoff = Backoff::default();
     let mins = |m: u64| Duration::from_secs(m * 60);
@@ -496,8 +524,11 @@ fn network_errors_back_off_in_steps_and_retry_after_wins() {
         assert!(backoff.blocked(now + mins(step) - Duration::from_secs(1)));
         assert!(!backoff.blocked(now + mins(step)));
     }
-    backoff.fail(now, Some(Duration::from_secs(30)));
-    assert_eq!(backoff.until, Some(now + Duration::from_secs(30)));
+    // A crafted or broken header: too short, too long, past `Instant`'s range.
+    for (wish, wait) in [(30, mins(15)), (0, mins(15)), (40 * 60, mins(40)), (u64::MAX, MAX_RETRY_AFTER)] {
+        backoff.fail(now, Some(Duration::from_secs(wish)));
+        assert_eq!(backoff.until, Some(now + wait), "Retry-After: {wish}");
+    }
     backoff.succeed();
     assert!(!backoff.blocked(now));
     backoff.fail(now, None);
@@ -900,6 +931,10 @@ fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
     assert_eq!(ids, ["epub-zero", "pdf-open", "cbz-open", "cbt-open"]);
     assert_eq!(got[0].local, Local { position: Position("/body/p[1]".into()), progress: 0, at: 100 });
     assert_eq!(got[1].path, dir.path().join("doc.pdf"), "first entry wins on duplicate ID");
+    // With notes left out of progress, the whole text's percentage goes out.
+    let main = BookState { progress: 5000, raw_progress: Some(4000), ..store.book("epub-zero") };
+    store.save_book("epub-zero", &main)?;
+    assert_eq!(opened_books(&store).expect("non-empty library")[0].local.progress, 4000);
     Ok(())
 }
 

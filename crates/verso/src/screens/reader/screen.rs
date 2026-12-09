@@ -195,9 +195,6 @@ impl Screen for Reader {
         if self.page_bookmarked() {
             cx.icons.draw(cx.canvas, Icon::BookmarkRibbon, mark, INK);
         }
-        if std::mem::take(&mut self.mark_fast) && bare {
-            cx.hint(mark, RefreshMode::Fast);
-        }
         if let Some(bar) = &mut self.extension {
             bar.draw(cx, self.target, self.pages, self.selection.busy() || self.layout.running());
         }
@@ -233,20 +230,30 @@ impl Screen for Reader {
         match &mut self.overlay {
             Overlay::None => {}
             Overlay::Menu(menu) => {
-                let page = menu.progress.value as usize;
+                // The slider runs over main pages; at the page on screen's
+                // place (a hidden page sits at the main page after it), it
+                // stands for that page.
+                let hidden = &self.bars.hidden;
+                let index = menu.progress.value as usize;
+                let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
+                let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
                 let title = reader::chapter(&self.toc, page).map(|i| self.toc[i].title.as_str()).unwrap_or("Book");
                 // The same percentage as the bars and Home, for the page on screen.
-                let percent = (self.shown.as_ref())
-                    .filter(|p| p.number == page)
-                    .map(|p| reader::bars::book_percent(p.number, self.pages, p.progress));
+                let last_main = hidden.last_main_page(self.pages);
+                let percent = here.map(|p| reader::bars::book_percent(p.number, last_main, self.bars.progress(p)));
                 let laid_out = !self.layout.busy();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering = PageNumbering {
+                    map: &self.page_map,
+                    mode: self.settings.page_numbers(),
+                    hidden: &self.bars.hidden,
+                };
                 menu.draw(
                     cx,
                     &MenuBook {
                         chapter: title,
+                        page,
                         pages: self.pages,
                         percent,
                         pages_ready: laid_out,
@@ -263,11 +270,16 @@ impl Screen for Reader {
             Overlay::Lookup(lookup) => lookup.draw(cx),
             Overlay::SelectionActions(actions) => actions.draw(cx),
             Overlay::Search(view) => {
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering = PageNumbering {
+                    map: &self.page_map,
+                    mode: self.settings.page_numbers(),
+                    hidden: &self.bars.hidden,
+                };
                 view.draw(cx, &self.search, &self.toc, self.cache.generation, numbering);
             }
             Overlay::Highlights(view) => {
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering =
+                    PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
                 view.draw(cx, &self.annotations, numbering);
             }
             Overlay::Footnote(note) => note.draw(cx),
@@ -276,6 +288,8 @@ impl Screen for Reader {
             Overlay::End(sheet) => sheet.draw(cx),
             Overlay::ImageViewer(_) => {}
         }
+        // Drawing the card may have taken a reply that matched another span.
+        self.fit_selection();
         // Without a page, the centred message above is the only one.
         let settings_failed = self.settings_save_pending && self.settings_save_at.is_none();
         if self.shown.is_some()
@@ -296,7 +310,6 @@ impl Screen for Reader {
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
-        self.postpone_page_map(cx.now);
         if self.card_visible() {
             self.offer_answer(offer::Answer::Stay, Some(cx));
         }
@@ -330,7 +343,6 @@ impl Screen for Reader {
         Action::None
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        self.postpone_page_map(cx.now);
         let action = self.gesture(g, cx);
         // Menus, selection and lookups interrupt reading: the page shown
         // now isn't timed for reading speed.
@@ -386,7 +398,6 @@ impl Screen for Reader {
             self.opening_notice_at,
             opening_dots,
             self.dictionary_prepare_at,
-            self.map_at,
             self.language.detect_at,
             self.settings_save_at,
         ]
@@ -442,9 +453,6 @@ impl Screen for Reader {
             let selection = self.dictionary_selection(&self.store.book(&self.id));
             self.dictionary_service().prepare(selection);
         }
-        if self.map_at.is_some_and(|t| cx.now >= t) {
-            self.send_page_map();
-        }
         if self.language.detect_at.is_some_and(|t| cx.now >= t) {
             self.language.detect_at = None;
             self.start_language_detection();
@@ -482,8 +490,9 @@ impl Screen for Reader {
             // reader reads from them on its own.
             let saved = self.store.settings();
             let before_rtl = self.is_rtl();
+            let before_hide = self.effective_hide_notes();
             self.sync_settings(&saved);
-            if self.is_rtl() != before_rtl {
+            if self.is_rtl() != before_rtl || self.effective_hide_notes() != before_hide {
                 cx.redraw();
             }
         }
@@ -493,7 +502,8 @@ impl Screen for Reader {
         let bookmarked = self.page_bookmarked();
         if self.annotations.drain(self.cache.generation, &self.worker, cx) {
             if let Overlay::Highlights(view) = &mut self.overlay {
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering =
+                    PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
                 view.refresh_keep(&self.annotations, numbering);
             }
             self.redraw_for_annotations(bookmarked, cx);
@@ -563,6 +573,7 @@ impl Screen for Reader {
             }
         }
         self.save();
+        self.send_page_status();
         self.track_reading(Moment::now());
         self.sync_presented(Instant::now());
     }

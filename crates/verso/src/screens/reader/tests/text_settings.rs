@@ -19,6 +19,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
         r.on_tick(cx);
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 2,
                 metadata: Metadata::default(),
                 toc: vec![],
@@ -28,6 +29,8 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -301,6 +304,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     assert!(r.layout_notice());
     // A book that can't preview lays out in full, still calmly, still anchored.
     let opened = Reply::Opened {
+        contents_pending: false,
         generation: 4,
         metadata: Metadata::default(),
         toc: vec![],
@@ -310,6 +314,8 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         part: 0,
         pdf: None,
         lost: false,
+        flows: vec![],
+        starts: vec![],
     };
     let (forced, _) = refreshes(&theme, |cx| {
         r.receive(opened, cx);
@@ -365,6 +371,7 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
         assert!(r.layout_notice());
         assert!(commands.try_recv().is_err());
         let opened = Reply::Opened {
+            contents_pending: false,
             generation: generation + 3,
             metadata: Metadata::default(),
             toc: vec![],
@@ -374,6 +381,8 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         };
         let (forced, redraw) = refreshes(&theme, |cx| {
             r.receive(opened, cx);
