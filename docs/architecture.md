@@ -222,9 +222,13 @@ against the previous frame in **16×16 tiles**:
   so a later `Ui` pass saw no change. Now the next normal frame differs wherever
   grays belong. Gray-only marks (a `LINE` slider track) vanish under `Fast`, so
   widgets draw them black while pressed.
-- **Solid dark fills use `INK_FILL`, never `INK`:** i.MX partial refreshes skip
-  pixels whose value is unchanged, so text under a pure-black fill ghosts
-  through it on open and looks eroded on close. Text, icons and outlines stay `INK`.
+- **Solid dark fills retain `INK_FILL=0x22`:** upstream commit `16657acc` reports
+  text ghosting/erosion with pure-black overlays under i.MX partial updates.
+  This is a retained hardware workaround, not a quantization or waveform sentinel:
+  both `0x00` and `0x22` are valid panel grays. Partial GC16 does not guarantee a
+  drive of unchanged pixels; forcing a Ui rectangle is not a Full flash. The exact
+  `0x22` choice and safe per-device removal still need optical validation. Text,
+  icons and outlines stay `INK`; do not replace the global fill token blindly.
 - **`fast_debt`:** every `Fast` rect is remembered and given a `Ui` pass once
   the finger lifts; the lift also forces that redraw.
 
