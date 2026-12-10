@@ -223,7 +223,7 @@ impl ReaderMenu {
             self.prev.draw(cx);
             self.next.draw(cx);
             let divider_y = self.return_row.bottom();
-            cx.fill(Rect::new(self.shell.rect().x, divider_y, self.shell.rect().w, t.px(1.0)), ROW);
+            self.shell.divider(cx, Rect::new(self.shell.rect().x, divider_y, self.shell.rect().w, t.px(1.0)), ROW);
             for (i, tool) in self.tools.iter().enumerate() {
                 let r = tool.rect;
                 let fg = if tool.press.is_down() {
@@ -266,10 +266,11 @@ impl ReaderMenu {
                         if tool.press.is_down() { PAPER } else { INK3 },
                     );
                     if i > 0 {
-                        cx.fill(Rect { h: t.px(1.0), ..r }, ROW);
+                        self.shell.divider(cx, Rect { h: t.px(1.0), ..r }, ROW);
                     }
                 }
             }
+            self.shell.draw_border(cx);
         }
         for hint in hints {
             cx.hint(hint.rect, hint.mode);
