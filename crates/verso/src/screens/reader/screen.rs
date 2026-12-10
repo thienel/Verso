@@ -226,6 +226,14 @@ impl Screen for Reader {
         match &mut self.overlay {
             Overlay::None => {}
             Overlay::Menu(menu) => {
+                let reading_page = self.shown.as_ref().map_or(self.target, |p| p.number);
+                // The slider owns only an active scrub draft. Reconcile at draw time
+                // with the same raster as the reading bars, including after a slow
+                // lift (Cancel) or a reply received while the thumb was held.
+                // display() alone cannot synchronize those event orderings.
+                if !menu.progress.is_dragging() && menu.deadline().is_none() {
+                    menu.progress.value = reading_page as f32;
+                }
                 // Numeric/slider drafts address actual current-layout Screen pages.
                 let page = (menu.progress.value as usize).min(self.pages.saturating_sub(1));
                 let here = self.shown.as_ref().filter(|p| p.number == page && p.generation == self.cache.generation);
@@ -253,8 +261,8 @@ impl Screen for Reader {
                         identity,
                         return_reference: return_reference.as_deref(),
                         pending: self.turn_pending || self.jump != 0,
-                        previous_chapter: self.toc.iter().any(|c| c.page < self.target),
-                        next_chapter: self.toc.iter().any(|c| c.page > self.target),
+                        previous_chapter: self.toc.iter().any(|c| c.page < reading_page),
+                        next_chapter: self.toc.iter().any(|c| c.page > reading_page),
                     },
                 );
             }
