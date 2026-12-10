@@ -186,8 +186,13 @@ impl PopupMenu {
             }
         }
         if self.outside {
-            // Any touch that starts outside closes the menu when it ends.
-            return g.ends_touch().then_some(MenuEvent::Dismissed);
+            // Cancellation and swipes are consumed by the owner, never a choice
+            // or an implicit outside tap. The whole sequence stays at this layer.
+            let dismissed = matches!(g, Gesture::Tap(p) if !self.rect.contains(*p));
+            if g.ends_touch() {
+                self.outside = false;
+            }
+            return dismissed.then_some(MenuEvent::Dismissed);
         }
         if let Some(choice) = self.choice.as_mut().filter(|c| c.touched) {
             choice.touched = !g.ends_touch();
@@ -379,6 +384,25 @@ mod tests {
             assert!(!m.rect().contains(finger), "the long-pressed book stays visible");
             assert!(m.rect().y >= theme.margin && m.rect().bottom() <= screen.bottom() - theme.margin);
             assert!(m.rect().x >= theme.margin && m.rect().right() <= screen.right() - theme.margin);
+        }
+    }
+}
+
+#[cfg(test)]
+mod dismissal_tests {
+    use super::*;
+    #[test]
+    fn outside_swipes_and_cancellation_never_choose_or_dismiss() {
+        let t = Theme::for_dpi(167);
+        let mut m = PopupMenu::open(vec![(None, "Action".into())], Point::new(300, 400), Rect::new(0, 0, 600, 800), &t);
+        let p = Point::new(1, 1);
+        for end in [
+            Gesture::Cancel(p),
+            Gesture::End(p),
+            Gesture::Swipe { dir: crate::ui::gesture::Direction::Down, from: p, to: Point::new(1, 100) },
+        ] {
+            m.on_gesture(&Gesture::Down(p), &t);
+            assert_eq!(m.on_gesture(&end, &t), None);
         }
     }
 }

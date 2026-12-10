@@ -61,6 +61,7 @@ pub struct Button {
     pub check: bool,
     choice: bool,
     foundation: bool,
+    leading_icon: bool,
     rect: Rect,
     hit: Rect,
     press: Press,
@@ -77,6 +78,7 @@ impl Button {
             check: false,
             choice: false,
             foundation: false,
+            leading_icon: false,
             rect: Rect::default(),
             hit: Rect::default(),
             press: Press::default(),
@@ -86,6 +88,13 @@ impl Button {
     /// Frozen rectangular control, with measured labels at their semantic size.
     pub fn control(label: impl Into<String>, kind: ButtonKind) -> Self {
         Self { foundation: true, ..Self::new(label, kind) }
+    }
+
+    /// Header Back uses a leading glyph; incumbent text actions keep theirs trailing.
+    pub fn with_leading_icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self.leading_icon = true;
+        self
     }
 
     pub fn choice(label: impl Into<String>, selected: bool) -> Self {
@@ -247,7 +256,17 @@ impl Button {
             return;
         };
         // Icon and label, centred together.
-        let gap = if self.foundation { t.px(if self.kind == ButtonKind::Text { 4.0 } else { 8.0 }) } else { t.mm(2.0) };
+        let gap = if self.foundation {
+            t.px(if self.leading_icon {
+                6.0
+            } else if self.kind == ButtonKind::Text {
+                4.0
+            } else {
+                8.0
+            })
+        } else {
+            t.mm(2.0)
+        };
         let icon_size = if self.foundation { control_icon_size(t, icon) } else { t.icon_small };
         let max_text = (r.w - icon_size - gap - 2 * if self.foundation { t.px(12.0) } else { t.mm(2.0) }).max(0);
         let text_w = (cx.text.width(&self.label, style).ceil() as i32).min(max_text);
@@ -256,7 +275,7 @@ impl Button {
         } else {
             r.center().x - (icon_size + gap + text_w) / 2
         };
-        if self.kind == ButtonKind::Text {
+        if self.kind == ButtonKind::Text && !self.leading_icon {
             cx.icon(icon, Rect::new(r.right() - icon_size, r.y, icon_size, r.h), icon_size, fg);
             cx.line(&self.label, style, Rect::new(r.x, r.y, r.w - icon_size - gap, r.h), HAlign::Right);
             return;

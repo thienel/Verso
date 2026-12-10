@@ -47,24 +47,19 @@ impl Reader {
             self.image_touch = !g.ends_touch();
             return Action::None;
         }
-        // The KOReader card's buttons answer it. A touch elsewhere counts as
-        // Stay here, and does what it would have done anyway.
+        // A visible position offer owns the whole gesture. Outside taps
+        // mean Stay here and never reach reading zones or restored controls.
         if self.card_visible()
             && let Some(card) = self.offer.card_mut()
         {
-            match card.on_gesture(&g) {
-                (true, answer) => {
-                    cx.redraw(); // pressed feedback
-                    if let Some(answer) = answer {
-                        self.offer_answer(answer, Some(cx));
-                    }
-                    return Action::None;
-                }
-                (false, _) if !matches!(g, Gesture::Down(_) | Gesture::Move(_)) => {
-                    self.offer_answer(offer::Answer::Stay, Some(cx));
-                }
-                (false, _) => {}
+            let (owned, answer) = card.on_gesture(&g);
+            cx.redraw();
+            if let Some(answer) = answer {
+                self.offer_answer(answer, Some(cx));
+            } else if !owned && matches!(g, Gesture::Tap(_)) {
+                self.offer_answer(offer::Answer::Stay, Some(cx));
             }
+            return Action::None;
         }
         // Touches on the pills never turn pages or select text.
         if self.pill_gesture(&g, cx) {

@@ -2,6 +2,7 @@
 
 pub mod busy;
 pub mod button;
+pub mod feedback;
 pub mod grid;
 pub mod keyboard;
 pub mod list;

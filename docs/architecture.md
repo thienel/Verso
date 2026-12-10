@@ -110,6 +110,11 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 `Notice` (`RollbackSheet`, `WhatsNewSheet`, `UntestedSheet`) → `UsbPrompt` → `ExitPrompt` →
 `Toast`. Screens return `screens::Action` (`Push`, `Pop`, `Exit`,
 `ExitWith(i32)`, `Orientation`, `OpenTopDrawer`) instead of mutating `App`.
+Feature screens retain panel drafts/selection/pending work. Adopted Sheet routes return
+Content/Consumed/Dismiss intent; hosts latch one touch owner, route keyboard first where
+specified and return after dismissal. Recovery opts out of outside dismissal. In-memory
+field/area/keyboard snapshots exclude presses. An unsnapshotted editor can defer rebuild
+with `Screen::can_relayout`; App checks it and active touches before on_quit side effects.
 
 ---
 

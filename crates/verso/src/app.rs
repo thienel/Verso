@@ -297,6 +297,9 @@ impl App {
     /// A failed save leaves the request pending, and it's tried again only
     /// after the next touch or a new turn, not on every loop iteration.
     pub fn prepare_orientation(&mut self) -> Option<(Orientation, RelayoutState)> {
+        if self.touch_down || self.stack.iter().any(|s| !s.can_relayout()) {
+            return None;
+        }
         if self.relayout_blocked {
             return None;
         }
@@ -319,6 +322,9 @@ impl App {
     /// build the same in the new font. A failed save leaves it pending like
     /// `prepare_orientation`.
     pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
+        if self.touch_down || self.stack.iter().any(|s| !s.can_relayout()) {
+            return None;
+        }
         if self.relayout_blocked || self.ui_font_request.is_none() {
             return None;
         }
