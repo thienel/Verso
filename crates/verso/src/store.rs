@@ -1382,6 +1382,76 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn formatting_legacy_migration_memory_unknown_fields_and_failed_save() -> Result<()> {
+        use crate::document::{Alignment, ParagraphChoices, Paragraphs};
+        for alignment in ["book", "left", "justify"] {
+            for (paragraphs, both) in [("book", false), ("indented", false), ("spaced", false), ("spaced", true)] {
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().join("settings.json");
+                let raw = serde_json::json!({"future":42,"typography":{
+                    "font":"Literata", "size_pt":11.5,"weight":425,"line_spacing":137,
+                    "alignment":alignment,"paragraphs":paragraphs,"spaced_indent":both,
+                    "book_styles":false,"book_margins":false,"future":{"keep":true}
+                },"page_layout":{"margins":{"sides":9,"top":7,"bottom":6}}});
+                std::fs::write(&path, serde_json::to_vec(&raw)?)?;
+                let store = Store::at(dir.path().to_path_buf());
+                let initial = store.settings();
+                let a = if alignment == "left" { Alignment::Left } else { Alignment::Justify };
+                let choices =
+                    ParagraphChoices { indent: paragraphs != "spaced" || both, spaced: paragraphs == "spaced" };
+                assert_eq!(initial.typography.custom_alignment(), a);
+                assert_eq!(initial.typography.custom_paragraphs(), choices);
+                assert_eq!(initial.typography.paragraphs == Paragraphs::Book, paragraphs == "book");
+                // An unrelated edit must not eagerly rewrite a migrated typography.
+                store.update_settings(|s| s.page_flash = 3)?;
+                let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+                assert_eq!(saved["typography"], raw["typography"]);
+                store.update_settings(|s| {
+                    s.typography.use_book_alignment(true);
+                    s.typography.use_book_paragraphs(true);
+                })?;
+                let restart = Store::at(dir.path().to_path_buf());
+                restart.update_settings(|s| {
+                    s.typography.use_book_alignment(false);
+                    s.typography.use_book_paragraphs(false);
+                })?;
+                let restored = restart.settings();
+                assert_eq!(restored.typography.alignment, a);
+                assert_eq!(restored.typography.custom_paragraphs(), choices);
+                assert_eq!(restored.typography.size_pt, 11.5);
+                assert_eq!(restored.typography.weight, 425);
+                assert_eq!(restored.typography.line_spacing, 137);
+                assert_eq!(restored.page_layout, initial.page_layout);
+                let neither = ParagraphChoices { indent: false, spaced: false };
+                restart.update_settings(|s| s.typography.set_custom_paragraphs(neither))?;
+                restart.update_settings(|s| s.typography.use_book_paragraphs(true))?;
+                // Reject an atomic save without changing raw authoritative data.
+                let before = std::fs::read(&path)?;
+                std::fs::create_dir(path.with_extension("json.tmp"))?;
+                assert!(restart.update_settings(|s| s.typography.use_book_paragraphs(false)).is_err());
+                assert_eq!(std::fs::read(&path)?, before);
+                std::fs::remove_dir(path.with_extension("json.tmp"))?;
+                restart.update_settings(|s| s.typography.use_book_paragraphs(false))?;
+                let final_store = Store::at(dir.path().to_path_buf());
+                assert_eq!(final_store.settings().typography.custom_paragraphs(), neither);
+                assert_eq!(final_store.settings().typography.paragraph_mode(), 4);
+                let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+                assert_eq!(saved["typography"]["future"], raw["typography"]["future"]);
+                assert_eq!(saved["future"], 42);
+                assert!(!saved["typography"]["book_styles"].as_bool().unwrap());
+                assert!(!saved["typography"]["book_margins"].as_bool().unwrap());
+            }
+        }
+        let fresh = Typography::default();
+        assert_eq!(fresh.custom_alignment(), Alignment::Justify);
+        assert_eq!(fresh.custom_paragraphs(), ParagraphChoices { indent: true, spaced: false });
+        assert_eq!(fresh.paragraphs, Paragraphs::Book);
+        assert_eq!(fresh.alignment, Alignment::Book);
+        assert_eq!((fresh.size_pt, fresh.line_spacing, fresh.word_spacing), (10.0, 120, 100));
+        assert!(fresh.hyphenate && fresh.book_styles && fresh.book_margins);
+        Ok(())
+    }
+    #[test]
     fn copied_preferences_keep_unknown_and_untouched_raw_values() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());

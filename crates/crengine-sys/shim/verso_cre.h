@@ -30,7 +30,7 @@ typedef struct VersoCreTypography {
     int gamma_index;
     /* Width of spaces, percent of the font's. */
     int word_spacing;
-    /* 0 the book's, 1 indented without gaps, 2 gaps without indent. */
+    /* 0 book, 1 indent, 2 spaced, 3 both, 4 neither. */
     int paragraphs;
     int hyphenate;
     /* The book's own CSS. */
@@ -206,6 +206,8 @@ int verso_cre_set_stylesheet_file(VersoCreDoc *doc, const char *path);
 /* Appends CSS to the base stylesheet so format defaults sit beneath
  * verso_cre_typography overrides. Returns 0 on success. */
 int verso_cre_append_stylesheet(VersoCreDoc *doc, const char *css);
+/* Read-only computed style diagnostics; never changes the document. */
+int verso_cre_style_probe(VersoCreDoc *doc, const char *position, int *out, int capacity);
 void verso_cre_set_font_face(VersoCreDoc *doc, const char *face);
 /* After loading, this re-lays out the book and keeps the reading position. */
 void verso_cre_set_font_size(VersoCreDoc *doc, int px);

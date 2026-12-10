@@ -1211,7 +1211,7 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     (
         "crengine/include/lvtinydom.h",
         "#define DOC_FLAG_NONLINEAR_PAGEBREAK   16",
-        "#define DOC_FLAG_NONLINEAR_PAGEBREAK   16\n#define DOC_FLAG_VERSO_ALIGN_LEFT      32\n#define DOC_FLAG_VERSO_ALIGN_JUSTIFY   64",
+        "#define DOC_FLAG_NONLINEAR_PAGEBREAK   16\n#define DOC_FLAG_VERSO_ALIGN_LEFT      32\n#define DOC_FLAG_VERSO_ALIGN_JUSTIFY   64\n#define DOC_FLAG_VERSO_FILTER_STYLES    128\n#define DOC_FLAG_VERSO_BOOK_PARAGRAPHS  256\n#define DOC_FLAG_VERSO_BOOK_MARGINS     512",
     ),
     (
         "crengine/include/lvdocviewprops.h",
@@ -1233,6 +1233,110 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );",
         "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );\n    if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT) ) {\n        if ( pstyle->text_align == css_ta_justify )\n            pstyle->text_align = css_ta_start;\n        if ( pstyle->text_align_last == css_ta_justify )\n            pstyle->text_align_last = css_ta_auto;\n    }",
     ),
+    // Independent publisher-format inheritance while Book styles is off.
+    (
+        "crengine/include/lvdocviewprops.h",
+        "#define PROP_VERSO_TEXT_ALIGN        \"verso.doc.text.align\"",
+        r#"#define PROP_VERSO_TEXT_ALIGN        "verso.doc.text.align"
+#define PROP_VERSO_FORMAT_FLAGS      "verso.doc.format.flags""#,
+    ),
+    (
+        "crengine/src/lvdocview.cpp",
+        "        int versoAlign = m_props->getIntDef(PROP_VERSO_TEXT_ALIGN, 0);",
+        r#"        int versoFormat = m_props->getIntDef(PROP_VERSO_FORMAT_FLAGS, 0);
+        m_doc->setDocFlag(DOC_FLAG_VERSO_FILTER_STYLES, versoFormat & DOC_FLAG_VERSO_FILTER_STYLES);
+        m_doc->setDocFlag(DOC_FLAG_VERSO_BOOK_PARAGRAPHS, versoFormat & DOC_FLAG_VERSO_BOOK_PARAGRAPHS);
+        m_doc->setDocFlag(DOC_FLAG_VERSO_BOOK_MARGINS, versoFormat & DOC_FLAG_VERSO_BOOK_MARGINS);
+        int versoAlign = m_props->getIntDef(PROP_VERSO_TEXT_ALIGN, 0);"#,
+    ),
+    (
+        "crengine/src/lvdocview.cpp",
+        "        } else if (name == PROP_VERSO_TEXT_ALIGN) {",
+        r#"        } else if (name == PROP_VERSO_FORMAT_FLAGS) {
+            int flags = props->getIntDef(PROP_VERSO_FORMAT_FLAGS, 0);
+            if (m_doc) {
+                m_doc->setDocFlag(DOC_FLAG_VERSO_FILTER_STYLES, flags & DOC_FLAG_VERSO_FILTER_STYLES);
+                m_doc->setDocFlag(DOC_FLAG_VERSO_BOOK_PARAGRAPHS, flags & DOC_FLAG_VERSO_BOOK_PARAGRAPHS);
+                m_doc->setDocFlag(DOC_FLAG_VERSO_BOOK_MARGINS, flags & DOC_FLAG_VERSO_BOOK_MARGINS);
+            }
+            REQUEST_RENDER("propsApply verso format flags")
+        } else if (name == PROP_VERSO_TEXT_ALIGN) {"#,
+    ),
+    (
+        "crengine/include/lvstsheet.h",
+        "    bool _presentational_hint;",
+        r#"    bool _presentational_hint;
+    bool _verso_useragent = false;
+    void applyProperties(css_style_rec_t *style, const ldomNode *node, css_style_rec_t *discard) const;"#,
+    ),
+    (
+        "crengine/src/lvstsheet.cpp",
+        "bool LVCssDeclaration::parse( const char * &decl, bool higher_importance, lxmlDocBase * doc, lString32 codeBase )\n{",
+        r#"bool LVCssDeclaration::parse( const char * &decl, bool higher_importance, lxmlDocBase * doc, lString32 codeBase )
+{
+    _verso_useragent = higher_importance;"#,
+    ),
+    (
+        "crengine/src/lvstsheet.cpp",
+        "void LVCssDeclaration::apply( css_style_rec_t * style, const ldomNode * node ) const\n{\n    if (!_data)",
+        r#"// Keep author declarations and their native cascade intact. With Book styles
+// off, route unrelated properties to a scratch record, still consuming the
+// engine's parsed bytecode (including shorthand, importance and conditionals).
+void LVCssDeclaration::apply( css_style_rec_t * style, const ldomNode * node ) const
+{
+    if (node && (!_verso_useragent || _presentational_hint)
+            && node->getDocument()->getDocFlag(DOC_FLAG_VERSO_FILTER_STYLES)) {
+        css_style_rec_t discard;
+        applyProperties(style, node, &discard);
+    } else {
+        applyProperties(style, node, NULL);
+    }
+}
+
+void LVCssDeclaration::applyProperties(css_style_rec_t *target, const ldomNode *node, css_style_rec_t *discard) const
+{
+    if (!_data)"#,
+    ),
+    (
+        "crengine/src/lvstsheet.cpp",
+        "        prop_code = prop_code & IMPORTANT_DECL_REMOVE;\n        switch (prop_code)",
+        r#"        prop_code = prop_code & IMPORTANT_DECL_REMOVE;
+        css_style_rec_t *style = target;
+        if (discard) {
+            ldomDocument *doc = node->getDocument();
+            bool body = node->getEffectiveNodeId() == el_body;
+            bool spacing = body ? doc->getDocFlag(DOC_FLAG_VERSO_BOOK_MARGINS)
+                                : doc->getDocFlag(DOC_FLAG_VERSO_BOOK_PARAGRAPHS);
+            // Margin shorthands mix paragraph gaps with horizontal spacing.
+            // Consume all operands; retain only the independently allowed sides.
+            if (prop_code == cssd_margin) {
+                const int sides[] = {2, 1, 3, 0};
+                const css_style_rec_important_bit bits[] = {imp_bit_margin_top, imp_bit_margin_right,
+                    imp_bit_margin_bottom, imp_bit_margin_left};
+                for (int i = 0; i < 4; ++i) {
+                    css_length_t length = read_length(p);
+                    if (spacing && (body || i == 0 || i == 2))
+                        target->Apply(length, &target->margin[sides[i]], bits[i], is_important);
+                }
+                continue;
+            }
+            bool keep = prop_code == cssd_cr_only_if
+                || prop_code == cssd_text_align || prop_code == cssd_text_align_last
+                || (prop_code == cssd_text_indent && doc->getDocFlag(DOC_FLAG_VERSO_BOOK_PARAGRAPHS))
+                || (spacing && (prop_code == cssd_margin_top || prop_code == cssd_margin_bottom))
+                || (body && spacing && (prop_code == cssd_margin_left || prop_code == cssd_margin_right
+                    || prop_code == cssd_padding_top || prop_code == cssd_padding_bottom
+                    || prop_code == cssd_padding_left || prop_code == cssd_padding_right || prop_code == cssd_padding));
+            if (!keep) style = discard;
+        }
+        switch (prop_code)"#,
+    ),
+    (
+        "crengine/src/lvrend.cpp",
+        "                decl.apply( pstyle );",
+        r#"                decl.apply( pstyle, enode );"#,
+    ),
+    ("crengine/src/lvstsheet.cpp", "        _decl->apply(target_style);", "        _decl->apply(target_style, node);"),
     // Dark mode: preserve hue and flip luma (255 - Y) for non-grayscale
     // colors so dark publisher blacks (#231f20) flip to light and colors keep
     // their designed contrast and hue after the final panel flip.
@@ -1281,8 +1385,8 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     ),
     // Bump the formatting version when a fix changes layout, so cached .cr3
     // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
-    // centered paragraphs; 0x0039: non-linear-combining test).
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0039"),
+    // centered paragraphs; 0x0039: non-linear-combining; 0x003a: isolated formatting).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003a"),
     // CSS_CR_HINT_NON_LINEAR_COMBINING is two bits, one of them plain
     // non-linear's, so STYLE_HAS_CR_HINT() also sees a plain non-linear element
     // (a linear="no" DocFragment) as combining. Footnote asides inside it then

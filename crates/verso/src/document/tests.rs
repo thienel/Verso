@@ -6,6 +6,7 @@ use super::*;
 mod bookmark_checks;
 mod draw_checks;
 mod format_checks;
+mod formatting_checks;
 mod hidden_checks;
 mod huge_baseline;
 mod layout_checks;
@@ -310,6 +311,7 @@ fn opens_draws_and_relays_out_a_book() {
     bookmark_checks(&engine, &layout, &book);
     textless_bookmark_checks(&engine, &layout);
     alignment_checks(&engine, &layout);
+    formatting_checks::check(&engine, &layout);
     rtl_checks(&engine, &layout, &cache_dir);
     position_checks(&engine, &layout, &book);
     page_map_checks(&engine, &layout, &book);

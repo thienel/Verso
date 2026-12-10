@@ -20,8 +20,8 @@ const FB2_CSS: &str = "body[NonLinear] { -cr-hint: non-linear; }\n";
 
 use super::{
     Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry,
-    Paragraphs, Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange,
-    TextShaping, TocEntry, Typography, ViewerImage, ViewerPixels,
+    Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry,
+    Typography, ViewerImage, ViewerPixels,
 };
 use crate::geom::Rect;
 use crate::gfx::ColorMode;
@@ -485,6 +485,13 @@ pub struct CreDocument {
 }
 
 impl CreDocument {
+    #[cfg(test)]
+    pub(super) fn style_probe(&self, position: &Position) -> [i32; 23] {
+        let position = CString::new(position.0.as_str()).unwrap();
+        let mut out = [0; 23];
+        assert_eq!(unsafe { sys::verso_cre_style_probe(self.raw, position.as_ptr(), out.as_mut_ptr(), 23) }, 23);
+        out
+    }
     fn prop(&mut self, key: &CStr) -> String {
         read_string(|buf, len| unsafe { sys::verso_cre_get_prop(self.raw, key.as_ptr(), buf, len) }).unwrap_or_default()
     }
@@ -521,12 +528,7 @@ impl CreDocument {
             weight: t.weight,
             gamma_index: GAMMA_NONE + t.contrast,
             word_spacing: t.word_spacing,
-            paragraphs: match t.paragraphs {
-                Paragraphs::Book => 0,
-                Paragraphs::Indented => 1,
-                Paragraphs::Spaced if t.spaced_indent => 3,
-                Paragraphs::Spaced => 2,
-            },
+            paragraphs: t.paragraph_mode(),
             hyphenate: t.hyphenate as c_int,
             book_styles: t.book_styles as c_int,
             book_margins: t.book_margins as c_int,

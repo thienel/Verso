@@ -78,3 +78,11 @@ an LTR epigraph, and enough text to trigger `.cr3` caching. Regenerate with
 `python3 scripts/gen-rtl-fixture.py`. Licensed with Verso.
 
 `navigation-labels.epub` is an isolated, original three-section I3.3 fixture. Its page-list supplies a Roman numeral, a prefixed range, and a long label verbatim. It is independent of the existing samples.
+
+publisher-format.epub is an original three-chapter survey narrative with external
+CSS, @import, an internal stylesheet, inline !important rules, mixed alignment,
+first paragraphs, hanging quotation indents and publisher body margin/padding.
+Regenerate deterministically with `python3 scripts/gen-format-fixture.py`.
+Non-reading XML comments cross crengine's minimum cache size so cold/warm layout
+and partial-preview tests use the same meaningful publisher fixture. Licensed
+with Verso; no third-party book text or fonts.

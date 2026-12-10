@@ -169,10 +169,21 @@ impl TextSheet {
             }
         } else {
             if let Some(i) = self.alignment.on_gesture(g) {
-                t.alignment = Alignment::ALL[i];
+                if i == 0 {
+                    t.use_book_alignment(true);
+                } else {
+                    t.set_custom_alignment(Alignment::ALL[i]);
+                }
             }
             if let Some(i) = self.paragraphs.on_gesture(g) {
-                (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
+                if i == 0 {
+                    t.use_book_paragraphs(true);
+                } else {
+                    t.set_custom_paragraphs(crate::document::ParagraphChoices {
+                        indent: i == 1 || i == 3,
+                        spaced: i >= 2,
+                    });
+                }
             }
             if let Some(on) = self.book_margins.on_gesture(g) {
                 t.book_margins = on;
