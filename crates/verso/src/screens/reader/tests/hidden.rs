@@ -1,6 +1,6 @@
 //! Main progress with hidden non-linear ranges: effective switch precedence,
 //! delayed `TextMap` redraw + correction save, and reopen fast-path handling.
-//! Main pages: finishing on the last main page, the slider over main pages,
+//! Main pages: finishing on the last main page, raw Screen slider coordinates,
 //! and the page numbers in Contents, the way back and the KOReader card.
 use super::*;
 use crate::screens::reader::draw::bar_data;
@@ -193,6 +193,7 @@ fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
     remove_store(name);
     let mut r = open_reader(name, with_bars(false, true));
     let t = Theme::for_dpi(300);
+    r.layout = LayoutState::Idle { trying: false }; // This fixture's page is already presented.
     r.target = 4;
     r.shown = Some(page_at(4, 4_000, Some(4_000)));
     test_cx(&t, |cx| {
@@ -401,22 +402,26 @@ fn skipping_turns_jump_over_hidden_runs_and_render_the_landing_page_ahead() {
 }
 
 #[test]
-fn the_slider_runs_over_main_pages_and_lands_on_that_main_page() {
+fn document_slider_keeps_raw_screen_coordinates_even_with_test_only_exclusions() {
     let t = Theme::for_dpi(150);
     let name = "hidden-slider";
     let mut r = notes_reader(name, BookState::default());
-    // On a hidden page, the slider sits at the main page after it.
     place(&mut r, 2);
     test_cx(&t, |cx| r.menu(cx));
     let Overlay::Menu(menu) = &r.overlay else { panic!("expected the menu") };
-    assert_eq!((menu.progress.value, menu.progress.max), (1.0, 3.0));
+    assert_eq!((menu.progress.value, menu.progress.max), (2.0, 7.0));
     let slider = menu.progress.rect();
-    // Main index 1, where the page on screen sits, stays on it, as its label
-    // says; main index 2 is page 4; the end of the slider is the last main
-    // page, 5.
-    for (x, page) in [(slider.x + slider.w / 3, 2), (slider.x + slider.w * 2 / 3, 4), (slider.right() - 4, 5)] {
-        tap_at(&mut r, &t, crate::geom::Point::new(x, slider.center().y));
-        assert_eq!(r.target, page);
+    let now = Instant::now();
+    for (i, (x, page)) in [(slider.right() - 4, 7), (slider.x + 4, 0)].into_iter().enumerate() {
+        let at_time = now + Duration::from_secs(i as u64);
+        at(at_time, &t, |cx| {
+            let p = crate::geom::Point::new(x, slider.center().y);
+            r.on_gesture(Gesture::Down(p), cx);
+            r.on_gesture(Gesture::Tap(p), cx);
+            cx.now += Duration::from_millis(250);
+            r.on_tick(cx);
+            assert_eq!(r.target, page);
+        });
     }
     drop(r);
     remove_store(name);
@@ -446,8 +451,9 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
     r.set_hide_notes(true);
     r.overlay = Overlay::None;
 
-    // The way back, to a main page and to a note page; highlights keep raw numbers.
-    for (page, back) in [(3, "Back to p. 2 · Two"), (2, "Back to p. [2] · Notes")] {
+    // Return uses current-layout raw Screen coordinates even in infrastructure opt-in tests.
+    r.page_map_generation = 1;
+    for (page, back) in [(3, "p. 4"), (2, "p. 3")] {
         r.back = Some(Origin { position: Position::default(), page, generation: 1 });
         assert_eq!(r.back_label(), back);
     }

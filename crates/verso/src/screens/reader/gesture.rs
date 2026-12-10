@@ -6,6 +6,7 @@ use super::*;
 
 impl Reader {
     pub(super) fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        self.sync_menu_navigation(cx.now);
         if self.selection.extending {
             if let Some(bar) = &mut self.extension {
                 let on_handle = matches!(g, Gesture::Down(p) if self.selection.on_handle(p, cx.theme, None));
@@ -63,22 +64,6 @@ impl Reader {
         }
         // Touches on the pills never turn pages or select text.
         if self.pill_gesture(&g, cx) {
-            return Action::None;
-        }
-        if let Gesture::Down(p) = g {
-            self.back_touch = self.back_visible() && self.back_rect.contains(p);
-        }
-        if self.back_touch {
-            // Touches on the back pill never turn pages or select text.
-            if g.ends_touch() {
-                self.back_touch = false;
-                if matches!(g, Gesture::Tap(_)) {
-                    if self.pending_turn {
-                        self.commit_turn(cx);
-                    }
-                    self.go_back(cx);
-                }
-            }
             return Action::None;
         }
         // The search bar owns its touches, before links and highlights under it.
@@ -383,16 +368,9 @@ impl Reader {
                         .with_rtl(self.is_rtl());
                         self.overlay = Overlay::Layout(Box::new(view));
                     }
-                    Some(MenuEvent::Page(index)) => {
-                        let origin = self.back.take().or_else(|| self.here());
-                        // The slider runs over main pages; at the page on
-                        // screen's place it stands for that page (as drawn).
-                        let hidden = &self.bars.hidden;
-                        let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
-                        let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
-                        self.go_to(page, false, cx);
-                        self.back = origin;
-                    }
+                    Some(MenuEvent::Return) => self.go_back(cx),
+                    Some(MenuEvent::ClearReturn) => self.clear_return(),
+                    Some(MenuEvent::Page(page)) => self.jump_away_to_page(page, cx),
                     Some(MenuEvent::Chapter(delta)) => {
                         let chapter = if delta > 0 {
                             self.toc.iter().find(|c| c.page > self.target)

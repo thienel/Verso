@@ -382,20 +382,18 @@ impl SearchView {
 }
 
 fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>) -> String {
-    if origin.generation == generation
-        && let Some(label) = numbering.point_label(origin.page)
-    {
-        format!("Return to page {label}")
+    if origin.generation == generation {
+        format!("Return to {}", numbering.reference_label(origin.page))
     } else {
         "Return".into()
     }
 }
 
 fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>) -> String {
-    if !stale && let Some(label) = numbering.point_label(page) {
-        format!("{} · page {label}", crate::gfx::isolate_bidi(chapter))
-    } else {
+    if stale {
         chapter.to_owned()
+    } else {
+        format!("{} · {}", crate::gfx::isolate_bidi(chapter), numbering.reference_label(page))
     }
 }
 
@@ -927,7 +925,7 @@ impl Reader {
         });
         self.search.current = Some(index);
         // The search bar's Return is the way back from hits.
-        self.back = None;
+        // General exploration Return retains its own anchor until Return or explicit X.
         self.overlay = Overlay::None;
         let bar = self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen));
         if unfold {
@@ -1242,17 +1240,17 @@ mod tests {
         let screen =
             PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
         let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
-        assert_eq!(result_context("Chapter 1", 3, false, screen), "Chapter 1 · page 4");
-        assert_eq!(result_context("Chapter 1", 3, false, book), "Chapter 1 · page 12");
-        assert_eq!(result_context("الفصل الأول", 3, false, screen), "\u{2068}الفصل الأول\u{2069} · page 4");
+        assert_eq!(result_context("Chapter 1", 3, false, screen), "Chapter 1 · p. 4");
+        assert_eq!(result_context("Chapter 1", 3, false, book), "Chapter 1 · Book p. 12–13");
+        assert_eq!(result_context("الفصل الأول", 3, false, screen), "\u{2068}الفصل الأول\u{2069} · p. 4");
         assert_eq!(result_context("الفصل الأول", 3, true, book), "الفصل الأول");
-        assert_eq!(result_context("Cover", 0, false, book), "Cover");
+        assert_eq!(result_context("Cover", 0, false, book), "Cover · Screen p. 1");
         assert_eq!(result_context("Chapter 1", 3, true, book), "Chapter 1");
         let origin = Origin { position: Position("p".into()), page: 3, generation: 2 };
-        assert_eq!(return_label(&origin, 2, screen), "Return to page 4");
-        assert_eq!(return_label(&origin, 2, book), "Return to page 12");
+        assert_eq!(return_label(&origin, 2, screen), "Return to p. 4");
+        assert_eq!(return_label(&origin, 2, book), "Return to Book p. 12–13");
         assert_eq!(return_label(&origin, 3, book), "Return");
         let front = Origin { position: Position("f".into()), page: 0, generation: 2 };
-        assert_eq!(return_label(&front, 2, book), "Return");
+        assert_eq!(return_label(&front, 2, book), "Return to Screen p. 1");
     }
 }

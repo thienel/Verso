@@ -543,8 +543,12 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let pub_book =
         PageNumbering { map: &pub_map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
     let mut book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_book, None, None, &[], false);
-    assert_eq!(book_view.list.rows[0].sub.as_deref(), Some("Chapter"), "before first marker in book mode");
-    assert_eq!(book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
+    assert_eq!(
+        book_view.list.rows[0].sub.as_deref(),
+        Some("Chapter · Screen p. 3"),
+        "explicit fallback before first marker in book mode"
+    );
+    assert_eq!(book_view.list.rows[1].sub.as_deref(), Some("Chapter · Book p. 12–13"));
     // Refreshing while reading page 2 of a detail view must not clamp pager to the 1-page list.
     book_view.detail(1);
     book_view.pager.set(1, 2);
@@ -554,7 +558,7 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let mut no_chapter = with_bookmarks();
     no_chapter.collection.records[0].chapter.clear();
     let mut bare_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &no_chapter, pub_book, None, None, &[], false);
-    assert_eq!(bare_view.list.rows[0].sub, None);
+    assert_eq!(bare_view.list.rows[0].sub.as_deref(), Some("Screen p. 3"));
     bare_view.detail(0);
     let mut canvas = Canvas::new(1072, 1448);
     bare_view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &no_chapter, pub_book);

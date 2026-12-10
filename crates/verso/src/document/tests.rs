@@ -96,123 +96,41 @@ fn effective_shaping_promotes_only_scripts_that_need_contextual_shaping() {
 }
 
 #[test]
-fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
+fn page_map_preserves_supplied_labels_ranges_prefixes_and_explicit_fallbacks() {
     let map = PageMap {
         entries: vec![
-            PageMapEntry { label: "iv".into(), page: 2 },
-            PageMapEntry { label: "1".into(), page: 4 },
-            PageMapEntry { label: "12".into(), page: 7 },
-            PageMapEntry { label: "13".into(), page: 7 },
-            PageMapEntry { label: "340".into(), page: 20 },
+            PageMapEntry { page: 2, label: "iv".into() },
+            PageMapEntry { page: 4, label: "Page 1".into() },
+            PageMapEntry { page: 7, label: "321–322".into() },
+            PageMapEntry { page: 9, label: "Appendix A — Introduction to Part One".into() },
+            PageMapEntry { page: 12, label: "12".into() },
+            PageMapEntry { page: 12, label: "13".into() },
+            PageMapEntry { page: 15, label: "  ".into() },
         ],
     };
-    assert!(!map.is_empty());
-    assert_eq!(map.total_label(), Some("340"));
-    // Before first marker.
-    assert_eq!(map.labels_on(0), None);
-    assert_eq!(map.format_page(1), None);
-    assert_eq!(map.format_bar(1), None);
-    // Non-numeric / Roman numeral: no "/ total".
-    assert_eq!(map.format_page(2).as_deref(), Some("iv"));
-    assert_eq!(map.format_bar(2).as_deref(), Some("iv"));
-    // Continuing across screen pages without a new marker.
-    assert_eq!(map.format_page(3).as_deref(), Some("iv"));
-    assert_eq!(map.format_page(5).as_deref(), Some("1"));
-    assert_eq!(map.format_bar(5).as_deref(), Some("1 / 340"));
-    // Single numeric marker on a screen page.
-    assert_eq!(map.format_page(4).as_deref(), Some("1"));
-    assert_eq!(map.format_bar(4).as_deref(), Some("1 / 340"));
-    // Spanning multiple markers on one screen page (en-dash).
-    assert_eq!(map.format_page(7).as_deref(), Some("12–13"));
-    assert_eq!(map.format_bar(7).as_deref(), Some("12–13 / 340"));
-    // Continuing after a spanning screen page uses the last marker on that page.
-    assert_eq!(map.format_page(8).as_deref(), Some("13"));
-    assert_eq!(map.format_bar(8).as_deref(), Some("13 / 340"));
-    // Non-numeric final label omits "/ total".
-    let alpha_end = PageMap {
-        entries: vec![PageMapEntry { label: "1".into(), page: 0 }, PageMapEntry { label: "Index".into(), page: 5 }],
-    };
-    assert_eq!(alpha_end.total_label(), None);
-    assert_eq!(alpha_end.format_bar(0).as_deref(), Some("1"));
-    assert!(PageMap::default().is_empty());
-
-    // Unified label helpers: Screen mode, empty-map fallback, Book point/position forms.
-    assert_eq!(map.point_label(PageNumbers::Screen, 0).as_deref(), Some("1"));
+    for (page, label) in [
+        (2, "iv"),
+        (3, "iv"),
+        (4, "Page 1"),
+        (7, "321–322"),
+        (9, "Appendix A — Introduction to Part One"),
+        (12, "12–13"),
+        (13, "13"),
+    ] {
+        assert_eq!(map.format_page(page).as_deref(), Some(label));
+        assert_eq!(map.format_bar(page).as_deref(), Some(label));
+        assert_eq!(map.point_label(PageNumbers::Book, page).as_deref(), Some(label));
+    }
+    assert_eq!(map.point_label(PageNumbers::Book, 0).as_deref(), Some("Screen p. 1"));
+    assert_eq!(map.point_label(PageNumbers::Book, 15).as_deref(), Some("Screen p. 16"));
+    assert_eq!(PageMap::default().position_label(PageNumbers::Book, 7, 25).as_deref(), Some("Screen p. 8"));
     assert_eq!(map.position_label(PageNumbers::Screen, 7, 25).as_deref(), Some("8 / 25"));
     assert_eq!(map.position_label(PageNumbers::Screen, 0, 0), None);
-    // No publisher map means screen pages, in Book mode too.
-    let empty = PageMap::default();
-    assert_eq!(empty.point_label(PageNumbers::Book, 7).as_deref(), Some("8"));
-    assert_eq!(empty.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("8 / 25"));
-    // Book mode: point_label uses the first label on the screen page, None before first marker.
-    assert_eq!(map.point_label(PageNumbers::Book, 0), None);
-    assert_eq!(map.point_label(PageNumbers::Book, 2).as_deref(), Some("iv"));
-    assert_eq!(map.point_label(PageNumbers::Book, 7).as_deref(), Some("12"));
-    // Book mode: position_label uses range + total, or omits non-numeric total.
-    assert_eq!(map.position_label(PageNumbers::Book, 0, 25), None);
-    assert_eq!(map.position_label(PageNumbers::Book, 2, 25).as_deref(), Some("iv"));
-    assert_eq!(map.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("12–13 / 340"));
-    assert_eq!(alpha_end.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("1"));
-    // With notes left out, screen pages count main pages, and a hidden page
-    // shows its place in its run; publisher labels stay the book's.
+    // Compatible upstream main-index infrastructure remains available behind the product gate.
     let hidden = Hidden::default().with_pages(25, std::iter::once(3..6));
     let screen = PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: &hidden };
-    assert_eq!(
-        (screen.point_label(7).as_deref(), screen.position_label(7, 25).as_deref()),
-        (Some("5"), Some("5 / 22"))
-    );
-    assert_eq!(
-        (screen.point_label(4).as_deref(), screen.position_label(4, 25).as_deref()),
-        (Some("[2]"), Some("[2 / 3]"))
-    );
-    let book = PageNumbering { mode: PageNumbers::Book, ..screen };
-    assert_eq!(book.point_label(7).as_deref(), Some("12"));
-    assert_eq!(PageNumbering { map: &empty, ..book }.point_label(4).as_deref(), Some("[2]"));
-    // Label cleaning: trims "Page " / "p. " prefixes (including newlines/tabs),
-    // collapses whitespace, drops control chars, cuts labels over 12 chars with
-    // "…", and ignores overly long numeric totals.
-    let messy = PageMap {
-        entries: vec![
-            PageMapEntry { label: "Page\n  12".into(), page: 0 },
-            PageMapEntry { label: "p.\t13".into(), page: 0 },
-            PageMapEntry { label: "Introduction to Part One".into(), page: 2 },
-            PageMapEntry { label: "14\x00\n\t15".into(), page: 3 },
-            PageMapEntry { label: "\x01 \n".into(), page: 4 },
-            PageMapEntry { label: "Page\n340".into(), page: 5 },
-        ],
-    };
-    assert_eq!(messy.point_label(PageNumbers::Book, 0).as_deref(), Some("12"));
-    assert_eq!(messy.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("12–13 / 340"));
-    assert_eq!(messy.point_label(PageNumbers::Book, 2).as_deref(), Some("Introductio…"));
-    assert_eq!(messy.position_label(PageNumbers::Book, 2, 10).as_deref(), Some("Introductio…"));
-    assert_eq!(messy.point_label(PageNumbers::Book, 3).as_deref(), Some("14 15"));
-    assert_eq!(messy.point_label(PageNumbers::Book, 4), None);
-    let huge_total = PageMap {
-        entries: vec![
-            PageMapEntry { label: "1".into(), page: 0 },
-            PageMapEntry { label: "9999999999999".into(), page: 1 },
-        ],
-    };
-    assert_eq!(huge_total.total_label(), None);
-    assert_eq!(huge_total.position_label(PageNumbers::Book, 0, 5).as_deref(), Some("1"));
-    // Huge whitespace/control-char labels are bounded to the first 256 bytes
-    // (at a UTF-8 char boundary), and cleaning is idempotent.
-    let huge_ws = format!("{}42", " \t\x01\n".repeat(100_000));
-    let non_ascii_boundary = format!("a{}", "é".repeat(200));
-    let bounded = PageMap {
-        entries: vec![
-            PageMapEntry { label: huge_ws.clone(), page: 0 },
-            PageMapEntry { label: non_ascii_boundary.clone(), page: 1 },
-        ],
-    };
-    assert_eq!(bounded.point_label(PageNumbers::Book, 0), None);
-    assert_eq!(bounded.total_label(), None);
-    assert_eq!(bounded.point_label(PageNumbers::Book, 1).as_deref(), Some("aéééééééééé…"));
-    for sample in ["Page 12", "Page Page 12", "\x00Page 12", "Introduction to Part One", &huge_ws, &non_ascii_boundary]
-    {
-        let once = clean_label(sample);
-        assert_eq!(clean_label(&once), once, "clean_label must be idempotent for {sample:?}");
-    }
+    assert_eq!(screen.position_label(7, 25).as_deref(), Some("5 / 22"));
+    assert_eq!(PageNumbering { mode: PageNumbers::Book, ..screen }.point_label(7).as_deref(), Some("321–322"));
 }
 
 #[test]

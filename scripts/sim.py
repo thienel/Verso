@@ -76,7 +76,7 @@ class Screen:
         """Home's Library card, then the first book in the grid."""
         return [*tap(library_card_center(self.size, self.dpi)), *self.tap(self.mm(5) + self.mm(9), self.mm(42))]
 
-    def menu_button(self, index):
+    def menu_button(self, index, has_return=False, book_mode=False):
         """Frozen Reader Menu actions: 0=Contents, 1=Notes, 2=Text/View, 3=Layout.
         Search is 4. Keep callers semantic while 44A/B determines visual order.
         """
@@ -85,8 +85,9 @@ class Screen:
                     self.h / (360 if self.w > self.h else 480))
         slot = order[index]
         if self.w > self.h:
+            top = 102.5 + (44 if has_return else 0) + (23 if book_mode else 0)
             return self.tap(self.w - 108 * scale,
-                            (146.5 + (360 - 146.5) * (slot + .5) / 5) * scale)
+                            (top + (360 - top) * (slot + .5) / 5) * scale)
         return self.tap((8 + (360 - 16) * (slot + .5) / 5) * scale,
                         self.h - 28 * scale)
 

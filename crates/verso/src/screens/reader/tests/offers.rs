@@ -44,6 +44,7 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
         );
         r.receive(Reply::Page(test_page(1, 0)), cx);
     });
+    r.navigation_presented();
     (r, commands)
 }
 
@@ -128,8 +129,8 @@ fn koreader_card_go_there_jumps_with_the_way_back() {
     assert_eq!(position.0, "/k");
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
     assert_eq!(r.shown.as_ref().unwrap().number, 9);
-    assert!(r.back_visible());
-    assert_eq!(r.back_label(), "Back to p. 1");
+    assert!(r.back.is_some());
+    assert_eq!(r.back_label(), "p. 1");
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
     remove_store("koreader-go");
 }
@@ -375,6 +376,7 @@ fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rece
     let (mut r, commands) = opened_reader(name, theme, false);
     r.cache.insert(test_page(1, 1), (0, 0));
     tap_at(&mut r, theme, crate::geom::Point::new(590, 400));
+    r.navigation_presented();
     test_cx(theme, |cx| r.offer_server(phone.clone(), 0, cx));
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
@@ -400,8 +402,8 @@ fn the_pills_jump_and_its_dismissal_record_sync_seen() {
         .expect("the pill jumps");
     assert_eq!(position.0, "/s");
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
-    assert!(r.sync.pill.is_none() && r.back_visible());
-    assert_eq!(r.back_label(), "Back to p. 2");
+    assert!(r.sync.pill.is_none() && r.back.is_some());
+    assert_eq!(r.back_label(), "p. 2");
     assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
     remove_store("pill-go");
     // The next page turn dismisses it.

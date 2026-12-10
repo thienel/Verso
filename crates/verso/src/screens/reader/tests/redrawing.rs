@@ -255,7 +255,9 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         r.on_gesture(Gesture::Down(on_slider), &mut cx);
         cx.now = opened + Duration::from_millis(end);
         r.on_gesture(Gesture::Tap(on_slider), &mut cx);
-        assert_eq!(r.target != 0, jumps, "touch {start} ms after the swipe");
+        cx.now += Duration::from_millis(250);
+        r.on_tick(&mut cx);
+        assert_eq!(r.target != 0, jumps, "touch {start} ms after the swipe and debounce");
     }
     r.target = 0;
     r.turn_pending = false;
@@ -517,6 +519,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     let light_p3 = Arc::new(light_p3);
     let start = Instant::now();
     at(start, &theme, |cx| r.display(light_p3, cx));
+    r.navigation_presented_at(start);
     r.save_pending = false;
     r.bars.speed.add(25.0);
     let samples_before = r.bars.speed.samples;

@@ -1,7 +1,7 @@
 //! Moving through the book. Turns: `step`, `go`, `go_to`, `go_to_part`,
 //! `commit_turn`. The end: `at_end`, `turned_forward_onto`, `mark_finished`,
 //! `open_end`, `send_page_status`, `leave_book`. Jumps and the way back: `jump_position`,
-//! `here`, `jump_away`, `back_visible`, `back_label`, `go_back`. Links and
+//! `here`, `jump_away`, `back_label`, `go_back`. Links and
 //! pictures on the page: `follow_link`, `link_arrived`, `hold_image`,
 //! `image_arrived`.
 use super::*;
@@ -77,6 +77,9 @@ impl Reader {
     /// Sends the status the presented page or sheet set; called from
     /// `after_present` after its position.
     pub(super) fn send_page_status(&mut self) {
+        if !self.presentation_ready() {
+            return;
+        }
         match self.page_status.take() {
             Some(PageStatus::TurnedForward) => {
                 if let Some(page) = self.shown.clone() {
@@ -129,10 +132,11 @@ impl Reader {
             return;
         }
         let page = page.min(self.pages - 1);
-        if (self.target, self.target_part) == (page, part) {
+        if (self.target, self.target_part) == (page, part) && self.jump == 0 {
             return;
         }
-        self.back = None;
+        self.returning = false;
+        self.return_destination = None;
         self.jump = 0;
         self.jump_destination = None;
         let forward = (page, part) > (self.target, self.target_part);
@@ -204,16 +208,29 @@ impl Reader {
     }
     /// The displayed page, as a place to come back to.
     pub(super) fn here(&self) -> Option<Origin> {
-        self.shown.as_ref().map(|p| Origin { position: p.position.clone(), page: p.number, generation: p.generation })
+        self.last_presented.clone()
     }
     /// A jump that offers the way back to where the reader was.
     pub(super) fn jump_away(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) {
+        self.returning = false;
+        self.return_destination = None;
         let origin = self.back.take().or_else(|| self.here());
         self.jump_position(page, position, cx);
         self.back = origin;
     }
     /// `jump_away` to a page known only by its number.
     pub(super) fn jump_away_to_page(&mut self, page: usize, cx: &mut EventCx) {
+        if self.layout.busy() || page >= self.pages {
+            return;
+        }
+        if self.jump == 0
+            && self.target == page
+            && self.last_presented.as_ref().is_some_and(|p| p.page == page && p.generation == self.cache.generation)
+        {
+            return;
+        }
+        self.returning = false;
+        self.return_destination = None;
         let origin = self.back.take().or_else(|| self.here());
         self.go_to(page, false, cx);
         self.back = origin;
@@ -322,37 +339,36 @@ impl Reader {
             }
         }
     }
-    /// The back pill shows on the page a jump arrived at, over the bare page.
-    pub(super) fn back_visible(&self) -> bool {
-        matches!(self.overlay, Overlay::None)
-            && !self.selection.extending
-            && self.selection.selected.is_none()
-            && self.search_bar.is_none()
-            && !self.layout.busy()
-            && self.back.as_ref().is_some_and(|o| {
-                self.shown.as_ref().is_some_and(|p| p.generation != o.generation || p.number != o.page)
-            })
-    }
+    /// Current-layout reference only; the retained destination is always a document anchor.
     pub(super) fn back_label(&self) -> String {
         let Some(origin) = &self.back else { return String::new() };
-        if origin.generation != self.cache.generation {
-            // Page numbers changed with the layout; the place itself didn't.
-            return "Back to where you were".into();
+        if self.layout.busy()
+            || origin.generation != self.cache.generation
+            || self.page_map_generation != self.cache.generation
+        {
+            return "Return".into();
         }
-        let Some(page) = self.page_numbering().point_label(origin.page) else {
-            return "Back to where you were".into();
-        };
-        let mut label = format!("Back to p. {page}");
-        if let Some(i) = reader::chapter(&self.toc, origin.page) {
-            label.push_str(" · ");
-            label.push_str(&crate::gfx::isolate_bidi(&self.toc[i].title));
+        if self.pdf.is_some()
+            && (self.settings.page_numbers() == crate::page_layout::PageNumbers::Screen
+                || self.page_map.format_page(origin.page).is_none())
+        {
+            return format!("Page {}", origin.page + 1);
         }
-        label
+        match self.settings.page_numbers() {
+            crate::page_layout::PageNumbers::Screen => format!("p. {}", origin.page + 1),
+            crate::page_layout::PageNumbers::Book => self
+                .page_map
+                .format_page(origin.page)
+                .map(|label| format!("Book p. {}", crate::gfx::isolate_bidi(&label)))
+                .unwrap_or_else(|| format!("Screen p. {}", origin.page + 1)),
+        }
     }
     pub(super) fn go_back(&mut self, cx: &mut EventCx) {
-        let Some(origin) = self.back.take() else { return };
-        let page = (origin.generation == self.cache.generation).then_some(origin.page);
-        self.jump_position(page, origin.position, cx);
+        let Some(origin) = self.back.clone() else { return };
+        // Never short-circuit with a numeric page/cache entry: Return resolves the anchor.
+        self.returning = true;
+        self.return_destination = None;
+        self.jump_position(None, origin.position, cx);
         cx.redraw();
     }
 }

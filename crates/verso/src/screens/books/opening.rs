@@ -68,6 +68,7 @@ impl Books {
             if state.reader_menu {
                 reader.open_menu(t);
             }
+            reader.restore_navigation(state.reader_navigation.as_ref());
             self.reader = Some(reader);
             self.reader_path = Some(path);
             self.fill_reader_next_book();
@@ -89,6 +90,7 @@ impl Books {
                     if state.reader_menu {
                         reader.open_menu(t);
                     }
+                    reader.restore_navigation(state.reader_navigation.as_ref());
                 }
                 if self.complete_index().is_none()
                     && let Some(next) = &state.next_book

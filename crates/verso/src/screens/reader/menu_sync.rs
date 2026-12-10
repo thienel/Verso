@@ -77,11 +77,12 @@ impl Reader {
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
             theme,
             self.screen,
-            self.bars.hidden.main_index(self.target, self.pages),
-            self.bars.hidden.main_total(self.pages),
+            self.last_presented.as_ref().map_or(self.target, |p| p.page),
+            self.pages,
             self.kind(),
             self.is_rtl(),
         )));
+        self.sync_menu_navigation(Instant::now());
     }
     pub(super) fn sync_overlay_rtl(&mut self) {
         let rtl = self.is_rtl();

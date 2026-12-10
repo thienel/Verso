@@ -36,6 +36,7 @@ pub struct BarData<'a> {
     pub speed_estimated: bool,
     /// The publisher's page map, when the book has one.
     pub page_map: Option<&'a PageMap>,
+    pub fixed: bool,
     pub clock: Option<LocalTime>,
     pub battery: Option<Battery>,
     /// The page is a preview of tried text settings: page numbers and
@@ -130,10 +131,11 @@ impl BarData<'_> {
             },
             BarItem::Percent => ItemText::short(format!("{}%", self.percent())),
             BarItem::PageTotal => ItemText::short(self.hidden().label(self.page, self.pages)),
-            BarItem::BookPage => match self.page_map.filter(|m| !m.is_empty()) {
-                Some(map) => ItemText::short(map.format_bar(self.page)?),
-                None => return self.text(BarItem::PageTotal),
-            },
+            BarItem::BookPage => ItemText::short(
+                self.page_map
+                    .and_then(|m| m.format_bar(self.page))
+                    .unwrap_or_else(|| format!("{} {}", if self.fixed { "Page" } else { "Screen p." }, self.page + 1)),
+            ),
             BarItem::TimeLeftChapter => ItemText::short(format!("{} left in chapter", self.time_left(true)?)),
             BarItem::TimeLeftBook => ItemText::short(format!("{} left in book", self.time_left(false)?)),
             BarItem::Clock24 => ItemText::short(self.clock?.h24()),
@@ -317,17 +319,17 @@ mod tests {
                 .map(|item| text(&d, item))
         };
         // Main pages count main pages only.
-        assert_eq!(items(7), ["8 / 15", "8 / 15", "4 / 6", "2 pages left", "37%"]);
-        assert_eq!(items(11), ["12 / 15", "12 / 15", "2 / 2", "0 pages left", "37%"]);
-        assert_eq!(items(16), ["14 / 15", "14 / 15", "2 / 3", "1 page left", "37%"]);
+        assert_eq!(items(7), ["8 / 15", "Screen p. 8", "4 / 6", "2 pages left", "37%"]);
+        assert_eq!(items(11), ["12 / 15", "Screen p. 12", "2 / 2", "0 pages left", "37%"]);
+        assert_eq!(items(16), ["14 / 15", "Screen p. 17", "2 / 3", "1 page left", "37%"]);
         assert_eq!(text(&at(11), BarItem::ChapterPagesLeft), "Two · 0 pages left");
         // A hidden page shows its place in its run and the main text's
         // percentage before it.
-        assert_eq!(items(13), ["[2 / 3]", "[2 / 3]", "[2 / 3]", "0 pages left", "37%"]);
+        assert_eq!(items(13), ["[2 / 3]", "Screen p. 14", "[2 / 3]", "0 pages left", "37%"]);
         assert_eq!(text(&at(13), BarItem::ChapterPagesLeft), "Two · 0 pages left");
         // The last main page and the notes after it read 100% and fill the line.
-        assert_eq!(items(17), ["15 / 15", "15 / 15", "3 / 3", "0 pages left", "100%"]);
-        assert_eq!(items(19), ["[2 / 2]", "[2 / 2]", "[2 / 2]", "0 pages left", "100%"]);
+        assert_eq!(items(17), ["15 / 15", "Screen p. 18", "3 / 3", "0 pages left", "100%"]);
+        assert_eq!(items(19), ["[2 / 2]", "Screen p. 20", "[2 / 2]", "0 pages left", "100%"]);
         assert_eq!((at(16).fraction(), at(17).fraction(), at(18).fraction()), (0.3712, 1.0, 1.0));
     }
 
@@ -362,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn book_page_formats_page_map_and_falls_back_to_page_total_when_empty() {
+    fn book_page_preserves_labels_and_uses_explicit_screen_or_document_fallback() {
         use crate::document::PageMapEntry;
         let toc = toc();
         let map = PageMap {
@@ -374,14 +376,15 @@ mod tests {
             ],
         };
         let at = |page| BarData { page_map: Some(&map), ..data(&toc, page) };
-        assert_eq!(at(0).text(BarItem::BookPage), None, "clean slot before first marker");
+        assert_eq!(text(&at(0), BarItem::BookPage), "Screen p. 1");
         assert_eq!(text(&at(2), BarItem::BookPage), "iv");
-        assert_eq!(text(&at(7), BarItem::BookPage), "12–13 / 340");
-        assert_eq!(text(&at(8), BarItem::BookPage), "13 / 340");
-        // Empty or absent page map (e.g. PDFs/comics) falls back to PageTotal.
+        assert_eq!(text(&at(7), BarItem::BookPage), "12–13");
+        assert_eq!(text(&at(8), BarItem::BookPage), "13");
+        assert_eq!(text(&BarData { fixed: true, ..data(&toc, 7) }, BarItem::BookPage), "Page 8");
+        // Empty or absent publisher metadata never fabricates Book labels/totals.
         let empty = PageMap::default();
-        assert_eq!(text(&BarData { page_map: Some(&empty), ..data(&toc, 7) }, BarItem::BookPage), "8 / 20");
-        assert_eq!(text(&data(&toc, 7), BarItem::BookPage), "8 / 20");
+        assert_eq!(text(&BarData { page_map: Some(&empty), ..data(&toc, 7) }, BarItem::BookPage), "Screen p. 8");
+        assert_eq!(text(&data(&toc, 7), BarItem::BookPage), "Screen p. 8");
     }
 
     #[test]

@@ -43,6 +43,7 @@ pub(super) fn bar_data<'a>(
         speed: Some(measured.unwrap_or(crate::reader::speed::TYPICAL_CHARS_PER_SEC)),
         speed_estimated: measured.is_none(),
         page_map: Some(page_map),
+        fixed: page.is_some_and(|p| pdf::parse_position(&p.position).is_some()),
         clock: bars.clock,
         battery: bars.battery,
         pages_stale: bars.pages_stale,

@@ -67,7 +67,7 @@ pub struct Contents {
     shown: Vec<usize>,
     /// The entry holding the current page.
     current: Option<usize>,
-    /// "p. 12 / 340", "p. 12–13 / 340", "p. iv", or empty while opening,
+    /// "p. 12 / 340", "Book p. 12–13", "p. iv", or empty while opening,
     /// before the first marker, or while pages are stale.
     position: String,
     /// True while the book hasn't finished opening (`pages == 0`).
@@ -551,13 +551,17 @@ impl Contents {
     }
 }
 
-/// Formats the current position ("p. 12 / 340", "p. 12–13 / 340", "p. iv"),
+/// Formats the current position ("p. 12 / 340", "Book p. 12–13", "p. iv"),
 /// or empty when pages are stale or no label applies.
 fn format_position(numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) -> String {
     if pages_stale {
         return String::new();
     }
-    numbering.position_label(current, pages).map_or_else(String::new, |label| format!("p. {label}"))
+    if numbering.mode == crate::page_layout::PageNumbers::Book && pages > 0 {
+        numbering.reference_label(current)
+    } else {
+        numbering.position_label(current, pages).map_or_else(String::new, |label| format!("p. {label}"))
+    }
 }
 
 /// Each entry's parent (the nearest earlier entry with a lower level) and
@@ -672,17 +676,17 @@ mod tests {
         let book_num =
             PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
         let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None, None);
-        assert_eq!(c.position(), "p. 12–13 / 340");
-        assert_eq!(c.row_values(), vec![None, Some("iv"), Some("12")]);
+        assert_eq!(c.position(), "Book p. 12–13");
+        assert_eq!(c.row_values(), vec![Some("Screen p. 1"), Some("iv"), Some("12–13")]);
         let front = Contents::new(&theme, screen, &short_toc, book_num, 0, 25, false, None, None);
-        assert_eq!(front.position(), "");
+        assert_eq!(front.position(), "Screen p. 1");
         assert!(!front.loading);
         let roman = Contents::new(&theme, screen, &short_toc, book_num, 2, 25, false, None, None);
-        assert_eq!(roman.position(), "p. iv");
+        assert_eq!(roman.position(), "Book p. iv");
         // While pages are stale, the header is hidden in both modes; rows keep theirs.
         let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true, None, None);
         assert_eq!(stale_book.position(), "");
-        assert_eq!(stale_book.row_values(), vec![None, Some("iv"), Some("12")]);
+        assert_eq!(stale_book.row_values(), vec![Some("Screen p. 1"), Some("iv"), Some("12–13")]);
         let stale_screen = Contents::new(
             &theme,
             screen,

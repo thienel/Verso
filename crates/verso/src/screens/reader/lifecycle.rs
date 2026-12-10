@@ -8,8 +8,16 @@ use crate::store::position::Presented;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 impl Reader {
+    /// Only a complete matching layout may become reading/persisted presentation.
+    /// A full-layout fallback under Text is still a preview until finalization.
+    pub(super) fn presentation_ready(&self) -> bool {
+        !self.layout.busy()
+            && !self.bars.pages_stale
+            && !self.trying_text()
+            && self.shown.as_ref().is_some_and(|p| p.generation == self.cache.generation)
+    }
     pub(super) fn save(&mut self) {
-        if !self.save_pending {
+        if !self.save_pending || !self.presentation_ready() {
             return;
         }
         let Some(page) = &self.shown else {
@@ -44,19 +52,21 @@ impl Reader {
             self.bars.unsaved_seed = false;
         }
     }
-    /// Times the page for the statistics after a frame reached the screen:
-    /// the bare page reads on, anything over it pauses. A turn or pause
-    /// writes a checkpoint when one is due.
-    pub(super) fn track_reading(&mut self, at: Moment) {
-        let bare = !self.covered
+    /// Shared eligibility for reading time and speed: overlays interrupt both.
+    pub(super) fn reading_bare(&self) -> bool {
+        self.presentation_ready()
+            && !self.covered
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
             && !self.selection.extending
             && self.extension.is_none()
             && self.search_bar.is_none()
-            && !self.card_visible();
+            && !self.card_visible()
+    }
+    /// Times only the presented bare page; pauses/checkpoints retain the existing FIFO.
+    pub(super) fn track_reading(&mut self, at: Moment) {
         match &self.shown {
-            Some(page) if bare => {
+            Some(page) if self.reading_bare() => {
                 let mark = PageMark { generation: page.generation, number: page.number, offset: page.offset };
                 self.stats.show(at, mark, self.stats_turn);
             }

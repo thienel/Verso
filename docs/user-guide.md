@@ -458,6 +458,17 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   are **Notes**, **Layout**, **Search**, **Contents** and **Text**. Fixed-layout books
   offer **View** in place of Text; comics omit Search and Contents. Tap outside
   to resume reading at the same place. Use the Top Drawer to close the book.
+  Tap the outlined number to enter a Screen page (a document page for PDF/comic).
+  Book labels appear separately and never change what the numeric entry addresses.
+  Enter a whole number within the displayed range; after a layout change, enter it
+  again. Tap outside once to dismiss the keyboard, then again to close the menu.
+  The slider updates its number immediately and opens the page after you stop moving
+  for a quarter second. A failed jump leaves the current page visible.
+  After exploring by number, slider, Contents or an internal link, the menu offers
+  **Return** to the first place you left. It keeps that place through further jumps,
+  page turns, text changes and rotation. Return resolves the same passage in the new
+  layout; a failed Return keeps it for retry. Its independent X discards the place
+  without moving. The row is absent when there is no Return position.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
   shows your current page. Entry numbers and your current page follow
@@ -487,7 +498,7 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 - **Footnotes and links:** tapping a footnote marker opens the note in a
   **Note** sheet, with pages if it's long. **Go to note** shows the full passage
   in the book. Other links inside the book jump straight to their target, and
-  the back pill brings you back.
+  **Return** in Reader Menu brings you back.
 - **Image viewer:** long-press a diagram, illustration or inline SVG to open it
   full screen. Long-pressing a tiny inline icon, or text near an image, still
   selects text, and tapping an image that is a link follows the link. Blank
@@ -586,12 +597,13 @@ books reopen instantly.
     margin gives shorter lines. PDFs and comics ignore text margins,
     leaving space only for enabled bars and the progress line.
 - **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
-  Contents, the Reader Menu, the Notes list, Search results and the Back pill
-  show *Screen pages* (default) or *Book pages*. *Book pages* uses the
-  publisher's page numbers when the book has them. A book without them shows
-  screen pages instead. Front matter before the first numbered page leaves
-  the page number blank rather than mixing in screen pages. PDFs and comics
-  always show screen pages.
+  Contents, Reader Menu, Notes, Search and Return show *Screen pages* (default)
+  or supplied *Book page* labels. Book labels keep Roman numerals, prefixes and
+  ranges. Missing labels explicitly show **Screen p. N**. A Book page bar slot
+  always shows Book metadata or that fallback; a Page / total slot stays numeric.
+  Percent follows text before the presented page's start, so it can change slightly
+  after reflow even when the same passage remains on screen. PDF/comic numeric
+  navigation uses original document pages, independently of crop parts or columns.
 - **Full page refresh** (**Settings → Display → Full page refresh**) sets how
   often the whole screen flashes as you turn pages, which clears ghosting:
   *Every page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and

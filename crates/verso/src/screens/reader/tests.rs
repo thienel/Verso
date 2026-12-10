@@ -11,6 +11,7 @@ mod hidden;
 mod jumping;
 mod languages;
 mod menus;
+mod navigation;
 mod offers;
 mod pdf_view;
 mod redrawing;
