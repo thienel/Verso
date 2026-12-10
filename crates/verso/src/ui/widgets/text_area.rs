@@ -31,6 +31,15 @@ impl TextArea {
     pub fn new(placeholder: &'static str, limit: usize) -> Self {
         Self { placeholder, limit, ..Self::default() }
     }
+    pub fn state(&self) -> text_field::EditState {
+        text_field::EditState { value: self.value.clone(), cursor: self.cursor, scroll: self.scroll }
+    }
+    pub fn restore(&mut self, state: &text_field::EditState) {
+        self.set_value(&state.value);
+        self.cursor = text_field::snap(&self.value, state.cursor.min(self.value.len()));
+        self.scroll = state.scroll;
+        self.press = Press::default();
+    }
     pub fn value(&self) -> &str {
         &self.value
     }
@@ -54,6 +63,9 @@ impl TextArea {
         self.value.chars().count() >= self.limit
     }
     pub fn place(&mut self, rect: Rect) {
+        if self.rect != rect {
+            self.press = Press::default();
+        }
         self.rect = rect;
     }
     pub fn rect(&self) -> Rect {
@@ -79,11 +91,24 @@ impl TextArea {
         }
         text_field::edit(&mut self.value, &mut self.cursor, input)
     }
+    pub fn draw_editor(&mut self, cx: &mut DrawCx) {
+        self.draw_with_style(
+            cx,
+            cx.theme.text(crate::ui::theme::TypeRole::Body).size(cx.theme.px_f32(14.0)).leading(22.0 / 14.0),
+            false,
+        );
+    }
+
     pub fn draw(&mut self, cx: &mut DrawCx) {
+        self.draw_with_style(cx, cx.theme.body, true);
+    }
+
+    fn draw_with_style(&mut self, cx: &mut DrawCx, style: crate::gfx::TextStyle, border: bool) {
         let t = cx.theme;
-        cx.canvas.stroke_rounded_rect(self.rect, t.radius, t.border as f32, INK);
-        let inner = self.rect.inset(t.mm(2.0));
-        let style = t.body;
+        if border {
+            cx.canvas.stroke_rounded_rect(self.rect, t.radius, t.border as f32, INK);
+        }
+        let inner = if border { self.rect.inset(t.mm(2.0)) } else { self.rect };
         let line_h = style.line_height() as i32;
         if self.value.is_empty() && !self.focused {
             cx.line(self.placeholder, style.gray(INK2), Rect { h: line_h, ..inner }, HAlign::Left);

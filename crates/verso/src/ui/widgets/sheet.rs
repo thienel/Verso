@@ -6,11 +6,30 @@
 //! that draw their own header, like Lookup.
 
 use crate::geom::{Point, Rect};
+use crate::gfx::{Family, TextRenderer, Weight};
 use crate::gfx::{HAlign, Icon};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, PAPER, Theme};
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{INK, PAPER, RULE, Theme, TypeRole};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::button::IconButton;
+use crate::ui::widgets::button::{Button, ButtonKind, IconButton};
+
+/// Navigation is a property of the shell, never of its feature state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelHeader {
+    None,
+    Root,
+    Child,
+}
+
+/// Route one gesture to exactly one owner. `Dismiss` is an intent: the host
+/// decides whether it returns to a parent, cancels a draft or finalizes live work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelGesture {
+    Content,
+    Consumed,
+    Dismiss,
+}
 
 pub struct Sheet {
     pub title: String,
@@ -19,8 +38,13 @@ pub struct Sheet {
     screen: Rect,
     /// None for a headerless panel.
     close: Option<IconButton>,
+    back: Option<Button>,
     /// A touch started outside the sheet.
     outside: bool,
+    reference: Option<PanelHeader>,
+    dismissible: bool,
+    navigation_touch: bool,
+    active: bool,
 }
 
 impl Sheet {
@@ -48,13 +72,146 @@ impl Sheet {
     /// own header inside `content()` and closes it itself; the sheet still
     /// closes on a tap outside it.
     pub fn panel(rect: Rect, screen: Rect) -> Self {
-        Self { title: String::new(), rect, screen, close: None, outside: false }
+        Self {
+            title: String::new(),
+            rect,
+            screen,
+            close: None,
+            back: None,
+            outside: false,
+            reference: None,
+            dismissible: true,
+            navigation_touch: false,
+            active: false,
+        }
+    }
+
+    /// Explicit canonical contextual placement (for example the full-width
+    /// folder editor above a landscape keyboard). Never coerces a failed fit.
+    pub fn contextual(rect: Rect, screen: Rect, dismissible: bool) -> Option<Self> {
+        if rect.is_empty()
+            || rect.x < screen.x
+            || rect.y < screen.y
+            || rect.right() > screen.right()
+            || rect.bottom() > screen.bottom()
+        {
+            return None;
+        }
+        let mut sheet = Self::panel(rect, screen);
+        sheet.reference = Some(PanelHeader::None);
+        sheet.dismissible = dismissible;
+        Some(sheet)
     }
 
     fn at(title: impl Into<String>, rect: Rect, screen: Rect, theme: &Theme) -> Self {
         let mut close = IconButton::new(Icon::Close);
         close.place_at(Point::new(rect.right() - theme.margin - theme.mm(2.0), rect.y + theme.mm(6.5)), theme);
-        Self { title: title.into(), rect, screen, close: Some(close), outside: false }
+        Self {
+            title: title.into(),
+            rect,
+            screen,
+            close: Some(close),
+            back: None,
+            outside: false,
+            reference: None,
+            dismissible: true,
+            navigation_touch: false,
+            active: false,
+        }
+    }
+
+    /// Frozen docked shell: portrait height is measured by the owner; landscape
+    /// keeps the canonical 288 px right host. No generic navigation controls.
+    /// Refuse overflow rather than shrinking content or changing composition.
+    pub fn docked(height: i32, screen: Rect, viewport: ReferenceViewport, dismissible: bool) -> Option<Self> {
+        if height <= 0 || height > screen.h {
+            return None;
+        }
+        let rect = if viewport.logical_width == 480 {
+            screen.split_right(viewport.rect(0.0, 0.0, 288.0, 0.0).w).0
+        } else {
+            screen.split_bottom(height).0
+        };
+        let mut sheet = Self::panel(rect, screen);
+        sheet.reference = Some(PanelHeader::None);
+        sheet.dismissible = dismissible;
+        Some(sheet)
+    }
+
+    /// Fullscreen tools have exactly one top-right navigation action. A child
+    /// emits the same return intent while the host retains the parent's state.
+    pub fn fullscreen(
+        title: impl Into<String>,
+        child: bool,
+        screen: Rect,
+        theme: &Theme,
+        text: &mut TextRenderer,
+    ) -> Option<Self> {
+        let mut sheet = Self::panel(screen, screen);
+        sheet.title = title.into();
+        sheet.reference = Some(if child { PanelHeader::Child } else { PanelHeader::Root });
+        if child {
+            let mut back = Button::control("Back", ButtonKind::Text).with_leading_icon(Icon::ArrowLeft);
+            let width = text.width("Back", theme.text(TypeRole::Body)).ceil() as i32 + theme.px(44.0);
+            let hit = Rect::new(screen.right() - theme.px(8.0) - width, screen.y, width, theme.px(44.0));
+            back.place_with_hit(hit, hit);
+            sheet.back = Some(back);
+        } else {
+            let mut close = IconButton::control(Icon::Close);
+            close.size = Some(theme.px(16.0));
+            close.place(Rect::new(screen.right() - theme.px(46.0), screen.y, theme.px(44.0), theme.px(44.0)));
+            sheet.close = Some(close);
+        }
+        let title = sheet.title_rect(theme)?;
+        if text.width(&sheet.title, Self::header_style(theme)) > title.w as f32 {
+            return None;
+        }
+        Some(sheet)
+    }
+
+    fn header_style(theme: &Theme) -> crate::gfx::TextStyle {
+        theme
+            .text(TypeRole::Heading)
+            .family(Family::Serif)
+            .weight(Weight::SemiBold)
+            .size(theme.px_f32(20.0))
+            .tracking(-0.015)
+    }
+
+    /// Owners route keyboard first, then this shell, then content only for
+    /// `Content`. Outside gestures stay owned until lift, including Cancel.
+    /// A tap must start and end outside; swipes and cancellation never dismiss.
+    pub fn route(&mut self, g: &Gesture) -> PanelGesture {
+        if let Gesture::Down(p) = *g {
+            self.active = true;
+            self.outside = !self.rect.contains(p);
+            self.navigation_touch = self.close.as_ref().is_some_and(|c| c.rect().contains(p))
+                || self.back.as_ref().is_some_and(|b| b.rect().contains(p));
+        }
+        if !self.active {
+            return PanelGesture::Consumed;
+        }
+        let result = if self.outside {
+            if self.dismissible && matches!(g, Gesture::Tap(p) if !self.rect.contains(*p)) {
+                PanelGesture::Dismiss
+            } else {
+                PanelGesture::Consumed
+            }
+        } else if self.navigation_touch {
+            if self.close.as_mut().is_some_and(|c| c.on_gesture(g))
+                || self.back.as_mut().is_some_and(|b| b.on_gesture(g))
+            {
+                PanelGesture::Dismiss
+            } else {
+                PanelGesture::Consumed
+            }
+        } else {
+            PanelGesture::Content
+        };
+        if g.ends_touch() {
+            self.active = false;
+        }
+        result
     }
 
     pub fn rect(&self) -> Rect {
@@ -62,28 +219,35 @@ impl Sheet {
     }
 
     pub fn is_pressed(&self) -> bool {
-        self.close.as_ref().is_some_and(IconButton::is_pressed)
+        self.close.as_ref().is_some_and(IconButton::is_pressed) || self.back.as_ref().is_some_and(Button::is_pressed)
     }
 
     /// Where the sheet's contents go: below the title row, if there is one.
     pub fn content(&self, theme: &Theme) -> Rect {
-        let header = if self.close.is_some() { theme.mm(13.0) } else { 0 };
+        let header = if self.close.is_some() || self.back.is_some() {
+            if self.reference.is_some() { theme.px(44.0) } else { theme.mm(13.0) }
+        } else {
+            0
+        };
         self.rect.split_top(header).1.inset_xy(theme.margin, 0)
     }
 
     /// The title's one line, left of the ×; None for a headerless panel.
     pub fn title_rect(&self, theme: &Theme) -> Option<Rect> {
-        let close = self.close.as_ref()?;
+        let nav = self.close.as_ref().map(IconButton::rect).or_else(|| self.back.as_ref().map(Button::rect))?;
         Some(Rect::new(
             self.rect.x + theme.margin,
             self.rect.y,
-            close.rect().x - self.rect.x - theme.margin,
-            theme.mm(13.0),
+            nav.x - self.rect.x - theme.margin - if self.reference.is_some() { theme.px(12.0) } else { 0 },
+            if self.reference.is_some() { theme.px(44.0) } else { theme.mm(13.0) },
         ))
     }
 
     /// True when the sheet should close: × tapped, or a tap outside the sheet.
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
+        if self.reference.is_some() {
+            return self.route(g) == PanelGesture::Dismiss;
+        }
         if let Gesture::Down(p) = *g {
             self.outside = !self.rect.contains(p);
         }
@@ -95,6 +259,25 @@ impl Sheet {
 
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        if self.reference.is_some() {
+            cx.fill(self.rect, PAPER);
+            if self.rect.y > self.screen.y {
+                cx.fill(Rect { h: t.hairline, ..self.rect }, INK);
+            } else if self.rect.x > self.screen.x {
+                cx.fill(Rect { w: t.hairline, ..self.rect }, INK);
+            }
+            if let Some(title) = self.title_rect(t) {
+                cx.line(&self.title, Self::header_style(t), title, HAlign::Left);
+                if let Some(close) = &self.close {
+                    close.draw(cx);
+                }
+                if let Some(back) = &self.back {
+                    back.draw_with_role(cx, TypeRole::Body);
+                }
+                cx.fill(Rect::new(self.rect.x, title.bottom() - t.hairline, self.rect.w, t.hairline), RULE);
+            }
+            return;
+        }
         // Extend past the screen edges the panel touches, so only its free
         // corners are rounded (the top ones, for a bottom sheet).
         let r = self.rect;
@@ -198,6 +381,64 @@ mod tests {
             for x in inner.x..inner.right() {
                 assert_eq!(at(x, y), PAPER);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod panel_contract_tests {
+    use super::*;
+    #[test]
+    fn adopted_shells_have_one_navigation_action_and_consume_outside_sequences() {
+        let screen = Rect::new(0, 0, 600, 800);
+        let v = ReferenceViewport::new(screen);
+        let t = Theme::for_dpi(167).with_reference(v);
+        let mut text = TextRenderer::new();
+        for child in [false, true] {
+            let mut s = Sheet::fullscreen("Page layout", child, screen, &t, &mut text).unwrap();
+            assert_eq!(s.close.is_some(), !child);
+            assert_eq!(s.back.is_some(), child);
+            let rect = s.close.as_ref().map(IconButton::rect).or_else(|| s.back.as_ref().map(Button::rect)).unwrap();
+            assert!(rect.x > screen.center().x && rect.y == screen.y);
+            assert_eq!(s.route(&Gesture::Down(rect.center())), PanelGesture::Consumed);
+            assert_eq!(s.route(&Gesture::Tap(rect.center())), PanelGesture::Dismiss);
+            assert_eq!(
+                s.route(&Gesture::Tap(rect.center())),
+                PanelGesture::Consumed,
+                "orphan lifts never reach a restored parent"
+            );
+        }
+        assert!(
+            Sheet::fullscreen(
+                "A title that cannot possibly fit the allocated header at its frozen size",
+                true,
+                screen,
+                &t,
+                &mut text
+            )
+            .is_none()
+        );
+        assert!(Sheet::docked(screen.h + 1, screen, v, true).is_none());
+        for dismissible in [true, false] {
+            let mut s = Sheet::docked(300, screen, v, dismissible).unwrap();
+            assert!(s.close.is_none() && s.back.is_none());
+            let outside = Point::new(10, 10);
+            s.route(&Gesture::Down(outside));
+            assert_eq!(s.route(&Gesture::Cancel(outside)), PanelGesture::Consumed);
+            s.route(&Gesture::Down(outside));
+            assert_eq!(
+                s.route(&Gesture::Swipe {
+                    dir: crate::ui::gesture::Direction::Down,
+                    from: outside,
+                    to: screen.center()
+                }),
+                PanelGesture::Consumed
+            );
+            s.route(&Gesture::Down(outside));
+            assert_eq!(
+                s.route(&Gesture::Tap(outside)),
+                if dismissible { PanelGesture::Dismiss } else { PanelGesture::Consumed }
+            );
         }
     }
 }

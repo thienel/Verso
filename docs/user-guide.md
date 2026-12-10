@@ -804,7 +804,9 @@ KOReader's files.
 
 - **When you open a book** (on by default; **Settings → Reading → Check
   KOReader progress**): if KOReader has saved a newer reading position on a
-  different page, Verso offers **Go there** or **Stay here**.
+  different page, Verso offers **Go there** or **Stay here**. Tapping outside
+  the offer keeps your place and dismisses it; that tap does not turn the page
+  or open the Reader Menu.
 - **Whole library** (**Settings → Library → KOReader import**): Verso reads each
   book's `.sdr` folder and `/mnt/us/koreader/history.lua`. It first shows a
   preview: how many books will be updated or marked finished or did not finish,

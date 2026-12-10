@@ -174,3 +174,40 @@ fn idle_layout_runs_one_step_per_turn_and_redraws_only_visible_progress() {
     app.on_tick(Instant::now() + Duration::from_secs(2));
     assert!(app.deadline().is_none(), "finished layout stops waking the event loop");
 }
+
+#[test]
+fn a_host_can_defer_rebuild_without_saving_or_discarding_its_draft() {
+    struct Editor {
+        ready: Rc<Cell<bool>>,
+        saves: Rc<Cell<usize>>,
+    }
+    impl Screen for Editor {
+        fn draw(&mut self, _: &mut DrawCx) {}
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+        fn can_relayout(&self) -> bool {
+            self.ready.get()
+        }
+        fn on_quit(&mut self) -> anyhow::Result<()> {
+            self.saves.set(self.saves.get() + 1);
+            Ok(())
+        }
+    }
+    let ready = Rc::new(Cell::new(false));
+    let saves = Rc::new(Cell::new(0));
+    let info =
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 167, color: crate::gfx::ColorMode::Gray8 };
+    let mut app = App::new(&info, Theme::for_dpi(167), Box::new(Editor { ready: ready.clone(), saves: saves.clone() }));
+    app.orientation_request = Some(Orientation::Landscape);
+    app.ui_font_request = Some(None);
+    assert!(app.prepare_orientation().is_none());
+    assert!(app.prepare_rebuild().is_none());
+    assert_eq!(saves.get(), 0);
+    ready.set(true);
+    app.on_gesture(Gesture::Down(Point::new(10, 10)));
+    assert!(app.prepare_orientation().is_none(), "a held gesture can't act in a rebuilt screen");
+    app.on_gesture(Gesture::Cancel(Point::new(10, 10)));
+    assert!(app.prepare_orientation().is_some(), "deferral doesn't permanently block retry");
+    assert_eq!(saves.get(), 1);
+}

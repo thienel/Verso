@@ -21,6 +21,8 @@ pub mod get_dictionaries;
 pub mod koreader_import;
 pub mod page_view;
 pub mod paged_text;
+#[cfg(feature = "desktop")]
+pub mod panels;
 pub mod prompts;
 pub mod reader;
 pub mod reader_menu;
@@ -92,6 +94,8 @@ pub enum Action {
 /// Reading Stats, the settings screens, and setup on top.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RelayoutState {
+    #[cfg(feature = "desktop")]
+    pub panels: Option<panels::Resume>,
     /// The open book's id.
     pub open_book: Option<String>,
     /// The open book's next-in-folder book, preserved across relayout.
@@ -180,6 +184,13 @@ pub trait Screen {
     /// `after_present` and when a screen is pushed, so the reader's timer
     /// pauses under them and frames drawn under them never restart it.
     fn set_covered(&mut self, _covered: bool) {}
+
+    /// False while rebuilding would lose an unsnapshotted draft, selection or
+    /// recovery operation. App defers rotation/font rebuild before on_quit.
+    /// Prefer a feature-owned RelayoutState snapshot when one is available.
+    fn can_relayout(&self) -> bool {
+        true
+    }
 
     /// Notes what this screen shows, before the display turns.
     fn relayout_state(&self, _state: &mut RelayoutState) {}

@@ -83,7 +83,8 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
             settings: Vec::new(),
             in_stats: None,
             setup: None,
-            book_generation: 1
+            book_generation: 1,
+            ..Default::default()
         }
     );
     books.on_quit()?;

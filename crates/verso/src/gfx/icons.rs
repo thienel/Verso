@@ -12,6 +12,13 @@ use crate::geom::Rect;
 #[allow(dead_code)] // some are for screens still to come (library, settings)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
+    // Frozen panel/keyboard glyphs, adopted without changing legacy icons.
+    KeyboardBackspace,
+    KeyboardEnter,
+    KeyboardShift,
+    KeyboardLeft,
+    KeyboardRight,
+    PanelAlert,
     /// Frozen reader-format glyphs, retained from the approved reference.
     ReaderFormat,
     AlignLeft,
@@ -93,7 +100,13 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 62] = [
+    pub const ALL: [Icon; 68] = [
+        Icon::KeyboardBackspace,
+        Icon::KeyboardEnter,
+        Icon::KeyboardShift,
+        Icon::KeyboardLeft,
+        Icon::KeyboardRight,
+        Icon::PanelAlert,
         Icon::ReaderFormat,
         Icon::AlignLeft,
         Icon::AlignJustify,
@@ -160,6 +173,12 @@ impl Icon {
 
     fn svg(self) -> &'static str {
         match self {
+            Icon::KeyboardBackspace => include_str!("../../../../assets/icons/keyboard-backspace.svg"),
+            Icon::KeyboardEnter => include_str!("../../../../assets/icons/keyboard-enter.svg"),
+            Icon::KeyboardShift => include_str!("../../../../assets/icons/keyboard-shift.svg"),
+            Icon::KeyboardLeft => include_str!("../../../../assets/icons/keyboard-left.svg"),
+            Icon::KeyboardRight => include_str!("../../../../assets/icons/keyboard-right.svg"),
+            Icon::PanelAlert => include_str!("../../../../assets/icons/panel-alert.svg"),
             Icon::ReaderFormat => include_str!("../../../../assets/icons/reader-format.svg"),
             Icon::AlignLeft => include_str!("../../../../assets/icons/align-left.svg"),
             Icon::AlignJustify => include_str!("../../../../assets/icons/align-justify.svg"),

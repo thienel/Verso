@@ -7,16 +7,27 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer, TextStyle, starts_rtl};
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK2};
+use crate::ui::theme::{DISABLED_TEXT, INK, INK2, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+
+/// In-memory editing context for a host rebuild, never a persisted setting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EditState {
+    pub value: String,
+    pub cursor: usize,
+    pub scroll: usize,
+}
 
 #[derive(Default)]
 pub struct TextField {
     value: String,
     cursor: usize,
     rect: Rect,
+    hit: Rect,
     press: Press,
     pub focused: bool,
+    pub disabled: bool,
+    reference: bool,
     /// The most characters typing can reach.
     pub limit: Option<usize>,
     /// Shown while empty and unfocused.
@@ -24,20 +35,77 @@ pub struct TextField {
 }
 
 impl TextField {
+    pub fn contextual(placeholder: &'static str) -> Self {
+        Self { reference: true, ..Self::new(placeholder) }
+    }
+    pub fn state(&self) -> EditState {
+        EditState { value: self.value.clone(), cursor: self.cursor, scroll: 0 }
+    }
+    pub fn restore(&mut self, state: &EditState) {
+        self.value.clone_from(&state.value);
+        self.cursor = snap(&self.value, state.cursor.min(self.value.len()));
+        self.press = Press::default();
+    }
     pub fn new(placeholder: &'static str) -> Self {
         Self { placeholder, ..Self::default() }
     }
+    /// Replace the contextual draft without manufacturing key events.
+    pub fn set_value(&mut self, value: &str) {
+        self.value = value.chars().filter(|c| !c.is_control()).collect();
+        self.cursor = self.value.len();
+        self.press = Press::default();
+    }
+
+    /// Exact integer parsing, independent of a pagination bound or digit cap.
+    /// Invalid/overflowing drafts emit no action; the owner chooses error copy
+    /// and whether dismissal restores a previous value or keeps the draft.
+    pub fn integer(&self, min: u64, max: u64) -> Option<u64> {
+        if self.value.is_empty() || !self.value.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        self.value.parse::<u64>().ok().filter(|n| min <= *n && *n <= max)
+    }
+
     pub fn value(&self) -> &str {
         &self.value
     }
     pub fn place(&mut self, rect: Rect) {
+        if self.rect != rect || self.hit != rect {
+            self.press = Press::default();
+        }
         self.rect = rect;
+        self.hit = rect;
+    }
+    /// A contextual field can keep its 34 px outline inside a disjoint 44 px
+    /// edit allocation. Layout allocation belongs to the owner, as for Button.
+    pub fn place_with_hit(&mut self, visual: Rect, hit: Rect) -> bool {
+        if visual.is_empty()
+            || hit.x > visual.x
+            || hit.y > visual.y
+            || hit.right() < visual.right()
+            || hit.bottom() < visual.bottom()
+        {
+            return false;
+        }
+        if self.rect != visual || self.hit != hit {
+            self.press = Press::default();
+        }
+        self.rect = visual;
+        self.hit = hit;
+        true
     }
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
-        matches!(self.press.on_gesture(g, self.rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+        if self.disabled {
+            self.press = Press::default();
+            return false;
+        }
+        matches!(self.press.on_gesture(g, self.hit), Some(PressEvent::Tap | PressEvent::LongPressEnd))
     }
     /// Returns true only when the text changed (cursor movement is still drawn).
     pub fn edit(&mut self, input: &TextInput) -> bool {
+        if self.disabled {
+            return false;
+        }
         if let (TextInput::Insert(text), Some(limit)) = (input, self.limit) {
             let room = limit.saturating_sub(self.value.chars().count());
             let text = text.chars().filter(|c| !c.is_control()).take(room).collect();
@@ -47,18 +115,20 @@ impl TextField {
     }
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
-        cx.canvas.stroke_rounded_rect(self.rect, t.radius, t.border as f32, INK);
-        let inner = self.rect.inset_xy(t.mm(2.0), 0);
+        let fg = if self.disabled { DISABLED_TEXT } else { INK };
+        let style = if self.reference { t.text(TypeRole::Body).size(t.px_f32(15.0)) } else { t.body }.gray(fg);
+        cx.canvas.stroke_rounded_rect(self.rect, if self.reference { 0.0 } else { t.radius }, t.border as f32, fg);
+        let inner = self.rect.inset_xy(if self.reference { t.px(10.0) } else { t.mm(2.0) }, 0);
         if self.value.is_empty() && !self.focused {
-            cx.line(self.placeholder, t.body.gray(INK2), inner, HAlign::Left);
+            cx.line(self.placeholder, style.gray(INK2), inner, HAlign::Left);
             return;
         }
         let budget = (inner.w - t.mm(2.0)).max(1) as f32;
-        let start = scroll_start(cx.text, &self.value, self.cursor, t.body, budget);
+        let start = scroll_start(cx.text, &self.value, self.cursor, style, budget);
         let (shown, lead) = visible(&self.value, start);
-        cx.line(&shown, t.body, inner, HAlign::Left);
-        if self.focused {
-            let caret = cx.text.line_caret_x(&shown, self.cursor - start + lead, t.body, inner.w as f32);
+        cx.line(&shown, style, inner, HAlign::Left);
+        if self.focused && !self.disabled {
+            let caret = cx.text.line_caret_x(&shown, self.cursor - start + lead, style, inner.w as f32);
             let x = inner.x + caret.ceil() as i32;
             cx.fill(
                 Rect::new(x.min(inner.right() - t.hairline), inner.y + t.mm(2.0), t.hairline, inner.h - t.mm(4.0)),
@@ -96,7 +166,7 @@ fn visible(value: &str, start: usize) -> (Cow<'_, str>, usize) {
 }
 
 /// The grapheme boundary at or after `at`.
-fn snap(value: &str, at: usize) -> usize {
+pub(super) fn snap(value: &str, at: usize) -> usize {
     let mut c = GraphemeCursor::new(at, value.len(), true);
     if c.is_boundary(value, 0).unwrap_or(true) {
         return at;
@@ -287,5 +357,41 @@ mod tests {
         assert!(scroll_start(&mut text, ltr.value(), ltr.cursor, t.body, budget) > 0);
         let x_tail = drawn_caret_x(&mut ltr, &mut text, &t);
         assert!(x_tail > inner.x + inner.w / 2, "end of an LTR value should sit at the right: {x_tail}");
+    }
+}
+
+#[cfg(test)]
+mod contextual_tests {
+    use super::*;
+    #[test]
+    fn contextual_validation_is_exact_and_disabled_editing_never_emits_a_value() {
+        let mut f = TextField::contextual("Value");
+        for (value, expected) in [
+            ("10000", Some(10000)),
+            ("0", None),
+            ("", None),
+            ("1.5", None),
+            ("+1", None),
+            ("18446744073709551616", None),
+        ] {
+            f.set_value(value);
+            assert_eq!(f.integer(1, 10000), expected);
+        }
+        assert!(f.place_with_hit(Rect::new(0, 5, 52, 34), Rect::new(0, 0, 52, 44)));
+        let at = crate::geom::Point::new(26, 2);
+        f.on_gesture(&Gesture::Down(at));
+        assert!(f.on_gesture(&Gesture::Tap(at)), "the edit target extends beyond the visible outline");
+        assert_eq!(f.rect, Rect::new(0, 5, 52, 34));
+        f.set_value("Яé");
+        f.edit(&TextInput::Left);
+        let state = f.state();
+        f.place(Rect::new(10, 10, 200, 44));
+        assert_eq!(f.state(), state, "placing does not move the cursor");
+        let mut rebuilt = TextField::contextual("Value");
+        rebuilt.restore(&state);
+        assert_eq!(rebuilt.state(), state);
+        rebuilt.disabled = true;
+        assert!(!rebuilt.edit(&TextInput::Clear));
+        assert_eq!(rebuilt.state(), state);
     }
 }

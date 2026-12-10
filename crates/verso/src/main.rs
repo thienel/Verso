@@ -10,7 +10,8 @@
 //! `--device pw6` (or another preset: `basic-167`, `oasis3`, `colorsoft`,
 //! `clara-bw`, `libra-colour`, …) picks the simulated Kindle or Kobo, with
 //! or without a window (platform/sim_device.rs).
-//! Desktop `--screen typography` and `--screen controls` show isolated foundation specimens.
+//! Desktop `--screen typography`, `controls` and `panels-{note,folder,recovery,shell}`
+//! show isolated foundation specimens; panel state is retained across relayout.
 //! `VERSO_WHATS_NEW_FROM=<version>` shows "What's new" since that version.
 
 // The Kobo backend is a stub that refuses to run until the Kobo display
@@ -258,6 +259,17 @@ fn start_screens(
             Box::new(screens::controls::Controls::new(rect, name != "controls", name == "controls-inherited"))
         }
         #[cfg(feature = "desktop")]
+        "panels-note" | "panels-folder" | "panels-recovery" | "panels-shell" => {
+            use screens::panels::{Kind, Panels};
+            let kind = match name {
+                "panels-folder" => Kind::Folder,
+                "panels-recovery" => Kind::Recovery,
+                "panels-shell" => Kind::Shell,
+                _ => Kind::Note,
+            };
+            Box::new(Panels::new(rect, kind))
+        }
+        #[cfg(feature = "desktop")]
         "typography" => Box::new(screens::typography::Typography::new(rect)),
         "home" | "library" | "books" | "reader" => {
             Box::new(screens::books::Books::with_store(theme, rect, worker, store))
@@ -287,6 +299,10 @@ fn relayout_screens(
     state: &screens::RelayoutState,
     kept: Option<screens::books::KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
+    #[cfg(feature = "desktop")]
+    if let Some(resume) = &state.panels {
+        return vec![Box::new(screens::panels::Panels::resume(rect, resume.clone()))];
+    }
     match name.unwrap_or("home") {
         "home" | "library" | "books" | "reader" => {
             screens::books::relayout_stack(state, theme, rect, worker, store, net, kept)
