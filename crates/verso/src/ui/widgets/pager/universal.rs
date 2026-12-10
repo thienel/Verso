@@ -387,7 +387,11 @@ impl UniversalPagination {
                 let input = self.keyboard.as_mut().and_then(|k| k.on_gesture(g, t));
                 input.and_then(|i| self.input(&i, c)).or(Some(Intent::Consumed))
             }
-            Touch::Outside => Some(if matches!(g, Gesture::Tap(_)) { Intent::Collapse } else { Intent::Consumed }),
+            Touch::Outside => Some(if matches!(g, Gesture::Tap(p) if !self.geometry.bar.contains(*p)) {
+                Intent::Collapse
+            } else {
+                Intent::Consumed
+            }),
             Touch::None => None,
             Touch::Bar | Touch::Collapsed => {
                 if touch == Touch::Bar {
