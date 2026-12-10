@@ -20,7 +20,8 @@ BOOKS.mkdir(exist_ok=True)
 FIXTURE = sim.FIXTURES / 'publisher-format.epub'
 shutil.copy2(FIXTURE, BOOKS / FIXTURE.name)
 sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
-RESUME = '--resume' in sys.argv
+DOCUMENT_ONLY = '--document-formatting-only' in sys.argv
+RESUME = '--resume' in sys.argv or DOCUMENT_ONLY
 report = {'native_base': 'c99522f7', 'specs_base': '18dd33a', 'binary_sha256': sha(sim.VERSO),
           'fixture_sha256': sha(FIXTURE), 'sessions': [], 'assertions': {}, 'review_sheets': []}
 
@@ -31,8 +32,12 @@ if RESUME and (OUT/'verification.json').exists():
 def save():
     (OUT / 'verification.json').write_text(json.dumps(report, indent=2) + '\n')
 
-def state(name, wide=False, custom=False):
-    if RESUME and (OUT/'state'/name/'settings.json').exists(): return OUT/'state'/name
+def state(name, wide=False, custom=False, fresh=False):
+    # An interrupted process may already have applied part of a toggle recipe.
+    # Reuse only a recorded session; replay unrecorded sessions from clean state.
+    completed = any(case['name']==name for case in report['sessions'])
+    if RESUME and completed and not fresh and (OUT/'state'/name/'settings.json').exists():
+        return OUT/'state'/name
     values = {'orientation': 'landscape' if wide else 'portrait', 'koreader_progress': False,
               'typography': {'book_styles': False, 'alignment': 'justify' if custom else 'book',
                              'paragraphs': 'indented' if custom else 'book', 'future': {'keep': 41}},
@@ -70,6 +75,42 @@ def run(name, data, steps, wide=False, capture=False, checkpoints=None, codes=(0
     save()
     print(name, 'passed', flush=True)
     return png, settings, record
+
+def assert_document_after(t):
+    # Neither must be active, not merely retained beneath Use book.
+    assert t['paragraphs']=='indented' and t['paragraphs_none'], t
+    assert t['remembered_paragraphs']=={'indent':False,'spaced':False}, t
+    assert not t['book_styles'] and not t['book_margins'] and t['word_spacing']==120, t
+    report['assertions']['document_after_active_neither']=True
+
+def panel(path,wide=False):
+    im=Image.open(path).convert('RGB')
+    im=im.resize((480,360) if wide else (360,480),Image.Resampling.LANCZOS)
+    return im.crop((192,0,480,360) if wide else (0,171,360,480))
+def sheet(name,columns):
+    images=[im for _,im in columns]
+    out=Image.new('RGB',(sum(im.width for im in images)+16*(len(images)+1),max(im.height for im in images)+48),'#eeeeee')
+    draw=ImageDraw.Draw(out);x=16
+    for label,im in columns:
+        draw.text((x,12),label,fill='black');out.paste(im,(x,32));x+=im.width+16
+    path=OUT/name;out.save(path)
+    report['review_sheets']=[item for item in report['review_sheets'] if item['path']!=name]
+    report['review_sheets'].append({'path':name,'sha256':sha(path)})
+if DOCUMENT_ONLY:
+    # Reconcile exactly one capture; keep the validated before/UI evidence.
+    assert (OUT/'verification.json').exists() and (OUT/'document-before.png').exists()
+    report['sessions']=[case for case in report['sessions'] if case['name']!='document-after']
+    _,tap,_,_,fmt=recipe()
+    after_data=state('document-after',fresh=True)
+    after,settings,_=run('document-after',after_data,[*fmt,*tap(320,274),*tap(80,305),*tap(320,358),
+        *tap(325,408),*tap(325,408),*tap(8,150),'--settle'],capture=True)
+    assert_document_after(settings['typography'])
+    assert sha(FIXTURE)==report['fixture_sha256']==sha(BOOKS/FIXTURE.name)
+    sheet('document-formatting.png',[
+        ('Publisher styles / inherited',Image.open(OUT/'document-before.png').convert('RGB').resize((360,480))),
+        ('Styles Off / custom Neither',Image.open(after).convert('RGB').resize((360,480)))])
+    save()
+    sys.exit(0)
 
 s,tap,opening,text,fmt = recipe()
 inherited,_,_ = run('inherited',state('inherited'),fmt,capture=True)
@@ -175,26 +216,15 @@ base=json.loads((before_data/'settings.json').read_text());base['typography']['b
 sim.write_json(before_data/'settings.json',base)
 before,_,_=run('document-before',before_data,opening,capture=True)
 after_data=state('document-after')
-after,_,_=run('document-after',after_data,[*fmt,*tap(320,274),*tap(80,305),*tap(320,358),
+after,after_settings,_=run('document-after',after_data,[*fmt,*tap(320,274),*tap(80,305),*tap(320,358),
                  *tap(325,408),*tap(325,408),*tap(8,150),'--settle'],capture=True)
+assert_document_after(after_settings['typography'])
 assert ImageChops.difference(Image.open(before),Image.open(after)).getbbox() is not None
 assert sha(FIXTURE)==report['fixture_sha256']==sha(BOOKS/FIXTURE.name)
 report['assertions']['original_epub_unchanged']=True
 
 # Existing accepted frozen captures; no React edits, browser or extra renders.
 refs=sim.ROOT.parent/'Verso Reader Redesign/artifacts/global-final-resolution'
-def panel(path,wide=False):
-    im=Image.open(path).convert('RGB')
-    im=im.resize((480,360) if wide else (360,480),Image.Resampling.LANCZOS)
-    return im.crop((192,0,480,360) if wide else (0,171,360,480))
-def sheet(name,columns):
-    images=[im for _,im in columns]
-    out=Image.new('RGB',(sum(im.width for im in images)+16*(len(images)+1),max(im.height for im in images)+48),'#eeeeee')
-    draw=ImageDraw.Draw(out);x=16
-    for label,im in columns:
-        draw.text((x,12),label,fill='black');out.paste(im,(x,32));x+=im.width+16
-    path=OUT/name;out.save(path)
-    report['review_sheets'].append({'path':name,'sha256':sha(path)})
 sheet('format-portrait.png',[('Frozen 03',panel(refs/'03.png')),('Native custom',panel(portrait))])
 sheet('format-landscape.png',[('Frozen 10C',panel(refs/'10C.png',True)),('Native custom',panel(landscape,True))])
 sheet('format-states.png',[('Native inherited',panel(inherited)),('Native custom',panel(portrait))])
