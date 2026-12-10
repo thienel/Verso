@@ -47,5 +47,6 @@ pub(super) fn bar_data<'a>(
         clock: bars.clock,
         battery: bars.battery,
         pages_stale: bars.pages_stale,
+        unsaved: false,
     }
 }

@@ -38,19 +38,24 @@ impl BarStyle {
 
 /// Draws every bar that is on, and the progress line. Bars are part of the
 /// page frame, so they cost no extra screen update.
-pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data: &BarData, rtl: bool) {
+pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data: &BarData, rtl: bool) -> Option<Rect> {
     let style = BarStyle::page(cx.theme);
     for rect in [geometry.top_bar, geometry.bottom_bar, geometry.progress_line].into_iter().flatten() {
         cx.fill(rect, PAPER);
     }
+    let mut unsaved = None;
     for (bar, rect) in [(&layout.top, geometry.top_bar), (&layout.bottom, geometry.bottom_bar)] {
         let Some(rect) = rect else { continue };
-        slots(cx, &texts(bar, data, style.text.gray), rect, &style);
+        let hit = slots(cx, &texts(bar, data, style.text.gray), rect, &style);
+        if data.unsaved {
+            unsaved = hit.or(unsaved);
+        }
     }
     if let Some(rect) = geometry.progress_line {
         // In its strip, between the text and its bar.
         progress(cx, rect, layout.progress == ProgressLine::Bottom, layout.chapter_marks, rtl, data, &style);
     }
+    unsaved
 }
 
 /// Each slot's text and gray: what the bar shows for its items.
@@ -60,7 +65,12 @@ fn texts(bar: &Bar, data: &BarData, gray: u8) -> [Option<(ItemText, u8)>; 3] {
 
 /// Draws three slot texts across `rect`, fitted as on the page. Text is
 /// centred on `rect` vertically and clipped to it.
-pub(super) fn slots(cx: &mut DrawCx, texts: &[Option<(ItemText, u8)>; 3], rect: Rect, style: &BarStyle) {
+pub(super) fn slots(
+    cx: &mut DrawCx,
+    texts: &[Option<(ItemText, u8)>; 3],
+    rect: Rect,
+    style: &BarStyle,
+) -> Option<Rect> {
     let mut widths = [(0, 0); 3];
     let icon = battery_icon_size(style);
     let lead = |text: &ItemText| if text.battery.is_some() { icon + style.text.size.round() as i32 / 4 } else { 0 };
@@ -72,6 +82,7 @@ pub(super) fn slots(cx: &mut DrawCx, texts: &[Option<(ItemText, u8)>; 3], rect: 
         Some(Need { min: tail, full: head + tail })
     });
     let given = fit(needs, rect.w, style.gap);
+    let mut unsaved = None;
     for (i, slot) in texts.iter().enumerate() {
         let Some((text, gray)) = slot else { continue };
         let text_style = style.text.gray(*gray);
@@ -81,6 +92,9 @@ pub(super) fn slots(cx: &mut DrawCx, texts: &[Option<(ItemText, u8)>; 3], rect: 
             1 => rect.x + (rect.w - w) / 2,
             _ => rect.right() - w,
         };
+        if text.tail == "Not saved" {
+            unsaved = Some(Rect::new(x, rect.y, w, rect.h));
+        }
         let (head_w, tail_w) = widths[i];
         // Glyphs are clipped to the bar, not to their measured width.
         let from = |x: i32| Rect::new(x, rect.y, rect.right() - x, rect.h);
@@ -96,6 +110,7 @@ pub(super) fn slots(cx: &mut DrawCx, texts: &[Option<(ItemText, u8)>; 3], rect: 
         }
         cx.line_measured(&text.tail, text_style, from(tail_x + lead(text)));
     }
+    unsaved
 }
 
 /// The battery icon's square: a little taller than the text.
@@ -179,7 +194,8 @@ mod tests {
         };
         let geometry = layout.geometry(600, 800, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), layout, &geometry, &data, rtl);
+        let _ =
+            draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), layout, &geometry, &data, rtl);
         (canvas.gray_data().to_vec(), geometry)
     }
     fn ink(pixels: &[u8], r: Rect) -> usize {
@@ -230,7 +246,13 @@ mod tests {
         let data = BarData { pages: 20, battery, ..BarData::default() };
         let geometry = layout.geometry(w as i32, h as i32, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), &layout, &geometry, &data, false);
+        let _ = draw(
+            &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]),
+            &layout,
+            &geometry,
+            &data,
+            false,
+        );
         (canvas.gray_data().to_vec(), geometry.bottom_bar.unwrap())
     }
 

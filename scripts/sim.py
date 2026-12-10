@@ -21,6 +21,7 @@ import shutil
 import struct
 import subprocess
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -407,7 +408,7 @@ def state(path, library=None, settings=None, files=None):
 
 
 def run(png, steps=(), data=None, library=None, *, size=None, device=None, screen=None, env=None,
-        timeout=120, quiet=True, codes=(0,)):
+        timeout=120, quiet=True, codes=(0,), checkpoints=None, log=None):
     """One headless simulator run: `steps` then a screenshot to `png`.
     `size` is ((w, h), dpi); `device` a DEVICES preset; `library` sets
     VERSO_BOOKS (a folder or a list). Returns `data`."""
@@ -423,8 +424,32 @@ def run(png, steps=(), data=None, library=None, *, size=None, device=None, scree
     full.update(env or {})
     args = [str(VERSO), *(['--device', device] if device else []), '--screenshot', str(png), *map(str, steps),
             *(['--screen', screen] if screen else [])]
-    code = subprocess.run(args, env=full, cwd=ROOT, timeout=timeout,
-                          stderr=subprocess.DEVNULL if quiet else None).returncode
+    # Checkpoints are explicit headless barriers, not timing-dependent test hooks.
+    # A callback may inspect isolated state or inject an ordinary filesystem error.
+    output = open(log, 'w') if log else (subprocess.DEVNULL if quiet else None)
+    try:
+        with subprocess.Popen(args, env=full, cwd=ROOT, stderr=output, stdout=output) as process:
+            pending = dict(checkpoints or {})
+            until = time.monotonic() + timeout
+            while process.poll() is None:
+                if time.monotonic() >= until:
+                    process.kill()
+                    raise TimeoutError(f'{png}: simulator timed out')
+                for marker, callback in list(pending.items()):
+                    if Path(marker).is_file():
+                        try:
+                            callback(process)
+                        except BaseException:
+                            process.kill()
+                            raise
+                        Path(marker).unlink()
+                        del pending[marker]
+                time.sleep(.01)
+            code = process.returncode
+            assert not pending, f'Unreached checkpoints: {list(pending)}'
+    finally:
+        if log: output.close()
+
     assert code in codes, f'{Path(png).name}: exit code {code}'
     return data
 

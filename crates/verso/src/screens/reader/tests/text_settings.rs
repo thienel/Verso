@@ -158,6 +158,11 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     assert!(layouts(&commands).is_empty());
     assert!(r.on_quit().is_err(), "exit retries and reports a continuing failure");
     assert_eq!(r.store.book(&r.id).page, 3, "the place is saved all the same");
+    // The new required-save sheet captures input until Stay in book.
+    draw_reader(&mut r, &theme);
+    let stay = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[0].rect().center();
+    tap_at(&mut r, &theme, stay);
+    assert!(r.recovery.is_none());
     std::fs::remove_dir(&path)?;
     // Sleep with the screen open keeps its edits and retries the save.
     open_layout(&mut r, &theme);

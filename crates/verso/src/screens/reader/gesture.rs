@@ -6,6 +6,22 @@ use super::*;
 
 impl Reader {
     pub(super) fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        if self.recovery.is_some() {
+            return self.recovery_gesture(&g, cx);
+        }
+        if matches!(g, Gesture::Down(_)) {
+            self.unsaved_touch = self.unsaved() && self.unsaved_hit.is_some_and(|r| r.contains(g.pos()));
+        }
+        if self.unsaved_touch {
+            if matches!(g, Gesture::Tap(_)) && self.unsaved_hit.is_some_and(|r| r.contains(g.pos())) {
+                self.show_save_recovery(recovery::Intent::Reading);
+                cx.redraw();
+            }
+            if g.ends_touch() {
+                self.unsaved_touch = false;
+            }
+            return Action::None;
+        }
         self.sync_menu_navigation(cx.now);
         if self.selection.extending {
             if let Some(bar) = &mut self.extension {

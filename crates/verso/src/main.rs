@@ -6,7 +6,9 @@
 //! `settings/dark-mode`); `--tap x,y`, `--press x,y` (finger down, not lifted) and
 //! `--swipe x1,y1,x2,y2`, `--key next|prev` (a page-turn button),
 //! `--settle` (a second for background work) and `--sleep` (the power
-//! button; all repeatable, played in order) run first.
+//! button; all repeatable, played in order) run first. `--wake` resumes after sleep;
+//! `--quit` attempts an exit before later recovery steps. `--checkpoint <marker>`
+//! waits for a test runner to remove the marker. `/dev/null` omits PNG output.
 //! `--device pw6` (or another preset: `basic-167`, `oasis3`, `colorsoft`,
 //! `clara-bw`, `libra-colour`, …) picks the simulated Kindle or Kobo, with
 //! or without a window (platform/sim_device.rs).
@@ -226,7 +228,12 @@ fn parse_args() -> Result<Options> {
                 let v = numbers(args.next(), 4, "--swipe")?;
                 opts.script.push(ScriptStep::Swipe(Point::new(v[0], v[1]), Point::new(v[2], v[3])));
             }
+            "--quit" => opts.script.push(ScriptStep::Quit),
+            "--wake" => opts.script.push(ScriptStep::Wake),
             "--settle" => opts.script.push(ScriptStep::Settle),
+            "--checkpoint" => opts
+                .script
+                .push(ScriptStep::Checkpoint(args.next().context("--checkpoint needs a marker path")?.into())),
             "--sleep" => opts.script.push(ScriptStep::Sleep),
             other => bail!("unknown argument {other:?} (see the top of main.rs)"),
         }

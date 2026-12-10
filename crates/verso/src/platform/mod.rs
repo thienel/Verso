@@ -621,6 +621,12 @@ pub enum ScriptStep {
     Swipe(Point, Point),
     /// Waits a second for background work that doesn't count as busy.
     Settle,
+    /// Headless verification barrier: creates a marker and waits for its removal.
+    Checkpoint(std::path::PathBuf),
+    /// Explicit headless exit attempt, allowing subsequent recovery steps.
+    Quit,
+    /// Wake after a scripted sleep.
+    Wake,
     /// The power button, after settling: the sleep screen comes last.
     Sleep,
 }

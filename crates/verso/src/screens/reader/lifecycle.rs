@@ -55,6 +55,7 @@ impl Reader {
     /// Shared eligibility for reading time and speed: overlays interrupt both.
     pub(super) fn reading_bare(&self) -> bool {
         self.presentation_ready()
+            && self.recovery.is_none()
             && !self.covered
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
@@ -128,13 +129,20 @@ impl Reader {
         self.stop_reading();
         let position = self.flush_position();
         self.save_seed();
-        settings.and(annotations).and(position)
+        let result = settings.and(annotations).and(position);
+        self.required_save_failed = result.is_err();
+        if result.is_ok() {
+            self.recovery = None;
+        }
+        result
     }
     /// Close and quit also write the dictionary preferences; sleep doesn't wait for them.
     pub(super) fn save_all_and_dictionary(&mut self) -> anyhow::Result<()> {
         let saved = self.save_all();
         let dictionary = self.dictionary.as_ref().map_or(Ok(()), |w| w.flush());
-        saved.and(dictionary)
+        let result = saved.and(dictionary);
+        self.required_save_failed = result.is_err();
+        result
     }
     pub fn close(&mut self) -> anyhow::Result<()> {
         self.stop_pending();

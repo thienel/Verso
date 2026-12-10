@@ -329,6 +329,17 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   a single file in Wi-Fi transfer's **Books** tab sends only the `.md`, so copy
   its images over USB or with the **Files** tab.
 
+### Saving and recovery
+
+Verso saves the last page shown and your typography choices. Reopening follows
+the document position even when a font or size change moves it to another Screen.
+If a required save fails, the book stays open. **Stay in book** keeps the current
+reading context; **Retry saving** tries the same save again and completes the
+pending close only after it succeeds. **Keep reading** dismisses a reading-save
+warning; tap **Not saved** to reopen it. This label replaces page/total when that
+slot is visible, or appears at the right edge with the bars off. Keep the book
+open until saving succeeds; memory retention does not protect against power loss.
+
 ### Turning pages and menus
 
 - **Tap zones** (**Settings → Reading → Tap zones**): in every layout, the box
