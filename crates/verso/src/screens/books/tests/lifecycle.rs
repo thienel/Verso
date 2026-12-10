@@ -1035,3 +1035,35 @@ fn explicit_relayout_restores_production_text_selector_and_font_child() -> anyho
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn rotation_restores_menu_return_anchor_and_requires_fresh_screen_entry() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("i33-reader-navigation-rotation")?;
+    let t = Theme::for_dpi(300);
+    let worker = Rc::new(Worker::stub());
+    let mut books = browsing_books(&t, Rect::new(0, 0, 1272, 1696), worker.clone(), store.clone());
+    books.open_book(books.index.books[0].clone(), &t);
+    let reader = books.reader.as_mut().unwrap();
+    let resume = crate::screens::reader_menu::Resume {
+        book: reader.book_id().to_owned(),
+        origin: Some(crate::document::Position("/body/section[2]/p[3]".into())),
+        editing: true,
+    };
+    reader.open_menu(&t);
+    reader.restore_navigation(Some(&resume));
+    let mut state = RelayoutState::default();
+    books.relayout_state(&mut state);
+    assert_eq!(state.reader_navigation, Some(resume.clone()));
+    books.on_quit()?;
+    let mut rebuilt =
+        Books::with_library(&t, Rect::new(0, 0, 1696, 1272), worker, store.clone(), Some(LibraryWorker::stub()));
+    rebuilt.reopen_after_relayout(&state, &t, None);
+    assert_eq!(rebuilt.reader.as_ref().unwrap().navigation_resume(), Some(resume));
+    assert!(rebuilt.reader.as_ref().unwrap().menu_open());
+    rebuilt.on_quit()?;
+    drop(rebuilt);
+    drop(books);
+    drop(store);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

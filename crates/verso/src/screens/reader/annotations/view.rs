@@ -10,7 +10,7 @@ pub(super) fn bookmark_label(opening: &str) -> String {
 }
 pub(super) fn format_page_status(screen_page: usize, numbering: PageNumbering<'_>) -> String {
     match numbering.mode {
-        PageNumbers::Book => numbering.point_label(screen_page).map(|l| format!("p. {l}")).unwrap_or_default(),
+        PageNumbers::Book => numbering.reference_label(screen_page),
         PageNumbers::Screen => {
             if let Some(label) = numbering.map.format_page(screen_page) {
                 format!("p. {} (book {})", screen_page + 1, label)

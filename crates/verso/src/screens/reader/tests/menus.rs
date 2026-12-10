@@ -446,8 +446,8 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.settings.page_layout.bottom.on);
     assert_eq!(r.settings.page_numbers(), crate::page_layout::PageNumbers::Book);
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
-    assert_eq!(contents.position(), "p. 12 / 340");
-    assert_eq!(contents.row_values(), vec![None, Some("12")]);
+    assert_eq!(contents.position(), "Book p. 12");
+    assert_eq!(contents.row_values(), vec![Some("Screen p. 1"), Some("12")]);
     assert!(r.layout.due().is_some());
     // Changing Page numbers also refreshes an open Highlights overlay on return.
     r.annotations.ready = true;
@@ -469,7 +469,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7 }];
     test_cx(&theme, |cx| r.open_highlights(None, cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
-    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);
+    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · Book p. 12")]);
     settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_return(cx));

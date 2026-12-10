@@ -74,12 +74,17 @@ impl Reader {
                 self.selection.receive(request, result, context, &self.worker, cx);
                 self.selection_released(cx);
             }
-            Reply::Jumped { jump, page } if page.generation == self.cache.generation => {
-                if jump == self.jump {
-                    self.jump = 0;
-                    self.jump_destination = None;
-                    self.target = page.number;
-                    self.target_part = page.part;
+            Reply::Jumped { jump, page }
+                if page.generation == self.cache.generation && jump == self.jump && jump != 0 =>
+            {
+                self.jump = 0;
+                self.jump_destination = None;
+                self.target = page.number;
+                self.target_part = page.part;
+                // Even an already-shown destination confirms a matching Return frame.
+                cx.redraw();
+                if self.returning {
+                    self.return_destination = Some((page.generation, page.number, page.part));
                 }
                 let dark_ok = page.dark == self.dark;
                 let current = page.contrast == self.contrast() && dark_ok;
@@ -96,6 +101,22 @@ impl Reader {
                         self.request_target();
                     }
                 }
+            }
+            Reply::JumpFailed { generation, jump, message }
+                if generation == self.cache.generation && jump == self.jump && jump != 0 =>
+            {
+                let action = if self.returning { "return to reading position" } else { "open this position" };
+                self.jump = 0;
+                self.jump_destination = None;
+                self.returning = false;
+                self.return_destination = None;
+                self.turn_pending = false;
+                self.target_shown();
+                self.report_error(format!("Couldn’t {action}: {message}"), cx);
+                cx.redraw();
+            }
+            Reply::Located { request, found } if self.back_lookup == Some(request) => {
+                self.return_located(request, found, cx)
             }
             Reply::Link { request, result } => self.link_arrived(request, result, cx),
             Reply::Image { request, result } => self.image_arrived(request, result, cx),
@@ -146,6 +167,7 @@ impl Reader {
                 self.contents_pending = contents_pending;
                 self.bars.ticks = None;
                 self.page_map = page_map;
+                self.page_map_generation = generation;
                 self.pages = pages.max(1);
                 self.bars.flows = flows;
                 self.bars.starts = starts;
@@ -256,7 +278,7 @@ impl Reader {
                         || page.annotation_revision == self.annotations.painted) =>
             {
                 self.cache.insert(page.clone(), (self.target, self.target_part));
-                if self.is_target(&page) && !self.pending_turn {
+                if self.is_target(&page) && !self.pending_turn && self.jump == 0 {
                     self.display(page, cx);
                 }
             }
@@ -293,7 +315,8 @@ impl Reader {
                 self.cache.dropped(number, part);
                 log::error!("page {}: {message}", number + 1);
                 // A speculative failure must not abandon another pending turn.
-                if number == self.target
+                if self.jump == 0
+                    && number == self.target
                     && self.cache.resolve(number, part) == self.cache.resolve(number, self.target_part)
                 {
                     self.target_shown();
@@ -304,7 +327,10 @@ impl Reader {
                         self.error = Some(message.clone());
                         self.opening_dots.stop();
                     }
+                    self.returning = false;
+                    self.return_destination = None;
                     self.report_error(message, cx);
+                    cx.redraw();
                 }
             }
             Reply::Preview(page) if page.generation == self.cache.generation && self.layout.trying() => {
@@ -323,6 +349,8 @@ impl Reader {
                 self.pending_position = None;
                 self.jump = 0;
                 self.jump_destination = None;
+                self.returning = false;
+                self.return_destination = None;
                 self.turn_pending = false;
                 self.pending_turn = false;
                 self.target_shown();
@@ -423,11 +451,6 @@ impl Reader {
         // Sent once the page is on screen; a page displayed before then
         // replaces it.
         self.page_status = (turn == Turn::Forward).then_some(paging::PageStatus::TurnedForward);
-        if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
-            self.bars.speed.add(sample);
-            self.bars.global_speed.add(sample);
-            self.bars.unsaved_seed = true;
-        }
         self.bars.stepping = false;
         self.bars.live_due = true;
         if !self.selection.extending {
@@ -492,9 +515,11 @@ impl Reader {
         }
         self.prefetch();
         if let Overlay::Menu(menu) = &mut self.overlay {
-            // The slider runs over main pages.
-            menu.progress.value = self.bars.hidden.main_index(page.number, self.pages) as f32;
-            menu.progress.max = self.bars.hidden.main_total(self.pages).saturating_sub(1) as f32;
+            // A late presentation must not move a newer slider draft under the finger.
+            if !menu.progress.is_dragging() && menu.deadline().is_none() {
+                menu.progress.value = page.number as f32;
+            }
+            menu.progress.max = self.pages.saturating_sub(1) as f32;
         }
         if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
             let numbering =
@@ -507,6 +532,7 @@ impl Reader {
         if let Some(step) = queued {
             self.step(step, cx);
         }
+        self.resolve_return();
         self.maybe_shaping_relayout();
     }
     /// A preview of tried text settings, in partial layout at the pinned
@@ -604,15 +630,21 @@ impl Reader {
     }
     /// The page a turn from the target's page lands on, if any.
     pub(super) fn turn_page(&self, forward: bool) -> Option<usize> {
-        self.bars.hidden.turn(self.target, forward, self.pages, self.settings.skip_hidden)
+        self.bars.hidden.turn(self.target, forward, self.pages, self.section_exclusions && self.settings.skip_hidden)
     }
     /// Whether `p` is the page and part the reader wants on screen.
     pub(super) fn is_target(&self, p: &Page) -> bool {
         reader::shows(p, self.target, self.target_part)
     }
     /// The target goes back to the page on screen.
-    fn target_shown(&mut self) {
+    pub(super) fn target_shown(&mut self) {
         (self.target, self.target_part) = self.shown.as_ref().map_or((0, 0), |p| (p.number, p.part));
+        if let Overlay::Menu(menu) = &mut self.overlay
+            && !menu.progress.is_dragging()
+            && menu.deadline().is_none()
+        {
+            menu.progress.value = self.target as f32;
+        }
     }
     /// Asks for the target page unless it is cached or on its way.
     pub(super) fn request_target(&mut self) {

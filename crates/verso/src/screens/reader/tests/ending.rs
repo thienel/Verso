@@ -23,9 +23,11 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
         at(clock, &theme, |cx| {
             r.on_gesture(Gesture::Tap(Point::new(x, 400)), cx);
         });
+        r.navigation_presented_at(clock);
         r.after_present();
     };
     at(start, &theme, |cx| r.receive(Reply::Page(text_page(0)), cx));
+    r.navigation_presented_at(start);
     for _ in 0..4 {
         tap(&mut r, 550, 30);
     }
@@ -84,10 +86,12 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     other.pages = 40;
     other.layout = LayoutState::Idle { trying: false };
     at(clock, &theme, |cx| other.receive(Reply::Page(text_page(0)), cx));
+    other.navigation_presented_at(clock);
     other.cache.insert(text_page(1), (0, 0));
     at(clock + Duration::from_secs(30), &theme, |cx| {
         other.on_gesture(Gesture::Tap(Point::new(550, 400)), cx);
     });
+    other.navigation_presented_at(clock + Duration::from_secs(30));
     other.after_present();
     other.close()?;
     drop(other);

@@ -207,14 +207,16 @@ impl Hidden {
     }
 
     /// The 0-based main index that stands for `page` on a scale of main
-    /// pages (the Reader Menu's slider): `main_before`, kept within the
+    /// pages (dormant upstream infrastructure, deferred to I4.3): `main_before`, kept within the
     /// main pages, so hidden pages after the last main page sit on it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn main_index(&self, page: usize, page_count: usize) -> usize {
         self.main_before(page).min(self.main_total(page_count).saturating_sub(1))
     }
 
     /// The raw page of the `index`-th main page (0-based, kept within the
     /// main pages of a layout of `page_count` pages).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn main_page(&self, index: usize, page_count: usize) -> usize {
         let mut raw = index.min(self.main_total(page_count).saturating_sub(1)) as u64;
         for &(start, end) in &self.pages.spans {

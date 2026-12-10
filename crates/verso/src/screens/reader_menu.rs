@@ -1,8 +1,9 @@
 //! Frozen 44A/44B menu inside the production Reader. The page keeps its full
 //! viewport; only this headerless shell covers it. Shared Sheet owns outside
 //! gestures and Slider owns scrubbing. Reader owns all document/navigation state.
-//! I3.1 retains legacy tools and release-to-seek; numeric Screen/Return integration
-//! belongs to I3.3. Its 44 px row stays allocated without a placeholder action.
+//! Numeric drafts and slider timing are scoped to Reader's document identity.
+//! Return occupies a row only while an exploration origin exists.
+mod navigation;
 use crate::document::PageNumbering;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
@@ -13,6 +14,8 @@ use crate::ui::theme::{INK, INK_FILL, INK3, LABEL, PAPER, ROW, Theme, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::sheet::PanelGesture;
 use crate::ui::widgets::{IconButton, Sheet, Slider, SliderEvent};
+use navigation::Navigation;
+pub use navigation::{Identity, Resume};
 use std::time::{Duration, Instant};
 
 const SWIPE_SETTLE: Duration = Duration::from_millis(250);
@@ -28,6 +31,8 @@ pub enum MenuEvent {
     Layout,
     Page(usize),
     Chapter(isize),
+    Return,
+    ClearReturn,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BookKind {
@@ -44,6 +49,11 @@ pub struct MenuBook<'a> {
     pub pages_ready: bool,
     pub pages_stale: bool,
     pub numbering: PageNumbering<'a>,
+    pub identity: Identity,
+    pub return_reference: Option<&'a str>,
+    pub pending: bool,
+    pub previous_chapter: bool,
+    pub next_chapter: bool,
 }
 
 struct Tool {
@@ -71,22 +81,46 @@ pub struct ReaderMenu {
     ignoring: bool,
     tap_owner: Option<Rect>,
     scrub_origin: Option<f32>,
+    kind: BookKind,
+    screen: Rect,
+    has_return: bool,
+    book_mode: bool,
+    nav: Navigation,
 }
 impl ReaderMenu {
     pub fn new(t: &Theme, screen: Rect, page: usize, pages: usize, kind: BookKind, rtl: bool) -> Self {
+        Self::compose(t, screen, page, pages, kind, rtl, false, false)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn compose(
+        t: &Theme,
+        screen: Rect,
+        page: usize,
+        pages: usize,
+        kind: BookKind,
+        rtl: bool,
+        has_return: bool,
+        book_mode: bool,
+    ) -> Self {
         let v = ReferenceViewport::new(screen);
         let t = t.with_reference(v);
         let wide = screen.w > screen.h;
-        // Measured frozen source: 1 border + 59.75 header + 32 scrubber +
-        // 44 reserved Return + 56 toolbar. Landscape header = 70.5.
-        let panel = if wide { screen.split_right(t.px(216.0)).0 } else { screen.split_bottom(t.px(192.75)).0 };
+        // Frozen active Return geometry; the owner removes its absent 44 px row.
+        // Book mode adds the separate R04 reference line, as in the frozen adapter.
+        let extra = if book_mode { 23.0 } else { 0.0 };
+        let return_height = if has_return { 44.0 } else { 0.0 };
+        let panel = if wide {
+            screen.split_right(t.px(216.0)).0
+        } else {
+            screen.split_bottom(t.px(148.75 + return_height + extra)).0
+        };
         let shell = Sheet::contextual(panel, screen, true).expect("Reader Menu fits the reference viewport");
         let at = |x: f32, y: f32, w: f32, h: f32| Rect::new(panel.x + t.px(x), panel.y + t.px(y), t.px(w), t.px(h));
         let width = if wide { 216.0 } else { 360.0 };
         let top = if wide { 20.0 } else { 13.0 };
         let heading_h = if wide { 17.5 } else { 18.75 };
         let heading = at(16.0, top, width - 72.0, heading_h);
-        let meta = at(16.0, top + heading_h + 5.0, width - 72.0, 20.0);
+        let meta = at(16.0, top + heading_h + 5.0, width - 72.0, 20.0 + extra);
         let mut bookmark = IconButton::control(Icon::ReaderBookmark);
         bookmark.size = Some(t.px(if wide { 17.0 } else { 18.0 }));
         // Visual glyph, actual hit and header allocation remain distinct.
@@ -96,7 +130,7 @@ impl ReaderMenu {
             if wide { 32.0 } else { 36.0 },
             if wide { 32.0 } else { 36.0 },
         ));
-        let scrub_top = if wide { 70.5 } else { 60.75 };
+        let scrub_top = (if wide { 70.5 } else { 60.75 }) + extra;
         let mut progress = Slider::control(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32).with_rtl(rtl);
         // Shared slider includes its thumb in the rect; extend by its radius
         // so the canonical track endpoints remain x=48 and width-48.
@@ -107,8 +141,8 @@ impl ReaderMenu {
         let mut next = IconButton::control(Icon::ReaderNextChapter);
         next.size = Some(t.px(15.0));
         next.place(at(width - 40.0, scrub_top, 32.0, 32.0));
-        let return_row = at(0.0, scrub_top + 32.0, width, 44.0);
-        let actions_top = return_row.bottom();
+        let return_row = at(0.0, scrub_top + 32.0, width, return_height);
+        let actions_top = return_row.bottom().max(progress.bounds().bottom());
         let definitions = [
             (MenuEvent::Notes, Some(Icon::ReaderNotes), "Notes"),
             (MenuEvent::Layout, Some(Icon::ReaderLayout), "Layout"),
@@ -154,7 +188,16 @@ impl ReaderMenu {
             ignoring: false,
             tap_owner: None,
             scrub_origin: None,
+            kind,
+            screen,
+            has_return,
+            book_mode,
+            nav: Navigation::default(),
         }
+    }
+    #[cfg(test)]
+    pub fn navigation_rects(&self) -> [Rect; 3] {
+        self.test_navigation_rects()
     }
     pub fn set_rtl(&mut self, rtl: bool) {
         self.rtl = rtl;
@@ -198,7 +241,9 @@ impl ReaderMenu {
             .collect()
     }
     pub fn draw(&mut self, cx: &mut DrawCx, book: &MenuBook<'_>) {
-        let t = &self.theme;
+        self.prepare(book);
+        let theme = self.theme.clone();
+        let t = &theme;
         // Shell/control drawing uses the accepted reference theme only here.
         let mut hints = Vec::new();
         {
@@ -211,15 +256,15 @@ impl ReaderMenu {
                 .size(t.px_f32(if self.wide { 14.0 } else { 15.0 }))
                 .tracking(0.0);
             cx.line(book.chapter, heading, self.heading, HAlign::Left);
-            // Deliberately passive until I3.3: no fake editable page-number button.
-            let label = progress_label(book.numbering, book.page, book.pages, book.percent, book.pages_stale);
-            cx.line(&label, t.text(TypeRole::Secondary).tabular_numbers(), self.meta, HAlign::Left);
+            self.draw_navigation(cx, book);
             self.bookmark.draw(cx);
             if book.pages_ready {
                 self.progress.draw(cx);
             } else {
                 cx.line("Laying out…", t.text(TypeRole::Metadata), self.progress.bounds(), HAlign::Center);
             }
+            self.prev.enabled = book.pages_ready && book.previous_chapter;
+            self.next.enabled = book.pages_ready && book.next_chapter;
             self.prev.draw(cx);
             self.next.draw(cx);
             let divider_y = self.return_row.bottom();
@@ -271,21 +316,26 @@ impl ReaderMenu {
                 }
             }
             self.shell.draw_border(cx);
+            self.draw_editor(cx, book);
         }
         for hint in hints {
             cx.hint(hint.rect, hint.mode);
         }
     }
-    pub fn visual_state(&self) -> (Vec<bool>, u32) {
+    pub fn visual_state(&self) -> (Vec<bool>, u32, navigation::VisualState) {
         (
             std::iter::once(self.bookmark.is_pressed())
                 .chain([self.prev.is_pressed(), self.next.is_pressed()])
                 .chain(self.tools.iter().map(|t| t.press.is_down()))
                 .collect(),
             self.progress.value.to_bits(),
+            self.nav.visual_state(self.progress.is_dragging()),
         )
     }
     pub fn on_gesture(&mut self, g: &Gesture, pages_ready: bool) -> Option<MenuEvent> {
+        if self.nav.owns_keyboard(g) {
+            return self.editor_gesture(g);
+        }
         match self.shell.route(g) {
             PanelGesture::Dismiss => return Some(MenuEvent::Close),
             PanelGesture::Consumed => return None,
@@ -293,7 +343,10 @@ impl ReaderMenu {
         }
         if let Gesture::Down(p) = g {
             self.scrub_origin = self.progress.bounds().contains(*p).then_some(self.progress.value);
-            self.tap_owner = std::iter::once(self.bookmark.rect())
+            self.tap_owner = self
+                .navigation_hits()
+                .into_iter()
+                .chain(std::iter::once(self.bookmark.rect()))
                 .chain([self.prev.rect(), self.next.rect(), self.progress.bounds()])
                 .chain(self.tools.iter().map(|t| t.rect))
                 .find(|r| r.contains(*p));
@@ -305,6 +358,9 @@ impl ReaderMenu {
             _ => None,
         };
         let g = cancelled.as_ref().unwrap_or(g);
+        if let Some(event) = self.navigation_gesture(g, pages_ready) {
+            return Some(event);
+        }
         if self.bookmark.on_gesture(g) {
             return Some(MenuEvent::Bookmark);
         }
@@ -313,47 +369,33 @@ impl ReaderMenu {
                 return Some(tool.event);
             }
         }
-        self.prev.enabled = pages_ready;
-        self.next.enabled = pages_ready;
+        self.prev.enabled &= pages_ready;
+        self.next.enabled &= pages_ready;
         if self.prev.on_gesture(g) {
+            self.cancel_slide();
             return Some(MenuEvent::Chapter(if self.rtl { 1 } else { -1 }));
         }
         if self.next.on_gesture(g) {
+            self.cancel_slide();
             return Some(MenuEvent::Chapter(if self.rtl { -1 } else { 1 }));
         }
         if matches!(g, Gesture::Cancel(_)) {
             // Slider's legacy cancel path reports Released; cancellation is never
             // document navigation in this adopted host. Restore only its draft.
             let _ = self.progress.on_gesture(g);
+            self.nav.slide = None;
             if let Some(value) = self.scrub_origin.take() {
                 self.progress.value = value;
             }
             return None;
         }
-        // Keep existing release-to-seek semantics; the 250 ms document adapter
-        // and presentation-confirmed Return will be integrated together in I3.3.
-        if pages_ready && let Some(SliderEvent::Released(v)) = self.progress.on_gesture(g) {
-            return Some(MenuEvent::Page(v as usize));
+        if pages_ready && let Some(event) = self.progress.on_gesture(g) {
+            let v = match event {
+                SliderEvent::Moved(v) | SliderEvent::Released(v) => v,
+            };
+            self.nav.slide(v as usize, self.nav.now);
         }
         None
-    }
-}
-
-fn progress_label(
-    numbering: PageNumbering<'_>,
-    page: usize,
-    pages: usize,
-    percent: Option<u32>,
-    pages_stale: bool,
-) -> String {
-    if pages_stale {
-        return String::new();
-    }
-    match (numbering.position_label(page, pages), percent) {
-        (Some(pos), Some(percent)) => format!("{} · {percent}%", crate::gfx::isolate_bidi(&pos)),
-        (Some(pos), None) => pos,
-        (None, Some(percent)) => format!("{percent}%"),
-        (None, None) => String::new(),
     }
 }
 
@@ -386,39 +428,6 @@ mod tests {
         menu.on_gesture(&Gesture::Tap(p), true)
     }
     #[test]
-    fn progress_label_shows_page_count_and_the_book_percent_once_known() {
-        use crate::document::{PageMap, PageMapEntry};
-        use crate::page_layout::PageNumbers;
-        let empty = PageMap::default();
-        let screen =
-            PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
-        assert_eq!(progress_label(screen, 111, 438, Some(26), false), "112 / 438 · 26%");
-        assert_eq!(progress_label(screen, 0, 438, Some(0), false), "1 / 438 · 0%");
-        assert_eq!(progress_label(screen, 437, 438, Some(100), false), "438 / 438 · 100%");
-        assert_eq!(progress_label(screen, 0, 0, Some(100), false), "100%");
-        assert_eq!(progress_label(screen, 111, 438, None, false), "112 / 438");
-
-        let map = PageMap {
-            entries: vec![
-                PageMapEntry { page: 2, label: "iv".into() },
-                PageMapEntry { page: 7, label: "12".into() },
-                PageMapEntry { page: 7, label: "13".into() },
-                PageMapEntry { page: 20, label: "340".into() },
-            ],
-        };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
-        assert_eq!(progress_label(book, 7, 25, Some(26), false), "12–13 / 340 · 26%");
-        assert_eq!(progress_label(book, 7, 25, None, false), "12–13 / 340");
-        assert_eq!(progress_label(book, 2, 25, Some(5), false), "iv · 5%");
-        // Before the first marker: no book label, so just the percentage (or empty while scrubbing).
-        assert_eq!(progress_label(book, 0, 25, Some(2), false), "2%");
-        assert_eq!(progress_label(book, 0, 25, None, false), "");
-        // While pages are stale, the label is hidden in both modes.
-        assert_eq!(progress_label(book, 7, 25, Some(26), true), "");
-        assert_eq!(progress_label(screen, 111, 438, Some(26), true), "");
-    }
-
-    #[test]
     fn frozen_composition_and_actions_fit_each_profile_without_physical_resizing() {
         for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300), (1860, 2480, 300)] {
             for wide in [false, true] {
@@ -428,10 +437,10 @@ mod tests {
                 let expected =
                     [MenuEvent::Notes, MenuEvent::Layout, MenuEvent::Search, MenuEvent::Contents, MenuEvent::Text];
                 assert_eq!(menu.tools.iter().map(|t| t.event).collect::<Vec<_>>(), expected);
-                assert_eq!(menu.return_row.h, menu.theme.px(44.0));
+                assert_eq!(menu.return_row.h, 0);
                 assert_eq!(
                     if wide { menu.panel().w } else { menu.panel().h },
-                    menu.theme.px(if wide { 216.0 } else { 192.75 })
+                    menu.theme.px(if wide { 216.0 } else { 148.75 })
                 );
                 let controls: Vec<_> = std::iter::once(menu.bookmark.rect())
                     .chain([menu.prev.rect(), menu.progress.bounds(), menu.next.rect()])
@@ -498,9 +507,11 @@ mod tests {
         assert!(m.ignores(&Gesture::Down(p), now));
         assert!(m.ignores(&Gesture::Tap(p), now + SWIPE_SETTLE));
         assert!(!m.ignores(&Gesture::Down(p), now + SWIPE_SETTLE));
+        m.synchronize(Identity { layout: 1, page_map: 1, ..Identity::default() }, 100, true, now);
         let prev = m.prev.rect().center();
         assert_eq!(tap(&mut m, prev), Some(MenuEvent::Chapter(1)));
         let left = Point::new(m.progress.rect().x + 10, p.y);
-        assert!(matches!(tap(&mut m,left),Some(MenuEvent::Page(p)) if p>50));
+        assert_eq!(tap(&mut m, left), None);
+        assert!(m.on_tick(now + Duration::from_millis(250)).is_some_and(|e| matches!(e, MenuEvent::Page(p) if p > 50)));
     }
 }

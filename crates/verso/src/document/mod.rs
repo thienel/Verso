@@ -431,8 +431,8 @@ pub struct PageMapEntry {
 }
 
 /// The publisher's page numbers (EPUB page-list / pageMap / NCX pageList),
-/// sorted by screen page. Empty when the book has none: everything that
-/// would show book pages shows screen pages then.
+/// sorted by current-layout screen page. Empty or unmapped Book references
+/// use an explicit Screen fallback. Labels remain verbatim display metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageMap {
     pub entries: Vec<PageMapEntry>,
@@ -441,13 +441,6 @@ pub struct PageMap {
 impl PageMap {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
-    }
-
-    /// The last entry's label when it is a plain ASCII number (e.g. `"340"`).
-    pub fn total_label(&self) -> Option<&str> {
-        let last = strip_label_prefix(self.entries.last()?.label.as_str());
-        (!last.is_empty() && last.len() <= MAX_PAGE_LABEL_CHARS && last.bytes().all(|b| b.is_ascii_digit()))
-            .then_some(last)
     }
 
     /// First and last book-page labels visible on 0-based `screen_page`,
@@ -465,62 +458,42 @@ impl PageMap {
         }
     }
 
-    /// Book page label(s) for `screen_page`: `"12"` or `"12–13"`.
+    /// Supplied labels in reading order, without parsing, prefix removal or truncation.
+    /// Several markers on one screen form a range; a supplied range stays verbatim.
     pub fn format_page(&self, screen_page: usize) -> Option<String> {
-        let (first, last) = self.labels_on(screen_page)?;
-        let first = clean_label(first);
-        let last = clean_label(last);
-        if first.is_empty() || last.is_empty() {
+        if self.is_empty() {
             return None;
         }
-        Some(if first == last { first } else { format!("{first}–{last}") })
+        let (first, last) = self.labels_on(screen_page)?;
+        if first.trim().is_empty() || last.trim().is_empty() {
+            return None;
+        }
+        Some(if first == last { first.to_owned() } else { format!("{first}–{last}") })
     }
 
-    /// Status-bar form for `screen_page`: `"12 / 340"`, `"12–13 / 340"`, or
-    /// `"iv"` when the active label or total is non-numeric.
+    /// Book labels are metadata, never a numeric total inferred from the last marker.
     pub fn format_bar(&self, screen_page: usize) -> Option<String> {
-        let (first, last) = self.labels_on(screen_page)?;
-        let first = clean_label(first);
-        let last = clean_label(last);
-        if first.is_empty() || last.is_empty() {
-            return None;
-        }
-        let page = if first == last { first } else { format!("{first}–{last}") };
-        if let Some(total) = self.total_label()
-            && last.bytes().all(|b| b.is_ascii_digit())
-        {
-            Some(format!("{page} / {total}"))
-        } else {
-            Some(page)
-        }
+        self.format_page(screen_page)
     }
 
-    /// Label for one point (Contents entry, search hit, highlight, return
-    /// label): 1-based screen page in `Screen` mode or with an empty map;
-    /// the first cleaned book-page label on `screen_page` in `Book` mode
-    /// (`None` before the first marker).
     pub fn point_label(&self, mode: PageNumbers, screen_page: usize) -> Option<String> {
-        if mode == PageNumbers::Screen || self.is_empty() {
-            return Some((screen_page + 1).to_string());
-        }
-        let (first, _) = self.labels_on(screen_page)?;
-        let label = clean_label(first);
-        (!label.is_empty()).then_some(label)
+        Some(if mode == PageNumbers::Screen {
+            (screen_page + 1).to_string()
+        } else {
+            self.format_page(screen_page).unwrap_or_else(|| format!("Screen p. {}", screen_page + 1))
+        })
     }
 
-    /// Label for the current reading position (Contents header, Reader Menu):
-    /// `"N / total"` in `Screen` mode or with an empty map; `format_bar`
-    /// (`"12–13 / 340"` or `"iv"`, `None` before the first marker) in `Book`
-    /// mode. Returns `None` while `screen_pages == 0`.
     pub fn position_label(&self, mode: PageNumbers, screen_page: usize, screen_pages: usize) -> Option<String> {
         if screen_pages == 0 {
             return None;
         }
         let page = screen_page.min(screen_pages - 1);
-        if mode == PageNumbers::Screen || self.is_empty() {
-            return Some(format!("{} / {screen_pages}", page + 1));
+        if mode == PageNumbers::Screen {
+            Some(format!("{} / {screen_pages}", page + 1))
+        } else {
+            self.point_label(mode, page)
         }
-        self.format_bar(page)
     }
 }
 
@@ -536,9 +509,22 @@ pub struct PageNumbering<'a> {
 }
 
 impl PageNumbering<'_> {
+    /// General reference, with explicit Book provenance or Screen fallback.
+    /// Callers suppress this while their layout/map is stale.
+    pub fn reference_label(self, screen_page: usize) -> String {
+        if self.mode == PageNumbers::Book {
+            self.map
+                .format_page(screen_page)
+                .map(|label| format!("Book p. {label}"))
+                .unwrap_or_else(|| format!("Screen p. {}", screen_page + 1))
+        } else {
+            format!("p. {}", self.hidden.point_label(screen_page))
+        }
+    }
+
     /// Screen pages: `Screen` mode, or a book without a page map.
     fn screen(self) -> bool {
-        self.mode == PageNumbers::Screen || self.map.is_empty()
+        self.mode == PageNumbers::Screen
     }
 
     /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
@@ -558,74 +544,6 @@ impl PageNumbering<'_> {
         }
         self.map.position_label(self.mode, screen_page, screen_pages)
     }
-}
-
-/// Maximum characters kept in a cleaned publisher page label.
-const MAX_PAGE_LABEL_CHARS: usize = 12;
-
-/// Maximum raw UTF-8 bytes inspected when cleaning a publisher page label.
-const MAX_RAW_PAGE_LABEL_BYTES: usize = 256;
-
-fn bound_raw_label(raw: &str) -> &str {
-    if raw.len() <= MAX_RAW_PAGE_LABEL_BYTES {
-        return raw;
-    }
-    let mut end = MAX_RAW_PAGE_LABEL_BYTES;
-    while !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    &raw[..end]
-}
-
-fn strip_label_prefix(raw: &str) -> &str {
-    let mut s = bound_raw_label(raw).trim_matches(|c: char| c.is_whitespace() || c.is_control());
-    loop {
-        let mut stripped = false;
-        for prefix in ["page", "p."] {
-            if let Some(head) = s.get(..prefix.len())
-                && head.eq_ignore_ascii_case(prefix)
-                && s[prefix.len()..].chars().next().is_some_and(char::is_whitespace)
-            {
-                s = s[prefix.len()..].trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
-                stripped = true;
-                break;
-            }
-        }
-        if !stripped {
-            return s;
-        }
-    }
-}
-
-fn clean_label(raw: &str) -> String {
-    let mut out = String::new();
-    let mut count = 0;
-    let mut in_space = false;
-    for ch in strip_label_prefix(raw).chars() {
-        if ch.is_whitespace() {
-            in_space = !out.is_empty();
-        } else if !ch.is_control() {
-            if in_space {
-                if count == MAX_PAGE_LABEL_CHARS {
-                    return truncate_label(&out);
-                }
-                out.push(' ');
-                count += 1;
-                in_space = false;
-            }
-            if count == MAX_PAGE_LABEL_CHARS {
-                return truncate_label(&out);
-            }
-            out.push(ch);
-            count += 1;
-        }
-    }
-    out
-}
-
-fn truncate_label(s: &str) -> String {
-    let prefix: String = s.chars().take(MAX_PAGE_LABEL_CHARS - 1).collect();
-    format!("{}…", prefix.trim_end())
 }
 
 #[derive(Clone, Debug, Default)]

@@ -76,3 +76,5 @@ rtl.epub is an original Arabic, Hebrew, Persian, and mixed RTL/English EPUB
 with `<html dir="rtl">`, vocalized Arabic and Hebrew, Persian ZWNJ compounds,
 an LTR epigraph, and enough text to trigger `.cr3` caching. Regenerate with
 `python3 scripts/gen-rtl-fixture.py`. Licensed with Verso.
+
+`navigation-labels.epub` is an isolated, original three-section I3.3 fixture. Its page-list supplies a Roman numeral, a prefixed range, and a long label verbatim. It is independent of the existing samples.

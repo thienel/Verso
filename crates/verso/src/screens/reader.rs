@@ -1,10 +1,11 @@
-//! A book screen. Only displayed pages are persisted; speculative renders never are.
+//! A book screen. Only actually presented pages are persisted or counted as reading.
 //!
 //! Children: `replies` (engine replies and requests), `paging` (turns, jumps,
 //! links), `gesture` (touches), `screen` (`impl Screen`, `draw`), `marks`
 //! (highlights, notes, bookmarks), `menu_sync` (menu and text sheets), `lookup`,
 //! `search`, `offer` (the card offering KOReader's or the server's newer
 //! position), `server_sync` (progress sync's triggers) and
+//! `navigation` (presented origins, Return projection and rotation snapshots),
 //! `lifecycle`; `rg -n '^//!'` lists the rest.
 mod annotations;
 mod bars;
@@ -18,6 +19,7 @@ mod lifecycle;
 mod lookup;
 mod marks;
 mod menu_sync;
+mod navigation;
 mod offer;
 mod paging;
 mod replies;
@@ -84,6 +86,7 @@ pub struct Reader {
     /// The publisher's page numbers; empty when the book has none, and then
     /// book pages show as screen pages.
     page_map: PageMap,
+    page_map_generation: u64,
     pages: usize,
     target: usize,
     /// The part of `target` to show: 0 for books; `LAST_PART` for a PDF
@@ -165,14 +168,13 @@ pub struct Reader {
     annotations: annotations::State,
     extension: Option<annotations::ExtendBar>,
     bars: BarState,
-    /// Where the reader was before the last jump (Contents, highlights,
-    /// chapter buttons, the progress slider), offered back until the next
-    /// page turn. Jumps made while it is offered keep the first place.
+    /// One presented exploration origin for this open book; only Return or X clears it.
     back: Option<Origin>,
-    /// Where the back pill was drawn last; empty when it wasn't.
-    back_rect: Rect,
-    /// The current touch started on the back pill.
-    back_touch: bool,
+    last_presented: Option<Origin>,
+    back_lookup: Option<crate::document::thread::LocateRequest>,
+    returning: bool,
+    navigation_redraw: bool,
+    return_destination: Option<(u64, usize, usize)>,
     /// A tapped link waiting for the book thread, and where it is on the page.
     link_pending: Option<(LinkRequest, Rect)>,
     next_link: u64,
@@ -445,6 +447,7 @@ impl Reader {
             contents_pending: false,
             contents_resume: None,
             page_map: PageMap::default(),
+            page_map_generation: 0,
             pages: 0,
             target: 0,
             target_part: 0,
@@ -494,8 +497,11 @@ impl Reader {
             extension: None,
             bars: BarState { opened: generation, live_due: true, ..BarState::default() },
             back: None,
-            back_rect: Rect::default(),
-            back_touch: false,
+            last_presented: None,
+            back_lookup: None,
+            returning: false,
+            navigation_redraw: false,
+            return_destination: None,
             link_pending: None,
             next_link: 0,
             image_pending: None,

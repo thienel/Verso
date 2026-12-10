@@ -4,101 +4,6 @@
 use super::*;
 
 #[test]
-fn jumps_offer_one_tap_back_until_the_next_page_turn() {
-    use crate::document::TocEntry;
-    use crate::geom::Point;
-    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
-    let theme = Theme::for_dpi(150);
-    let (mut r, commands) = test_reader("jump-back");
-    r.pages = 20;
-    r.layout = LayoutState::Idle { trying: false };
-    let entry = |title: &str, page: usize| TocEntry {
-        title: title.into(),
-        level: 1,
-        page,
-        position: Position(format!("page-{page}")),
-        y: None,
-    };
-    r.toc = vec![entry("One", 0), entry("Nine", 9)];
-    r.shown = Some(test_page(1, 3));
-    r.target = 3;
-    let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
-    let mut draw = |r: &mut Reader| {
-        let mut hints = vec![];
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
-        r.back_rect
-    };
-    // The book thread locates the latest jump and sends its page.
-    let arrive = |r: &mut Reader, page: usize| {
-        let jump = commands
-            .try_iter()
-            .filter_map(|c| match c {
-                Command::Position { jump, .. } => Some(jump),
-                _ => None,
-            })
-            .last()
-            .expect("a jump was sent");
-        test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, page) }, cx));
-    };
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
-        test_cx(&theme, |cx| {
-            r.on_gesture(Gesture::Down(p), cx);
-            r.on_gesture(Gesture::Tap(p), cx);
-        })
-    };
-    assert!(draw(&mut r).is_empty(), "nothing extra while reading");
-
-    // A Contents jump: the pill names the page and chapter left behind.
-    test_cx(&theme, |cx| r.jump_away(None, Position("page-9".into()), cx));
-    assert!(!r.back_visible(), "not before the jump arrives");
-    arrive(&mut r, 9);
-    assert_eq!(r.back_label(), "Back to p. 4 · One");
-    // In Book pages mode, the pill uses the book label, or falls back before the first marker.
-    r.page_map = PageMap { entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 3 }] };
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
-    assert_eq!(r.back_label(), "Back to p. 12 · One");
-    r.page_map.entries[0].page = 5;
-    assert_eq!(r.back_label(), "Back to where you were");
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
-    r.page_map = PageMap::default();
-    let pill = draw(&mut r);
-    assert!(!pill.is_empty() && pill.bottom() <= 800);
-
-    // A second jump before reading on keeps the first place.
-    test_cx(&theme, |cx| r.jump_away(None, Position("page-12".into()), cx));
-    arrive(&mut r, 12);
-    assert_eq!(r.back.as_ref().map(|o| o.page), Some(3));
-    // Hidden under overlays.
-    test_cx(&theme, |cx| r.menu(cx));
-    assert!(draw(&mut r).is_empty());
-    r.overlay = Overlay::None;
-    let pill = draw(&mut r);
-
-    // Tapping it goes back, and the pill is gone.
-    tap(&mut r, pill.center());
-    assert!(r.back.is_none());
-    arrive(&mut r, 3);
-    assert_eq!(r.shown.as_ref().unwrap().number, 3);
-    assert!(draw(&mut r).is_empty());
-
-    // The next page turn after a jump drops the offer.
-    test_cx(&theme, |cx| r.jump_away(None, Position("page-9".into()), cx));
-    arrive(&mut r, 9);
-    assert!(!draw(&mut r).is_empty());
-    r.cache.insert(test_page(1, 10), (9, 0));
-    tap(&mut r, Point::new(590, 400));
-    assert_eq!(r.shown.as_ref().unwrap().number, 10);
-    assert!(r.back.is_none());
-    assert!(draw(&mut r).is_empty());
-
-    // Search hits keep their own Return on the search bar.
-    test_cx(&theme, |cx| r.jump_away(None, Position("page-9".into()), cx));
-    arrive(&mut r, 9);
-    r.search_bar = Some(SearchBar::new(&theme, r.screen));
-    assert!(draw(&mut r).is_empty());
-}
-
-#[test]
 fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     use crate::document::{Link, Note};
     use crate::geom::Point;
@@ -112,6 +17,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     let linked = Arc::new(page);
     r.shown = Some(linked.clone());
     r.target = 3;
+    r.navigation_presented();
     let tap = |r: &mut Reader, p: crate::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
@@ -132,6 +38,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     assert_eq!(r.shown.as_ref().unwrap().number, 4);
     r.shown = Some(linked.clone());
     r.target = 3;
+    r.navigation_presented();
 
     // Just beside the small marker still follows it.
     tap(&mut r, Point::new(213, 306));
@@ -170,6 +77,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     r.back = None;
     r.shown = Some(linked.clone());
     r.target = 3;
+    r.navigation_presented();
     tap(&mut r, Point::new(150, 510));
     let request = link_sent().expect("the link is followed");
     assert_eq!(request.link, 7);

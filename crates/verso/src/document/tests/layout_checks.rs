@@ -166,6 +166,16 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         other => panic!("{} replies, not Located and Jumped", other.len()),
     }
 
+    // Real engine failure keeps the caller's request identity, and the same
+    // worker can retry a valid anchor without restarting the document.
+    worker.send(Command::Position { generation: 1, position: Position("/invalid-document-anchor".into()), jump: 100 });
+    assert!(matches!(
+        until(&|r| matches!(r, Reply::JumpFailed { .. })).as_slice(),
+        [Reply::JumpFailed { generation: 1, jump: 100, .. }]
+    ));
+    worker.send(Command::Position { generation: 1, position: anchor.clone(), jump: 101 });
+    assert!(matches!(until(&|r| matches!(r, Reply::Jumped { .. })).as_slice(), [Reply::Jumped { jump: 101, .. }]));
+
     // Previews reply with their page alone; the closing layout is full.
     let mut preview = None;
     for (generation, size_pt) in [(2, 14.0), (3, 16.0)] {
@@ -350,6 +360,24 @@ pub(super) fn page_map_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert_eq!(labels, vec!["iv", "v", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
     assert_eq!(pub_map.labels_on(0), None, "title page precedes the first marker");
     assert!(pub_map.entries[0].page > 0, "roman front matter starts after the title page");
+    let mut labels_doc = engine.open(&fixtures.join("navigation-labels.epub"), layout, None).unwrap();
+    let labels_map = labels_doc.page_map();
+    assert_eq!(
+        labels_map.entries.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(),
+        ["iv", "Page 321–322", "Appendix A — Introduction to Part One"]
+    );
+    let anchor = labels_map.entries[1].page;
+    labels_doc.go_to_page(anchor);
+    let original = labels_doc.page_info().unwrap();
+    labels_doc
+        .set_typography(&Typography { size_pt: 20.0, ..Typography::default() }, 150, &PageLayout::default())
+        .unwrap();
+    labels_doc.go_to_position(&original.position).unwrap();
+    shows(&mut labels_doc, original.offset.unwrap());
+    assert_eq!(
+        labels_doc.page_map().entries.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(),
+        ["iv", "Page 321–322", "Appendix A — Introduction to Part One"]
+    );
 }
 
 /// Book alignment keeps center/right `<p>` headers; Left and Justify

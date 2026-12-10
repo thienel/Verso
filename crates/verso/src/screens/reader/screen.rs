@@ -57,7 +57,7 @@ impl Screen for Reader {
     /// the Reader Menu, which the drawer replaces.
     fn allows_top_drawer(&self) -> bool {
         match self.overlay {
-            Overlay::Menu(_) => true,
+            Overlay::Menu(ref menu) => !menu.editing(),
             Overlay::None => {
                 self.selection.selected.is_none()
                     && !self.selection.extending
@@ -212,36 +212,26 @@ impl Screen for Reader {
             bar.place_folded(geometry.bottom_bar);
             bar.draw(cx, &self.search);
         }
-        self.back_rect = Rect::default();
-        if self.back_visible() {
-            // Over the bottom margin, where the search bar sits.
-            let pill = Toast { text: self.back_label(), icon: Some(Icon::ArrowLeft), until: Instant::now() };
-            self.back_rect = pill.draw_above(cx, self.screen.bottom() - t.mm(1.5));
-        }
-        // The server's position, above the back pill when both show.
-        let bottom =
-            if self.back_rect.is_empty() { self.screen.bottom() - t.mm(1.5) } else { self.back_rect.y - t.mm(2.0) };
+        // Return belongs only to Reader Menu; the server offer keeps its own pill.
+        let bottom = self.screen.bottom() - t.mm(1.5);
         self.draw_pill(cx, bottom);
         if self.card_visible()
             && let Some(card) = self.offer.card()
         {
             card.draw(cx);
         }
+        let identity = self.navigation_identity();
+        let return_reference = self.back.as_ref().map(|_| self.back_label());
         match &mut self.overlay {
             Overlay::None => {}
             Overlay::Menu(menu) => {
-                // The slider runs over main pages; at the page on screen's
-                // place (a hidden page sits at the main page after it), it
-                // stands for that page.
-                let hidden = &self.bars.hidden;
-                let index = menu.progress.value as usize;
-                let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
-                let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
+                // Numeric/slider drafts address actual current-layout Screen pages.
+                let page = (menu.progress.value as usize).min(self.pages.saturating_sub(1));
+                let here = self.shown.as_ref().filter(|p| p.number == page && p.generation == self.cache.generation);
                 let title = reader::chapter(&self.toc, page).map(|i| self.toc[i].title.as_str()).unwrap_or("Book");
-                // The same percentage as the bars and Home, for the page on screen.
-                let last_main = hidden.last_main_page(self.pages);
-                let percent = here.map(|p| reader::bars::book_percent(p.number, last_main, self.bars.progress(p)));
-                let laid_out = !self.layout.busy();
+                let percent = here
+                    .map(|p| reader::bars::book_percent(p.number, self.pages.saturating_sub(1), self.bars.progress(p)));
+                let laid_out = !self.layout.busy() && self.pages > 0 && !self.bars.pages_stale && self.error.is_none();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
                 let numbering = PageNumbering {
@@ -259,6 +249,11 @@ impl Screen for Reader {
                         pages_ready: laid_out,
                         pages_stale: self.bars.pages_stale,
                         numbering,
+                        identity,
+                        return_reference: return_reference.as_deref(),
+                        pending: self.turn_pending || self.jump != 0,
+                        previous_chapter: self.toc.iter().any(|c| c.page < self.target),
+                        next_chapter: self.toc.iter().any(|c| c.page > self.target),
                     },
                 );
             }
@@ -384,6 +379,7 @@ impl Screen for Reader {
     }
     fn deadline(&self) -> Option<Instant> {
         let step = match &self.overlay {
+            Overlay::Menu(m) => m.deadline(),
             Overlay::Text(s) => s.deadline(),
             Overlay::PageView(s) => s.deadline(),
             Overlay::Layout(view) => view.deadline(),
@@ -416,6 +412,13 @@ impl Screen for Reader {
         if let Overlay::Lookup(lookup) = &mut self.overlay { lookup.on_idle(text) } else { false }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        self.sync_menu_navigation(cx.now);
+        if let Overlay::Menu(menu) = &mut self.overlay
+            && let Some(MenuEvent::Page(page)) = menu.on_tick(cx.now)
+        {
+            self.jump_away_to_page(page, cx);
+            cx.redraw();
+        }
         if let Overlay::Contents(view) = &mut self.overlay
             && view.on_tick(cx.now)
         {
@@ -496,6 +499,9 @@ impl Screen for Reader {
         self.receive_sync(cx);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
+        if std::mem::take(&mut self.navigation_redraw) {
+            cx.redraw();
+        }
         if self.store.settings_saves() != self.settings_seen {
             // Settings (perhaps opened over this book) saved: apply what the
             // reader reads from them on its own.
@@ -543,7 +549,18 @@ impl Screen for Reader {
         }
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        self.sync_menu_navigation(cx.now);
         match &mut self.overlay {
+            Overlay::Menu(menu) => {
+                let (consumed, event) = menu.input(input);
+                if let Some(MenuEvent::Page(page)) = event {
+                    self.jump_away_to_page(page, cx);
+                }
+                if consumed {
+                    cx.redraw();
+                }
+                consumed
+            }
             Overlay::Lookup(lookup) => lookup.on_text_input(input, cx),
             Overlay::Text(sheet) => {
                 let (consumed, event) = sheet.input(input);
@@ -592,6 +609,7 @@ impl Screen for Reader {
         std::mem::take(&mut self.turned)
     }
     fn after_present(&mut self) {
+        self.navigation_presented();
         if self.shown.is_some()
             && let Some(started) = self.opened_at.take()
         {

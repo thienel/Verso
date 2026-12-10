@@ -891,8 +891,8 @@ impl Document for CreDocument {
             }) else {
                 continue;
             };
-            let label = super::clean_label(&raw);
-            if label.is_empty() {
+            let label = raw;
+            if label.trim().is_empty() {
                 continue;
             }
             entries.push(PageMapEntry { label, page: page as usize });

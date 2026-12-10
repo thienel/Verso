@@ -308,6 +308,12 @@ pub enum Reply {
         request: SearchRequest,
         result: Result<SearchBatch, String>,
     },
+    /// A position request failed; an older jump cannot fail a newer request.
+    JumpFailed {
+        generation: u64,
+        jump: u64,
+        message: String,
+    },
     Error {
         generation: u64,
         message: String,
@@ -875,21 +881,27 @@ impl EngineLoop {
                 if g == self.generation
                     && let (Some(d), Some(p)) = (&mut self.doc, &self.pool)
                 {
-                    d.doc().go_to_position(&position)?;
-                    let at = Some(d.here());
-                    let dark = self.dark.load(Ordering::Acquire);
-                    let page = render(
-                        d,
-                        g,
-                        at,
-                        self.dimensions,
-                        self.color,
-                        p,
-                        self.annotation_revision,
-                        &self.annotations,
-                        dark,
-                    )?;
-                    self.out.send(Reply::Jumped { jump, page });
+                    let result: Result<_> = (|| {
+                        d.doc().go_to_position(&position)?;
+                        let at = Some(d.here());
+                        let dark = self.dark.load(Ordering::Acquire);
+                        let page = render(
+                            d,
+                            g,
+                            at,
+                            self.dimensions,
+                            self.color,
+                            p,
+                            self.annotation_revision,
+                            &self.annotations,
+                            dark,
+                        )?;
+                        Ok(page)
+                    })();
+                    match result {
+                        Ok(page) => self.out.send(Reply::Jumped { jump, page }),
+                        Err(e) => self.out.send(Reply::JumpFailed { generation: g, jump, message: format!("{e:#}") }),
+                    }
                 }
             }
             Command::Close => self.close_book(),
