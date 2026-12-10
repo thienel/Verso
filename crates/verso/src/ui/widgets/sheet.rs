@@ -257,6 +257,36 @@ impl Sheet {
         self.close.as_mut().is_some_and(|close| close.on_gesture(g))
     }
 
+    /// Structural free-edge pixels belong to the shell. Call after children on
+    /// every scene draw, including frames resulting in a partial display update.
+    /// Drawing last also protects the edge from pressed row backgrounds.
+    pub fn draw_border(&self, cx: &mut DrawCx) {
+        if self.reference.is_some() {
+            if self.rect.y > self.screen.y {
+                cx.fill(Rect { h: cx.theme.hairline, ..self.rect }, INK);
+            } else if self.rect.x > self.screen.x {
+                cx.fill(Rect { w: cx.theme.hairline, ..self.rect }, INK);
+            }
+        }
+    }
+
+    /// Internal rules stop inside the structural border, even at intersections.
+    pub fn divider(&self, cx: &mut DrawCx, rect: Rect, gray: u8) {
+        let mut interior = self.rect;
+        if self.reference.is_some() {
+            if interior.y > self.screen.y {
+                interior.y += cx.theme.hairline;
+                interior.h -= cx.theme.hairline;
+            } else if interior.x > self.screen.x {
+                interior.x += cx.theme.hairline;
+                interior.w -= cx.theme.hairline;
+            }
+        }
+        if let Some(rect) = rect.intersect(&interior) {
+            cx.fill(rect, gray);
+        }
+    }
+
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         if self.reference.is_some() {
@@ -274,7 +304,8 @@ impl Sheet {
                 if let Some(back) = &self.back {
                     back.draw_with_role(cx, TypeRole::Body);
                 }
-                cx.fill(Rect::new(self.rect.x, title.bottom() - t.hairline, self.rect.w, t.hairline), RULE);
+                self.divider(cx, Rect::new(self.rect.x, title.bottom() - t.hairline, self.rect.w, t.hairline), RULE);
+                self.draw_border(cx);
             }
             return;
         }
@@ -439,6 +470,69 @@ mod panel_contract_tests {
                 s.route(&Gesture::Tap(outside)),
                 if dismissible { PanelGesture::Dismiss } else { PanelGesture::Consumed }
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod border_contract_tests {
+    use super::*;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use crate::platform::RefreshMode;
+    use crate::ui::damage::FrameDiff;
+
+    #[test]
+    fn free_edges_survive_dividers_pressed_children_and_partial_presentation() {
+        for (w, h) in [(600, 800), (800, 600), (1236, 1648), (1648, 1236)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
+            let panel = if w > h { screen.split_right(t.px(216.0)).0 } else { screen.split_bottom(t.px(192.75)).0 };
+            let shell = Sheet::contextual(panel, screen, true).unwrap();
+            let mut canvas = Canvas::new(w as u32, h as u32);
+            let mut text = TextRenderer::new();
+            let mut icons = IconRenderer::default();
+            let edge = if w > h { Rect { w: t.hairline, ..panel } } else { Rect { h: t.hairline, ..panel } };
+            let row = Rect::new(panel.x, panel.y + panel.h / 2, panel.w, t.px(40.0));
+            let mut diff = FrameDiff::new(&canvas);
+            let mut panel_pixels = vec![PAPER; (w * h) as usize];
+            for pressed in [false, true, false] {
+                diff.sync_baseline(&canvas);
+                let mut hints = Vec::new();
+                {
+                    let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+                    cx.fill(screen, PAPER);
+                    shell.draw(&mut cx);
+                    if pressed {
+                        cx.fill(row, crate::ui::theme::INK_FILL);
+                        cx.hint(row, RefreshMode::Fast);
+                    }
+                    shell.divider(&mut cx, Rect { h: t.hairline, ..row }, RULE);
+                    shell.draw_border(&mut cx);
+                }
+                let updates = diff.present(&mut canvas, &[], &hints, RefreshMode::Ui, &[]);
+                assert!(!updates.is_empty());
+                if pressed {
+                    assert!(updates.iter().all(|u| u.rect != screen), "press must use partial presentation");
+                }
+                for u in updates {
+                    for y in u.rect.y..u.rect.bottom() {
+                        for x in u.rect.x..u.rect.right() {
+                            let i = (y * w + x) as usize;
+                            panel_pixels[i] = canvas.gray_data()[i];
+                        }
+                    }
+                }
+                for y in edge.y..edge.bottom() {
+                    for x in edge.x..edge.right() {
+                        let i = (y * w + x) as usize;
+                        for dark in [false, true] {
+                            let flip = if dark { 255 } else { 0 };
+                            assert_eq!(panel_pixels[i] ^ flip, INK ^ flip, "{w}x{h} at {x},{y}");
+                        }
+                    }
+                }
+                assert_eq!(panel_pixels, canvas.gray_data(), "partial updates reconstruct the full frame");
+            }
         }
     }
 }

@@ -198,6 +198,11 @@ with `Screen::can_relayout`; App checks it and active touches before on_quit sid
   until night mode is engaged: if the switch fails, they use `Light` (one
   `warn` line), with no retry until Verso wants a different flag value.
 
+- Reference `Sheet` free-edge borders own their boundary pixels. Internal rules use
+  `Sheet::divider` to clip inside that edge; hosts call `Sheet::draw_border` after
+  children, including pressed backgrounds. Every partial update still starts from
+  the complete scene before FrameDiff; never repaint a gray rule over the edge.
+
 ### Frame comparison and refresh planning (`ui/damage.rs`, `app.rs`)
 
 Screens redraw the full logical scene into `Canvas`; `FrameDiff` compares it
