@@ -67,6 +67,11 @@ Frozen hosts keep their allocations and report measured text conflicts instead o
 widening panels or repaginating by DPI. Reserve adjustment/footer zones before
 measuring capacity; a child opening does not repaginate its parent's collection.
 Font roles stay independent of document type.
+Adopted collection hosts use `pager::{universal,collection}`: presentation emits typed
+intents; each host owns capacity, requested/displayed pages and generation tickets.
+Accept a current ticket before atomically replacing items. Contents resolves its in-memory
+rows synchronously and snapshots its collection/editor context through RelayoutState;
+collection Return and numeric coordinates never enter document navigation or position writes.
 
 Settings pages are data (`screens/settings/`): sections of rows built from the
 stored settings and the page's state, which search also indexes, so a new

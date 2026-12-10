@@ -144,7 +144,7 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     r.overlay =
         Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false, None, None)));
     let contents_page = |r: &Reader| match &r.overlay {
-        Overlay::Contents(contents) => contents.visual_state().2.0,
+        Overlay::Contents(contents) => contents.visual_state().2.0.displayed - 1,
         _ => panic!("Contents closed"),
     };
     test_cx(&theme, |cx| {

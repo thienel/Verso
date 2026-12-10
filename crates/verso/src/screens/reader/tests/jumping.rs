@@ -652,3 +652,66 @@ fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(r.overlay, Overlay::None), "no note opens under the held finger");
 }
+
+#[test]
+fn contents_relayout_waits_for_current_toc_and_dismissal_cancels_restoration() {
+    let (mut r, commands) = test_reader("contents-relayout-session");
+    let t = Theme::for_dpi(150);
+    let toc: Vec<_> = (0..120)
+        .map(|i| TocEntry {
+            title: format!("Chapter {i}"),
+            level: 1,
+            page: i,
+            position: Position(format!("chapter-{i}")),
+            y: None,
+        })
+        .collect();
+    r.toc = toc.clone();
+    r.pages = 120;
+    r.open_contents(&t);
+    let Overlay::Contents(view) = &mut r.overlay else { panic!("Contents missing") };
+    for _ in 0..3 {
+        view.on_key(crate::platform::KeyAction::PageNext);
+    }
+    let resume = r.contents_resume().unwrap();
+    let opened = |generation| Reply::Opened {
+        generation,
+        metadata: Metadata::default(),
+        toc: vec![],
+        page_map: Default::default(),
+        pages: 120,
+        current: 0,
+        part: 0,
+        lost: false,
+        pdf: None,
+        contents_pending: true,
+        flows: vec![],
+        starts: vec![],
+    };
+    r.overlay = Overlay::None;
+    r.toc.clear();
+    r.restore_contents(Some(resume.clone()), &t);
+    test_cx(&t, |cx| {
+        r.receive(opened(r.cache.generation), cx);
+        assert!(r.contents_resume.is_some());
+        assert!(matches!(r.overlay, Overlay::None));
+        r.receive(Reply::Contents { generation: r.cache.generation + 1, toc: toc.clone() }, cx);
+        assert!(r.toc.is_empty(), "a stale book generation cannot restore the collection");
+        r.receive(Reply::Contents { generation: r.cache.generation, toc: toc.clone() }, cx);
+        let Overlay::Contents(view) = &r.overlay else { panic!("matching collection not restored") };
+        assert_eq!(view.visual_state().2.0.displayed, 4);
+        assert_eq!(r.target, 0);
+        r.overlay = Overlay::None;
+        r.toc.clear();
+        r.restore_contents(Some(resume), &t);
+        r.receive(opened(r.cache.generation), cx);
+        r.menu(cx);
+        assert!(r.contents_resume.is_none());
+        r.receive(Reply::Contents { generation: r.cache.generation, toc }, cx);
+        assert!(matches!(r.overlay, Overlay::Menu(_)), "late TOC must not reopen dismissed Contents");
+    });
+    assert!(
+        !commands.try_iter().any(|c| matches!(c, Command::Position { .. })),
+        "collection navigation never writes a book position"
+    );
+}

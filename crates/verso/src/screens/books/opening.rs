@@ -63,6 +63,7 @@ impl Books {
             self.clear_thumbnails();
             self.generation = self.generation.max(reader.generation());
             reader.interface_changed();
+            reader.restore_contents(state.contents.clone(), t);
             self.reader = Some(reader);
             self.reader_path = Some(path);
             self.fill_reader_next_book();
@@ -78,6 +79,9 @@ impl Books {
         match book {
             Some(book) => {
                 self.open_book(book, t);
+                if let Some(reader) = &mut self.reader {
+                    reader.restore_contents(state.contents.clone(), t);
+                }
                 if self.complete_index().is_none()
                     && let Some(next) = &state.next_book
                     && let Some(reader) = &mut self.reader

@@ -270,6 +270,10 @@ fn start_screens(
             Box::new(Panels::new(rect, kind))
         }
         #[cfg(feature = "desktop")]
+        "pagination-collapsed" | "pagination-expanded" | "pagination-keyboard" | "pagination-contents" => {
+            Box::new(screens::pagination::PaginationReview::new(rect, name))
+        }
+        #[cfg(feature = "desktop")]
         "typography" => Box::new(screens::typography::Typography::new(rect)),
         "home" | "library" | "books" | "reader" => {
             Box::new(screens::books::Books::with_store(theme, rect, worker, store))

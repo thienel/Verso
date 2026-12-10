@@ -96,11 +96,21 @@ pub enum Icon {
     PinOff,
     /// The Top Drawer's Sync tile (Lucide `refresh-cw`).
     Sync,
+    PaginationPrevious,
+    PaginationNext,
+    PaginationFirst,
+    PaginationLast,
+    PaginationReturn,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 68] = [
+    pub const ALL: [Icon; 73] = [
+        Icon::PaginationPrevious,
+        Icon::PaginationNext,
+        Icon::PaginationFirst,
+        Icon::PaginationLast,
+        Icon::PaginationReturn,
         Icon::KeyboardBackspace,
         Icon::KeyboardEnter,
         Icon::KeyboardShift,
@@ -186,6 +196,11 @@ impl Icon {
             Icon::ParagraphSpaced => include_str!("../../../../assets/icons/paragraph-spaced.svg"),
 
             Icon::ArrowLeft => include_str!("../../../../assets/icons/arrow-left.svg"),
+            Icon::PaginationPrevious => include_str!("../../../../assets/icons/pagination-previous.svg"),
+            Icon::PaginationNext => include_str!("../../../../assets/icons/pagination-next.svg"),
+            Icon::PaginationFirst => include_str!("../../../../assets/icons/pagination-first.svg"),
+            Icon::PaginationLast => include_str!("../../../../assets/icons/pagination-last.svg"),
+            Icon::PaginationReturn => include_str!("../../../../assets/icons/pagination-return.svg"),
             Icon::ChevronLeft => include_str!("../../../../assets/icons/chevron-left.svg"),
             Icon::ChevronRight => include_str!("../../../../assets/icons/chevron-right.svg"),
             Icon::ChevronDown => include_str!("../../../../assets/icons/chevron-down.svg"),

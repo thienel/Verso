@@ -24,6 +24,7 @@ impl Reader {
                 self.hidden_sections.iter().map(|s| (s.position.as_str(), s.level)).collect();
             self.toc.iter().map(|e| hidden.contains(&(e.position.0.as_str(), e.level))).collect()
         });
+        let resume = self.contents_resume();
         let mut contents = Contents::new(
             theme,
             self.screen,
@@ -36,9 +37,18 @@ impl Reader {
             left_out,
         );
         contents.set_pending(self.contents_pending);
+        if let Some(resume) = &resume {
+            contents.restore(resume);
+        }
+        if self.contents_pending {
+            self.contents_resume = resume;
+        } else {
+            self.contents_resume = None;
+        }
         self.overlay = Overlay::Contents(Box::new(contents));
     }
     pub(super) fn menu(&mut self, cx: &EventCx) {
+        self.contents_resume = None;
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
             cx.theme,
             self.screen,

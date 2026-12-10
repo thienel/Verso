@@ -5,6 +5,10 @@
 //! event when the "1 of 6" counter is tapped, and the counter is outlined as a
 //! pill so it reads as a button.
 
+// Adopted collection hosts use the opt-in frozen presentation and controller.
+pub mod collection;
+pub mod universal;
+
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle};
 use crate::platform::{KeyAction, RefreshMode};

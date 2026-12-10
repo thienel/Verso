@@ -384,6 +384,7 @@ impl Screen for Reader {
             Overlay::Text(s) => s.deadline(),
             Overlay::PageView(s) => s.deadline(),
             Overlay::Layout(view) => view.deadline(),
+            Overlay::Contents(view) => view.deadline(),
             _ => None,
         };
         let opening_dots =
@@ -412,6 +413,11 @@ impl Screen for Reader {
         if let Overlay::Lookup(lookup) = &mut self.overlay { lookup.on_idle(text) } else { false }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Overlay::Contents(view) = &mut self.overlay
+            && view.on_tick(cx.now)
+        {
+            cx.redraw();
+        }
         if let Overlay::Text(s) = &mut self.overlay {
             let typography = self.settings.typography.clone();
             if s.on_tick(cx.now, &mut self.settings.typography) {
@@ -534,6 +540,16 @@ impl Screen for Reader {
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         match &mut self.overlay {
             Overlay::Lookup(lookup) => lookup.on_text_input(input, cx),
+            Overlay::Contents(view) => {
+                let (consumed, event) = view.input(input);
+                if consumed {
+                    cx.redraw();
+                }
+                if let Some(ContentsEvent::PaginationError(message)) = event {
+                    cx.toast(message, None);
+                }
+                consumed
+            }
             Overlay::Highlights(view) => {
                 let (consumed, event) = view.input(input);
                 if consumed {

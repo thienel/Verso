@@ -80,6 +80,7 @@ pub struct Reader {
     /// `toc` is empty while the book thread works out its pages after the
     /// first page (`Reply::Contents` brings it).
     contents_pending: bool,
+    contents_resume: Option<crate::screens::contents::Resume>,
     /// The publisher's page numbers; empty when the book has none, and then
     /// book pages show as screen pages.
     page_map: PageMap,
@@ -442,6 +443,7 @@ impl Reader {
             metadata: Metadata::default(),
             toc: Vec::new(),
             contents_pending: false,
+            contents_resume: None,
             page_map: PageMap::default(),
             pages: 0,
             target: 0,
@@ -683,6 +685,18 @@ impl Reader {
             Some(crate::library::PageProgression::Rtl) => true,
             Some(crate::library::PageProgression::Ltr) => false,
             None => crate::gfx::script_for_language(&self.book_language()).is_some_and(crate::gfx::is_rtl_script),
+        }
+    }
+    pub fn contents_resume(&self) -> Option<crate::screens::contents::Resume> {
+        self.contents_resume.clone().or_else(|| match &self.overlay {
+            Overlay::Contents(view) => Some(view.resume_state()),
+            _ => None,
+        })
+    }
+    pub fn restore_contents(&mut self, state: Option<crate::screens::contents::Resume>, t: &Theme) {
+        self.contents_resume = state;
+        if self.contents_resume.is_some() && !self.toc.is_empty() {
+            self.open_contents(t);
         }
     }
     /// The interface font changed and this reader was kept through the

@@ -69,6 +69,16 @@ impl Slider {
         Self { foundation: true, ..Self::new(min, max, step, value) }
     }
 
+    /// Frozen collection slider: 13 px thumb; existing control gesture/refresh path.
+    pub fn pagination() -> Self {
+        Self::control(0.0, 1.0, 0.0, 0.0)
+    }
+
+    pub fn place_pagination(&mut self, track: Rect, theme: &Theme) {
+        self.place(track, theme);
+        self.knob_r = theme.px(6.5);
+    }
+
     pub fn with_ticks(mut self) -> Self {
         self.ticks = true;
         self

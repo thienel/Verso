@@ -167,7 +167,8 @@ impl Reader {
                 self.annotations.resolve(generation, &self.worker);
                 self.target = current.min(self.pages - 1);
                 self.target_part = part;
-                if matches!(self.overlay, Overlay::Contents(_)) {
+                if matches!(self.overlay, Overlay::Contents(_)) || (self.contents_resume.is_some() && !contents_pending)
+                {
                     self.open_contents(cx.theme);
                     cx.redraw();
                 } else if let Overlay::Highlights(view) = &mut self.overlay {
@@ -188,7 +189,7 @@ impl Reader {
                 self.toc = toc;
                 self.contents_pending = false;
                 self.bars.ticks = None;
-                if matches!(self.overlay, Overlay::Contents(_)) {
+                if matches!(self.overlay, Overlay::Contents(_)) || self.contents_resume.is_some() {
                     self.open_contents(cx.theme);
                 }
                 cx.redraw();
