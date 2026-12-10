@@ -79,7 +79,7 @@ impl Panels {
             Resume {
                 kind,
                 existing_note,
-                edit: EditState { value: value.into(), cursor: value.len(), scroll: 0 },
+                edit: EditState { value: value.into(), cursor: value.len(), scroll: 0, selection: None },
                 keyboard: matches!(kind, Kind::Note | Kind::Folder),
                 keyboard_state: KeyboardState::default(),
                 child: false,
@@ -95,9 +95,9 @@ impl Panels {
         area.restore(&state.edit);
         let mut field = TextField::contextual("Folder name");
         field.restore(&state.edit);
-        let mut keyboard = Keyboard::reference(
+        let mut keyboard = Keyboard::reference_action(
             &[KeyboardLayout::En, KeyboardLayout::Ru, KeyboardLayout::Da],
-            if state.kind == Kind::Folder { None } else { Some("Save") },
+            if state.kind == Kind::Folder { None } else { Some(("Return", TextInput::Insert("\n".into()))) },
         );
         keyboard.restore(&state.keyboard_state);
         keyboard.visible = state.keyboard;
@@ -165,8 +165,7 @@ impl Panels {
                     text,
                 );
                 self.buttons[0].enabled = !self.area.value().trim().is_empty();
-                // Existing native multiline submit behavior stays Save. The
-                // proposed newline Return is outside this foundation batch.
+                // Return edits the draft; only the panel Save owns confirmation.
                 Sheet::fullscreen(
                     if self.state.existing_note { "Edit note" } else { "Add note" },
                     false,
@@ -260,12 +259,10 @@ impl Panels {
                 self.state.keyboard = false; // keep contextual editor draft
                 self.placed = false;
             }
-            TextInput::Submit if self.state.kind == Kind::Note && !self.area.value().trim().is_empty() => {
-                self.dismiss()
-            }
-            TextInput::Submit => {} // folder actions remain on the panel
+            TextInput::Submit => {} // confirmation belongs to persistent panel actions
             _ if self.state.kind == Kind::Note => {
-                self.area.edit(&input);
+                self.area.edit_multiline(&input);
+                self.placed = false;
             }
             _ => {
                 self.field.edit(&input);

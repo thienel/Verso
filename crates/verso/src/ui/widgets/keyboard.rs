@@ -290,6 +290,7 @@ pub struct Keyboard {
     numeric: bool,
     active: bool,
     omit_submit: bool,
+    contextual_action: Option<TextInput>,
 }
 
 impl Keyboard {
@@ -307,6 +308,14 @@ impl Keyboard {
             submit: submit.unwrap_or_default(),
             ..Self::new(layouts)
         }
+    }
+
+    /// Host-defined action in the frozen terminal-key slot. Multiline Return
+    /// is editing input, not Submit; None keeps persistent panel actions alone.
+    pub fn reference_action(layouts: &[KeyboardLayout], action: Option<(&'static str, TextInput)>) -> Self {
+        let mut keyboard = Self::reference(layouts, action.as_ref().map(|(label, _)| *label));
+        keyboard.contextual_action = action.map(|(_, input)| input);
+        keyboard
     }
 
     /// Contextual digits, Backspace and Enter only. Range and submission belong
@@ -586,8 +595,12 @@ impl Keyboard {
             bottom.push((
                 frac(0.19),
                 KeyFace::Text(if self.submit.is_empty() { "Search" } else { self.submit }),
-                KeyStyle::Primary,
-                KeyAction::Input(TextInput::Submit),
+                if matches!(&self.contextual_action, Some(TextInput::Insert(s)) if s == "\n") {
+                    KeyStyle::Function
+                } else {
+                    KeyStyle::Primary
+                },
+                KeyAction::Input(self.contextual_action.clone().unwrap_or(TextInput::Submit)),
             ));
         }
         let mut left = x;
@@ -1163,5 +1176,25 @@ mod panel_input_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod contextual_action_tests {
+    use super::*;
+    #[test]
+    fn return_is_editing_input_and_folder_has_no_terminal_action() {
+        let t =
+            Theme::for_dpi(167).with_reference(crate::ui::layout::ReferenceViewport::new(Rect::new(0, 0, 600, 800)));
+        let mut k = Keyboard::reference_action(&[KeyboardLayout::En], Some(("Return", TextInput::Insert("\n".into()))));
+        k.place(Rect::new(0, 0, 600, 800), &t);
+        let key = k.keys.iter().find(|key| matches!(key.face, KeyFace::Text("Return"))).unwrap();
+        assert!(matches!(key.style, KeyStyle::Function));
+        let p = key.rect.center();
+        k.on_gesture(&Gesture::Down(p), &t);
+        assert_eq!(k.on_gesture(&Gesture::Tap(p), &t), Some(TextInput::Insert("\n".into())));
+        let mut folder = Keyboard::reference_action(&[KeyboardLayout::En], None);
+        folder.place(Rect::new(0, 0, 600, 800), &t);
+        assert!(!folder.keys.iter().any(|k| matches!(k.action, KeyAction::Input(TextInput::Submit))));
     }
 }

@@ -7,8 +7,10 @@ import hashlib
 import json
 import subprocess
 import sim
+import sys
 
-OUT = sim.out_dir('i23-panels', root=Path.home() / '.cache/verso-redesign/captures', clean=True)
+NOTES_ONLY = '--notes-only' in sys.argv
+OUT = sim.out_dir('i23r-notes' if NOTES_ONLY else 'i23-panels', root=Path.home() / '.cache/verso-redesign/captures', clean=True)
 BOOKS = OUT / 'books'
 BOOKS.mkdir(exist_ok=True)
 cases = [
@@ -17,6 +19,8 @@ cases = [
     ('pw5-folder-portrait', 'pw5', {}, 'panels-folder', []),
     ('pw5-recovery-landscape', 'pw5', {'orientation': 'landscape'}, 'panels-recovery', []),
 ]
+if NOTES_ONLY:
+    cases = cases[:2]
 changed = subprocess.check_output(['git', 'diff', '--name-only', 'HEAD'], cwd=sim.ROOT, text=True).splitlines()
 added = ['crates/verso/src/screens/panels.rs', 'crates/verso/src/screens/panels/tests.rs',
          'crates/verso/src/ui/widgets/feedback.rs', 'scripts/capture-panels.py',
@@ -24,14 +28,14 @@ added = ['crates/verso/src/screens/panels.rs', 'crates/verso/src/screens/panels/
 manifest = {
     'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=sim.ROOT, text=True).strip(),
     'source_files_sha256': {n: hashlib.sha256((sim.ROOT / n).read_bytes()).hexdigest() for n in sorted(set(changed + added))},
-    'design_checkpoint': '927b624',
+    'design_checkpoint': 'c29c060',
     'frozen_sources_sha256': {n: hashlib.sha256((sim.ROOT.parent / 'Verso Reader Redesign' / n).read_bytes()).hexdigest() for n in [
         'src/components/Primitives.tsx', 'src/components/TextKeyboard.tsx', 'src/components/PaginationMockups.tsx',
         'src/components/NoteEditorScreens.tsx', 'src/components/LifecycleScreens.tsx', 'src/components/Icons.tsx',
         'src/components/home-library/Panels.tsx', 'src/components/home-library/FilePanels.tsx',
         'src/components/home-library/home-library.css']},
     'binary_sha256': hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),
-    'note': 'I2.3 desktop fixtures from frozen source. No feature persistence or service simulation. Native Save submit retained; multiline Return remains proposed. Not owner or physical acceptance.',
+    'note': 'I2.3 desktop fixtures from frozen source. No feature persistence or service simulation. Adopted multiline Return inserts a newline; panel Save owns confirmation. Legacy callers remain unchanged. Not owner or physical acceptance.',
     'cases': [],
 }
 for name, device, preferences, screen, steps in cases:
