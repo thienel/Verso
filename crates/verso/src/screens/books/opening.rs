@@ -64,6 +64,9 @@ impl Books {
             self.generation = self.generation.max(reader.generation());
             reader.interface_changed();
             reader.restore_contents(state.contents.clone(), t);
+            if state.reader_menu {
+                reader.open_menu(t);
+            }
             self.reader = Some(reader);
             self.reader_path = Some(path);
             self.fill_reader_next_book();
@@ -81,6 +84,9 @@ impl Books {
                 self.open_book(book, t);
                 if let Some(reader) = &mut self.reader {
                     reader.restore_contents(state.contents.clone(), t);
+                    if state.reader_menu {
+                        reader.open_menu(t);
+                    }
                 }
                 if self.complete_index().is_none()
                     && let Some(next) = &state.next_book

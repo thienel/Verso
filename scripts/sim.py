@@ -77,22 +77,18 @@ class Screen:
         return [*tap(library_card_center(self.size, self.dpi)), *self.tap(self.mm(5) + self.mm(9), self.mm(42))]
 
     def menu_button(self, index):
-        """Reader Menu's 2+2 joined bottom row: 0=Contents, 1=Notes, 2=Aa, 3=Layout."""
-        m = self.mm(5.0)
-        wide = self.w > self.h
-        narrow = self.w < self.mm(100.0)
-        gap = self.mm(2.0 if narrow else 2.6)
-        aa_w = self.mm(14.0 if narrow else 17.5)
-        layout_w = self.mm(12.0 if narrow else 21.5)
-        left_w = self.w - 2 * m - gap - (aa_w + layout_w)
-        y = self.h - self.mm(3.7 if wide else 4.5) - self.mm(10.0) / 2
-        xs = [
-            m + left_w / 4,
-            m + 3 * left_w / 4,
-            m + left_w + gap + aa_w / 2,
-            m + left_w + gap + aa_w + layout_w / 2,
-        ]
-        return self.tap(xs[index], y)
+        """Frozen Reader Menu actions: 0=Contents, 1=Notes, 2=Text/View, 3=Layout.
+        Search is 4. Keep callers semantic while 44A/B determines visual order.
+        """
+        order = [3, 0, 4, 1, 2]
+        scale = min(self.w / (480 if self.w > self.h else 360),
+                    self.h / (360 if self.w > self.h else 480))
+        slot = order[index]
+        if self.w > self.h:
+            return self.tap(self.w - 108 * scale,
+                            (146.5 + (360 - 146.5) * (slot + .5) / 5) * scale)
+        return self.tap((8 + (360 - 16) * (slot + .5) / 5) * scale,
+                        self.h - 28 * scale)
 
     def passage_highlight(self, top, bottom, hold=False):
         """The passage bar's Highlight cell for a selection spanning `top` to

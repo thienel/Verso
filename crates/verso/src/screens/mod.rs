@@ -99,6 +99,8 @@ pub struct RelayoutState {
     #[cfg(feature = "desktop")]
     pub panels: Option<panels::Resume>,
     pub contents: Option<contents::Resume>,
+    /// Presentation only: rebuild the headerless Reader Menu after rotation/font change.
+    pub reader_menu: bool,
     /// The open book's id.
     pub open_book: Option<String>,
     /// The open book's next-in-folder book, preserved across relayout.

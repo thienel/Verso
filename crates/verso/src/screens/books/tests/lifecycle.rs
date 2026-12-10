@@ -73,10 +73,12 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let expected_next =
         crate::document::prelayout::next_in_folder(&books.index, books.reader_path.as_deref().unwrap()).cloned();
     assert!(expected_next.is_some());
+    books.reader.as_mut().unwrap().open_menu(&t);
     let state = snapshot(&[&books]);
     assert_eq!(
         state,
         RelayoutState {
+            reader_menu: true,
             open_book: Some(id.clone()),
             next_book: expected_next,
             library_open: true,
@@ -92,6 +94,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let (recording, commands) = Worker::recording_stub();
     let mut books = rebuilt(&state, Rc::new(recording));
     assert_eq!(books.open_book_id(), Some(id.as_str()));
+    assert!(books.reader.as_ref().unwrap().menu_open(), "rotation restores the menu under the new book generation");
     let open = commands.try_iter().find_map(|c| match c {
         Command::Open { generation, layout, position, progress, .. } => {
             Some((generation, layout.width, position, progress))
@@ -142,7 +145,9 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     with_cx(&t, portrait, |cx| books.open(id.clone(), cx));
     let list = crate::screens::settings::open_list(&t, portrait, &env);
     let (display, font) = (PageId::Display.open(&t, portrait, &env), PageId::InterfaceFont.open(&t, portrait, &env));
+    books.reader.as_mut().unwrap().open_menu(&t);
     let state = snapshot(&[&books, list.as_ref(), display.as_ref(), font.as_ref()]);
+    assert!(state.reader_menu);
     books.on_quit()?;
     let kept = books.take_reader();
     assert!(kept.is_some() && books.reader.is_none());

@@ -357,15 +357,6 @@ impl Reader {
                     cx.redraw();
                 }
                 match event {
-                    Some(MenuEvent::Books) => {
-                        return match self.close() {
-                            Ok(()) => Action::Pop,
-                            Err(e) => {
-                                cx.toast(e.to_string(), None);
-                                Action::None
-                            }
-                        };
-                    }
                     Some(MenuEvent::Close) => self.overlay = Overlay::None,
                     Some(MenuEvent::Contents) => self.open_contents(cx.theme),
                     Some(MenuEvent::Search) => self.open_search(None, cx),
@@ -391,10 +382,6 @@ impl Reader {
                         }
                         .with_rtl(self.is_rtl());
                         self.overlay = Overlay::Layout(Box::new(view));
-                    }
-                    Some(MenuEvent::QuickSettings) => {
-                        self.overlay = Overlay::None;
-                        return Action::OpenTopDrawer;
                     }
                     Some(MenuEvent::Page(index)) => {
                         let origin = self.back.take().or_else(|| self.here());

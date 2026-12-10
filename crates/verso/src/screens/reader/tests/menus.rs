@@ -299,16 +299,10 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     assert!(r.allows_top_drawer(), "plain reading");
     assert_eq!(r.top_drawer_book(), Some(TopDrawerBook { title: "Ender's Game".into(), searchable: true }));
     test_cx(&theme, |cx| {
-        // Both the Sun button and the Battery indicator close the menu and ask for the drawer.
-        for target in [true, false] {
-            r.menu(cx);
-            assert!(r.allows_top_drawer(), "the drawer replaces the menu");
-            let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
-            let p = if target { menu.light_rect().center() } else { menu.battery_rect().center() };
-            r.on_gesture(Gesture::Down(p), cx);
-            assert!(matches!(r.on_gesture(Gesture::Tap(p), cx), Action::OpenTopDrawer));
-            assert!(matches!(r.overlay, Overlay::None));
-        }
+        r.menu(cx);
+        assert!(r.allows_top_drawer(), "the drawer replaces the headerless menu");
+        r.top_drawer_opened();
+        assert!(matches!(r.overlay, Overlay::None));
         // In-book drawer actions open search and close the book.
         assert!(matches!(r.on_top_drawer_book(TopDrawerBookAction::Search, cx), Action::None));
         assert!(matches!(r.overlay, Overlay::Search(_)));
@@ -585,4 +579,50 @@ fn auto_rotate_waits_for_plain_reading() {
     // An overlay would close, and a note being typed would be lost.
     r.text(&Theme::for_dpi(150));
     assert!(!r.can_auto_turn());
+}
+
+#[test]
+fn repeated_menu_dismissal_and_cancelled_scrubbing_keep_the_presented_context() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("menu-context");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 5;
+    let page = test_page(1, 5);
+    r.shown = Some(page.clone());
+    r.anchor = page.position.clone();
+    r.save_pending = true;
+    r.after_present();
+    r.flush_position().unwrap();
+    let saved = std::fs::read(settings_path(&r).parent().unwrap().join("books/book.json")).unwrap();
+    let outside = crate::geom::Point::new(50, 300); // Backward page-turn zone.
+    test_cx(&theme, |cx| {
+        for _ in 0..6 {
+            r.menu(cx);
+            let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
+            let slider = menu.progress.rect();
+            let from = slider.center();
+            let to = crate::geom::Point::new(slider.right() - 10, from.y);
+            r.on_gesture(Gesture::Down(from), cx);
+            r.on_gesture(Gesture::Move(to), cx);
+            r.on_gesture(Gesture::Cancel(to), cx);
+            assert_eq!(r.target, 5, "cancelled slider draft cannot seek");
+            // A page button while covered by the menu cannot turn the document.
+            r.on_key(KeyAction::PageNext, cx);
+            r.on_gesture(Gesture::Down(outside), cx);
+            r.on_gesture(Gesture::Tap(outside), cx);
+            assert!(matches!(r.overlay, Overlay::None));
+            assert_eq!(r.target, 5);
+            assert!(Arc::ptr_eq(r.shown.as_ref().unwrap(), &page));
+            assert_eq!(r.anchor, page.position);
+            r.after_present();
+        }
+    });
+    assert!(
+        !commands.try_iter().any(|c| matches!(c, Command::Page { .. } | Command::Layout { .. })),
+        "menu lifecycle does not issue document work"
+    );
+    r.flush_position().unwrap();
+    assert_eq!(std::fs::read(settings_path(&r).parent().unwrap().join("books/book.json")).unwrap(), saved);
+    remove_store("menu-context");
 }

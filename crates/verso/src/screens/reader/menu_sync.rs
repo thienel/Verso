@@ -48,11 +48,16 @@ impl Reader {
         self.overlay = Overlay::Contents(Box::new(contents));
     }
     pub(super) fn menu(&mut self, cx: &EventCx) {
+        self.open_menu(cx.theme);
+    }
+    pub fn menu_open(&self) -> bool {
+        matches!(self.overlay, Overlay::Menu(_))
+    }
+    pub fn open_menu(&mut self, theme: &Theme) {
         self.contents_resume = None;
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
-            cx.theme,
+            theme,
             self.screen,
-            &self.metadata.title,
             self.bars.hidden.main_index(self.target, self.pages),
             self.bars.hidden.main_total(self.pages),
             self.kind(),

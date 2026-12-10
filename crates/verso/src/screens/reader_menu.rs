@@ -1,65 +1,43 @@
-//! The centre-tap menu. Controls use the shared toolkit; the bottom action row
-//! groups navigation (`[ Contents | Notes ]`) and appearance (`[ Aa ⌃ | Layout ]`)
-//! into two Outlined (Round) joined pills.
+//! Frozen 44A/44B menu inside the production Reader. The page keeps its full
+//! viewport; only this headerless shell covers it. Shared Sheet owns outside
+//! gestures and Slider owns scrubbing. Reader owns all document/navigation state.
+//! I3.1 retains legacy tools and release-to-seek; numeric Screen/Return integration
+//! belongs to I3.3. Its 44 px row stays allocated without a placeholder action.
 use crate::document::PageNumbering;
 use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
+use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::platform::RefreshMode;
-use crate::ui::gesture::{Direction, Gesture};
-use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
+use crate::ui::gesture::Gesture;
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{INK, INK_FILL, INK3, LABEL, PAPER, ROW, Theme, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, Slider, SliderEvent, TopBar};
+use crate::ui::widgets::sheet::PanelGesture;
+use crate::ui::widgets::{IconButton, Sheet, Slider, SliderEvent};
 use std::time::{Duration, Instant};
 
-/// How long after a swipe opens the menu new touches on it don't count.
 const SWIPE_SETTLE: Duration = Duration::from_millis(250);
-/// Inset of the dark `Aa` cap and pressed half-pills inside their rect.
-const PILL_INSET_MM: f32 = 0.7;
-/// Icon size for `Contents`, `Notes` and `Layout`.
-const ACTION_ICON_MM: f32 = 4.0;
-/// Chevron size beside `Aa`.
-const CHEVRON_MM: f32 = 3.1;
-/// Gap between icon and label in `Contents` / `Notes`.
-const NAV_ICON_GAP_MM: f32 = 1.4;
-/// Gap between icon and label in `Aa ⌃` and `Layout`.
-const APP_ICON_GAP_MM: f32 = 1.2;
-/// Width below which the bottom action row drops nav icons, the `Aa` chevron,
-/// and the `Layout` label (6" portrait screens).
-const NARROW_MAX_MM: f32 = 100.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuEvent {
-    Books,
     Close,
     Contents,
     Search,
-    /// The ribbon: toggle the bookmark on the page. The menu stays open.
     Bookmark,
-    /// Highlights and bookmarks.
     Notes,
-    /// The text sheet, or a PDF's Page view sheet.
     Text,
-    /// Page layout: margins and reader bars.
     Layout,
-    /// The `☀` button, battery indicator, or pulling down the bar: open the Top Drawer.
-    QuickSettings,
     Page(usize),
     Chapter(isize),
 }
-/// What the open book is, for the menu's controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BookKind {
-    /// EPUB and Markdown: the Text sheet.
     Text,
-    /// The Page view sheet in place of Text.
     Pdf,
-    /// As a PDF, without search and Contents: comics have no text or outline.
     Comic,
 }
 
-/// Book state `ReaderMenu::draw` formats for the slider's current page.
 pub struct MenuBook<'a> {
     pub chapter: &'a str,
-    /// The raw page the slider stands for (it runs over main pages).
     pub page: usize,
     pub pages: usize,
     pub percent: Option<u32>,
@@ -68,167 +46,132 @@ pub struct MenuBook<'a> {
     pub numbering: PageNumbering<'a>,
 }
 
+struct Tool {
+    event: MenuEvent,
+    icon: Option<Icon>,
+    label: &'static str,
+    rect: Rect,
+    press: Press,
+}
+
 pub struct ReaderMenu {
-    top_panel: Rect,
-    handle: Rect,
-    top: TopBar,
+    theme: Theme,
+    shell: Sheet,
+    wide: bool,
+    heading: Rect,
+    meta: Rect,
     bookmark: IconButton,
-    /// None for a comic.
-    search: Option<IconButton>,
-    light: IconButton,
-    /// The battery indicator in the top bar (also opens the Top Drawer).
-    battery: Rect,
-    battery_press: Press,
-    panel: Rect,
-    info: Rect,
     pub progress: Slider,
     prev: IconButton,
     next: IconButton,
     rtl: bool,
-    kind: BookKind,
-    narrow: bool,
-    nav_pill: Rect,
-    appearance_pill: Rect,
-    /// None for a comic.
-    contents_rect: Option<Rect>,
-    notes_rect: Rect,
-    text_rect: Rect,
-    layout_rect: Rect,
-    contents_press: Press,
-    notes_press: Press,
-    text_press: Press,
-    layout_press: Press,
-    outside: bool,
-    /// Touches that start before this are ignored (see `opened_by_swipe`).
+    return_row: Rect,
+    tools: Vec<Tool>,
     settled_at: Option<Instant>,
     ignoring: bool,
+    tap_owner: Option<Rect>,
+    scrub_origin: Option<f32>,
 }
 impl ReaderMenu {
-    pub fn new(t: &Theme, screen: Rect, title: &str, page: usize, pages: usize, kind: BookKind, rtl: bool) -> Self {
-        let m = t.margin;
+    pub fn new(t: &Theme, screen: Rect, page: usize, pages: usize, kind: BookKind, rtl: bool) -> Self {
+        let v = ReferenceViewport::new(screen);
+        let t = t.with_reference(v);
         let wide = screen.w > screen.h;
-        let top_panel = screen.split_top(t.mm(14.8)).0;
-        let handle_w = t.mm(12.2);
-        let handle_h = t.mm(0.8).max(2);
-        let handle = Rect::new(
-            screen.x + (screen.w - handle_w) / 2,
-            top_panel.bottom() - t.mm(1.7) - handle_h,
-            handle_w,
-            handle_h,
-        );
-        let mut top = TopBar::new(title, true);
-        top.serif = false;
-        top.border = false;
-        top.place(screen, t);
-        let bar = top.rect();
-        let battery_w = t.mm(13.5);
-        let battery = Rect::new(screen.right() - m - battery_w, bar.center().y - t.target / 2, battery_w, t.target);
-        // Targets placed by their right edge: centring an odd target size
-        // (59 px at 167 dpi) rounds them 1 px into their neighbour.
-        let ending_at = |right: i32| Rect::new(right - t.target, battery.y, t.target, t.target);
-        let mut light = IconButton::new(Icon::Sun);
-        light.place(ending_at(battery.x));
-        let search = (kind != BookKind::Comic).then(|| {
-            let mut search = IconButton::new(Icon::Search);
-            search.place(ending_at(light.rect().x));
-            search
-        });
-        let mut bookmark = IconButton::new(Icon::Bookmark);
-        bookmark.place(ending_at(search.as_ref().map_or(light.rect().x, |s| s.rect().x)));
-        top.trailing = bar.right() - bookmark.rect().x + t.mm(1.0);
-        let panel = screen.split_bottom(t.mm(if wide { 35.0 } else { 36.5 })).0;
-        let info = Rect::new(m, panel.y + t.mm(if wide { 2.4 } else { 2.7 }), screen.w - 2 * m, t.mm(7.0));
-        let buttons_y = screen.bottom() - t.mm(if wide { 3.7 } else { 4.5 }) - t.button_h;
-        // The scrubber sits midway between the info line and the buttons.
-        let scrub_y = (info.bottom() + buttons_y) / 2 - t.mm(3.0);
-        let mut progress = Slider::new(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32).with_rtl(rtl);
-        progress.place(Rect::new(m + t.target, scrub_y, screen.w - 2 * m - 2 * t.target, t.mm(6.0)), t);
-        let chevron_y = progress.rect().center().y - t.target / 2;
-        let mut prev = IconButton::new(Icon::ChevronLeft);
-        prev.place(Rect::new(m, chevron_y, t.target, t.target));
-        let mut next = IconButton::new(Icon::ChevronRight);
-        next.place(Rect::new(screen.right() - m - t.target, chevron_y, t.target, t.target));
-        let narrow = screen.w < t.mm(NARROW_MAX_MM);
-        let group_gap = t.mm(if narrow { 2.0 } else { 2.6 });
-        let aa_w = t.mm(if narrow { 14.0 } else { 17.5 });
-        let layout_w = t.mm(if narrow { 12.0 } else { 21.5 });
-        let right_w = aa_w + layout_w;
-        let left_w = screen.w - 2 * m - group_gap - right_w;
-        let nav_pill = Rect::new(m, buttons_y, left_w, t.button_h);
-        let appearance_pill = Rect::new(nav_pill.right() + group_gap, buttons_y, right_w, t.button_h);
-        let (contents_rect, notes_rect) = if kind == BookKind::Comic {
-            (None, nav_pill)
+        // Measured frozen source: 1 border + 59.75 header + 32 scrubber +
+        // 44 reserved Return + 56 toolbar. Landscape header = 70.5.
+        let panel = if wide { screen.split_right(t.px(216.0)).0 } else { screen.split_bottom(t.px(192.75)).0 };
+        let shell = Sheet::contextual(panel, screen, true).expect("Reader Menu fits the reference viewport");
+        let at = |x: f32, y: f32, w: f32, h: f32| Rect::new(panel.x + t.px(x), panel.y + t.px(y), t.px(w), t.px(h));
+        let width = if wide { 216.0 } else { 360.0 };
+        let top = if wide { 20.0 } else { 13.0 };
+        let heading_h = if wide { 17.5 } else { 18.75 };
+        let heading = at(16.0, top, width - 72.0, heading_h);
+        let meta = at(16.0, top + heading_h + 5.0, width - 72.0, 20.0);
+        let mut bookmark = IconButton::control(Icon::ReaderBookmark);
+        bookmark.size = Some(t.px(if wide { 17.0 } else { 18.0 }));
+        // Visual glyph, actual hit and header allocation remain distinct.
+        bookmark.place(at(
+            width - if wide { 40.0 } else { 44.0 },
+            top - 4.0,
+            if wide { 32.0 } else { 36.0 },
+            if wide { 32.0 } else { 36.0 },
+        ));
+        let scrub_top = if wide { 70.5 } else { 60.75 };
+        let mut progress = Slider::control(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32).with_rtl(rtl);
+        // Shared slider includes its thumb in the rect; extend by its radius
+        // so the canonical track endpoints remain x=48 and width-48.
+        progress.place(at(42.5, scrub_top, width - 85.0, 32.0), &t);
+        let mut prev = IconButton::control(Icon::ReaderPreviousChapter);
+        prev.size = Some(t.px(15.0));
+        prev.place(at(8.0, scrub_top, 32.0, 32.0));
+        let mut next = IconButton::control(Icon::ReaderNextChapter);
+        next.size = Some(t.px(15.0));
+        next.place(at(width - 40.0, scrub_top, 32.0, 32.0));
+        let return_row = at(0.0, scrub_top + 32.0, width, 44.0);
+        let actions_top = return_row.bottom();
+        let definitions = [
+            (MenuEvent::Notes, Some(Icon::ReaderNotes), "Notes"),
+            (MenuEvent::Layout, Some(Icon::ReaderLayout), "Layout"),
+            (MenuEvent::Search, Some(Icon::ReaderSearch), "Search"),
+            (MenuEvent::Contents, Some(Icon::ReaderContents), "Contents"),
+            (
+                MenuEvent::Text,
+                (kind != BookKind::Text).then_some(Icon::ReaderView),
+                if kind == BookKind::Text { "Text" } else { "View" },
+            ),
+        ];
+        let visible: Vec<_> = definitions
+            .into_iter()
+            .filter(|(event, _, _)| {
+                kind != BookKind::Comic || !matches!(event, MenuEvent::Search | MenuEvent::Contents)
+            })
+            .collect();
+        let allocation = Rect::new(panel.x, actions_top, panel.w, panel.bottom() - actions_top);
+        let slots = if wide {
+            allocation.rows(visible.len(), 0)
         } else {
-            let nav_cols = nav_pill.columns(2, 0);
-            (Some(nav_cols[0]), nav_cols[1])
+            allocation.inset_xy(t.px(8.0), 0).columns(visible.len(), 0)
         };
-        let (text_rect, layout_rect) = appearance_pill.split_left(aa_w);
+        let tools = visible
+            .into_iter()
+            .zip(slots)
+            .map(|((event, icon, label), rect)| Tool { event, icon, label, rect, press: Press::default() })
+            .collect();
         Self {
-            top_panel,
-            handle,
-            top,
+            theme: t,
+            shell,
+            wide,
+            heading,
+            meta,
             bookmark,
-            search,
-            light,
-            battery,
-            battery_press: Press::default(),
-            panel,
-            info,
             progress,
             prev,
             next,
             rtl,
-            kind,
-            narrow,
-            nav_pill,
-            appearance_pill,
-            contents_rect,
-            notes_rect,
-            text_rect,
-            layout_rect,
-            contents_press: Press::default(),
-            notes_press: Press::default(),
-            text_press: Press::default(),
-            layout_press: Press::default(),
-            outside: false,
+            return_row,
+            tools,
             settled_at: None,
             ignoring: false,
+            tap_owner: None,
+            scrub_origin: None,
         }
     }
     pub fn set_rtl(&mut self, rtl: bool) {
         self.rtl = rtl;
         self.progress.rtl = rtl;
     }
-
-    /// The touch panel can lose a finger in the middle of the swipe, and a
-    /// second swipe can land before the menu shows. Either would reach the
-    /// controls under it, so touches count only after a moment.
     pub fn opened_by_swipe(&mut self, now: Instant) {
         self.settled_at = Some(now + SWIPE_SETTLE);
     }
-    /// True while `g` belongs to a touch that started too soon after the
-    /// opening swipe. Ask for every gesture, before `on_gesture`.
     pub fn ignores(&mut self, g: &Gesture, now: Instant) -> bool {
         if matches!(g, Gesture::Down(_)) {
             self.ignoring = self.settled_at.is_some_and(|t| now < t);
         }
         self.ignoring
     }
-    #[cfg(test)]
-    pub fn top_panel(&self) -> Rect {
-        self.top_panel
-    }
-    #[cfg(test)]
-    pub fn handle_rect(&self) -> Rect {
-        self.handle
-    }
-    #[cfg(test)]
-    pub fn light_rect(&self) -> Rect {
-        self.light.rect()
-    }
-    #[cfg(test)]
-    pub fn battery_rect(&self) -> Rect {
-        self.battery
+    pub fn set_bookmark(&mut self, on: bool, ready: bool) {
+        self.bookmark.icon = if on { Icon::ReaderBookmarkFilled } else { Icon::ReaderBookmark };
+        self.bookmark.dimmed = !ready;
     }
     #[cfg(test)]
     pub fn bookmark_rect(&self) -> Rect {
@@ -236,249 +179,158 @@ impl ReaderMenu {
     }
     #[cfg(test)]
     pub fn bookmark_filled(&self) -> bool {
-        self.bookmark.icon == Icon::BookmarkFilled
+        self.bookmark.icon == Icon::ReaderBookmarkFilled
     }
     #[cfg(test)]
     pub fn bookmark_dimmed(&self) -> bool {
         self.bookmark.dimmed
     }
-    /// The ribbon button: filled when the page has a bookmark, gray (but
-    /// still tappable, to say why) while the book checks its annotations.
-    pub fn set_bookmark(&mut self, on: bool, ready: bool) {
-        self.bookmark.icon = if on { Icon::BookmarkFilled } else { Icon::Bookmark };
-        self.bookmark.dimmed = !ready;
-    }
-    #[cfg(test)]
-    pub fn search_rect(&self) -> Option<Rect> {
-        self.search.as_ref().map(IconButton::rect)
-    }
     #[cfg(test)]
     pub fn panel(&self) -> Rect {
-        self.panel
+        self.shell.rect()
     }
+    /// Stable semantic lookup for tests; presentation order follows 44A/B.
     #[cfg(test)]
     pub fn button_rects(&self) -> Vec<Rect> {
-        self.contents_rect.into_iter().chain([self.notes_rect, self.text_rect, self.layout_rect]).collect()
-    }
-    #[cfg(test)]
-    pub fn is_narrow(&self) -> bool {
-        self.narrow
-    }
-    /// `book.percent` is the book percentage of the slider's page, once that
-    /// page is on screen (while scrubbing elsewhere, only the page label shows).
-    pub fn draw(&mut self, cx: &mut DrawCx, book: &MenuBook<'_>) {
-        let t = cx.theme;
-        // Same pull-down visual language as TopDrawer: rounded bottom corners,
-        // side borders just off-screen, and a centered handle pill.
-        let r = self.top_panel;
-        let extra = t.radius_sheet as i32 * 2;
-        let shape = Rect::new(r.x - t.border, r.y - extra, r.w + 2 * t.border, r.h + extra);
-        cx.canvas.fill_rounded_rect(shape, t.radius_sheet, PAPER);
-        cx.canvas.stroke_rounded_rect(shape, t.radius_sheet, t.border as f32, INK);
-        self.top.draw(cx);
-        self.bookmark.draw(cx);
-        if let Some(search) = &mut self.search {
-            search.draw(cx);
-        }
-        self.light.draw(cx);
-        let bar = self.top.rect();
-        cx.battery_indicator_right(self.battery.right(), bar.y, bar.h);
-        let h = self.handle;
-        cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
-        cx.fill(self.panel, PAPER);
-        cx.hline(self.panel.y, 0, self.panel.right(), t.border, INK);
-        let progress = progress_label(book.numbering, book.page, book.pages, book.percent, book.pages_stale);
-        let reserve = if progress.is_empty() { 0 } else { cx.text.width(&progress, t.small).ceil() as i32 + t.mm(2.0) };
-        cx.line(book.chapter, t.body, Rect { w: (self.info.w - reserve).max(0), ..self.info }, HAlign::Left);
-        cx.line(&progress, t.small.gray(INK2), self.info, HAlign::Right);
-        if book.pages_ready {
-            self.progress.draw(cx);
-        } else {
-            cx.line("Laying out…", t.small.gray(INK2), self.progress.bounds(), HAlign::Center);
-        }
-        self.prev.draw(cx);
-        self.next.draw(cx);
-        self.draw_nav_pill(cx);
-        self.draw_appearance_pill(cx);
-    }
-
-    fn draw_nav_pill(&self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        let r = self.nav_pill;
-        let radius = r.h as f32 / 2.0;
-        let inset = t.mm(PILL_INSET_MM);
-        cx.canvas.fill_rounded_rect(r, radius, PAPER);
-        let icon_sz = t.mm(ACTION_ICON_MM);
-        let gap = t.mm(NAV_ICON_GAP_MM);
-        let items: Vec<_> = self
-            .contents_rect
-            .map(|rect| (rect, &self.contents_press, Icon::List, "Contents"))
+        [MenuEvent::Contents, MenuEvent::Notes, MenuEvent::Text, MenuEvent::Layout]
             .into_iter()
-            .chain([(self.notes_rect, &self.notes_press, Icon::Highlighter, "Notes")])
-            .collect();
-        for (rect, press, icon, label) in items {
-            let fg = if press.is_down() {
-                let pill = rect.inset(inset);
-                cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
-                cx.hint(rect, RefreshMode::Fast);
-                PAPER
+            .filter_map(|event| self.tools.iter().find(|t| t.event == event).map(|t| t.rect))
+            .collect()
+    }
+    pub fn draw(&mut self, cx: &mut DrawCx, book: &MenuBook<'_>) {
+        let t = &self.theme;
+        // Shell/control drawing uses the accepted reference theme only here.
+        let mut hints = Vec::new();
+        {
+            let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+            let cx = &mut local;
+            self.shell.draw(cx);
+            let heading = t
+                .text(TypeRole::Heading)
+                .family(Family::Serif)
+                .size(t.px_f32(if self.wide { 14.0 } else { 15.0 }))
+                .tracking(0.0);
+            cx.line(book.chapter, heading, self.heading, HAlign::Left);
+            // Deliberately passive until I3.3: no fake editable page-number button.
+            let label = progress_label(book.numbering, book.page, book.pages, book.percent, book.pages_stale);
+            cx.line(&label, t.text(TypeRole::Secondary).tabular_numbers(), self.meta, HAlign::Left);
+            self.bookmark.draw(cx);
+            if book.pages_ready {
+                self.progress.draw(cx);
             } else {
-                INK
-            };
-            if self.narrow && self.contents_rect.is_some() {
-                let pad = t.mm(1.2) + t.border / 2;
-                let style = nav_label_style(t, cx.text, label, rect.w - 2 * pad).gray(fg);
-                cx.line(label, style, rect.inset_xy(pad, 0), HAlign::Center);
-            } else {
-                draw_icon_label(cx, rect, icon, icon_sz, gap, label, t.button, fg, true);
+                cx.line("Laying out…", t.text(TypeRole::Metadata), self.progress.bounds(), HAlign::Center);
+            }
+            self.prev.draw(cx);
+            self.next.draw(cx);
+            let divider_y = self.return_row.bottom();
+            cx.fill(Rect::new(self.shell.rect().x, divider_y, self.shell.rect().w, t.px(1.0)), ROW);
+            for (i, tool) in self.tools.iter().enumerate() {
+                let r = tool.rect;
+                let fg = if tool.press.is_down() {
+                    cx.fill(r, INK_FILL);
+                    cx.hint(r, RefreshMode::Fast);
+                    PAPER
+                } else {
+                    INK
+                };
+                let icon = if self.wide {
+                    Rect::new(r.x + t.px(16.0), r.center().y - t.px(9.0), t.px(18.0), t.px(18.0))
+                } else {
+                    Rect::new(r.center().x - t.px(9.0), r.center().y - t.px(16.5), t.px(18.0), t.px(18.0))
+                };
+                if let Some(glyph) = tool.icon {
+                    cx.icon(glyph, icon, t.px(18.0), fg);
+                } else {
+                    cx.line(
+                        "Aa",
+                        TextStyle::new(t.px_f32(12.5), Weight::SemiBold, Family::Serif).gray(fg).tracking(-0.03),
+                        icon,
+                        HAlign::Center,
+                    );
+                }
+                let text = if self.wide {
+                    Rect::new(r.x + t.px(46.0), r.y, r.w - t.px(78.0), r.h)
+                } else {
+                    Rect::new(r.x, r.center().y + t.px(5.5), r.w, t.px(11.0))
+                };
+                let style = t
+                    .text(TypeRole::Label)
+                    .size(t.px_f32(if self.wide { 13.0 } else { 11.0 }))
+                    .gray(if tool.press.is_down() { PAPER } else { LABEL });
+                cx.line(tool.label, style, text, if self.wide { HAlign::Left } else { HAlign::Center });
+                if self.wide {
+                    cx.icon(
+                        Icon::ReaderChevron,
+                        Rect::new(r.right() - t.px(29.0), r.y, t.px(13.0), r.h),
+                        t.px(13.0),
+                        if tool.press.is_down() { PAPER } else { INK3 },
+                    );
+                    if i > 0 {
+                        cx.fill(Rect { h: t.px(1.0), ..r }, ROW);
+                    }
+                }
             }
         }
-        if self.contents_rect.is_some() && !self.contents_press.is_down() && !self.notes_press.is_down() {
-            let div_inset = r.h / 4;
-            cx.fill(
-                Rect::new(self.notes_rect.x - t.hairline / 2, r.y + div_inset, t.hairline, r.h - 2 * div_inset),
-                LINE,
-            );
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
         }
-        cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
     }
-
-    fn draw_appearance_pill(&self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        let r = self.appearance_pill;
-        let radius = r.h as f32 / 2.0;
-        let inset = t.mm(PILL_INSET_MM);
-        cx.canvas.fill_rounded_rect(r, radius, PAPER);
-
-        // Left cap: `Aa` for text books or `View` for PDFs/comics (plus `⌃`
-        // outside narrow portrait), dark-filled by default and inverted on
-        // press so `RefreshMode::Fast` binarization shows feedback.
-        let aa_fg = if self.text_press.is_down() {
-            cx.hint(self.text_rect, RefreshMode::Fast);
-            INK
-        } else {
-            let pill = self.text_rect.inset(inset);
-            cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
-            PAPER
-        };
-        let (cap_label, cap_style) = match self.kind {
-            BookKind::Text => ("Aa", aa_style(t)),
-            BookKind::Pdf | BookKind::Comic => ("View", t.button),
-        };
-        if self.narrow {
-            cx.line(cap_label, cap_style.gray(aa_fg), self.text_rect, HAlign::Center);
-        } else {
-            draw_icon_label(
-                cx,
-                self.text_rect,
-                Icon::ChevronUp,
-                t.mm(CHEVRON_MM),
-                t.mm(APP_ICON_GAP_MM),
-                cap_label,
-                cap_style,
-                aa_fg,
-                false,
-            );
-        }
-
-        // Right half: `Layout` (icon-only on narrow portrait).
-        let lay_fg = if self.layout_press.is_down() {
-            let pill = self.layout_rect.inset(inset);
-            cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
-            cx.hint(self.layout_rect, RefreshMode::Fast);
-            PAPER
-        } else {
-            INK
-        };
-        let icon_sz = t.mm(ACTION_ICON_MM);
-        if self.narrow {
-            cx.icon(Icon::Layout, self.layout_rect, icon_sz, lay_fg);
-        } else {
-            draw_icon_label(
-                cx,
-                self.layout_rect,
-                Icon::Layout,
-                icon_sz,
-                t.mm(APP_ICON_GAP_MM),
-                "Layout",
-                t.button,
-                lay_fg,
-                true,
-            );
-        }
-
-        cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
-    }
-
-    /// Snapshot of visible control state that `on_gesture` can change without
-    /// returning an event (pressed buttons or scrubbed slider position).
-    pub fn visual_state(&self) -> ([bool; 10], u32) {
+    pub fn visual_state(&self) -> (Vec<bool>, u32) {
         (
-            [
-                self.top.is_pressed(),
-                self.bookmark.is_pressed(),
-                self.search.as_ref().is_some_and(IconButton::is_pressed),
-                self.light.is_pressed(),
-                self.prev.is_pressed(),
-                self.next.is_pressed(),
-                self.contents_rect.is_some() && self.contents_press.is_down(),
-                self.notes_press.is_down(),
-                self.text_press.is_down(),
-                self.layout_press.is_down(),
-            ],
+            std::iter::once(self.bookmark.is_pressed())
+                .chain([self.prev.is_pressed(), self.next.is_pressed()])
+                .chain(self.tools.iter().map(|t| t.press.is_down()))
+                .collect(),
             self.progress.value.to_bits(),
         )
     }
-
     pub fn on_gesture(&mut self, g: &Gesture, pages_ready: bool) -> Option<MenuEvent> {
+        match self.shell.route(g) {
+            PanelGesture::Dismiss => return Some(MenuEvent::Close),
+            PanelGesture::Consumed => return None,
+            PanelGesture::Content => {}
+        }
         if let Gesture::Down(p) = g {
-            self.outside = !self.panel.contains(*p) && !self.top_panel.contains(*p);
+            self.scrub_origin = self.progress.bounds().contains(*p).then_some(self.progress.value);
+            self.tap_owner = std::iter::once(self.bookmark.rect())
+                .chain([self.prev.rect(), self.next.rect(), self.progress.bounds()])
+                .chain(self.tools.iter().map(|t| t.rect))
+                .find(|r| r.contains(*p));
         }
-        if self.outside {
-            return matches!(g, Gesture::Tap(_)).then_some(MenuEvent::Close);
-        }
-        if let Gesture::Swipe { dir: Direction::Down, from, .. } = g
-            && self.top_panel.contains(*from)
-        {
-            return Some(MenuEvent::QuickSettings);
-        }
-        if self.top.on_gesture(g) {
-            return Some(MenuEvent::Books);
-        }
-        if self.light.on_gesture(g) {
-            return Some(MenuEvent::QuickSettings);
-        }
-        if self.battery_press.on_gesture(g, self.battery) == Some(PressEvent::Tap) {
-            return Some(MenuEvent::QuickSettings);
-        }
-        if let Some(search) = &mut self.search
-            && search.on_gesture(g)
-        {
-            return Some(MenuEvent::Search);
-        }
+        // Press is shared with legacy callers; this adopted host checks both
+        // endpoints without changing those callers or allowing cross-control taps.
+        let cancelled = match g {
+            Gesture::Tap(p) if self.tap_owner.is_none_or(|r| !r.contains(*p)) => Some(Gesture::Cancel(*p)),
+            _ => None,
+        };
+        let g = cancelled.as_ref().unwrap_or(g);
         if self.bookmark.on_gesture(g) {
             return Some(MenuEvent::Bookmark);
         }
-        if let Some(contents_rect) = self.contents_rect
-            && pressed_tap(&mut self.contents_press, g, contents_rect)
-        {
-            return Some(MenuEvent::Contents);
+        for tool in &mut self.tools {
+            if tool.press.on_gesture(g, tool.rect) == Some(PressEvent::Tap) {
+                return Some(tool.event);
+            }
         }
-        if pressed_tap(&mut self.notes_press, g, self.notes_rect) {
-            return Some(MenuEvent::Notes);
-        }
-        if pressed_tap(&mut self.text_press, g, self.text_rect) {
-            return Some(MenuEvent::Text);
-        }
-        if pressed_tap(&mut self.layout_press, g, self.layout_rect) {
-            return Some(MenuEvent::Layout);
-        }
+        self.prev.enabled = pages_ready;
+        self.next.enabled = pages_ready;
         if self.prev.on_gesture(g) {
             return Some(MenuEvent::Chapter(if self.rtl { 1 } else { -1 }));
         }
         if self.next.on_gesture(g) {
             return Some(MenuEvent::Chapter(if self.rtl { -1 } else { 1 }));
         }
+        if matches!(g, Gesture::Cancel(_)) {
+            // Slider's legacy cancel path reports Released; cancellation is never
+            // document navigation in this adopted host. Restore only its draft.
+            let _ = self.progress.on_gesture(g);
+            if let Some(value) = self.scrub_origin.take() {
+                self.progress.value = value;
+            }
+            return None;
+        }
+        // Keep existing release-to-seek semantics; the 250 ms document adapter
+        // and presentation-confirmed Return will be integrated together in I3.3.
         if pages_ready && let Some(SliderEvent::Released(v)) = self.progress.on_gesture(g) {
             return Some(MenuEvent::Page(v as usize));
         }
@@ -486,42 +338,6 @@ impl ReaderMenu {
     }
 }
 
-fn pressed_tap(press: &mut Press, g: &Gesture, rect: Rect) -> bool {
-    matches!(press.on_gesture(g, rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
-}
-
-fn aa_style(t: &Theme) -> TextStyle {
-    TextStyle::new((t.body.size * 1.18).round(), Weight::SemiBold, Family::Serif)
-}
-
-fn nav_label_style(t: &Theme, text: &mut TextRenderer, label: &str, max_w: i32) -> TextStyle {
-    if text.width(label, t.button).ceil() as i32 <= max_w { t.button } else { t.small.weight(Weight::SemiBold) }
-}
-
-/// Draws an icon and one-line label centred together inside `rect`.
-#[allow(clippy::too_many_arguments)]
-fn draw_icon_label(
-    cx: &mut DrawCx,
-    rect: Rect,
-    icon: Icon,
-    icon_sz: i32,
-    gap: i32,
-    label: &str,
-    style: TextStyle,
-    fg: u8,
-    icon_first: bool,
-) {
-    let text_w = cx.text.width(label, style).ceil() as i32;
-    let total = icon_sz + gap + text_w;
-    let x = rect.center().x - total / 2;
-    let (icon_x, text_x) = if icon_first { (x, x + icon_sz + gap) } else { (x + text_w + gap, x) };
-    cx.icon(icon, Rect::new(icon_x, rect.y, icon_sz, rect.h), icon_sz, fg);
-    cx.line_measured(label, style.gray(fg), Rect::new(text_x, rect.y, text_w + 2, rect.h));
-}
-
-/// `"{pos} · {percent}%"` for the zero-based `page`, just `"{pos}"` while
-/// its percentage isn't known, just `"{percent}%"` when no page label
-/// applies, or empty while pages are stale.
 fn progress_label(
     numbering: PageNumbering<'_>,
     page: usize,
@@ -540,190 +356,34 @@ fn progress_label(
     }
 }
 
-/// The menu's two panels, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
-    let m =
-        ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text, false);
-    let mut buttons = vec![m.prev.rect(), m.progress.bounds(), m.next.rect()];
-    buttons.extend(m.button_rects());
-    let top = [m.bookmark.rect(), m.search.as_ref().unwrap().rect(), m.light.rect(), m.battery];
-    // A 12-character book-page label plus " · 100%" fits on the info line with
-    // room left for the chapter title.
-    let long_label = "Introductio… · 100%";
-    let needed = text.width(long_label, t.small).ceil() as i32;
-    let progress_room = Rect { w: t.mm(36.0).min(m.info.w / 2), ..m.info };
-    vec![
-        Parts::new("ReaderMenu top", m.top_panel, top),
-        Parts::new("ReaderMenu", m.panel, buttons),
-        Parts::new("ReaderMenu progress", m.panel, []).title(progress_room, needed),
-    ]
+    let m = ReaderMenu::new(t, screen, 10, 100, BookKind::Text, false);
+    // Generic fit's legacy physical target/margin floors cannot describe
+    // frozen edge-docked controls. Their exact hit/allocation geometry is checked
+    // below across all six reference viewports; this sweep checks text widths.
+    let mut samples = Vec::new();
+    for tool in &m.tools {
+        let style = m.theme.text(TypeRole::Label).size(m.theme.px_f32(if m.wide { 13.0 } else { 11.0 }));
+        let title = if m.wide { Rect { w: tool.rect.w - m.theme.px(78.0), ..tool.rect } } else { tool.rect };
+        samples.push(
+            Parts::new("ReaderMenu label", m.shell.rect(), [])
+                .title(title, text.width(tool.label, style).ceil() as i32),
+        );
+    }
+    samples
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geom::Point;
-
+    use crate::ui::gesture::Direction;
     fn tap(menu: &mut ReaderMenu, p: Point) -> Option<MenuEvent> {
         menu.on_gesture(&Gesture::Down(p), true);
         menu.on_gesture(&Gesture::Tap(p), true)
     }
-
-    #[test]
-    fn joined_pills_fit_without_truncation_from_six_inch_to_scribe() {
-        let mut text = TextRenderer::new();
-        let screens = [
-            (600, 800, 167, true),
-            (800, 600, 167, false),
-            (1072, 1448, 300, true),
-            (1448, 1072, 300, false),
-            (1272, 1696, 300, false),
-            (1696, 1272, 300, false),
-            (1860, 2480, 300, false),
-            (2480, 1860, 300, false),
-        ];
-        for (w, h, dpi, expect_narrow) in screens {
-            let t = Theme::for_dpi(dpi);
-            let screen = Rect::new(0, 0, w, h);
-            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text, false);
-            assert_eq!(menu.is_narrow(), expect_narrow, "{w}x{h}@{dpi}");
-            let buttons = menu.button_rects();
-            let [contents, notes, text_r, layout] = buttons[..] else { panic!("four buttons") };
-            for &b in &buttons {
-                assert!(b.w >= t.target && b.h >= t.target, "{w}x{h}@{dpi}: {b:?} < target {}", t.target);
-                assert!(menu.panel().contains_rect(&b), "{w}x{h}@{dpi}: {b:?} outside panel");
-                assert!(b.x >= t.margin && b.right() <= w - t.margin, "{w}x{h}@{dpi}: {b:?} outside margins");
-            }
-            // Joined pairs touch; the two groups have a gap between them; none overlap.
-            assert_eq!(contents.right(), notes.x, "{w}x{h}@{dpi}");
-            assert!(notes.right() < text_r.x, "{w}x{h}@{dpi}");
-            assert_eq!(text_r.right(), layout.x, "{w}x{h}@{dpi}");
-            for (i, a) in buttons.iter().enumerate() {
-                for b in &buttons[i + 1..] {
-                    assert!(a.intersect(b).is_none(), "{w}x{h}@{dpi}: {a:?} overlaps {b:?}");
-                }
-            }
-            let inset = t.mm(PILL_INSET_MM);
-            let aa_w = text.width("Aa", aa_style(&t)).ceil() as i32;
-            let view_w = text.width("View", t.button).ceil() as i32;
-            if expect_narrow {
-                // Narrow portrait: text-only nav, chevronless Aa/View, icon-only Layout >= 11.5 mm.
-                assert!(layout.w >= t.mm(11.5), "{w}x{h}@{dpi}: layout width {}", layout.w);
-                assert!(aa_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi}: Aa too wide");
-                assert!(view_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi}: View too wide");
-                let pad = t.mm(1.2) + t.border / 2;
-                for (rect, label) in [(contents, "Contents"), (notes, "Notes")] {
-                    let style = nav_label_style(&t, &mut text, label, rect.w - 2 * pad);
-                    let lw = text.width(label, style).ceil() as i32;
-                    assert!(lw <= rect.w - 2 * pad, "{w}x{h}@{dpi}: {label} ({lw}px) overflows {rect:?}");
-                }
-            } else {
-                let icon_sz = t.mm(ACTION_ICON_MM);
-                let nav_gap = t.mm(NAV_ICON_GAP_MM);
-                let app_gap = t.mm(APP_ICON_GAP_MM);
-                for (rect, label) in [(contents, "Contents"), (notes, "Notes")] {
-                    let needed = icon_sz + nav_gap + text.width(label, t.button).ceil() as i32;
-                    assert!(needed <= rect.w - 2 * t.mm(1.2), "{w}x{h}@{dpi}: {label} ({needed}px) overflows {rect:?}");
-                }
-                for (name, cap_w) in [("Aa", aa_w), ("View", view_w)] {
-                    let cap_needed = cap_w + app_gap + t.mm(CHEVRON_MM);
-                    assert!(
-                        cap_needed <= text_r.inset(inset).w - 2 * t.mm(1.0),
-                        "{w}x{h}@{dpi}: {name}+chevron ({cap_needed}px) overflows {:?}",
-                        text_r.inset(inset)
-                    );
-                }
-                let lay_needed = icon_sz + app_gap + text.width("Layout", t.button).ceil() as i32;
-                assert!(
-                    lay_needed <= layout.w - 2 * t.mm(1.2),
-                    "{w}x{h}@{dpi}: Layout ({lay_needed}px) overflows {layout:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn panel_and_top_bar_geometry_hold_in_both_orientations() {
-        let t = Theme::for_dpi(300);
-        for (screen, mm) in [(Rect::new(0, 0, 1272, 1696), 36.5), (Rect::new(0, 0, 1696, 1272), 35.0)] {
-            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text, false);
-            let panel = menu.panel();
-            assert_eq!(panel.h, t.mm(mm), "{screen:?}");
-            assert_eq!(panel.bottom(), screen.bottom());
-            let buttons = menu.button_rects();
-            for &b in &buttons {
-                assert!(b.y > panel.y && b.bottom() <= panel.bottom(), "{screen:?}: {b:?}");
-                assert_eq!((b.y, b.h), (buttons[0].y, t.button_h));
-            }
-            let slider = menu.progress.rect();
-            assert!(slider.y > panel.y + t.mm(9.0) && slider.bottom() < buttons[0].y, "{screen:?}: {slider:?}");
-            // The ribbon, Search, Sun, and Battery sit in the top bar, apart, inside the screen.
-            let (search, light, battery) = (menu.search_rect().unwrap(), menu.light_rect(), menu.battery_rect());
-            let bookmark = menu.bookmark_rect();
-            assert!(bookmark.right() <= search.x && bookmark.center().y == search.center().y);
-            assert!(search.right() <= light.x && light.right() <= battery.x && battery.right() <= screen.right());
-            assert!(battery.y >= 0 && battery.bottom() <= t.top_bar);
-            let top_panel = menu.top_panel();
-            let handle = menu.handle_rect();
-            assert!(top_panel.h > t.top_bar);
-            assert!(handle.y > battery.bottom() && handle.bottom() < top_panel.bottom());
-            assert_eq!(handle.center().x, screen.center().x);
-        }
-    }
-
-    #[test]
-    fn top_bar_and_buttons_emit_their_events() {
-        let t = Theme::for_dpi(300);
-        let screen = Rect::new(0, 0, 1272, 1696);
-        let mut menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text, false);
-        let (light, battery, search) =
-            (menu.light_rect().center(), menu.battery_rect().center(), menu.search_rect().unwrap().center());
-        assert!(matches!(tap(&mut menu, light), Some(MenuEvent::QuickSettings)));
-        assert!(matches!(tap(&mut menu, battery), Some(MenuEvent::QuickSettings)));
-        assert!(matches!(tap(&mut menu, search), Some(MenuEvent::Search)));
-        // The ribbon toggles even while dimmed: a tap then says why it waits.
-        let bookmark = menu.bookmark_rect().center();
-        assert!(matches!(tap(&mut menu, bookmark), Some(MenuEvent::Bookmark)));
-        menu.set_bookmark(true, false);
-        assert!(menu.bookmark_filled() && menu.bookmark_dimmed());
-        assert!(matches!(tap(&mut menu, bookmark), Some(MenuEvent::Bookmark)));
-        menu.set_bookmark(false, true);
-        assert!(!menu.bookmark_filled() && !menu.bookmark_dimmed());
-        // Swiping down on the pull-handle area opens the Top Drawer.
-        let handle = menu.handle_rect().center();
-        menu.on_gesture(&Gesture::Down(handle), true);
-        let swipe = Gesture::Swipe { dir: Direction::Down, from: handle, to: Point::new(handle.x, 500) };
-        assert!(matches!(menu.on_gesture(&swipe, true), Some(MenuEvent::QuickSettings)));
-        // Tapping the handle area doesn't count as outside.
-        assert!(tap(&mut menu, handle).is_none());
-        let [contents, notes, text, layout] = menu.button_rects()[..] else { panic!("four buttons") };
-        // Press state is tracked in visual_state() for all four joined-pill halves.
-        for (slot, rect) in [(6, contents), (7, notes), (8, text), (9, layout)] {
-            menu.on_gesture(&Gesture::Down(rect.center()), true);
-            assert!(menu.visual_state().0[slot], "slot {slot} should be pressed");
-            menu.on_gesture(&Gesture::Cancel(rect.center()), true);
-            assert!(!menu.visual_state().0[slot], "slot {slot} should clear on cancel");
-        }
-        assert!(matches!(tap(&mut menu, contents.center()), Some(MenuEvent::Contents)));
-        assert!(matches!(tap(&mut menu, notes.center()), Some(MenuEvent::Notes)));
-        assert!(matches!(tap(&mut menu, text.center()), Some(MenuEvent::Text)));
-        assert!(matches!(tap(&mut menu, layout.center()), Some(MenuEvent::Layout)));
-        // The page between the bars closes the menu.
-        assert!(matches!(tap(&mut menu, Point::new(636, 800)), Some(MenuEvent::Close)));
-
-        // A comic has no search and no Contents: Notes takes the first place.
-        let mut comic = ReaderMenu::new(&t, screen, "Comic", 10, 100, BookKind::Comic, false);
-        assert!(comic.search_rect().is_none());
-        let [notes, page_view, layout] = comic.button_rects()[..] else { panic!("three buttons") };
-        assert_eq!(notes.x, contents.x);
-        assert!(matches!(tap(&mut comic, notes.center()), Some(MenuEvent::Notes)));
-        assert!(matches!(tap(&mut comic, page_view.center()), Some(MenuEvent::Text)));
-        assert!(matches!(tap(&mut comic, layout.center()), Some(MenuEvent::Layout)));
-        assert_eq!(comic.bookmark_rect(), menu.search_rect().unwrap(), "the ribbon takes Search's place");
-    }
-
     #[test]
     fn progress_label_shows_page_count_and_the_book_percent_once_known() {
         use crate::document::{PageMap, PageMapEntry};
@@ -758,21 +418,88 @@ mod tests {
     }
 
     #[test]
-    fn rtl_flips_progress_slider_and_chapter_chevrons() {
+    fn frozen_composition_and_actions_fit_each_profile_without_physical_resizing() {
+        for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300), (1860, 2480, 300)] {
+            for wide in [false, true] {
+                let screen = Rect::new(0, 0, if wide { h } else { w }, if wide { w } else { h });
+                let t = Theme::for_dpi(dpi);
+                let mut menu = ReaderMenu::new(&t, screen, 10, 100, BookKind::Text, false);
+                let expected =
+                    [MenuEvent::Notes, MenuEvent::Layout, MenuEvent::Search, MenuEvent::Contents, MenuEvent::Text];
+                assert_eq!(menu.tools.iter().map(|t| t.event).collect::<Vec<_>>(), expected);
+                assert_eq!(menu.return_row.h, menu.theme.px(44.0));
+                assert_eq!(
+                    if wide { menu.panel().w } else { menu.panel().h },
+                    menu.theme.px(if wide { 216.0 } else { 192.75 })
+                );
+                let controls: Vec<_> = std::iter::once(menu.bookmark.rect())
+                    .chain([menu.prev.rect(), menu.progress.bounds(), menu.next.rect()])
+                    .chain(menu.tools.iter().map(|t| t.rect))
+                    .collect();
+                for (i, a) in controls.iter().enumerate() {
+                    assert!(menu.panel().contains_rect(a), "{screen:?}: {a:?}");
+                    for b in &controls[i + 1..] {
+                        assert!(a.intersect(b).is_none(), "{a:?} / {b:?}");
+                    }
+                }
+                for (i, event) in expected.into_iter().enumerate() {
+                    let p = menu.tools[i].rect.center();
+                    assert_eq!(tap(&mut menu, p), Some(event));
+                }
+                let ribbon = menu.bookmark_rect().center();
+                menu.set_bookmark(true, false);
+                assert!(menu.bookmark_filled() && menu.bookmark_dimmed());
+                assert_eq!(tap(&mut menu, ribbon), Some(MenuEvent::Bookmark));
+                let mut comic = ReaderMenu::new(&t, screen, 0, 10, BookKind::Comic, false);
+                assert_eq!(
+                    comic.tools.iter().map(|t| t.event).collect::<Vec<_>>(),
+                    [MenuEvent::Notes, MenuEvent::Layout, MenuEvent::Text]
+                );
+                let view = comic.tools[2].rect.center();
+                assert_eq!(tap(&mut comic, view), Some(MenuEvent::Text));
+                let mut text = crate::gfx::TextRenderer::new();
+                for parts in fit_samples(&t, screen, &mut text) {
+                    assert!(crate::ui::fit::check(&t, screen, &parts).is_empty());
+                }
+            }
+        }
+    }
+    #[test]
+    fn shell_consumes_crossing_cancel_swipe_and_long_press_without_dismissing_or_activating() {
         let t = Theme::for_dpi(300);
-        let screen = Rect::new(0, 0, 1272, 1696);
-        let mut menu = ReaderMenu::new(&t, screen, "كتاب", 10, 100, BookKind::Text, true);
-        assert!(menu.progress.rtl);
-        let tap = |m: &mut ReaderMenu, p: Point| {
-            m.on_gesture(&Gesture::Down(p), true);
-            m.on_gesture(&Gesture::Tap(p), true)
-        };
-        let prev_center = menu.prev.rect().center();
-        let next_center = menu.next.rect().center();
-        assert!(matches!(tap(&mut menu, prev_center), Some(MenuEvent::Chapter(1))));
-        assert!(matches!(tap(&mut menu, next_center), Some(MenuEvent::Chapter(-1))));
-        let slider = menu.progress.rect();
-        let left_quarter = Point::new(slider.x + slider.w / 4, slider.center().y);
-        assert!(matches!(tap(&mut menu, left_quarter), Some(MenuEvent::Page(p)) if p > 50));
+        let mut menu = ReaderMenu::new(&t, Rect::new(0, 0, 1236, 1648), 10, 100, BookKind::Text, false);
+        let outside = Point::new(300, 300);
+        let inside = menu.tools[4].rect.center();
+        for (from, to) in [(outside, inside), (inside, outside)] {
+            assert_eq!(menu.on_gesture(&Gesture::Down(from), true), None);
+            assert_eq!(menu.on_gesture(&Gesture::Tap(to), true), None);
+        }
+        for end in [
+            Gesture::Cancel(outside),
+            Gesture::Swipe { dir: Direction::Up, from: outside, to: outside },
+            Gesture::End(outside),
+        ] {
+            menu.on_gesture(&Gesture::Down(outside), true);
+            assert_eq!(menu.on_gesture(&end, true), None);
+        }
+        menu.on_gesture(&Gesture::Down(inside), true);
+        menu.on_gesture(&Gesture::LongPress(inside), true);
+        assert_eq!(menu.on_gesture(&Gesture::End(inside), true), None);
+        assert_eq!(tap(&mut menu, outside), Some(MenuEvent::Close));
+    }
+    #[test]
+    fn swipe_settling_and_legacy_rtl_scrubbing_keep_their_ownership() {
+        let t = Theme::for_dpi(300);
+        let mut m = ReaderMenu::new(&t, Rect::new(0, 0, 1236, 1648), 10, 100, BookKind::Text, true);
+        let now = Instant::now();
+        m.opened_by_swipe(now);
+        let p = m.progress.rect().center();
+        assert!(m.ignores(&Gesture::Down(p), now));
+        assert!(m.ignores(&Gesture::Tap(p), now + SWIPE_SETTLE));
+        assert!(!m.ignores(&Gesture::Down(p), now + SWIPE_SETTLE));
+        let prev = m.prev.rect().center();
+        assert_eq!(tap(&mut m, prev), Some(MenuEvent::Chapter(1)));
+        let left = Point::new(m.progress.rect().x + 10, p.y);
+        assert!(matches!(tap(&mut m,left),Some(MenuEvent::Page(p)) if p>50));
     }
 }
