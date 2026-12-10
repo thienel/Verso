@@ -24,6 +24,7 @@ fn sync_reader(t: &Setup, generation: u64) -> Reader {
         vec![],
         Position::default(),
     );
+    reader.layout = LayoutState::Idle { trying: false };
     reader.start_sync(&t.book.path, &BookState::default());
     reader
 }
@@ -159,6 +160,7 @@ fn a_refusal_shows_at_the_next_open_or_wake_without_checking() {
 fn reading_sends_every_send_every_minutes() {
     fn show(reader: &mut Reader, number: usize, at: Instant) {
         reader.shown = Some(test_page(1, number));
+        reader.navigation_presented_at(at);
         reader.sync_presented(at);
     }
     let puts = |t: &Setup| {
@@ -240,9 +242,11 @@ fn close_on_same_page_flushes_after_an_offline_reading_push() {
     let mut reader = sync_reader(&t, 1);
     let start = Instant::now();
     reader.shown = Some(test_page(1, 0));
+    reader.navigation_presented_at(start);
     reader.sync_presented(start);
     // Reading push after 1 min: Wi-Fi is off and Reading never holds Wi-Fi.
     reader.shown = Some(test_page(1, 1));
+    reader.navigation_presented_at(start + Duration::from_secs(60));
     reader.sync_presented(start + Duration::from_secs(60));
     t.service.wait_idle();
     assert!(radio.calls().is_empty() && t.fake.requests().is_empty(), "reading push stayed offline");
@@ -253,4 +257,33 @@ fn close_on_same_page_flushes_after_an_offline_reading_push() {
     assert_eq!(radio.calls(), ["wifi true"], "close holds Wi-Fi to flush");
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
     assert!(t.state().pending.is_empty());
+}
+
+#[test]
+fn previews_and_unpresented_renders_never_replace_the_sync_position() {
+    let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
+    t.record("KINDLE", 500);
+    let mut r = sync_reader(&t, 1);
+    let sync_now = || {
+        let id = t.service.ask(crate::sync::service::Asker::Drawer, crate::sync::service::Ask::SyncNow);
+        t.service.wait_idle();
+        assert_eq!(t.service.answer(id), Some(Ok(())));
+        t.fake.requests().into_iter().rfind(|r| r.starts_with("PUT")).unwrap()
+    };
+    present(&mut r, 0);
+    assert_eq!(sync_now(), "PUT a.epub page-0");
+    r.shown = Some(test_page(1, 5));
+    assert!(!r.queue_sync(Trigger::Close), "close cannot queue an unpresented render");
+    r.cache.reset(2);
+    r.shown = Some(test_page(2, 39));
+    r.bars.pages_stale = true;
+    r.after_present();
+    assert_eq!(sync_now(), "PUT a.epub page-0");
+    assert!(!r.queue_sync(Trigger::Sleep), "a preview cannot become a sleep send");
+    r.bars.pages_stale = false;
+    r.shown = Some(test_page(2, 2));
+    r.after_present();
+    assert_eq!(sync_now(), "PUT a.epub page-2");
+    assert!(r.queue_sync(Trigger::Close));
+    t.service.wait_idle();
 }

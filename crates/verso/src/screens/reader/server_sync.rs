@@ -93,7 +93,7 @@ impl Reader {
 
     /// A frame reached the screen: the due pull, and a push while reading.
     pub(super) fn sync_presented(&mut self, now: Instant) {
-        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return };
+        let (Some(book), Some(page)) = (&self.sync.book, &self.last_presented) else { return };
         let battery = self.bars.battery;
         if let Some(trigger) = self.sync.pull_due.take() {
             let job = Job::Pull { book: book.clone(), generation: self.bars.opened, trigger, battery };
@@ -129,10 +129,10 @@ impl Reader {
         }
     }
 
-    /// Close, sleep and reading: queues the page shown when it moved; returns
+    /// Close, sleep and reading: queues the last actually presented page when it moved; returns
     /// true when a push was sent.
     pub(super) fn queue_sync(&mut self, trigger: Trigger) -> bool {
-        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return false };
+        let (Some(book), Some(page)) = (&self.sync.book, &self.last_presented) else { return false };
         if self.sync.sent.as_ref() == Some(&page.position) {
             return false;
         }
