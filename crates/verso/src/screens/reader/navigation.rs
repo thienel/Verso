@@ -45,8 +45,22 @@ impl Reader {
         }
         self.resolve_return();
     }
+    /// A newer request cannot expose a superseded raster that never reached the screen.
+    /// Keep an Arc to the existing pool buffer; never allocate a second document raster.
+    pub(super) fn retain_presented(&mut self) {
+        let Some(presented) = self.last_presented.as_ref() else { return };
+        if self.shown.as_ref().is_none_or(|shown| !Arc::ptr_eq(shown, presented)) {
+            self.shown = Some(presented.clone());
+            self.page_status = None;
+            self.stats_turn = Turn::Jump;
+            if !self.trying_text() {
+                self.anchor = presented.position.clone();
+            }
+        }
+    }
     pub(super) fn clear_return(&mut self) {
         if self.returning {
+            self.retain_presented();
             self.jump = 0;
             self.jump_destination = None;
             self.pending_position = None;
@@ -100,21 +114,21 @@ impl Reader {
         let Some(page) = self.shown.as_ref().filter(|p| p.generation == self.cache.generation) else { return };
         let destination = (page.generation, page.number, page.part);
         let different =
-            self.last_presented.as_ref().is_none_or(|p| (p.generation, p.page) != (page.generation, page.number));
+            self.last_presented.as_ref().is_none_or(|p| (p.generation, p.number) != (page.generation, page.number));
         if different {
             // A rendered intermediate page is not a timed reading step.
             let turn = match &self.last_presented {
                 Some(p)
                     if p.generation == page.generation
                         && self.stats_turn == Turn::Forward
-                        && p.page + 1 == page.number =>
+                        && p.number + 1 == page.number =>
                 {
                     Turn::Forward
                 }
                 Some(p)
                     if p.generation == page.generation
                         && self.stats_turn == Turn::Back
-                        && page.number + 1 == p.page =>
+                        && page.number + 1 == p.number =>
                 {
                     Turn::Back
                 }
@@ -132,8 +146,7 @@ impl Reader {
             }
         }
 
-        self.last_presented =
-            Some(Origin { position: page.position.clone(), page: page.number, generation: page.generation });
+        self.last_presented = Some(page.clone());
         if self.returning && self.return_destination == Some(destination) {
             self.clear_return();
             self.navigation_redraw = true;

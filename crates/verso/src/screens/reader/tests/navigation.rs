@@ -57,6 +57,12 @@ fn one_presented_origin_survives_turns_failed_return_and_clears_only_after_match
         assert!(r.back.is_some(), "rendering is not presentation");
         // A newer request before presentation must not clear the retained origin.
         r.jump_away_to_page(20, cx);
+        assert_eq!(
+            r.shown.as_ref().unwrap().number,
+            13,
+            "keep the last actually presented raster while the newer request waits"
+        );
+        assert_eq!(r.anchor.0, "page-13");
         r.after_present();
         assert!(r.back.is_some());
         r.go_back(cx);
@@ -266,4 +272,27 @@ fn pending_full_save_never_saves_or_finishes_a_replacing_preview() {
     assert!(!r.finished);
     assert_eq!(r.here().unwrap().page, 3);
     remove_store("i33-preview-save-race");
+}
+
+#[test]
+fn return_waits_for_a_matching_page_that_can_actually_draw_in_the_current_polarity() {
+    let t = Theme::for_dpi(150);
+    let (mut r, commands) = opened("i33-return-polarity");
+    test_cx(&t, |cx| {
+        r.jump_away_to_page(20, cx);
+        r.receive(Reply::Page(test_page(1, 20)), cx);
+        r.after_present();
+        r.dark = true;
+        r.go_back(cx);
+        let jump = jump_id(&commands);
+        r.receive(Reply::Jumped { jump, page: test_page(1, 3) }, cx);
+        r.after_present();
+        assert!(r.back.is_some(), "a light raster cannot confirm a dark presentation");
+        assert_eq!(r.here().unwrap().page, 20);
+        let mut dark = (*test_page(1, 3)).clone();
+        dark.dark = true;
+        r.receive(Reply::Page(Arc::new(dark)), cx);
+        r.after_present();
+        assert!(r.back.is_none());
+    });
 }

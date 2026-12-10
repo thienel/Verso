@@ -77,7 +77,7 @@ impl Reader {
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
             theme,
             self.screen,
-            self.last_presented.as_ref().map_or(self.target, |p| p.page),
+            self.last_presented.as_ref().map_or(self.target, |p| p.number),
             self.pages,
             self.kind(),
             self.is_rtl(),

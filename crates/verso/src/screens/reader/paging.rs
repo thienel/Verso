@@ -135,6 +135,7 @@ impl Reader {
         if (self.target, self.target_part) == (page, part) && self.jump == 0 {
             return;
         }
+        self.retain_presented();
         self.returning = false;
         self.return_destination = None;
         self.jump = 0;
@@ -173,6 +174,7 @@ impl Reader {
     }
     /// `page` is the position's page in the current layout, when known.
     pub(super) fn jump_position(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) -> bool {
+        self.retain_presented();
         self.pending_turn = false;
         if self.layout.busy() {
             // Page numbers will change. Keep only the stable text destination;
@@ -208,7 +210,11 @@ impl Reader {
     }
     /// The displayed page, as a place to come back to.
     pub(super) fn here(&self) -> Option<Origin> {
-        self.last_presented.clone()
+        self.last_presented.as_ref().map(|p| Origin {
+            position: p.position.clone(),
+            page: p.number,
+            generation: p.generation,
+        })
     }
     /// A jump that offers the way back to where the reader was.
     pub(super) fn jump_away(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) {
@@ -225,7 +231,7 @@ impl Reader {
         }
         if self.jump == 0
             && self.target == page
-            && self.last_presented.as_ref().is_some_and(|p| p.page == page && p.generation == self.cache.generation)
+            && self.last_presented.as_ref().is_some_and(|p| p.number == page && p.generation == self.cache.generation)
         {
             return;
         }
