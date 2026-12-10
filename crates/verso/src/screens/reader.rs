@@ -170,7 +170,8 @@ pub struct Reader {
     bars: BarState,
     /// One presented exploration origin for this open book; only Return or X clears it.
     back: Option<Origin>,
-    last_presented: Option<Origin>,
+    /// Shared raster reference, not another buffer/store: survives superseded unpresented renders.
+    last_presented: Option<Arc<Page>>,
     back_lookup: Option<crate::document::thread::LocateRequest>,
     returning: bool,
     navigation_redraw: bool,

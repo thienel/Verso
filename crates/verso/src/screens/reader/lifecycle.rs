@@ -14,7 +14,7 @@ impl Reader {
         !self.layout.busy()
             && !self.bars.pages_stale
             && !self.trying_text()
-            && self.shown.as_ref().is_some_and(|p| p.generation == self.cache.generation)
+            && self.shown.as_ref().is_some_and(|p| p.generation == self.cache.generation && p.dark == self.dark)
     }
     pub(super) fn save(&mut self) {
         if !self.save_pending || !self.presentation_ready() {
@@ -147,6 +147,7 @@ impl Reader {
         saved?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
+        self.last_presented = None;
         // Never presented, so never sent; a reopen derives it again.
         self.page_status = None;
         self.cache.reset(self.cache.generation);
