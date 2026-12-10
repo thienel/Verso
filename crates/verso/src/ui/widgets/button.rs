@@ -268,7 +268,16 @@ impl Button {
             t.mm(2.0)
         };
         let icon_size = if self.foundation { control_icon_size(t, icon) } else { t.icon_small };
-        let max_text = (r.w - icon_size - gap - 2 * if self.foundation { t.px(12.0) } else { t.mm(2.0) }).max(0);
+        // Frozen centered Format tiles have no horizontal content padding.
+        // Leading rows retain their 12 px inset and reserved checkmark slot.
+        let pad = if self.foundation && self.choice && !self.check {
+            0
+        } else if self.foundation {
+            t.px(12.0)
+        } else {
+            t.mm(2.0)
+        };
+        let max_text = (r.w - icon_size - gap - 2 * pad).max(0);
         let text_w = (cx.text.width(&self.label, style).ceil() as i32).min(max_text);
         let x = if self.foundation && self.check {
             r.x + t.px(12.0)
