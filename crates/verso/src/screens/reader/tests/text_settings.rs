@@ -179,56 +179,25 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
 }
 
 #[test]
-fn font_picker_back_returns_to_text_sheet_and_close_returns_to_book() {
-    let (mut r, _) = test_reader("font-picker-routing");
+fn production_font_picker_keeps_selection_open_and_outside_returns_one_level() {
+    let (mut r, commands) = test_reader("font-picker-routing");
     let theme = Theme::for_dpi(300);
     r.screen = Rect::new(0, 0, 1272, 1696);
-    r.fonts = vec![
-        crate::document::FontFace { name: "Bookerly".into(), file: None },
-        crate::document::FontFace { name: "Literata".into(), file: None },
-    ];
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
-        test_cx(&theme, |cx| {
-            r.on_gesture(Gesture::Down(p), cx);
-            r.on_gesture(Gesture::Tap(p), cx);
-        });
-    };
-
-    // Open TextSheet → FontList, then tap `← Font` → returns to TextSheet.
+    r.fonts = vec![FontFace { name: "Inter".into(), file: None }, FontFace { name: "Literata".into(), file: None }];
     r.text(&theme);
-    let font_p = match &r.overlay {
-        Overlay::Text(sheet) => sheet.font_rect().center(),
-        _ => panic!("expected TextSheet"),
-    };
-    tap(&mut r, font_p);
-    let back_p = match &r.overlay {
-        Overlay::Fonts(list) => list.back_rect().center(),
-        _ => panic!("expected FontList"),
-    };
-    tap(&mut r, back_p);
-    assert!(matches!(r.overlay, Overlay::Text(_)), "`← Font` returns to TextSheet");
-
-    // Re-open FontList and tap `×` → closes straight to the book.
-    tap(&mut r, font_p);
-    let close_p = match &r.overlay {
-        Overlay::Fonts(list) => list.close_rect().center(),
-        _ => panic!("expected FontList"),
-    };
-    tap(&mut r, close_p);
-    assert!(matches!(r.overlay, Overlay::None), "`×` closes straight to the book");
-
-    // Re-open FontList and pick a font → updates typography and returns to TextSheet.
-    r.text(&theme);
-    tap(&mut r, font_p);
-    let pick_p = match &r.overlay {
-        Overlay::Fonts(list) => list.row_rect(0).center(),
-        _ => panic!("expected FontList"),
-    };
-    tap(&mut r, pick_p);
-    assert_eq!(r.settings.typography.font, "Bookerly");
-    assert!(matches!(r.overlay, Overlay::Text(_)), "picking a font returns to TextSheet");
-
-    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+    tap_sheet(&mut r, &theme, |s| s.selector_rect("Size"));
+    tap_sheet(&mut r, &theme, |s| s.font_rect());
+    assert!(matches!(&r.overlay,Overlay::Text(s) if s.picker_open()));
+    tap_sheet(&mut r, &theme, |s| s.font_row(0));
+    assert_eq!(r.settings.typography.font, "Inter");
+    assert!(matches!(&r.overlay,Overlay::Text(s) if s.picker_open()));
+    tap_sheet(&mut r, &theme, |s| s.close_rect());
+    assert!(matches!(&r.overlay,Overlay::Text(s) if !s.picker_open()));
+    tap_sheet(&mut r, &theme, |s| s.stepper_parts("Size").2);
+    assert_eq!(r.settings.typography.size_pt, 11.0, "selector survives child dismissal");
+    tap_sheet(&mut r, &theme, |s| s.close_rect());
+    assert!(matches!(r.overlay, Overlay::None));
+    assert_eq!(commands.try_iter().filter(|c| matches!(c, Command::Layout { preview: false, .. })).count(), 1);
 }
 
 /// A reader on page 5 of 20 with the Text sheet open.
@@ -241,6 +210,7 @@ fn text_sheet_reader(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rec
     place(&mut r, 5);
     r.anchor = Position("page-5".into());
     r.text(theme);
+    tap_sheet(&mut r, theme, |s| s.selector_rect("Size"));
     (r, commands)
 }
 
@@ -255,6 +225,7 @@ fn tap_sheet(r: &mut Reader, theme: &Theme, pick: impl FnOnce(&TextSheet) -> Rec
 
 /// Steps the size up and lets the debounce pass: the layout it sent.
 fn step_size(r: &mut Reader, theme: &Theme, commands: &std::sync::mpsc::Receiver<Command>) -> Command {
+    tap_sheet(r, theme, |s| s.selector_rect("Size"));
     tap_sheet(r, theme, |s| s.stepper_parts("Size").2);
     at(Instant::now() + Duration::from_secs(1), theme, |cx| {
         r.on_tick(cx);
@@ -415,4 +386,58 @@ fn sleep_over_the_text_sheet_lays_out_tried_settings_without_waiting() {
     assert!(r.layout.due().is_none() && matches!(r.layout, LayoutState::Finalizing { .. }));
     assert!(commands.try_iter().any(|c| matches!(c, Command::Layout { preview: false, .. })));
     remove_store("text-sleep");
+}
+
+#[test]
+fn rapid_production_adjustments_keep_requested_rendered_and_presented_generations_separate() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = text_sheet_reader("text-rapid-production", &theme);
+    let anchor = r.anchor.clone();
+    let original = r.shown.clone().unwrap();
+    r.after_present();
+    let saved = r.store.book(&r.id);
+    for _ in 0..6 {
+        tap_sheet(&mut r, &theme, |s| s.stepper_parts("Size").2);
+    }
+    tap_sheet(&mut r, &theme, |s| s.selector_rect("Line spacing"));
+    for _ in 0..3 {
+        tap_sheet(&mut r, &theme, |s| s.stepper_parts("Line spacing").2);
+    }
+    assert_eq!((r.settings.typography.size_pt, r.settings.typography.line_spacing), (16.0, 135));
+    assert_eq!(r.anchor, anchor);
+    assert!(Arc::ptr_eq(r.shown.as_ref().unwrap(), &original));
+    assert!(
+        !commands.try_iter().any(|c| matches!(c, Command::Layout { .. })),
+        "rapid taps coalesce before the debounce"
+    );
+    at(Instant::now() + Duration::from_secs(1), &theme, |cx| {
+        r.on_tick(cx);
+    });
+    let requested = r.generation();
+    let layouts: Vec<_> = commands.try_iter().filter(|c| matches!(c, Command::Layout { .. })).collect();
+    assert!(
+        matches!(layouts.as_slice(),[Command::Layout{generation,typography,position,preview:true,..}] if *generation==requested && *position==anchor && typography.size_pt==16.0 && typography.line_spacing==135)
+    );
+    tap_sheet(&mut r, &theme, |s| s.stepper_parts("Line spacing").2);
+    test_cx(&theme, |cx| {
+        r.receive(Reply::Preview(test_page(requested, 1)), cx);
+        r.receive(Reply::Error { generation: requested, message: "stale failure".into() }, cx);
+    });
+    assert!(Arc::ptr_eq(r.shown.as_ref().unwrap(), &original));
+    assert!(r.error.is_none());
+    at(Instant::now() + Duration::from_secs(1), &theme, |cx| {
+        r.on_tick(cx);
+    });
+    let latest = r.generation();
+    test_cx(&theme, |cx| r.receive(Reply::Preview(test_page(latest, 2)), cx));
+    assert_eq!(r.shown.as_ref().unwrap().generation, latest);
+    assert_eq!(r.anchor, anchor);
+    r.after_present();
+    assert_eq!(r.store.book(&r.id).position, saved.position, "a partial preview never writes a reading position");
+    tap_sheet(&mut r, &theme, |s| s.close_rect());
+    let final_generation = r.generation();
+    test_cx(&theme, |cx| r.receive(Reply::Preview(test_page(latest, 9)), cx));
+    assert_ne!(r.shown.as_ref().unwrap().number, 9);
+    assert!(commands.try_iter().any(|c|matches!(c,Command::Layout{generation,position,preview:false,..} if generation==final_generation && position==anchor)));
+    remove_store("text-rapid-production");
 }

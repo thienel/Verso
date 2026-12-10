@@ -1,6 +1,10 @@
 //! Typography and font picker, with the page left visible above them.
 //!
-//! `TextSheet` is a headerless 2-tab (`Text | Format`) bottom sheet sized to
+//! Production Reader uses the frozen reference host in `reader`, with an in-place
+//! Font child and host-owned Universal Pagination. It emits typography intents;
+//! Reader alone schedules reflow. Settings/setup retain the legacy editor below.
+//!
+//! The legacy `TextSheet` is a headerless 2-tab (`Text | Format`) bottom sheet sized to
 //! the active tab and orientation, using Outlined (Round) pills. `FontList`
 //! adds `← Font` (back to `TextSheet`) alongside `×` (close to the book) and
 //! highlights the active font with an outlined pill; as a page (Settings →
@@ -16,6 +20,8 @@ mod controls;
 mod font_list;
 mod layout;
 mod menu;
+mod reader;
+pub use reader::Resume as ReaderResume;
 mod sheet;
 
 use menu::{listing_folders, menu_fonts};
@@ -41,6 +47,8 @@ pub enum TextEvent {
     Close,
     Fonts,
     Changed,
+    More,
+    Error(String),
 }
 
 const TAB_TEXT: usize = 0;
@@ -65,6 +73,7 @@ struct Number {
 }
 
 pub struct TextSheet {
+    reader: Option<Box<reader::ReaderText>>,
     tab: usize,
     wide: bool,
     /// Embedded in Settings → Reading → Text: no `×` button and tapping above

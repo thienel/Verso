@@ -243,6 +243,7 @@ impl TextSheet {
         paragraphs.place(paragraphs_rect);
 
         Self {
+            reader: None,
             tab: TAB_TEXT,
             wide,
             embedded,

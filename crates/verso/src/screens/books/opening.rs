@@ -64,6 +64,7 @@ impl Books {
             self.generation = self.generation.max(reader.generation());
             reader.interface_changed();
             reader.restore_contents(state.contents.clone(), t);
+            reader.restore_text(state.reader_text.as_ref(), t);
             if state.reader_menu {
                 reader.open_menu(t);
             }
@@ -84,6 +85,7 @@ impl Books {
                 self.open_book(book, t);
                 if let Some(reader) = &mut self.reader {
                     reader.restore_contents(state.contents.clone(), t);
+                    reader.restore_text(state.reader_text.as_ref(), t);
                     if state.reader_menu {
                         reader.open_menu(t);
                     }

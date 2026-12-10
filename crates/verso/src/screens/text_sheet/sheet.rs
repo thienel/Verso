@@ -3,15 +3,52 @@
 use super::*;
 
 impl TextSheet {
+    #[allow(clippy::too_many_arguments)]
+    pub fn production(
+        base: &Theme,
+        screen: Rect,
+        typography: &Typography,
+        fonts: &[FontFace],
+        publisher: bool,
+        language: &str,
+        more: Option<MoreFonts>,
+    ) -> Self {
+        let mut sheet = Self::new(base, screen, typography);
+        sheet.reader =
+            Some(Box::new(reader::ReaderText::new(base, screen, typography, fonts, publisher, language, more)));
+        sheet
+    }
+    pub fn reader_state(&self) -> Option<ReaderResume> {
+        self.reader.as_ref().map(|r| r.state())
+    }
+    pub fn restore_reader(&mut self, state: &ReaderResume, t: &Typography) {
+        if let Some(r) = &mut self.reader {
+            r.restore(state, t);
+        }
+    }
+    pub fn draw_status(&self, cx: &mut DrawCx, message: &str) -> bool {
+        self.reader.as_ref().is_some_and(|r| r.draw_status(cx, message))
+    }
+    pub fn input(&mut self, input: &crate::platform::TextInput) -> (bool, Option<TextEvent>) {
+        self.reader.as_mut().map_or((false, None), |r| r.input(input))
+    }
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        self.reader.as_mut().is_some_and(|r| r.on_key(key))
+    }
+
     /// Top edge of the active tab's panel, so an enclosing screen knows the
     /// space above it.
     pub fn top(&self) -> i32 {
-        self.sheets[self.tab].rect().y
+        self.reader.as_ref().map_or_else(|| self.sheets[self.tab].rect().y, |r| r.top())
     }
 
     /// Brings the controls in line with `typography` (e.g. after a background
     /// settings change or failed save).
     pub fn sync(&mut self, typography: &Typography) {
+        if let Some(r) = &mut self.reader {
+            r.sync(typography);
+            return;
+        }
         for (_, n) in &mut self.numbers {
             n.sync(typography);
         }
@@ -42,10 +79,16 @@ impl TextSheet {
     }
 
     pub fn deadline(&self) -> Option<Instant> {
+        if let Some(r) = &self.reader {
+            return r.deadline();
+        }
         self.numbers.iter().filter(|(tab, _)| *tab == self.tab).filter_map(|(_, n)| n.stepper.deadline()).min()
     }
 
     pub fn on_tick(&mut self, now: Instant, t: &mut Typography) -> bool {
+        if let Some(r) = &mut self.reader {
+            return r.on_tick(now, t);
+        }
         let mut stepped = false;
         for (tab, n) in &mut self.numbers {
             if *tab == self.tab
@@ -59,16 +102,28 @@ impl TextSheet {
     }
 
     #[allow(clippy::type_complexity)]
-    pub fn visual_state(&self) -> (usize, bool, bool, Vec<Option<Step>>) {
+    pub fn visual_state(
+        &self,
+    ) -> (
+        usize,
+        bool,
+        bool,
+        Vec<Option<Step>>,
+        Option<(u64, bool, Option<Step>, crate::ui::widgets::pager::universal::VisualState)>,
+    ) {
         (
             self.tab,
             self.close.is_pressed(),
             self.font_press.is_down(),
             self.numbers.iter().map(|(_, n)| n.stepper.pressed()).collect(),
+            self.reader.as_ref().map(|r| r.visual_state()),
         )
     }
 
     pub fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
+        if let Some(r) = &mut self.reader {
+            return r.on_gesture(g, t);
+        }
         if !self.embedded && (self.sheets[self.tab].on_gesture(g) || self.close.on_gesture(g)) {
             return Some(TextEvent::Close);
         }
@@ -159,6 +214,10 @@ impl TextSheet {
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx, t: &Typography) {
+        if let Some(r) = &mut self.reader {
+            r.draw(cx, t);
+            return;
+        }
         let tab = self.tab;
         self.sheets[tab].draw(cx);
         self.tabs.draw(cx);
@@ -191,7 +250,22 @@ impl TextSheet {
     }
 
     #[cfg(test)]
+    pub(crate) fn selector_rect(&self, label: &str) -> Rect {
+        self.reader.as_ref().expect("production Text").selector_rect(label)
+    }
+    #[cfg(test)]
+    pub(crate) fn picker_open(&self) -> bool {
+        self.reader.as_ref().is_some_and(|r| r.picker_open())
+    }
+    #[cfg(test)]
+    pub(crate) fn font_row(&self, k: usize) -> Rect {
+        self.reader.as_ref().expect("production Text").font_row(k)
+    }
+    #[cfg(test)]
     pub(crate) fn sheet_rect(&self) -> Rect {
+        if let Some(r) = &self.reader {
+            return r.shell_rect();
+        }
         self.sheets[self.tab].rect()
     }
 
@@ -207,16 +281,25 @@ impl TextSheet {
 
     #[cfg(test)]
     pub(crate) fn close_rect(&self) -> Rect {
+        if let Some(r) = &self.reader {
+            return r.outside_rect();
+        }
         self.close.rect()
     }
 
     #[cfg(test)]
     pub(crate) fn font_rect(&self) -> Rect {
+        if let Some(r) = &self.reader {
+            return r.font_rect();
+        }
         self.font_rect
     }
 
     #[cfg(test)]
     pub(crate) fn stepper_parts(&self, label: &str) -> (Rect, Rect, Rect) {
+        if let Some(r) = &self.reader {
+            return r.stepper_parts();
+        }
         self.numbers
             .iter()
             .find(|(_, n)| n.label == label)

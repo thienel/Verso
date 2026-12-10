@@ -502,7 +502,7 @@ impl Panels {
                     cx.line(label, t.text(TypeRole::Secondary), row, HAlign::Left);
                     cx.line(value, t.text(TypeRole::Label), row, HAlign::Right);
                 }
-                cx.fill(Rect::new(panel.x, panel.bottom() - t.px(60.0), panel.w, t.hairline), RULE);
+                shell.divider(cx, Rect::new(panel.x, panel.bottom() - t.px(60.0), panel.w, t.hairline), RULE);
             }
             Kind::Shell => {}
         }
@@ -512,6 +512,7 @@ impl Panels {
         if self.state.keyboard {
             self.keyboard.draw(cx);
         }
+        shell.draw_border(cx);
     }
 }
 

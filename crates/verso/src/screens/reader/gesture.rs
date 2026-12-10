@@ -428,6 +428,16 @@ impl Reader {
                         )))
                     }
                     Some(TextEvent::Changed) => self.text_changed(&typography),
+                    Some(TextEvent::Error(message)) => cx.toast(message, None),
+                    Some(TextEvent::More) => {
+                        let downloads = crate::screens::downloads::DownloadsScreen::new(
+                            cx.theme,
+                            self.screen,
+                            self.store.clone(),
+                            self.worker.waker(),
+                        );
+                        return Action::Push(Box::new(downloads));
+                    }
                     None => {}
                 }
             }

@@ -1,0 +1,826 @@
+//! Production Text controls over the unchanged document viewport. This host owns
+//! reference geometry and collection navigation; Reader owns typography, reflow,
+//! generations, anchors and persistence. Settings/setup keep their native editor.
+use super::*;
+use crate::gfx::{Family, Weight};
+use crate::platform::{KeyAction, TextInput};
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{DIVIDER, ROW, RULE, SECONDARY, TypeRole};
+use crate::ui::widgets::pager::collection::{Bounds, Collection, Navigation, Ticket};
+use crate::ui::widgets::pager::universal::{Intent, Placement, UniversalPagination};
+use crate::ui::widgets::sheet::PanelGesture;
+use crate::ui::widgets::{Button, ButtonKind, Segment};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resume {
+    tab: usize,
+    selected: Option<usize>,
+    picker: bool,
+    members: Vec<String>,
+    navigation: Option<Collection>,
+    draft: Option<crate::ui::widgets::text_field::EditState>,
+}
+
+pub(super) struct ReaderText {
+    theme: Theme,
+    screen: Rect,
+    shell: Sheet,
+    tab: usize,
+    selected: Option<usize>,
+    font: Button,
+    font_label: Rect,
+    toggles: [ToggleCell; 2],
+    selectors: List,
+    stepper: Stepper,
+    tabs: Segmented,
+    adjustment: Rect,
+    rules: Vec<Rect>,
+    // Compatible native Format controls. Independent inheritance is I4.1.
+    alignment: Segmented,
+    paragraphs: Segmented,
+    margins: ToggleCell,
+    fonts: Vec<FontFace>,
+    publisher: bool,
+    more: Option<MoreFonts>,
+    picker: bool,
+    font_rows: List,
+    more_button: Button,
+    navigation: Collection,
+    pager: UniversalPagination,
+    touch: Option<Rect>,
+    revision: u64,
+    fit_errors: Vec<String>,
+}
+
+impl ReaderText {
+    pub(super) fn new(
+        base: &Theme,
+        screen: Rect,
+        typography: &Typography,
+        fonts: &[FontFace],
+        publisher: bool,
+        language: &str,
+        more: Option<MoreFonts>,
+    ) -> Self {
+        let v = ReferenceViewport::new(screen);
+        let t = base.with_reference(v);
+        let wide = v.logical_width == 480;
+        let panel = if wide { screen.split_right(t.px(288.0)).0 } else { screen.split_bottom(t.px(265.0)).0 };
+        let shell = Sheet::contextual(panel, screen, true).expect("Text panel fits reference viewport");
+        let at =
+            |x, y, w, h| Rect::new(panel.x + t.px(x), panel.y + t.px(y), t.px(x + w) - t.px(x), t.px(y + h) - t.px(y));
+        let font_label = at(16.0, 13.0, if wide { 199.0 } else { 150.5 }, if wide { 36.0 } else { 32.0 });
+        let mut font = Button::control(&typography.font, ButtonKind::Text).with_icon(Icon::ChevronRight);
+        font.place_with_hit(
+            Rect::new(font_label.x + t.px(40.0), font_label.y, font_label.w - t.px(40.0), font_label.h),
+            at(16.0, if wide { 13.0 } else { 11.0 }, if wide { 199.0 } else { 150.5 }, 36.0),
+        );
+        let toggles =
+            [("Hyphenation", typography.hyphenate), ("Book styles", typography.book_styles)].map(|(label, on)| {
+                let i = usize::from(label == "Book styles");
+                let y = 13.0 + (i + 1) as f32 * 36.0;
+                ToggleCell::control_with_hit(
+                    label,
+                    on,
+                    at(16.0, y, if wide { 199.0 } else { 150.5 }, if wide { 36.0 } else { 32.0 }),
+                    at(16.0, y - if wide { 0.0 } else { 2.0 }, if wide { 199.0 } else { 150.5 }, 36.0),
+                    &t,
+                )
+            });
+        let mut selectors =
+            List::new(["Contrast", "Weight", "Line spacing", "Font size"].into_iter().map(Row::new).collect());
+        let area = if wide { at(16.0, 144.0, 199.0, 144.0) } else { at(191.5, 11.0, 150.5, 144.0) };
+        selectors.place(Rect { h: 4 * t.px(36.0), ..area }, t.px(36.0), t.px(10.0));
+        let adjustment =
+            at(0.0, if wide { 298.0 } else { 165.0 }, if wide { 288.0 } else { 360.0 }, if wide { 62.0 } else { 56.0 });
+        let mut stepper = Stepper::control("—", &t);
+        let (sw, sh) = Stepper::control_size(&t);
+        stepper.place_control(Rect::new(panel.right() - t.px(155.0), adjustment.y + t.px(9.0), sw, sh), &t);
+        let mut tabs = Segmented::control(&["Text", "Format"], 0);
+        tabs.items = vec![
+            Segment::IconText(Icon::TextSize, "Text".into()),
+            Segment::IconText(Icon::ReaderFormat, "Format".into()),
+        ];
+        tabs.place_tabs(if wide { at(228.0, 116.0, 60.0, 128.0) } else { at(92.0, 221.0, 176.0, 44.0) }, wide);
+        let rules = if wide {
+            vec![at(228.0, 0.0, 1.0, 298.0), at(16.0, 129.0, 199.0, 1.0), Rect { h: t.hairline, ..adjustment }]
+        } else {
+            vec![
+                at(179.5, 13.0, 1.0, 140.0),
+                at(16.0, 44.0, 150.5, 1.0),
+                at(16.0, 165.0, 328.0, 1.0),
+                at(16.0, 221.0, 328.0, 1.0),
+            ]
+        };
+        let mut alignment = Segmented::control(&["Book", "Left", "Justify"], 0);
+        alignment.place(at(16.0, if wide { 39.0 } else { -5.0 }, if wide { 199.0 } else { 328.0 }, 36.0));
+        let mut paragraphs = Segmented::control(&["Book", "Indent", "Spaced", "Both"], 0);
+        if wide {
+            paragraphs.place_tabs(at(16.0, 105.0, 199.0, 144.0), true);
+        } else {
+            paragraphs.place(at(16.0, 61.0, 328.0, 36.0));
+        }
+        let margins = ToggleCell::control(
+            "Use book margins",
+            typography.book_margins,
+            at(16.0, if wide { 254.0 } else { 104.0 }, if wide { 199.0 } else { 328.0 }, 36.0),
+            &t,
+        );
+        let mut filtered = menu_fonts(fonts, &listing_folders(), language, &typography.font);
+        if publisher {
+            filtered.insert(0, FontFace { name: "Publisher font".into(), file: None });
+        }
+        let rows = filtered.iter().map(|_| Row::new("")).collect();
+        let mut font_rows = List::new(rows);
+        let font_area = Rect::new(panel.x, panel.y + t.px(37.0), panel.w, panel.h - t.px(81.0));
+        font_rows.place(font_area, t.px(46.0), t.px(16.0));
+        let capacity = font_rows.paging().range(0).len().max(1);
+        let index = filtered.iter().position(|f| f.name == typography.font).unwrap_or(0);
+        let navigation = Collection::new(1, capacity, Bounds::Known(font_rows.paging().pages()), index / capacity + 1);
+        font_rows.page = navigation.displayed - 1;
+        let mut more_button = Button::control("More fonts…", ButtonKind::Text).with_icon(Icon::ChevronRight);
+        more_button.place_with_hit(
+            at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0),
+            at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0),
+        );
+        let mut host = Self {
+            theme: t,
+            screen,
+            shell,
+            tab: 0,
+            selected: None,
+            font,
+            font_label,
+            toggles,
+            selectors,
+            stepper,
+            tabs,
+            adjustment,
+            rules,
+            alignment,
+            paragraphs,
+            margins,
+            fonts: filtered,
+            publisher,
+            more,
+            picker: false,
+            font_rows,
+            more_button,
+            navigation,
+            pager: UniversalPagination::default(),
+            touch: None,
+            revision: 0,
+            fit_errors: Vec::new(),
+        };
+        host.sync(typography);
+        host
+    }
+
+    fn place_shell(&mut self) {
+        let panel = if self.screen.w > self.screen.h {
+            self.screen.split_right(self.theme.px(288.0)).0
+        } else {
+            self.screen.split_bottom(self.theme.px(if self.tab == 1 && !self.picker { 309.0 } else { 265.0 })).0
+        };
+        self.shell = Sheet::contextual(panel, self.screen, true).expect("Text/Format fits reference viewport");
+    }
+    pub(super) fn sync(&mut self, t: &Typography) {
+        self.font.label.clone_from(&t.font);
+        for (row, value) in self.selectors.rows.iter_mut().zip([
+            t.contrast.to_string(),
+            t.weight.to_string(),
+            format!("{}%", t.line_spacing),
+            format!("{} pt", t.size_pt),
+        ]) {
+            row.value = Some(value);
+        }
+        self.toggles[0].toggle.on = t.hyphenate;
+        self.toggles[1].toggle.on = t.book_styles;
+        self.margins.toggle.on = t.book_margins;
+        self.alignment.selected = Alignment::ALL.iter().position(|a| *a == t.alignment).unwrap_or(0);
+        self.paragraphs.selected = PARAGRAPHS
+            .iter()
+            .position(|(_, p, indent)| {
+                *p == t.paragraphs && *indent == (t.spaced_indent && t.paragraphs == Paragraphs::Spaced)
+            })
+            .unwrap_or(0);
+        let setting = if self.tab == 1 { Some(4) } else { self.selected };
+        if let Some(i) = setting {
+            let (range, value) = setting_value(i, t);
+            self.stepper.value = value.to_string();
+            self.stepper.can_less = value > range.min;
+            self.stepper.can_more = value < range.max;
+        } else {
+            self.stepper.value = "—".into();
+            self.stepper.can_less = false;
+            self.stepper.can_more = false;
+        }
+        self.revision += 1;
+    }
+    pub(super) fn state(&self) -> Resume {
+        Resume {
+            tab: self.tab,
+            selected: self.selected,
+            picker: self.picker,
+            members: self.fonts.iter().map(|f| f.name.clone()).collect(),
+            navigation: Some(self.navigation.clone()),
+            draft: self.pager.draft(),
+        }
+    }
+    pub(super) fn restore(&mut self, state: &Resume, typography: &Typography) {
+        self.tab = state.tab;
+        self.selected = state.selected;
+        self.picker = state.picker;
+        self.tabs.selected = self.tab;
+        self.place_shell();
+        if state.members == self.fonts.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+            && let Some(n) = &state.navigation
+        {
+            self.navigation = n.clone();
+            self.navigation.reconfigure(
+                1,
+                0,
+                self.font_rows.paging().range(0).len().max(1),
+                Bounds::Known(self.font_rows.paging().pages()),
+            );
+            self.font_rows.page = self.navigation.displayed - 1;
+        }
+        self.pager.restore_draft(&state.draft, &self.navigation, self.screen, &self.theme);
+        self.sync(typography);
+    }
+    #[cfg(test)]
+    pub(super) fn shell_rect(&self) -> Rect {
+        self.shell.rect()
+    }
+    #[cfg(test)]
+    pub(super) fn font_rect(&self) -> Rect {
+        self.font.hit_rect()
+    }
+    #[cfg(test)]
+    pub(super) fn selector_rect(&self, label: &str) -> Rect {
+        let i = match label {
+            "Size" => 3,
+            "Line spacing" => 2,
+            "Weight" => 1,
+            _ => 0,
+        };
+        self.selectors.row_rect(i)
+    }
+    #[cfg(test)]
+    pub(super) fn stepper_parts(&self) -> (Rect, Rect, Rect) {
+        self.stepper.parts()
+    }
+    #[cfg(test)]
+    pub(super) fn outside_rect(&self) -> Rect {
+        let panel = self.shell.rect();
+        if panel.x > self.screen.x {
+            Rect::new(panel.x - 4, panel.y + 4, 1, 1)
+        } else {
+            Rect::new(panel.x + 4, panel.y - 4, 1, 1)
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn font_row(&self, k: usize) -> Rect {
+        self.font_rows.row_rect(k)
+    }
+    #[cfg(test)]
+    pub(super) fn picker_open(&self) -> bool {
+        self.picker
+    }
+    pub(super) fn top(&self) -> i32 {
+        self.shell.rect().y
+    }
+    pub(super) fn visual_state(&self) -> (u64, bool, Option<Step>, crate::ui::widgets::pager::universal::VisualState) {
+        (
+            self.revision,
+            self.font.is_pressed() || self.more_button.is_pressed() || self.shell.is_pressed(),
+            self.stepper.pressed(),
+            self.pager.visual_state(),
+        )
+    }
+    fn complete(&mut self, ticket: Option<Ticket>) {
+        if let Some(ticket) = ticket
+            && self.navigation.accept(ticket)
+        {
+            self.font_rows.page = self.navigation.displayed - 1;
+            self.revision += 1;
+        }
+    }
+    fn intent(&mut self, intent: Intent) -> Option<TextEvent> {
+        match intent {
+            Intent::Open => self.navigation.open(),
+            Intent::Collapse => self.navigation.collapse(),
+            Intent::Navigate(n) => {
+                let ticket = self.navigation.navigate(n);
+                self.complete(ticket);
+            }
+            Intent::Slide(p) => self.navigation.slide(p, Instant::now()),
+            Intent::Invalid(message) => return Some(TextEvent::Error(message)),
+            Intent::Consumed => {}
+        }
+        self.revision += 1;
+        None
+    }
+    pub(super) fn input(&mut self, input: &TextInput) -> (bool, Option<TextEvent>) {
+        if !self.picker {
+            return (false, None);
+        }
+        let Some(intent) = self.pager.input(input, &self.navigation) else { return (false, None) };
+        (true, self.intent(intent))
+    }
+    pub(super) fn on_key(&mut self, key: KeyAction) -> bool {
+        if !self.picker {
+            return false;
+        }
+        let action = match key {
+            KeyAction::PageNext => Navigation::Next,
+            KeyAction::PagePrev => Navigation::Previous,
+        };
+        let ticket = self.navigation.navigate(action);
+        self.complete(ticket);
+        true
+    }
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        [self.stepper.deadline(), self.navigation.deadline()].into_iter().flatten().min()
+    }
+    pub(super) fn on_tick(&mut self, now: Instant, t: &mut Typography) -> bool {
+        let ticket = self.navigation.on_tick(now);
+        let paged = ticket.is_some();
+        self.complete(ticket);
+        if let Some(step) = self.stepper.on_tick(now) {
+            return self.step(step, t);
+        }
+        paged
+    }
+    fn step(&mut self, step: Step, t: &mut Typography) -> bool {
+        let Some(i) = (if self.tab == 1 { Some(4) } else { self.selected }) else { return false };
+        let (range, value) = setting_value(i, t);
+        let value = range.next(value, step == Step::More);
+        let before = t.clone();
+        match i {
+            0 => t.contrast = value,
+            1 => t.weight = value,
+            2 => t.line_spacing = value,
+            3 => t.size_pt = value as f32,
+            _ => t.word_spacing = value,
+        }
+        self.sync(t);
+        before != *t
+    }
+    pub(super) fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
+        if self.picker
+            && let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.theme)
+        {
+            return self.intent(intent);
+        }
+        match self.shell.route(g) {
+            PanelGesture::Dismiss => {
+                if self.picker {
+                    self.picker = false;
+                    self.place_shell();
+                    self.revision += 1;
+                    return None;
+                }
+                return Some(TextEvent::Close);
+            }
+            PanelGesture::Consumed => return None,
+            PanelGesture::Content => {}
+        }
+        if let Gesture::Down(p) = g {
+            self.touch = if self.picker {
+                self.font_rows
+                    .visible()
+                    .map(|(_, r)| r)
+                    .chain(self.more.is_some().then(|| self.more_button.hit_rect()))
+                    .find(|r| r.contains(*p))
+            } else {
+                let mut hits: Vec<_> =
+                    self.tabs.segments().chain([self.stepper.parts().0, self.stepper.parts().2]).collect();
+                if self.tab == 0 {
+                    hits.extend(
+                        std::iter::once(self.font.hit_rect())
+                            .chain(self.toggles.iter().map(|t| t.cell))
+                            .chain(self.selectors.visible().map(|(_, r)| r)),
+                    );
+                } else {
+                    hits.extend(self.alignment.segments().chain(self.paragraphs.segments()).chain([self.margins.cell]));
+                }
+                hits.into_iter().find(|r| r.contains(*p))
+            };
+        }
+        let cancel = match g {
+            Gesture::Tap(p) if self.touch.is_none_or(|r| !r.contains(*p)) => Some(Gesture::Cancel(*p)),
+            _ => None,
+        };
+        let g = cancel.as_ref().unwrap_or(g);
+        self.revision += 1;
+        if self.picker {
+            if self.more.is_some() && self.more_button.on_gesture(g) {
+                return Some(TextEvent::More);
+            }
+            if let Some(ListEvent::Tapped(i)) = self.font_rows.on_gesture(g)
+                && let Some(font) = self.fonts.get(i)
+                && t.font != font.name
+            {
+                t.font = font.name.clone();
+                self.sync(t);
+                return Some(TextEvent::Changed);
+            }
+            if let Gesture::Swipe { dir, .. } = g {
+                let ticket = self.navigation.navigate(match dir {
+                    Direction::Left => Navigation::Next,
+                    Direction::Right => Navigation::Previous,
+                    _ => return None,
+                });
+                self.complete(ticket);
+            }
+            return None;
+        }
+        if let Gesture::Swipe { dir, .. } = g {
+            let tab = match (self.tab, dir) {
+                (0, Direction::Left) => Some(1),
+                (1, Direction::Right) => Some(0),
+                _ => None,
+            };
+            if let Some(tab) = tab {
+                self.tab = tab;
+                self.tabs.selected = tab;
+                self.place_shell();
+                self.stepper.on_gesture(&Gesture::Cancel(Point::default()));
+                self.sync(t);
+            }
+            return None;
+        }
+        if let Some(tab) = self.tabs.on_gesture(g) {
+            self.tab = tab;
+            self.place_shell();
+            self.stepper.on_gesture(&Gesture::Cancel(Point::default()));
+            self.sync(t);
+            return None;
+        }
+        let before = t.clone();
+        if self.tab == 0 {
+            if self.font.on_gesture(g) {
+                self.picker = true;
+                // A new picker session starts at the current family. Returning
+                // from a download/rotation instead restores collection context.
+                if let Some(i) = self.fonts.iter().position(|f| f.name == t.font) {
+                    let capacity = self.font_rows.paging().range(0).len().max(1);
+                    let ticket = self.navigation.navigate(Navigation::Page(i / capacity + 1));
+                    self.complete(ticket);
+                }
+                return None;
+            }
+            if let Some(ListEvent::Tapped(i)) = self.selectors.on_gesture(g) {
+                self.selected = Some(i);
+                self.sync(t);
+            }
+            if let Some(on) = self.toggles[0].on_gesture(g) {
+                t.hyphenate = on;
+            }
+            if let Some(on) = self.toggles[1].on_gesture(g) {
+                t.book_styles = on;
+            }
+        } else {
+            if let Some(i) = self.alignment.on_gesture(g) {
+                t.alignment = Alignment::ALL[i];
+            }
+            if let Some(i) = self.paragraphs.on_gesture(g) {
+                (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
+            }
+            if let Some(on) = self.margins.on_gesture(g) {
+                t.book_margins = on;
+            }
+        }
+        if let Some(step) = self.stepper.on_gesture(g) {
+            self.step(step, t);
+        }
+        if before != *t {
+            self.sync(t);
+            return Some(TextEvent::Changed);
+        }
+        None
+    }
+    pub(super) fn draw_status(&self, cx: &mut DrawCx, message: &str) -> bool {
+        let theme = &self.theme;
+        let style = theme.text(TypeRole::Metadata).weight(Weight::Medium).gray(INK).leading(1.0);
+        let width = cx.text.width(message, style).ceil() as i32 + theme.px(16.0);
+        let panel = self.shell.rect();
+        let exposed = if panel.x > self.screen.x {
+            Rect::new(self.screen.x, self.screen.y, panel.x - self.screen.x, self.screen.h)
+        } else {
+            Rect::new(self.screen.x, self.screen.y, self.screen.w, panel.y - self.screen.y)
+        };
+        let rect = Rect::new(
+            exposed.right() - theme.px(16.0) - width,
+            exposed.bottom() - theme.px(8.0 + 20.0),
+            width,
+            theme.px(20.0),
+        );
+        if !exposed.contains_rect(&rect) {
+            log::warn!("Text feedback does not fit at the configured UI font");
+            return false;
+        }
+        let inner = rect.inset_xy(theme.px(8.0), 0);
+        let Some(feedback) = crate::ui::widgets::feedback::Feedback::measured(message, style, inner, cx.text) else {
+            return false;
+        };
+        cx.canvas.fill_rounded_rect(rect, theme.px_f32(3.0), PAPER);
+        cx.canvas.stroke_rounded_rect(rect, theme.px_f32(3.0), theme.hairline as f32, INK);
+        feedback.draw(cx);
+        true
+    }
+    fn check_fit(&mut self, text: &mut crate::gfx::TextRenderer) {
+        let mut errors = Vec::new();
+        for (row, (_, rect)) in self.selectors.rows.iter().zip(self.selectors.visible()) {
+            let needed = text.width(&row.label, self.theme.text(TypeRole::Label))
+                + text.width(row.value.as_deref().unwrap_or(""), self.theme.text(TypeRole::Value))
+                + self.theme.px_f32(28.0);
+            if needed.ceil() as i32 > rect.w {
+                errors.push(format!("{} needs {needed:.1}px; frozen allocation {}px", row.label, rect.w));
+            }
+        }
+        for toggle in &self.toggles {
+            if ToggleCell::measured_width(toggle.label, &self.theme, text) > toggle.visual_rect().w {
+                errors.push(format!("{} exceeds its frozen allocation", toggle.label));
+            }
+        }
+        if errors != self.fit_errors {
+            for error in &errors {
+                log::warn!("Text fit conflict: {error}");
+            }
+            self.fit_errors = errors;
+        }
+    }
+    pub(super) fn draw(&mut self, cx: &mut DrawCx, typography: &Typography) {
+        self.check_fit(cx.text);
+        let mut hints = Vec::new();
+        {
+            let theme = self.theme.clone();
+            let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+            self.draw_reference(&mut local, typography);
+        }
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
+        }
+    }
+    fn draw_reference(&mut self, cx: &mut DrawCx, t: &Typography) {
+        self.shell.draw(cx);
+        if self.picker {
+            self.draw_fonts(cx, t);
+            self.shell.draw_border(cx);
+            return;
+        }
+        let theme = cx.theme;
+        for (i, rule) in self.rules.iter().enumerate() {
+            if self.tab == 0 || i >= 2 {
+                self.shell.divider(cx, *rule, RULE);
+            }
+        }
+        if self.tab == 0 {
+            let r = self.font_label;
+            cx.line(
+                "Font",
+                theme.text(TypeRole::Label).weight(Weight::Regular).gray(SECONDARY),
+                Rect { w: theme.px(38.0), ..r },
+                HAlign::Left,
+            );
+            self.font.draw_with_style(cx, theme.text(TypeRole::Value).family(Family::Serif).leading(1.0));
+            for toggle in &self.toggles {
+                toggle.draw(cx);
+            }
+            self.selectors.draw_selectors(cx, self.selected);
+        } else {
+            let x = self.shell.rect().x + theme.px(16.0);
+            for (label, y) in [
+                ("Alignment", self.alignment.rect().y - theme.px(25.0)),
+                ("Paragraphs", self.paragraphs.rect().y - theme.px(25.0)),
+            ] {
+                cx.line(
+                    label,
+                    theme.text(TypeRole::Label),
+                    Rect::new(x, y, self.alignment.rect().w, theme.px(24.0)),
+                    HAlign::Left,
+                );
+            }
+            self.alignment.draw(cx);
+            self.paragraphs.draw(cx);
+            self.margins.draw(cx);
+        }
+        let r = Rect::new(
+            self.shell.rect().x + theme.px(16.0),
+            self.adjustment.y + theme.px(13.0),
+            self.adjustment.w - theme.px(172.0),
+            theme.px(13.0),
+        );
+        cx.line("ADJUSTING", theme.text(TypeRole::Section), r, HAlign::Left);
+        let label = if self.tab == 1 {
+            "Word spacing (%)"
+        } else {
+            match self.selected {
+                Some(0) => "Contrast",
+                Some(1) => "Weight",
+                Some(2) => "Line spacing (%)",
+                Some(3) => "Font size (pt)",
+                _ => "Select a setting",
+            }
+        };
+        cx.line(
+            label,
+            theme.text(TypeRole::Label),
+            Rect { y: r.bottom() + theme.px(2.0), h: theme.px(16.0), ..r },
+            HAlign::Left,
+        );
+        self.stepper.draw(cx);
+        self.tabs.draw_tabs(cx);
+        self.shell.draw_border(cx);
+    }
+    fn draw_fonts(&mut self, cx: &mut DrawCx, t: &Typography) {
+        let theme = cx.theme;
+        let panel = self.shell.rect();
+        let head = Rect::new(panel.x + theme.px(16.0), panel.y + theme.px(1.0), theme.px(140.0), theme.px(36.0));
+        cx.line(
+            "Font",
+            theme.text(TypeRole::Heading).family(Family::Serif).size(theme.px_f32(16.0)),
+            head,
+            HAlign::Left,
+        );
+        if self.more.is_some() {
+            self.more_button.draw_with_style(cx, theme.text(TypeRole::Secondary));
+        }
+        self.shell.divider(cx, Rect::new(panel.x, head.bottom() - theme.hairline, panel.w, theme.hairline), RULE);
+        for (i, row) in self.font_rows.visible() {
+            let font = &self.fonts[i];
+            if font.name == t.font {
+                cx.fill(row, ROW);
+                cx.fill(Rect { w: theme.px(3.0), ..row }, INK);
+            }
+            let pressed = self.font_rows.is_pressed(i);
+            if pressed {
+                cx.fill(row, INK_FILL);
+                cx.hint(row, RefreshMode::Fast);
+            }
+            let label =
+                Rect::new(row.x + theme.px(16.0), row.y + theme.px(5.0), row.w - theme.px(32.0), theme.px(13.0));
+            let name = if self.publisher && i == 0 { "Publisher font · Embedded" } else { &font.name };
+            cx.line(
+                name,
+                theme
+                    .text(TypeRole::Metadata)
+                    .size(theme.px_f32(11.0))
+                    .weight(if font.name == t.font { Weight::SemiBold } else { Weight::Medium })
+                    .gray(if pressed {
+                        PAPER
+                    } else if font.name == t.font {
+                        INK
+                    } else {
+                        SECONDARY
+                    }),
+                label,
+                HAlign::Left,
+            );
+            let family = cx.text.book_family(&font.name, font.file.as_deref());
+            cx.line(
+                "The pleasure of reading.",
+                theme.text(TypeRole::Body).family(family).size(theme.px_f32(18.0)).gray(if pressed {
+                    PAPER
+                } else {
+                    INK
+                }),
+                Rect { y: row.y + theme.px(22.0), h: theme.px(21.0), ..label },
+                HAlign::Left,
+            );
+            self.shell.divider(cx, Rect::new(row.x, row.bottom() - theme.hairline, row.w, theme.hairline), RULE);
+        }
+        let owner = Rect::new(
+            panel.x + theme.px(16.0),
+            panel.bottom() - theme.px(44.0),
+            panel.w - theme.px(32.0),
+            theme.px(44.0),
+        );
+        self.shell.divider(cx, Rect::new(panel.x, owner.y, panel.w, theme.hairline), DIVIDER);
+        self.pager.place(
+            Placement { owner, parent: panel, screen: self.screen, centered: false },
+            &self.navigation,
+            theme,
+            cx.text,
+        );
+        self.pager.draw(cx, &self.navigation);
+    }
+}
+fn setting_value(i: usize, t: &Typography) -> (Steps, i32) {
+    match i {
+        0 => (Typography::CONTRAST, t.contrast),
+        1 => (Typography::WEIGHT, t.weight),
+        2 => (Typography::LINE_SPACING, t.line_spacing),
+        3 => (Typography::SIZE, t.size_pt.round() as i32),
+        _ => (Typography::WORD_SPACING, t.word_spacing),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    fn draw(r: &mut ReaderText, t: &Typography) {
+        let mut canvas = Canvas::new(r.screen.w as u32, r.screen.h as u32);
+        r.draw(
+            &mut DrawCx::new(
+                &mut canvas,
+                &mut TextRenderer::new(),
+                &mut IconRenderer::default(),
+                &Theme::for_dpi(300),
+                &mut Vec::new(),
+            ),
+            t,
+        );
+    }
+    fn tap(r: &mut ReaderText, p: Point, t: &mut Typography) -> Option<TextEvent> {
+        r.on_gesture(&Gesture::Down(p), t);
+        r.on_gesture(&Gesture::Tap(p), t)
+    }
+    fn host(screen: Rect, t: &Typography) -> ReaderText {
+        let fonts = (0..31)
+            .map(|i| FontFace { name: if i == 20 { "Literata".into() } else { format!("Family {i:02}") }, file: None })
+            .collect::<Vec<_>>();
+        ReaderText::new(&Theme::for_dpi(300), screen, t, &fonts, false, "en", None)
+    }
+    #[test]
+    fn frozen_geometry_density_stepper_and_default_type_fit_all_profiles() {
+        for (w, h) in [(600, 800), (1236, 1648), (1860, 2480)] {
+            for wide in [false, true] {
+                let screen = Rect::new(0, 0, if wide { h } else { w }, if wide { w } else { h });
+                let mut typography = Typography::default();
+                let mut r = host(screen, &typography);
+                assert_eq!(r.selected, None);
+                assert!(!r.stepper.can_more && !r.stepper.can_less);
+                let step = r.stepper.rect();
+                let hits: Vec<_> = std::iter::once(r.font.hit_rect())
+                    .chain(r.toggles.iter().map(|t| t.cell))
+                    .chain(r.selectors.visible().map(|(_, r)| r))
+                    .chain(r.tabs.segments())
+                    .chain([r.stepper.parts().0, r.stepper.parts().2])
+                    .collect();
+                for (i, a) in hits.iter().enumerate() {
+                    assert!(screen.contains_rect(a));
+                    for b in &hits[i + 1..] {
+                        assert!(a.intersect(b).is_none(), "{screen:?}: {a:?} / {b:?}");
+                    }
+                }
+                let mut text = TextRenderer::new();
+                for (i, row) in r.selectors.rows.iter().enumerate() {
+                    let needed = text.width(&row.label, r.theme.text(TypeRole::Label))
+                        + text.width(row.value.as_ref().unwrap(), r.theme.text(TypeRole::Value))
+                        + r.theme.px_f32(28.0);
+                    assert!(needed.ceil() as i32 <= r.selectors.row_rect(i).w, "{} needs {needed}", row.label);
+                }
+                let row = r.selectors.row_rect(3).center();
+                tap(&mut r, row, &mut typography);
+                assert_eq!(r.selected, Some(3));
+                assert_eq!(step, r.stepper.rect());
+                let format = r.tabs.segments().nth(1).unwrap().center();
+                tap(&mut r, format, &mut typography);
+                assert_eq!(r.tab, 1);
+                assert_eq!(step, r.stepper.rect());
+                assert!(r.shell.rect().contains_rect(&r.margins.cell));
+                assert!(r.margins.cell.bottom() <= r.adjustment.y);
+                let text_tab = r.tabs.segments().next().unwrap().center();
+                tap(&mut r, text_tab, &mut typography);
+                assert_eq!(r.selected, Some(3));
+                draw(&mut r, &typography);
+            }
+        }
+    }
+    #[test]
+    fn picker_uses_real_inventory_capacity_pagination_and_restores_rotation_context() {
+        let mut typography = Typography::default();
+        let mut r = host(Rect::new(0, 0, 1236, 1648), &typography);
+        let font = r.font.hit_rect().center();
+        tap(&mut r, font, &mut typography);
+        draw(&mut r, &typography);
+        assert_eq!(r.font_rows.paging().range(0).len(), 4);
+        assert_eq!(r.navigation.displayed, 8, "current font is last in the real sorted inventory");
+        assert!(r.picker);
+        r.intent(Intent::Open);
+        r.intent(Intent::Navigate(Navigation::Page(3)));
+        let selected_before = typography.clone();
+        r.intent(Intent::Navigate(Navigation::Page(4)));
+        assert_eq!(typography, selected_before);
+        r.intent(Intent::Navigate(Navigation::Return));
+        assert_eq!(r.navigation.displayed, 8);
+        let state = r.state();
+        let mut rotated = host(Rect::new(0, 0, 1648, 1236), &typography);
+        rotated.restore(&state, &typography);
+        draw(&mut rotated, &typography);
+        assert_eq!(rotated.font_rows.paging().range(0).len(), 6);
+        assert_eq!(rotated.navigation.displayed, 5);
+        assert!(rotated.picker);
+        let outside = rotated.outside_rect().center();
+        tap(&mut rotated, outside, &mut typography);
+        assert!(rotated.picker && !rotated.navigation.expanded);
+        draw(&mut rotated, &typography);
+        tap(&mut rotated, outside, &mut typography);
+        assert!(!rotated.picker);
+        assert!(tap(&mut rotated, outside, &mut typography).is_some());
+    }
+}

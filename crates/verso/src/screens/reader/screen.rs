@@ -300,10 +300,12 @@ impl Screen for Reader {
                 .as_deref()
                 .or(self.save_error.as_ref().map(|_| "Couldn't save your place"))
                 .or(settings_failed.then_some("Couldn't save text settings"))
-                .unwrap_or("Laying out…");
+                .unwrap_or(if self.trying_text() { "Updating preview…" } else { "Updating layout…" });
             // Styled like the back pill, its top where the plain line's was.
             let pill = Toast { text: message.to_owned(), icon: None, until: Instant::now() };
-            pill.draw_above(cx, t.mm(26.0));
+            if !matches!(&self.overlay, Overlay::Text(sheet) if sheet.draw_status(cx,message)) {
+                pill.draw_above(cx, t.mm(26.0));
+            }
         }
     }
     /// Page buttons turn pages in plain reading, like a tap on a page-turn
@@ -331,6 +333,7 @@ impl Screen for Reader {
             }
             Overlay::Contents(contents) => contents.on_key(key),
             Overlay::Fonts(fonts) => fonts.on_key(key),
+            Overlay::Text(sheet) => sheet.on_key(key),
             Overlay::Search(view) => view.on_key(key, &mut self.search),
             Overlay::Highlights(view) => view.on_key(key),
             Overlay::Lookup(lookup) => lookup.on_key(key, cx.theme),
@@ -421,7 +424,9 @@ impl Screen for Reader {
         if let Overlay::Text(s) = &mut self.overlay {
             let typography = self.settings.typography.clone();
             if s.on_tick(cx.now, &mut self.settings.typography) {
-                self.text_changed(&typography);
+                if typography != self.settings.typography {
+                    self.text_changed(&typography);
+                }
                 cx.redraw();
             }
         }
@@ -540,6 +545,16 @@ impl Screen for Reader {
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         match &mut self.overlay {
             Overlay::Lookup(lookup) => lookup.on_text_input(input, cx),
+            Overlay::Text(sheet) => {
+                let (consumed, event) = sheet.input(input);
+                if consumed {
+                    cx.redraw();
+                }
+                if let Some(TextEvent::Error(message)) = event {
+                    cx.toast(message, None);
+                }
+                consumed
+            }
             Overlay::Contents(view) => {
                 let (consumed, event) = view.input(input);
                 if consumed {

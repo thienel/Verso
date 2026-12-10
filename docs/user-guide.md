@@ -520,6 +520,13 @@ books reopen instantly.
   page counts in the bars are hidden while you try settings. When you close the
   sheet, Verso finishes laying out the whole book in the background and the
   numbers come back. Turning a page before it finishes waits for it.
+  In the Reader, select Contrast, Weight, Line spacing or Font size to activate
+  the fixed `−` / value / `+` control below the settings. It starts disabled each
+  time you open Text. The picker replaces the Text panel in place, opens on the
+  current font's page and stays open when you choose a font. Tap the exposed
+  reading page to return to Text; tap outside Text again to return to reading.
+  Expanded font pagination and its keyboard dismiss one level at a time.
+  Settings and setup retain their existing text editor.
   - **Text tab:**
     - **Font:** the bundled **Literata** (default), the Kindle's reading fonts,
       font packs from [Downloads](#downloads), and `.ttf` or `.otf` files you

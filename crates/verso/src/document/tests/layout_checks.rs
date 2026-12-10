@@ -45,6 +45,27 @@ pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
     shows(&mut doc, offset);
 
+    // Actual inventory, actual raster and DOM-anchor containment across repeated
+    // changes. Page indices are deliberately allowed to change with typography.
+    let family = engine.fonts().iter().find(|f| f.name != "Literata").expect("another registered family").name.clone();
+    let mut previous = vec![255; w * h];
+    doc.draw(&mut previous, w, false).unwrap();
+    for typography in [
+        Typography { font: family.clone(), size_pt: 19.2, ..Typography::default() },
+        Typography { font: family.clone(), size_pt: 14.0, ..Typography::default() },
+        Typography { font: family.clone(), size_pt: 14.0, line_spacing: 170, ..Typography::default() },
+        Typography { size_pt: 10.0, line_spacing: 120, ..Typography::default() },
+        Typography { font: family, size_pt: 16.0, line_spacing: 150, ..Typography::default() },
+    ] {
+        doc.set_typography(&typography, 150, &PageLayout::default()).unwrap();
+        doc.go_to_position(&start.position).unwrap();
+        let mut raster = vec![255; w * h];
+        doc.draw(&mut raster, w, false).unwrap();
+        assert_ne!(raster, previous, "{typography:?} must change real document pixels");
+        shows(&mut doc, offset);
+        previous = raster;
+    }
+
     let mut pages = |size_pt| {
         doc.set_typography(&Typography { size_pt, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
         doc.page_count()
