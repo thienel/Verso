@@ -63,9 +63,9 @@ time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 ## Icons
 
 The icons in `assets/icons/` come from [Lucide](https://lucide.dev), lightly
-adapted, under the ISC License. See `assets/icons/LICENSE.txt`. The four reader
+adapted, under the ISC License. See `assets/icons/LICENSE.txt`. The reader
 format glyphs (`align-left`, `align-justify`, `paragraph-indent`,
-`paragraph-spaced`) reproduce the project's frozen design reference geometry
+`paragraph-spaced`, `reader-format`) reproduce the project's frozen design reference geometry
 and are licensed with Verso.
 
 ## Data

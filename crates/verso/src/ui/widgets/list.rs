@@ -221,9 +221,9 @@ impl List {
             .map(|row| {
                 text.width(&row.label, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32
                     + row.value.as_ref().map_or(0, |v| {
-                        text.width(v, t.text(crate::ui::theme::TypeRole::Value)).ceil() as i32 + t.mm(3.0)
+                        text.width(v, t.text(crate::ui::theme::TypeRole::Value)).ceil() as i32 + t.px(8.0)
                     })
-                    + 2 * t.mm(3.0)
+                    + 2 * t.px(10.0)
             })
             .max()
             .unwrap_or(0)
@@ -340,14 +340,14 @@ impl List {
         self.pressed.filter(|(i, _)| *i == index && self.press.is_down()).map(|(_, part)| part)
     }
 
-    /// Compact visual selectors in separately reserved normal-height targets.
+    /// Frozen 32 px visual selectors in separately reserved 36 px row slots.
     /// Selected state uses fill alone, without a redundant checkmark.
     pub fn draw_selectors(&self, cx: &mut DrawCx, selected: Option<usize>) {
-        use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, DIVIDER, ROW, TypeRole};
+        use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, LABEL, ROW, RULE, TypeRole};
         let t = cx.theme;
         for (i, target) in self.visible() {
             let row = &self.rows[i];
-            let r = target.center_box(target.w, t.mm(9.3));
+            let r = target.center_box(target.w, t.px(32.0));
             let active = row.enabled && (selected == Some(i) || self.is_pressed(i));
             cx.canvas.fill_rounded_rect(
                 r,
@@ -367,7 +367,7 @@ impl List {
                 if active {
                     INK_FILL
                 } else if row.enabled {
-                    DIVIDER
+                    RULE
                 } else {
                     DISABLED_BORDER
                 },
@@ -382,12 +382,22 @@ impl List {
             } else {
                 INK
             };
-            let inner = r.inset_xy(t.mm(3.0), 0);
+            let label_gray = if !row.enabled {
+                DISABLED_TEXT
+            } else if active {
+                RULE
+            } else {
+                LABEL
+            };
+            let inner = r.inset_xy(t.px(10.0), 0);
             let value_w = row.value.as_ref().map_or(0, |v| cx.text.width(v, t.text(TypeRole::Value)).ceil() as i32);
             cx.line(
                 &row.label,
-                t.text(TypeRole::Label).gray(fg),
-                Rect { w: inner.w - value_w - t.mm(3.0), ..inner },
+                t.text(TypeRole::Label)
+                    .gray(label_gray)
+                    .weight(if active { Weight::Medium } else { Weight::Regular })
+                    .leading(1.0),
+                Rect { w: inner.w - value_w - t.px(8.0), ..inner },
                 HAlign::Left,
             );
             if let Some(value) = &row.value {

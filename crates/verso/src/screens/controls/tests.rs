@@ -1,92 +1,64 @@
-//! Changed-host physical fit and whole-group checks.
+//! Fidelity, hit safety and native-font conflicts at the same canonical sizes.
 
 use super::*;
-use crate::ui::fit::{Parts, check};
+
+const DEVICES: [(i32, i32, u32); 6] =
+    [(1236, 1648, 300), (1648, 1236, 300), (600, 800, 167), (800, 600, 167), (1860, 2480, 300), (2480, 1860, 300)];
 
 #[test]
-fn measured_hosts_preserve_type_whole_groups_and_separate_targets() {
+fn frozen_composition_is_consistent_and_targets_are_disjoint_across_devices() {
     let mut text = TextRenderer::new();
     for custom in [false, true] {
         if custom {
             let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf");
             assert!(text.set_ui_font(Some(("Literata", &font))));
         }
-        for (w, h, dpi) in crate::ui::fit::FOUNDATION_SCREENS {
-            let t = Theme::for_dpi(dpi);
+        for (w, h, dpi) in DEVICES {
+            let base = Theme::for_dpi(dpi);
             let bounds = Rect::new(0, 0, w, h);
             for inherited in [false, true] {
-                let s = Specimen::layout(&t, bounds, &mut text, w > h, inherited);
-                let adjustment = s.adjustment;
-                for group in &s.groups {
-                    let mut targets = Vec::new();
-                    if group.contains(&0) {
-                        targets.extend(s.toggles.iter().map(|c| c.cell));
-                        targets.extend(s.choices.iter().map(Button::hit_rect));
-                    }
-                    if group.contains(&1)
-                        && let Some(list) = &s.selectors
-                    {
-                        targets.extend(list.visible().map(|(_, r)| r));
-                    }
-                    if let Some(a) = &s.alignment {
-                        targets.extend(a.segments());
-                    }
-                    let (less, value, more) = s.stepper.parts();
-                    targets.extend([less, more]);
-                    assert_eq!(value.w, t.mm(12.8));
-                    if !s.footer.is_empty() {
-                        targets.extend(s.navigation.segments());
-                    } else {
-                        // The approved rail intentionally meets the screen edge.
-                        // It remains inside the panel with full, disjoint targets.
-                        for r in s.navigation.segments() {
-                            assert!(s.panel.contains_rect(&r));
-                            assert!(r.w >= t.control_target() && r.h >= t.control_target());
-                            assert!(targets.iter().all(|other| r.intersect(other).is_none()));
-                        }
-                    }
-                    if s.groups.len() > 1 {
-                        targets.extend([s.previous.rect(), s.next.rect()]);
-                    }
-                    let p = Parts::new("I2.2 controls", s.panel, targets);
-                    let errors = check(&t, bounds, &p);
-                    assert!(errors.is_empty(), "custom={custom}: {}", errors.join("\n"));
+                let mut s = Specimen::layout(&base, bounds, &mut text, w > h, inherited);
+                let t = s.theme.clone();
+                let v = s.viewport;
+                let mut targets: Vec<Rect> =
+                    s.toggles.iter().map(|c| c.cell).chain(s.choices.iter().map(Button::hit_rect)).collect();
+                if let Some(list) = &s.selectors {
+                    assert_eq!(list.paging().pages(), 1, "no device-dependent extra group/page");
+                    assert_eq!(list.visible().count(), 4);
+                    targets.extend(list.visible().map(|(_, r)| r));
                 }
-                for (label, style, r) in &s.group_lines {
+                if let Some(a) = &s.alignment {
+                    targets.extend(a.segments());
+                }
+                let (less, value, more) = s.stepper.parts();
+                targets.extend([less, more]);
+                targets.extend(s.navigation.segments());
+                for (i, r) in targets.iter().enumerate() {
+                    assert!(!r.is_empty() && s.panel.contains_rect(r), "{w}×{h} {r:?} leaves panel {:?}", s.panel);
                     assert!(
-                        text.width(label, *style) <= r.w as f32,
-                        "passive label {label} must reserve its action width"
+                        targets[i + 1..].iter().all(|other| r.intersect(other).is_none()),
+                        "{w}×{h} overlapping target {r:?}"
                     );
                 }
-                for c in &s.toggles {
-                    assert!(
-                        ToggleCell::measured_width(c.label, &t, &mut text) <= c.cell.w,
-                        "{} custom={custom} {w}x{h}",
-                        c.label
-                    );
+                let panel_measure = if w > h { s.panel.w } else { s.panel.h } as f32 / v.scale;
+                assert!((panel_measure - if w > h { 288.0 } else { 265.0 }).abs() < 1.0);
+                assert!((s.stepper.rect().w as f32 / v.scale - 140.0).abs() < 1.0);
+                assert!((less.w as f32 / v.scale - 40.0).abs() < 1.0);
+                assert_eq!(value.w, t.px(44.0));
+                assert!((s.adjustment.h - t.px(if w > h { 62.0 } else { 56.0 })).abs() <= 1);
+                assert!((s.footer.h - if w > h { 0 } else { t.px(44.0) }).abs() <= 1);
+                let expected_conflict = custom && matches!((w, h), (1236, 1648) | (600, 800) | (800, 600));
+                assert_eq!(!s.conflicts.is_empty(), expected_conflict, "{w}×{h} custom={custom}: {:?}", s.conflicts);
+                if expected_conflict {
+                    assert!(!s.gesture(&Gesture::Down(s.stepper.parts().0.center())));
                 }
-                for b in &s.choices {
-                    assert!(b.measured_width(&mut text, &t) <= b.rect().w, "{} custom={custom} {w}x{h}", b.label);
-                }
-                for (label, style, r) in &s.lines {
-                    // Prose is intentionally occluded; control lines must be complete.
-                    if s.panel.contains_rect(r) {
-                        let (tw, th) = text.measure(label, *style, Some(r.w as f32));
-                        assert!(
-                            text.width(label, *style) <= r.w as f32 && tw <= r.w as f32 && th <= r.h as f32,
-                            "{label} {w}x{h} custom={custom} needs {tw}x{th} in {r:?}"
-                        );
-                    }
-                }
-                assert_eq!(s.adjustment, adjustment, "group/pager visibility never changes reservation");
                 eprintln!(
-                    "{w}x{h}@{dpi} custom={custom} inherited={inherited}: panel={:?} adjustment={:?} group_pages={} target={} visual={} stepper={:?}",
+                    "{w}×{h}@{dpi} custom={custom} inherited={inherited}: panel={:?} logical={panel_measure:.3}; stepper={:?}; selector target={:.2}mm, stepper target={:.2}mm; conflicts={:?}",
                     s.panel,
-                    s.adjustment,
-                    s.groups.len(),
-                    t.control_target(),
-                    t.control_height(),
-                    Stepper::control_size(&t)
+                    s.stepper.rect(),
+                    t.px(36.0) as f32 * 25.4 / dpi as f32,
+                    less.h as f32 * 25.4 / dpi as f32,
+                    s.conflicts
                 );
             }
         }
@@ -94,28 +66,19 @@ fn measured_hosts_preserve_type_whole_groups_and_separate_targets() {
 }
 
 #[test]
-fn group_navigation_and_contextual_overrides_keep_adjustment_independent() {
+fn contextual_overrides_preserve_geometry_and_independent_adjustment() {
     let mut text = TextRenderer::new();
-    let t = Theme::for_dpi(167);
-    let mut small = Specimen::layout(&t, Rect::new(0, 0, 600, 800), &mut text, false, false);
-    let before = (small.adjustment, small.stepper.rect());
-    assert!(
-        !small.gesture(&Gesture::Tap(crate::geom::Point::new(0, 0))),
-        "unrelated input must not invalidate the host"
-    );
-    let next = small.next.rect().center();
-    small.gesture(&Gesture::Down(next));
-    small.gesture(&Gesture::Tap(next));
-    assert_eq!(small.group, 1);
-    assert_eq!(small.selectors.as_ref().unwrap().visible().count(), 4);
-    assert_eq!(before, (small.adjustment, small.stepper.rect()));
     let t = Theme::for_dpi(300);
-    let mut format = Specimen::layout(&t, Rect::new(0, 0, 1648, 1236), &mut text, true, true);
-    assert!(format.stepper.can_less && format.stepper.can_more);
-    assert!(format.choices.iter().all(|b| !b.enabled));
-    let switch = format.toggles[1].cell.center();
-    format.gesture(&Gesture::Down(switch));
-    format.gesture(&Gesture::Tap(switch));
-    assert!(format.choices.iter().all(|b| b.enabled));
-    assert_eq!(format.alignment.as_ref().unwrap().disabled, vec![0, 1]);
+    let mut s = Specimen::layout(&t, Rect::new(0, 0, 1648, 1236), &mut text, true, true);
+    assert!(s.conflicts.is_empty(), "{:?}", s.conflicts);
+    let before = (s.panel, s.adjustment, s.stepper.rect());
+    assert!(!s.gesture(&Gesture::Tap(crate::geom::Point::new(0, 0))));
+    assert!(s.stepper.can_less && s.stepper.can_more);
+    assert!(s.choices.iter().all(|b| !b.enabled));
+    let p = s.toggles[1].cell.center();
+    s.gesture(&Gesture::Down(p));
+    s.gesture(&Gesture::Tap(p));
+    assert!(s.choices.iter().all(|b| b.enabled));
+    assert_eq!(s.alignment.as_ref().unwrap().disabled, vec![0, 1]);
+    assert_eq!(before, (s.panel, s.adjustment, s.stepper.rect()));
 }

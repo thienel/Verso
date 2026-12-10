@@ -49,8 +49,11 @@ while keeping `verso`, `crengine-sys`, `tiny-skia`, `image`, codec crates and
 └──────────────────────────────┴─────────────────────────────────────┘
 ```
 
-Only `platform/` knows which device it runs on. Everything above uses physical
-units (`mm`/`pt` converted via `Theme::for_dpi`) and `Platform`. Device folders
+Only `platform/` knows which device it runs on. Legacy screens use physical
+units through `Theme::for_dpi`; redesigned UI opts into `ReferenceViewport` and
+`Theme::with_reference`, preserving frozen logical geometry uniformly across
+resolutions. Millimetres diagnose usability rather than override composition.
+Both paths use `Platform`. Device folders
 come from `platform::storage::paths()` and the device's name in text from
 `platform::device_name()` ("Kindle", "Kobo" or "Tolino", set when the platform
 opens; the Wi-Fi page writes `{{DEVICE}}`); don't hardcode `/mnt/us`, "Kindle"
@@ -60,8 +63,10 @@ Redesign widgets opt in through `control` constructors; incumbent callers retain
 existing metrics. Measure labels/groups before placing them. Reserve complete hit
 targets independently of visible bounds; never overlap expanded targets. Layout's
 whole-item/group capacity and List/Grid measured placement reject partial items.
-Reserve adjustment/footer zones before measuring capacity; a child opening does
-not repaginate its parent's collection. Font roles stay independent of document type.
+Frozen hosts keep their allocations and report measured text conflicts instead of
+widening panels or repaginating by DPI. Reserve adjustment/footer zones before
+measuring capacity; a child opening does not repaginate its parent's collection.
+Font roles stay independent of document type.
 
 Settings pages are data (`screens/settings/`): sections of rows built from the
 stored settings and the page's state, which search also indexes, so a new

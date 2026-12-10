@@ -107,6 +107,41 @@ fn span(start: i32, len: i32, n: usize, gap: i32, i: usize) -> (i32, i32) {
     (start + i * (base + gap) + i.min(extra), base + i32::from(i < extra))
 }
 
+/// Uniform transform of the frozen 360×480 / 480×360 design. Pixel edges
+/// round from their canonical positions, avoiding accumulated pitch errors.
+/// Other aspect ratios fit inside the viewport without stretching or inventing
+/// another layout; the unused bands are explicit diagnostic evidence.
+#[derive(Clone, Copy, Debug)]
+pub struct ReferenceViewport {
+    pub logical_width: i32,
+    pub logical_height: i32,
+    pub scale: f32,
+    origin_x: f32,
+    origin_y: f32,
+}
+
+impl ReferenceViewport {
+    pub fn new(bounds: Rect) -> Self {
+        let (w, h) = if bounds.w > bounds.h { (480, 360) } else { (360, 480) };
+        let scale = (bounds.w as f32 / w as f32).min(bounds.h as f32 / h as f32);
+        Self {
+            logical_width: w,
+            logical_height: h,
+            scale,
+            origin_x: bounds.x as f32 + (bounds.w as f32 - w as f32 * scale) / 2.0,
+            origin_y: bounds.y as f32 + (bounds.h as f32 - h as f32 * scale) / 2.0,
+        }
+    }
+
+    pub fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
+        let left = (self.origin_x + x * self.scale).round() as i32;
+        let top = (self.origin_y + y * self.scale).round() as i32;
+        let right = (self.origin_x + (x + w) * self.scale).round() as i32;
+        let bottom = (self.origin_y + (y + h) * self.scale).round() as i32;
+        Rect::new(left, top, right - left, bottom - top)
+    }
+}
+
 /// Number of complete items that fit an axis. Zero means the host must
 /// choose another composition; never draw a partial item to fill the space.
 pub fn whole_capacity(available: i32, item: i32, gap: i32) -> usize {
@@ -278,5 +313,25 @@ mod composition_tests {
         assert_eq!(adjustment.bottom(), footer.y);
         assert_eq!(footer.bottom(), p.bottom());
         assert_eq!(bounded_panel(p, 300, true), Rect::new(220, 30, 300, 600));
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+    #[test]
+    fn reference_edges_round_without_stretching_or_device_specific_compositions() {
+        for (w, h) in [(1236, 1648), (1648, 1236), (600, 800), (800, 600), (1860, 2480), (2480, 1860)] {
+            let v = ReferenceViewport::new(Rect::new(0, 0, w, h));
+            assert_eq!(v.rect(0.0, 0.0, v.logical_width as f32, v.logical_height as f32), Rect::new(0, 0, w, h));
+            assert!((v.rect(0.0, 0.0, 36.0, 36.0).w as f32 / v.scale - 36.0).abs() < 1.0);
+        }
+        let v = ReferenceViewport::new(Rect::new(0, 0, 1000, 1000));
+        let reference = v.rect(0.0, 0.0, 360.0, 480.0);
+        assert_eq!(
+            reference,
+            Rect::new(125, 0, 750, 1000),
+            "unsupported aspect is letterboxed uniformly, never stretched"
+        );
     }
 }

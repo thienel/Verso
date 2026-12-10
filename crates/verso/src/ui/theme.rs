@@ -1,9 +1,7 @@
-//! Verso's look: grays, type scale, spacing and sizes. Defined in millimetres
-//! and points and converted for the screen's density,
-//! so the same design works on any e-reader. `text` maps frozen redesign
-//! roles to physical sizes; existing fields keep incumbent screens stable
-//! until their implementation batch adopts a role. Neither path changes
-//! document typography or scales with viewport width.
+//! Shared native palette, typography roles and geometry. Redesigned UI opts
+//! into a uniform frozen-reference viewport; mm remains a usability diagnostic.
+//! Legacy physical fields/callers retain their metrics until their own migration.
+//! Both paths use native fonts and keep document typography independent.
 
 use crate::gfx::{Family, TextStyle, Weight};
 
@@ -67,6 +65,7 @@ pub enum Space {
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub dpi: f32,
+    reference_scale: Option<f32>,
 
     /// 6.5 pt: footer, status, small values.
     pub caption: TextStyle,
@@ -108,9 +107,8 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Approved initial I2.1 physical foundation. At 300 dpi the 10.5 pt
-    /// label is 44 px, independently of portrait, landscape or panel width.
-    /// The frozen 13 px label is an optical reference, never a global scale.
+    /// I2.1 font roles/weights/leading are retained. In an adopted viewport,
+    /// frozen logical sizes replace physical minima; legacy roles keep points.
     pub fn text(&self, role: TypeRole) -> TextStyle {
         let (pt, weight, family, gray, tracking, leading) = match role {
             TypeRole::Metadata => (9.0, Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
@@ -123,29 +121,71 @@ impl Theme {
             TypeRole::BookTitle => (23.0, Weight::SemiBold, Family::Serif, INK, -0.025, 1.12),
             TypeRole::Section => (9.0, Weight::Medium, Family::Sans, SECONDARY, 0.05, 1.15),
         };
-        let style = TextStyle::new(self.pt(pt), weight, family).gray(gray).tracking(tracking).leading(leading);
+        let size = if self.reference_scale.is_some() {
+            self.px(match role {
+                TypeRole::Metadata | TypeRole::Section => 11.0,
+                TypeRole::Secondary => 12.0,
+                TypeRole::Body | TypeRole::Label => 13.0,
+                TypeRole::Value => 14.0,
+                TypeRole::Heading => 16.0,
+                TypeRole::ScreenTitle => 20.0,
+                TypeRole::BookTitle => 28.0,
+            }) as f32
+        } else {
+            self.pt(pt)
+        };
+        let style = TextStyle::new(size, weight, family).gray(gray).tracking(tracking).leading(leading);
         if matches!(role, TypeRole::Value) { style.tabular_numbers() } else { style }
     }
 
-    /// Adopted controls preserve the frozen 44 px target proposal at PW5
-    /// optical scale (12.8 mm), rather than reducing it to the initial 9 mm.
+    /// Frozen design units; this fallback keeps standalone control callers at
+    /// the PW5 optical reference. Hosts must opt in with their actual viewport.
+    pub fn px_f32(&self, logical: f32) -> f32 {
+        logical * self.reference_scale.unwrap_or(self.dpi / 300.0 * (1236.0 / 360.0))
+    }
+    pub fn px(&self, logical: f32) -> i32 {
+        self.px_f32(logical).round() as i32
+    }
+
+    /// Scoped adoption, not a global rescale of existing product screens.
+    pub fn with_reference(&self, viewport: crate::ui::layout::ReferenceViewport) -> Self {
+        let mut t = self.clone();
+        t.reference_scale = Some(viewport.scale);
+        t.margin = t.px(16.0);
+        t.target = t.px(44.0);
+        t.icon = t.px(18.0);
+        t.icon_small = t.px(14.0);
+        t.hairline = t.px(1.0).max(1);
+        t.border = t.px(1.25).max(1);
+        t.radius = t.px_f32(3.0);
+        t
+    }
     pub fn control_target(&self) -> i32 {
-        self.mm(12.8).max(self.target)
+        self.px(44.0)
     }
     pub fn control_height(&self) -> i32 {
-        self.mm(10.5)
+        self.px(36.0)
     }
     pub fn control_radius(&self) -> f32 {
-        self.mm(0.9) as f32
+        self.px_f32(3.0)
     }
 
     pub fn space(&self, space: Space) -> i32 {
-        self.mm(match space {
-            Space::Label => 1.0,
-            Space::Related => 2.0,
-            Space::Group => 3.0,
-            Space::Section => 4.0,
-        })
+        if self.reference_scale.is_some() {
+            self.px(match space {
+                Space::Label => 4.0,
+                Space::Related => 8.0,
+                Space::Group => 12.0,
+                Space::Section => 16.0,
+            })
+        } else {
+            self.mm(match space {
+                Space::Label => 1.0,
+                Space::Related => 2.0,
+                Space::Group => 3.0,
+                Space::Section => 4.0,
+            })
+        }
     }
 
     pub fn for_dpi(dpi: u32) -> Self {
@@ -155,6 +195,7 @@ impl Theme {
         let sans = |size: f32| TextStyle::new(pt(size), Weight::Regular, Family::Sans);
         Self {
             dpi,
+            reference_scale: None,
             caption: sans(6.5),
             small: sans(7.5),
             body: sans(8.5),
@@ -254,5 +295,28 @@ mod tests {
         ] {
             assert_eq!(g % 0x11, 0, "{g:#x}");
         }
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+    use crate::geom::Rect;
+    use crate::ui::layout::ReferenceViewport;
+    #[test]
+    fn canonical_geometry_depends_on_viewport_not_dpi_or_document_font_settings() {
+        let v = ReferenceViewport::new(Rect::new(0, 0, 600, 800));
+        let low = Theme::for_dpi(167).with_reference(v);
+        let high = Theme::for_dpi(300).with_reference(v);
+        assert_eq!(low.control_target(), high.control_target());
+        assert_eq!(low.text(TypeRole::Label), high.text(TypeRole::Label));
+        assert_ne!(low.mm(9.0), high.mm(9.0), "physical diagnostics still use real DPI");
+        assert_eq!(
+            Theme::for_dpi(300).text(TypeRole::Label).size,
+            44.0,
+            "legacy/I2.1 callers retain their accepted scale"
+        );
+        assert_eq!(low.text(TypeRole::Value).family, Family::Sans);
+        assert!(low.text(TypeRole::Value).tabular);
     }
 }

@@ -82,8 +82,8 @@ impl Slider {
     /// `rect` spans the whole track including the knob at both ends.
     pub fn place(&mut self, rect: Rect, theme: &Theme) {
         self.rect = rect;
-        self.hit = rect.at_least(0, if self.foundation { theme.control_target() } else { theme.target });
-        self.knob_r = theme.mm(if self.foundation { 1.6 } else { 2.2 });
+        self.hit = if self.foundation { rect } else { rect.at_least(0, theme.target) };
+        self.knob_r = if self.foundation { theme.px(5.5) } else { theme.mm(2.2) };
     }
 
     pub fn rect(&self) -> Rect {
@@ -169,14 +169,14 @@ impl Slider {
         if self.foundation {
             use crate::ui::theme::{DISABLED_BORDER, DIVIDER};
             let cy = self.rect.center().y;
-            let h = t.mm(0.6).max(1);
+            let h = t.px(2.0).max(1);
             let fg = if self.enabled { INK } else { DISABLED_BORDER };
             let kx = x0 + ((x1 - x0) as f32 * if self.rtl { 1.0 - self.frac() } else { self.frac() }).round() as i32;
             cx.fill(Rect::new(x0, cy - h / 2, x1 - x0, h), if self.is_dragging() { INK } else { DIVIDER });
             let (x, w) = if self.rtl { (kx, x1 - kx) } else { (x0, kx - x0) };
             cx.fill(Rect::new(x, cy - h / 2, w, h), fg);
             cx.canvas.fill_circle(kx as f32, cy as f32, self.knob_r as f32, PAPER);
-            cx.canvas.stroke_circle(kx as f32, cy as f32, self.knob_r as f32, t.mm(0.6) as f32, fg);
+            cx.canvas.stroke_circle(kx as f32, cy as f32, self.knob_r as f32, t.px_f32(2.0), fg);
             if self.is_dragging() {
                 cx.hint(self.hit, RefreshMode::Fast);
             }

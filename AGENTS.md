@@ -39,6 +39,22 @@ don't link paths inside it from public files.
 | `scripts/` | Deploy, package, Kindle tools, `perf/`, simulator captures (`capture-*.py` on the shared `sim.py`) |
 | `crates/verso/tests/fixtures` | Original EPUB fixtures for tests and captures |
 
+## Frozen redesign geometry — I2.2-R policy
+
+- Owner-approved 10 December 2026: implement the frozen 360×480 / 480×360
+  composition first, using a uniform viewport transform, native text measurement
+  and pixel rounding. Preserve proportions, density, typography and panel geometry
+  across Kindle models. UI coordinates stay independent of document font settings.
+- Millimetres diagnose usability; they do not impose minimum allocations that
+  change the design. The prior 12.8 mm normal / 11.6 mm Stepper policy is superseded.
+- Keep visual rectangles, hit rectangles and layout allocation separate. Expand
+  hits only into disjoint available space, without moving/resizing the visuals.
+- Report real overflow, illegibility or unsupported viewport/input constraints.
+  Device-specific adaptations or redesigned layouts require explicit owner approval.
+  Do not automatically shrink text, paginate another group or widen a frozen panel.
+- Adopt this policy through existing shared controls; leave unrelated legacy
+  callers intact. Preserve native fonts, grayscale, INK_FILL and refresh ownership.
+
 ## Commands
 
 | Command | What it does |

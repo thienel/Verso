@@ -1,4 +1,6 @@
-//! An on/off switch: a 9 × 5 mm pill. Tap flips it.
+//! An on/off switch. Legacy geometry is a 9 × 5 mm pill; adopted geometry
+//! follows the frozen 34 × 19 logical-pixel visual. Tap flips the value.
+//! ToggleCell owns a separately reserved target around label and pill.
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
@@ -42,10 +44,10 @@ impl Toggle {
 
     /// Places the pill with its right edge at `right`, centred on `cy`.
     pub fn place(&mut self, right: i32, cy: i32, theme: &Theme) {
-        let (w, h) = if self.foundation { (theme.mm(9.9), theme.mm(5.5)) } else { Self::size(theme) };
+        let (w, h) = if self.foundation { (theme.px(34.0), theme.px(19.0)) } else { Self::size(theme) };
         self.rect = Rect::new(right - w, cy - h / 2, w, h);
         let target = if self.foundation { theme.control_target() } else { theme.target };
-        self.hit = self.rect.at_least(target, target);
+        self.hit = if self.foundation { self.rect } else { self.rect.at_least(target, target) };
     }
 
     pub fn rect(&self) -> Rect {
@@ -78,16 +80,12 @@ impl Toggle {
         if self.on {
             cx.canvas.fill_rounded_rect(r, radius, if self.enabled { INK_FILL } else { ink });
         } else {
-            cx.canvas.stroke_rounded_rect(r, radius, cx.theme.mm(0.44) as f32, ink);
+            cx.canvas.stroke_rounded_rect(r, radius, cx.theme.px_f32(1.5), ink);
         }
-        let inset = cx.theme.mm(1.15);
-        let x = if self.on { r.right() - r.h / 2 + cx.theme.mm(0.1) } else { r.x + r.h / 2 - cx.theme.mm(0.1) };
-        cx.canvas.fill_circle(
-            x as f32,
-            r.center().y as f32,
-            (r.h / 2 - inset) as f32,
-            if self.on { PAPER } else { ink },
-        );
+        let radius = cx.theme.px_f32(5.5);
+        let inset = cx.theme.px_f32(4.0);
+        let x = if self.on { r.right() as f32 - inset - radius } else { r.x as f32 + inset + radius };
+        cx.canvas.fill_circle(x, r.center().y as f32, radius, if self.on { PAPER } else { ink });
     }
 }
 
@@ -112,13 +110,14 @@ pub struct ToggleCell {
     pub cell: Rect,
     pub toggle: Toggle,
     pub press: Press,
+    visual: Rect,
 }
 
 impl ToggleCell {
     pub fn new(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
         let mut toggle = Toggle::new(on);
         toggle.place(cell.right(), cell.center().y, t);
-        Self { label, cell, toggle, press: Press::default() }
+        Self { label, cell, toggle, press: Press::default(), visual: cell }
     }
 
     /// Adopt frozen typography and pill geometry. The entire cell is the sole
@@ -126,11 +125,24 @@ impl ToggleCell {
     pub fn control(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
         let mut toggle = Toggle::control(on);
         toggle.place(cell.right(), cell.center().y, t);
-        Self { label, cell, toggle, press: Press::default() }
+        Self { label, cell, toggle, press: Press::default(), visual: cell }
+    }
+
+    /// Keep the visual row fixed while expanding its sole hit owner into a
+    /// disjoint allocation. No pill/label moves to the expanded target center.
+    pub fn control_with_hit(label: &'static str, on: bool, visual: Rect, hit: Rect, t: &Theme) -> Self {
+        assert!(hit.contains_rect(&visual));
+        let mut cell = Self::control(label, on, visual, t);
+        cell.cell = hit;
+        cell
+    }
+
+    pub fn visual_rect(&self) -> Rect {
+        self.visual
     }
 
     pub fn measured_width(label: &str, t: &Theme, text: &mut crate::gfx::TextRenderer) -> i32 {
-        text.width(label, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32 + t.mm(3.0) + t.mm(9.9)
+        text.width(label, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32 + t.px(8.0) + t.px(34.0)
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
@@ -147,8 +159,10 @@ impl ToggleCell {
 
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let label_w = (self.toggle.rect().x - self.cell.x - t.mm(1.2)).max(0);
-        let label_rect = Rect::new(self.cell.x, self.cell.y, label_w, self.cell.h);
+        let gap = if self.toggle.foundation { t.px(8.0) } else { t.mm(1.2) };
+        let visual = if self.toggle.foundation { self.visual } else { self.cell };
+        let label_w = (self.toggle.rect().x - visual.x - gap).max(0);
+        let label_rect = Rect::new(visual.x, visual.y, label_w, visual.h);
         let style = if self.toggle.foundation {
             t.text(crate::ui::theme::TypeRole::Label).gray(if self.toggle.enabled {
                 crate::ui::theme::LABEL
