@@ -3,12 +3,13 @@
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK3, PAPER, Theme};
+use crate::ui::theme::{DISABLED_BORDER, INK, INK_FILL, INK3, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 
 pub struct Toggle {
     pub on: bool,
     pub enabled: bool,
+    foundation: bool,
     rect: Rect,
     hit: Rect,
     press: Press,
@@ -16,7 +17,22 @@ pub struct Toggle {
 
 impl Toggle {
     pub fn new(on: bool) -> Self {
-        Self { on, enabled: true, rect: Rect::default(), hit: Rect::default(), press: Press::default() }
+        Self {
+            on,
+            enabled: true,
+            foundation: false,
+            rect: Rect::default(),
+            hit: Rect::default(),
+            press: Press::default(),
+        }
+    }
+
+    pub fn control(on: bool) -> Self {
+        Self { foundation: true, ..Self::new(on) }
+    }
+
+    pub fn hit_rect(&self) -> Rect {
+        self.hit
     }
 
     /// The pill's size for a theme.
@@ -26,9 +42,10 @@ impl Toggle {
 
     /// Places the pill with its right edge at `right`, centred on `cy`.
     pub fn place(&mut self, right: i32, cy: i32, theme: &Theme) {
-        let (w, h) = Self::size(theme);
+        let (w, h) = if self.foundation { (theme.mm(9.9), theme.mm(5.5)) } else { Self::size(theme) };
         self.rect = Rect::new(right - w, cy - h / 2, w, h);
-        self.hit = self.rect.at_least(theme.target, theme.target);
+        let target = if self.foundation { theme.control_target() } else { theme.target };
+        self.hit = self.rect.at_least(target, target);
     }
 
     pub fn rect(&self) -> Rect {
@@ -51,7 +68,26 @@ impl Toggle {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
-        draw_pill(cx, self.rect, self.on, self.enabled);
+        if !self.foundation {
+            draw_pill(cx, self.rect, self.on, self.enabled);
+            return;
+        }
+        let r = self.rect;
+        let ink = if self.enabled { INK } else { DISABLED_BORDER };
+        let radius = r.h as f32 / 2.0;
+        if self.on {
+            cx.canvas.fill_rounded_rect(r, radius, if self.enabled { INK_FILL } else { ink });
+        } else {
+            cx.canvas.stroke_rounded_rect(r, radius, cx.theme.mm(0.44) as f32, ink);
+        }
+        let inset = cx.theme.mm(1.15);
+        let x = if self.on { r.right() - r.h / 2 + cx.theme.mm(0.1) } else { r.x + r.h / 2 - cx.theme.mm(0.1) };
+        cx.canvas.fill_circle(
+            x as f32,
+            r.center().y as f32,
+            (r.h / 2 - inset) as f32,
+            if self.on { PAPER } else { ink },
+        );
     }
 }
 
@@ -85,7 +121,23 @@ impl ToggleCell {
         Self { label, cell, toggle, press: Press::default() }
     }
 
+    /// Adopt frozen typography and pill geometry. The entire cell is the sole
+    /// touch target; do not also route gestures to its contained toggle.
+    pub fn control(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
+        let mut toggle = Toggle::control(on);
+        toggle.place(cell.right(), cell.center().y, t);
+        Self { label, cell, toggle, press: Press::default() }
+    }
+
+    pub fn measured_width(label: &str, t: &Theme, text: &mut crate::gfx::TextRenderer) -> i32 {
+        text.width(label, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32 + t.mm(3.0) + t.mm(9.9)
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
+        if !self.toggle.enabled {
+            self.press = Press::default();
+            return None;
+        }
         if matches!(self.press.on_gesture(g, self.cell), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
             self.toggle.on = !self.toggle.on;
             return Some(self.toggle.on);
@@ -97,7 +149,17 @@ impl ToggleCell {
         let t = cx.theme;
         let label_w = (self.toggle.rect().x - self.cell.x - t.mm(1.2)).max(0);
         let label_rect = Rect::new(self.cell.x, self.cell.y, label_w, self.cell.h);
-        let style = if cx.text.width(self.label, t.body) <= label_w as f32 { t.body } else { t.small };
+        let style = if self.toggle.foundation {
+            t.text(crate::ui::theme::TypeRole::Label).gray(if self.toggle.enabled {
+                crate::ui::theme::LABEL
+            } else {
+                crate::ui::theme::DISABLED_TEXT
+            })
+        } else if cx.text.width(self.label, t.body) <= label_w as f32 {
+            t.body
+        } else {
+            t.small
+        };
         cx.line(self.label, style, label_rect, HAlign::Left);
         self.toggle.draw(cx);
     }
@@ -122,5 +184,24 @@ mod tests {
         let near = Point::new(p.x, t.rect().y - 20);
         t.on_gesture(&Gesture::Down(near));
         assert_eq!(t.on_gesture(&Gesture::Tap(near)), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    #[test]
+    fn disabled_cell_drops_press_without_changing_saved_choice() {
+        let t = Theme::for_dpi(300);
+        let mut cell = ToggleCell::control("Use book", true, Rect::new(0, 0, 400, t.control_target()), &t);
+        let p = cell.cell.center();
+        cell.on_gesture(&Gesture::Down(p));
+        cell.toggle.enabled = false;
+        assert_eq!(cell.on_gesture(&Gesture::Tap(p)), None);
+        assert!(cell.toggle.on);
+        cell.toggle.enabled = true;
+        assert_eq!(cell.on_gesture(&Gesture::Tap(p)), None, "a disabled press must not survive");
+        cell.on_gesture(&Gesture::Down(p));
+        assert_eq!(cell.on_gesture(&Gesture::Tap(p)), Some(false));
     }
 }

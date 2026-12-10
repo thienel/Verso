@@ -39,6 +39,8 @@ pub struct Slider {
     pub ticks: bool,
     /// Fill from the right edge and map values right-to-left.
     pub rtl: bool,
+    pub enabled: bool,
+    foundation: bool,
     rect: Rect,
     hit: Rect,
     knob_r: i32,
@@ -54,11 +56,17 @@ impl Slider {
             value,
             ticks: false,
             rtl: false,
+            enabled: true,
+            foundation: false,
             rect: Rect::default(),
             hit: Rect::default(),
             knob_r: 0,
             drag: None,
         }
+    }
+
+    pub fn control(min: f32, max: f32, step: f32, value: f32) -> Self {
+        Self { foundation: true, ..Self::new(min, max, step, value) }
     }
 
     pub fn with_ticks(mut self) -> Self {
@@ -74,8 +82,8 @@ impl Slider {
     /// `rect` spans the whole track including the knob at both ends.
     pub fn place(&mut self, rect: Rect, theme: &Theme) {
         self.rect = rect;
-        self.hit = rect.at_least(0, theme.target);
-        self.knob_r = theme.mm(2.2);
+        self.hit = rect.at_least(0, if self.foundation { theme.control_target() } else { theme.target });
+        self.knob_r = theme.mm(if self.foundation { 1.6 } else { 2.2 });
     }
 
     pub fn rect(&self) -> Rect {
@@ -113,6 +121,10 @@ impl Slider {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<SliderEvent> {
+        if !self.enabled {
+            self.drag = None;
+            return None;
+        }
         if let Gesture::Down(p) = *g {
             self.drag = self.hit.contains(p).then_some(Drag { start: p, before: self.value, locked: false });
             return self.drag.and_then(|_| self.set(p.x)).map(SliderEvent::Moved);
@@ -154,6 +166,22 @@ impl Slider {
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let (x0, x1) = self.track();
+        if self.foundation {
+            use crate::ui::theme::{DISABLED_BORDER, DIVIDER};
+            let cy = self.rect.center().y;
+            let h = t.mm(0.6).max(1);
+            let fg = if self.enabled { INK } else { DISABLED_BORDER };
+            let kx = x0 + ((x1 - x0) as f32 * if self.rtl { 1.0 - self.frac() } else { self.frac() }).round() as i32;
+            cx.fill(Rect::new(x0, cy - h / 2, x1 - x0, h), if self.is_dragging() { INK } else { DIVIDER });
+            let (x, w) = if self.rtl { (kx, x1 - kx) } else { (x0, kx - x0) };
+            cx.fill(Rect::new(x, cy - h / 2, w, h), fg);
+            cx.canvas.fill_circle(kx as f32, cy as f32, self.knob_r as f32, PAPER);
+            cx.canvas.stroke_circle(kx as f32, cy as f32, self.knob_r as f32, t.mm(0.6) as f32, fg);
+            if self.is_dragging() {
+                cx.hint(self.hit, RefreshMode::Fast);
+            }
+            return;
+        }
         let cy = self.rect.center().y;
         let dragging = self.drag.is_some();
         if dragging {
@@ -295,5 +323,22 @@ mod tests {
         // Value 6/24 fills the right quarter (x = 837..1074), leaving the left unfilled.
         assert_eq!(at(950), INK);
         assert_eq!(at(400), LINE);
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    #[test]
+    fn disabling_during_drag_keeps_the_value_and_drops_input() {
+        let t = Theme::for_dpi(300);
+        let mut s = Slider::control(0.0, 100.0, 1.0, 40.0);
+        s.place(Rect::new(0, 0, 500, t.control_target()), &t);
+        s.on_gesture(&Gesture::Down(Point::new(300, 50)));
+        let before = s.value;
+        s.enabled = false;
+        assert_eq!(s.on_gesture(&Gesture::Move(Point::new(400, 50))), None);
+        assert!(!s.is_dragging());
+        assert_eq!(s.value, before);
     }
 }

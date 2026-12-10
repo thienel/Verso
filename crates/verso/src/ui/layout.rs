@@ -107,6 +107,57 @@ fn span(start: i32, len: i32, n: usize, gap: i32, i: usize) -> (i32, i32) {
     (start + i * (base + gap) + i.min(extra), base + i32::from(i < extra))
 }
 
+/// Number of complete items that fit an axis. Zero means the host must
+/// choose another composition; never draw a partial item to fill the space.
+pub fn whole_capacity(available: i32, item: i32, gap: i32) -> usize {
+    if item <= 0 || gap < 0 || available < item {
+        return 0;
+    }
+    ((available as i64 + gap as i64) / (item as i64 + gap as i64)) as usize
+}
+
+/// Physical width cap, anchored to the trailing edge or centered by the host.
+pub fn bounded_panel(parent: Rect, max_width: i32, trailing: bool) -> Rect {
+    let w = parent.w.min(max_width.max(0));
+    Rect::new(if trailing { parent.right() - w } else { parent.center().x - w / 2 }, parent.y, w, parent.h)
+}
+
+/// Reserve adjustment and functional-footer space before measuring content.
+/// Opening a child/pager must reuse this reservation, not recompute capacity.
+pub fn adjustment_zones(parent: Rect, row_h: i32, footer_h: i32) -> Option<(Rect, Rect, Rect)> {
+    if row_h <= 0 || footer_h < 0 || parent.h < row_h + footer_h {
+        return None;
+    }
+    let (footer, rest) = parent.split_bottom(footer_h);
+    let (adjustment, content) = rest.split_bottom(row_h);
+    Some((content, adjustment, footer))
+}
+
+/// Greedy whole-group pages from measured heights. Oversized groups are
+/// rejected so their owner can split at whole-item boundaries and repeat a
+/// heading; this helper never clips a group or silently scales its contents.
+pub fn group_pages(heights: &[i32], available: i32, gap: i32) -> Option<Vec<Range<usize>>> {
+    if gap < 0 || heights.iter().any(|h| *h <= 0 || *h > available) {
+        return None;
+    }
+    let mut pages = Vec::new();
+    let (mut start, mut used) = (0, 0i64);
+    for (i, h) in heights.iter().enumerate() {
+        let needed = *h as i64 + if i == start { 0 } else { gap as i64 };
+        if used + needed > available as i64 {
+            pages.push(start..i);
+            start = i;
+            used = *h as i64;
+        } else {
+            used += needed;
+        }
+    }
+    if start < heights.len() {
+        pages.push(start..heights.len());
+    }
+    Some(pages)
+}
+
 /// Splitting a list of `items` into pages of `per_page`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Paging {
@@ -207,5 +258,25 @@ mod tests {
         assert_eq!(Paging::new(0, 8).pages(), 1);
         assert_eq!(Paging::new(16, 8).pages(), 2);
         assert_eq!(Paging::new(3, 0).pages(), 3, "per_page is at least 1");
+    }
+}
+
+#[cfg(test)]
+mod composition_tests {
+    use super::*;
+    #[test]
+    fn complete_capacity_and_groups_reject_partial_or_oversized_items() {
+        assert_eq!(whole_capacity(99, 100, 10), 0);
+        assert_eq!(whole_capacity(209, 100, 10), 1);
+        assert_eq!(whole_capacity(210, 100, 10), 2);
+        assert_eq!(group_pages(&[40, 50, 100], 100, 10), Some(vec![0..2, 2..3]));
+        assert_eq!(group_pages(&[101], 100, 0), None);
+        assert_eq!(whole_capacity(i32::MAX, 1, i32::MAX), 1);
+        let p = Rect::new(20, 30, 500, 600);
+        let (content, adjustment, footer) = adjustment_zones(p, 100, 50).unwrap();
+        assert_eq!(content.bottom(), adjustment.y);
+        assert_eq!(adjustment.bottom(), footer.y);
+        assert_eq!(footer.bottom(), p.bottom());
+        assert_eq!(bounded_panel(p, 300, true), Rect::new(220, 30, 300, 600));
     }
 }

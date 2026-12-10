@@ -6,7 +6,7 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextStyle};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER};
+use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, INK, INK_FILL, INK3, LINE, PAPER, Theme, TypeRole};
 use crate::ui::widget::DrawCx;
 
 /// Time between repeats while a side is held.
@@ -33,8 +33,10 @@ pub struct Stepper {
     pub value: String,
     pub can_less: bool,
     pub can_more: bool,
+    foundation: bool,
     rect: Rect,
     side_w: i32,
+    value_w: i32,
     pressed: Option<Step>,
     repeat_at: Option<Instant>,
 }
@@ -47,11 +49,39 @@ impl Stepper {
             value: value.into(),
             can_less: true,
             can_more: true,
+            foundation: false,
             rect: Rect::default(),
             side_w: 0,
+            value_w: 0,
             pressed: None,
             repeat_at: None,
         }
+    }
+
+    /// Frozen separated minus/value/plus geometry. Reuses repeat/gesture ownership.
+    pub fn control(value: impl Into<String>, t: &Theme) -> Self {
+        let label = || SideLabel { text: String::new(), style: t.text(TypeRole::Label) };
+        Self { foundation: true, ..Self::new(label(), label(), value) }
+    }
+
+    /// 40 px side targets, 44 px fixed value, two 8 px gaps at PW5 optical scale.
+    /// The target is never reduced below the incumbent 9 mm proposal.
+    pub fn control_size(t: &Theme) -> (i32, i32) {
+        let side = t.mm(11.6).max(t.target);
+        (2 * side + t.mm(12.8) + 2 * t.mm(2.3), side)
+    }
+
+    pub fn place_control(&mut self, area: Rect, t: &Theme) -> bool {
+        let (w, h) = Self::control_size(t);
+        if area.w < w || area.h < h {
+            self.rect = Rect::default();
+            self.pressed = None;
+            self.repeat_at = None;
+            return false;
+        }
+        self.value_w = t.mm(12.8);
+        self.place(area.center_box(w, h), h);
+        true
     }
 
     /// `side_w` is the width of each tappable side.
@@ -69,7 +99,6 @@ impl Stepper {
     }
 
     /// The smaller side, the value and the larger side.
-    #[cfg(test)]
     pub fn parts(&self) -> (Rect, Rect, Rect) {
         self.sides()
     }
@@ -77,7 +106,7 @@ impl Stepper {
     fn sides(&self) -> (Rect, Rect, Rect) {
         let (less, rest) = self.rect.split_left(self.side_w);
         let (more, middle) = rest.split_right(self.side_w);
-        (less, middle, more)
+        (less, if self.foundation { middle.center_box(self.value_w, middle.h) } else { middle }, more)
     }
 
     fn side_at(&self, p: Point) -> Option<Step> {
@@ -97,13 +126,19 @@ impl Stepper {
                 self.pressed = self.side_at(p);
                 None
             }
-            Gesture::Tap(_) => {
+            Gesture::Tap(p) => {
                 self.repeat_at = None;
-                self.pressed.take()
+                self.pressed.take().filter(|step| !self.foundation || self.side_at(p) == Some(*step))
             }
             Gesture::LongPress(_) => {
                 // Step now, then keep stepping until the finger lifts.
                 let step = self.pressed?;
+                if self.foundation && ((step == Step::Less && !self.can_less) || (step == Step::More && !self.can_more))
+                {
+                    self.pressed = None;
+                    self.repeat_at = None;
+                    return None;
+                }
                 self.repeat_at = Some(Instant::now() + REPEAT);
                 Some(step)
             }
@@ -140,6 +175,51 @@ impl Stepper {
 
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        if self.rect.is_empty() {
+            return;
+        }
+        if self.foundation {
+            let (less, middle, more) = self.sides();
+            for (side, step, enabled) in [(less, Step::Less, self.can_less), (more, Step::More, self.can_more)] {
+                let visual = side.center_box(t.control_height(), t.control_height());
+                let pressed = self.pressed == Some(step) && enabled;
+                if pressed {
+                    cx.canvas.fill_rounded_rect(visual, t.control_radius(), INK_FILL);
+                    cx.hint(visual, RefreshMode::Fast);
+                } else {
+                    cx.canvas.stroke_rounded_rect(
+                        visual,
+                        t.control_radius(),
+                        t.border as f32,
+                        if enabled { INK } else { DISABLED_BORDER },
+                    );
+                }
+                let gray = if pressed {
+                    PAPER
+                } else if enabled {
+                    INK
+                } else {
+                    DISABLED_TEXT
+                };
+                let c = visual.center();
+                let d = t.mm(2.6);
+                cx.fill(Rect::new(c.x - d / 2, c.y - t.border / 2, d, t.border), gray);
+                if step == Step::More {
+                    cx.fill(Rect::new(c.x - t.border / 2, c.y - d / 2, t.border, d), gray);
+                }
+            }
+            cx.line(
+                &self.value,
+                t.text(TypeRole::Value).size(t.pt(14.8)).gray(if self.can_less || self.can_more {
+                    INK
+                } else {
+                    DISABLED_TEXT
+                }),
+                middle,
+                HAlign::Center,
+            );
+            return;
+        }
         let radius = self.rect.h as f32 / 2.0;
         cx.canvas.fill_rounded_rect(self.rect, radius, PAPER);
         let (less, middle, more) = self.sides();
@@ -255,5 +335,28 @@ mod tests {
         hints.clear();
         s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert!(hints.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    #[test]
+    fn boundary_changes_cancel_tap_hold_and_repeats() {
+        let t = Theme::for_dpi(300);
+        let mut s = Stepper::control("10", &t);
+        let (w, h) = Stepper::control_size(&t);
+        assert!(s.place_control(Rect::new(0, 0, w, h), &t));
+        let p = s.parts().0.center();
+        s.on_gesture(&Gesture::Down(p));
+        s.can_less = false;
+        assert_eq!(s.on_gesture(&Gesture::Tap(p)), None);
+        s.can_less = true;
+        s.on_gesture(&Gesture::Down(p));
+        s.can_less = false;
+        assert_eq!(s.on_gesture(&Gesture::LongPress(p)), None);
+        assert_eq!(s.deadline(), None);
+        assert!(!s.place_control(Rect::new(0, 0, w - 1, h), &t));
+        assert!(s.rect().is_empty());
     }
 }
