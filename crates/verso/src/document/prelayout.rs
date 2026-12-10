@@ -82,7 +82,7 @@ pub fn key(
     let px = t.font_px(dpi as f32);
     let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32);
     let text = format!(
-        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}|{language}",
+        "format-4|{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{:?}|{}|{}|{}|{},{},{}|{language}",
         env!("CARGO_PKG_VERSION"),
         layout.width,
         layout.height,
@@ -93,8 +93,7 @@ pub fn key(
         t.weight,
         t.line_spacing,
         t.word_spacing,
-        t.paragraphs,
-        t.spaced_indent,
+        t.paragraph_mode(),
         t.alignment,
         t.hyphenate,
         t.book_styles,
@@ -992,7 +991,8 @@ mod tests {
             Typography { line_spacing: 125, ..t.clone() },
             Typography { word_spacing: 90, ..t.clone() },
             Typography { paragraphs: super::super::Paragraphs::Spaced, ..t.clone() },
-            Typography { spaced_indent: true, ..t.clone() },
+            Typography { paragraphs: super::super::Paragraphs::Spaced, spaced_indent: true, ..t.clone() },
+            Typography { paragraphs: super::super::Paragraphs::Indented, paragraphs_none: true, ..t.clone() },
             Typography { alignment: super::super::Alignment::Left, ..t.clone() },
             Typography { alignment: super::super::Alignment::Justify, ..t.clone() },
             Typography { hyphenate: false, ..t.clone() },
@@ -1001,6 +1001,15 @@ mod tests {
         ] {
             assert_ne!(k, key(&layout, &changed, &p, 300, 7, "en"), "{changed:?}");
         }
+        // Inactive custom memory is persisted but cannot invalidate a layout.
+        let remembered = Typography {
+            remembered_alignment: Some(super::super::Alignment::Left),
+            remembered_paragraphs: Some(super::super::ParagraphChoices { indent: false, spaced: true }),
+            spaced_indent: true,
+            paragraphs_none: true,
+            ..t.clone()
+        };
+        assert_eq!(k, key(&layout, &remembered, &p, 300, 7, "en"));
         // These only redraw.
         assert_eq!(k, key(&layout, &Typography { contrast: 4, ..t.clone() }, &p, 300, 7, "en"));
         assert_eq!(k, key(&Layout { hanging_punctuation: false, ..layout.clone() }, &t, &p, 300, 7, "en"));

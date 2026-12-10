@@ -2338,7 +2338,12 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     CRPropRef props = LVCreatePropsContainer();
     props->setString(PROP_FONT_FACE, face);
     props->setInt(PROP_EMBEDDED_FONTS, t->publisher);
-    props->setInt(PROP_EMBEDDED_STYLES, t->book_styles);
+    // Always parse author CSS: Book styles controls which declarations apply.
+    props->setInt(PROP_EMBEDDED_STYLES, 1);
+    int format_flags = t->book_styles ? 0 : DOC_FLAG_VERSO_FILTER_STYLES
+        | (t->paragraphs == 0 ? DOC_FLAG_VERSO_BOOK_PARAGRAPHS : 0)
+        | (t->book_margins ? DOC_FLAG_VERSO_BOOK_MARGINS : 0);
+    props->setInt(PROP_VERSO_FORMAT_FLAGS, format_flags);
     props->setInt(PROP_VERSO_TEXT_ALIGN, t->alignment);
     props->setInt(PROP_FONT_BASE_WEIGHT, t->weight);
     props->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, t->hyphenate);
@@ -2351,8 +2356,8 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     // only; an open one needs the command. Sync alignment flags too in
     // case m_props already held the same value.
     if (v->getDocument()) {
-        if (v->getDocument()->getDocFlag(DOC_FLAG_ENABLE_INTERNAL_STYLES) != (t->book_styles != 0))
-            v->doCommand(DCMD_SET_INTERNAL_STYLES, t->book_styles);
+        if (!v->getDocument()->getDocFlag(DOC_FLAG_ENABLE_INTERNAL_STYLES))
+            v->doCommand(DCMD_SET_INTERNAL_STYLES, 1);
         v->getDocument()->setDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT, t->alignment == 1);
         v->getDocument()->setDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY, t->alignment == 2);
     }
@@ -2373,7 +2378,9 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     }
     // Indent only a paragraph that follows another, as printed books do: the
     // first one after a heading, a picture or a break stays flush.
-    if (t->paragraphs == 1)
+    if (t->paragraphs == 4)
+        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; }";
+    else if (t->paragraphs == 1)
         css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; }"
                "\np + p { text-indent: 1.2em !important; }";
     else if (t->paragraphs == 2)
@@ -2734,3 +2741,34 @@ int verso_cre_link_text(VersoCreDoc *doc, int field, char *buf, int len) {
     })
 }
 } // extern "C"
+
+// Read-only computed-style diagnostics for the real-engine regression tests.
+int verso_cre_style_probe(VersoCreDoc *doc, const char *position, int *out, int capacity) {
+    GUARD(-1, {
+        if (!doc || !position || !out || capacity < 23) return -1;
+        ldomXPointer pos = doc->view->getDocument()->createXPointer(Utf8ToUnicode(position));
+        ldomNode *node = pos.getNode();
+        if (!node) return -1;
+        if (node->isText()) node = node->getParentNode();
+        css_style_ref_t st = node->getStyle();
+        if (st.isNull()) return -1;
+        out[0] = st->text_align;
+        out[1] = st->text_indent.type; out[2] = st->text_indent.value;
+        out[3] = node->getFont()->getSize();
+        out[4] = node->getFont()->getWeight();
+        for (int i = 0; i < 4; ++i) {
+            out[5 + i * 2] = st->margin[i].type;
+            out[6 + i * 2] = st->margin[i].value;
+        }
+        while (node && node->getNodeId() != el_body) node = node->getParentNode();
+        if (!node) return -1;
+        st = node->getStyle();
+        for (int i = 0; i < 4; ++i) {
+            out[13 + i] = st->margin[i].value;
+            out[17 + i] = st->padding[i].value;
+        }
+        out[21] = st->font_size.value;
+        out[22] = st->font_size.type;
+        return 23;
+    })
+}

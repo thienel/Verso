@@ -200,6 +200,12 @@ unsafe extern "C" {
     pub fn verso_cre_free(doc: *mut VersoCreDoc);
 
     pub fn verso_cre_set_stylesheet_file(doc: *mut VersoCreDoc, path: *const c_char) -> c_int;
+    pub fn verso_cre_style_probe(
+        doc: *mut VersoCreDoc,
+        position: *const c_char,
+        out: *mut c_int,
+        capacity: c_int,
+    ) -> c_int;
     pub fn verso_cre_append_stylesheet(doc: *mut VersoCreDoc, css: *const c_char) -> c_int;
     pub fn verso_cre_set_font_face(doc: *mut VersoCreDoc, face: *const c_char);
     pub fn verso_cre_set_font_size(doc: *mut VersoCreDoc, px: c_int);
@@ -747,8 +753,8 @@ mod tests {
                 0
             );
 
-            // The book's 30 px body margin goes with book styles or book margins off.
-            for (book_styles, book_margins) in [(1, 1), (1, 0), (0, 1)] {
+            // R05: only Book margins controls the publisher body box.
+            for (book_styles, book_margins) in [(1, 1), (1, 0), (0, 1), (0, 0)] {
                 let typo = VersoCreTypography {
                     face: cface.as_ptr(),
                     px: 20,
@@ -774,25 +780,25 @@ mod tests {
 
                 // Standalone left-aligned image sits flush at left margin.
                 let (lx0, lx1) = x_bounds(&rgba, w, h, left_rgb);
-                if book_margins == 1 && book_styles == 1 {
-                    assert_eq!(lx0, margin + 30, "the book's body margin adds to Verso's");
-                    continue;
-                }
-                assert_eq!((lx0, lx1), (margin, margin + 60 - 1), "left (book_styles={book_styles})");
+                let left = margin + if book_margins == 1 { 30 } else { 0 };
+                assert_eq!((lx0, lx1), (left, left + 60 - 1), "left (styles={book_styles}, margins={book_margins})");
 
-                // Standalone wide image fits strictly inside [margin, w - margin).
+                // The actual content box includes independent publisher spacing.
                 let (wx0, wx1) = x_bounds(&rgba, w, h, wide_rgb);
-                assert_eq!((wx0, wx1), (margin, w - margin - 1), "wide (book_styles={book_styles})");
+                assert_eq!((wx0, wx1), (left, w - margin - 1), "wide (styles={book_styles}, margins={book_margins})");
 
-                // Centered standalone image stays centered when book styles are on.
-                if book_styles == 1 {
-                    let (cx0, cx1) = x_bounds(&rgba, w, h, center_rgb);
-                    assert_eq!((cx0, cx1), (90, 149), "center (book_styles=1)");
-                }
+                // Publisher alignment stays active with Book styles off.
+                let (cx0, cx1) = x_bounds(&rgba, w, h, center_rgb);
+                let center_left = left + (w - margin - left - 60) / 2;
+                assert_eq!(
+                    (cx0, cx1),
+                    (center_left, center_left + 59),
+                    "center (styles={book_styles}, margins={book_margins})"
+                );
 
                 // Inline image alongside text keeps normal paragraph indentation.
                 let (ix0, _) = x_bounds(&rgba, w, h, inline_rgb);
-                assert!(ix0 >= margin + 16, "inline image lost indent: ix0={ix0} (book_styles={book_styles})");
+                assert!(ix0 >= left + 16, "inline image lost indent: ix0={ix0} (book_styles={book_styles})");
             }
 
             verso_cre_free(doc);

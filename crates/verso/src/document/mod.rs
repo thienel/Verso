@@ -153,8 +153,17 @@ pub struct Typography {
     /// `typography`.
     pub spaced_indent: bool,
     pub alignment: Alignment,
+    /// Remembered custom choices are independent of active Book inheritance.
+    /// Missing fields migrate lazily from compatible legacy selections.
+    #[serde(default, deserialize_with = "read_format_memory")]
+    pub remembered_alignment: Option<Alignment>,
+    #[serde(default, deserialize_with = "read_format_memory")]
+    pub remembered_paragraphs: Option<ParagraphChoices>,
+    /// Custom Neither retains a compatible legacy Indented value for rollback.
+    #[serde(default)]
+    pub paragraphs_none: bool,
     pub hyphenate: bool,
-    /// The book's own CSS (sizes, indents, colours); off uses only Verso's.
+    /// Other publisher CSS; Format inheritance remains independent when off.
     pub book_styles: bool,
     /// The book's own page margins (on `body`); off leaves only Verso's.
     pub book_margins: bool,
@@ -176,11 +185,36 @@ impl Default for Typography {
             paragraphs: Paragraphs::Book,
             spaced_indent: false,
             alignment: Alignment::Book,
+            remembered_alignment: Some(Alignment::Justify),
+            remembered_paragraphs: Some(ParagraphChoices::default()),
+            paragraphs_none: false,
             hyphenate: true,
             book_styles: true,
             book_margins: true,
             legacy_margins: None,
         }
+    }
+}
+
+// Future or malformed optional memory must not discard valid legacy typography.
+fn read_format_memory<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let raw = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(raw).ok())
+}
+
+/// Independent custom paragraph controls; first-use values follow D02.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ParagraphChoices {
+    pub indent: bool,
+    pub spaced: bool,
+}
+impl Default for ParagraphChoices {
+    fn default() -> Self {
+        Self { indent: true, spaced: false }
     }
 }
 
@@ -257,6 +291,54 @@ impl Typography {
         self.contrast = Self::CONTRAST.clamp(self.contrast);
         self.line_spacing = Self::LINE_SPACING.clamp(self.line_spacing);
         self.word_spacing = Self::WORD_SPACING.clamp(self.word_spacing);
+    }
+    pub fn custom_alignment(&self) -> Alignment {
+        if self.alignment != Alignment::Book {
+            self.alignment
+        } else {
+            self.remembered_alignment.filter(|a| *a != Alignment::Book).unwrap_or(Alignment::Justify)
+        }
+    }
+    pub fn custom_paragraphs(&self) -> ParagraphChoices {
+        match self.paragraphs {
+            Paragraphs::Book => self.remembered_paragraphs.unwrap_or_default(),
+            Paragraphs::Indented => ParagraphChoices { indent: !self.paragraphs_none, spaced: false },
+            Paragraphs::Spaced => ParagraphChoices { indent: self.spaced_indent, spaced: true },
+        }
+    }
+    pub fn use_book_alignment(&mut self, on: bool) {
+        self.remembered_alignment = Some(self.custom_alignment());
+        self.alignment = if on { Alignment::Book } else { self.custom_alignment() };
+    }
+    pub fn use_book_paragraphs(&mut self, on: bool) {
+        let choices = self.custom_paragraphs();
+        self.remembered_paragraphs = Some(choices);
+        if on {
+            self.paragraphs = Paragraphs::Book;
+        } else {
+            self.set_custom_paragraphs(choices);
+        }
+    }
+    pub fn set_custom_alignment(&mut self, alignment: Alignment) {
+        debug_assert!(alignment != Alignment::Book);
+        self.alignment = alignment;
+        self.remembered_alignment = Some(alignment);
+    }
+    pub fn set_custom_paragraphs(&mut self, choices: ParagraphChoices) {
+        self.paragraphs = if choices.spaced { Paragraphs::Spaced } else { Paragraphs::Indented };
+        self.spaced_indent = choices.spaced && choices.indent;
+        self.paragraphs_none = !choices.indent && !choices.spaced;
+        self.remembered_paragraphs = Some(choices);
+    }
+    /// Effective shim value. Remembered choices do not affect inherited layout.
+    pub fn paragraph_mode(&self) -> i32 {
+        match self.paragraphs {
+            Paragraphs::Book => 0,
+            Paragraphs::Indented if self.paragraphs_none => 4,
+            Paragraphs::Indented => 1,
+            Paragraphs::Spaced if self.spaced_indent => 3,
+            Paragraphs::Spaced => 2,
+        }
     }
     /// The engine's font size in pixels.
     pub fn font_px(&self, dpi: f32) -> i32 {
