@@ -383,8 +383,8 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
 ### Top Drawer
 
 To open the **Top Drawer**, pull down from the top edge on any screen. You can
-also tap the battery icon on Home or Library, or `☀` or the battery in the
-Reader Menu.
+also tap the battery icon on Home or Library. The drawer remains available
+from the top edge while the Reader Menu is open.
 
 - **Light** and **Warmth** sliders, from 0 to 24. Kindles without warm LEDs have
   no Warmth slider.
@@ -452,12 +452,12 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 
 ### Reader Menu, Contents, Search and Footnotes
 
-- **Reader Menu:** the top bar has back, the book's title, the **Bookmark
-  ribbon**, **Search**, the light and the battery. The bottom panel shows your
-  progress (using your **Page numbers** setting) and a slider to jump through
-  the book, with chapter buttons (`‹` and `›`). Below them are two pairs of
-  buttons: **Contents** and **Notes**, and **Aa** and **Layout**. **Aa** opens
-  **Text**, or **Page view** for PDFs and comics.
+- **Reader Menu:** a headerless panel covers the bottom of the page in portrait
+  and the right side in landscape. It shows the chapter, progress (using your
+  **Page numbers** setting), bookmark ribbon, chapter arrows and slider. The tools
+  are **Notes**, **Layout**, **Search**, **Contents** and **Text**. Fixed-layout books
+  offer **View** in place of Text; comics omit Search and Contents. Tap outside
+  to resume reading at the same place. Use the Top Drawer to close the book.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
   shows your current page. Entry numbers and your current page follow
@@ -513,7 +513,7 @@ this build does not apply or prune them.
 Typography and layout settings are **global**: they apply to every book, so
 books reopen instantly.
 
-- **Text:** open it with **Aa** in the Reader Menu, or from **Settings →
+- **Text:** open it with **Text** in the Reader Menu, or from **Settings →
   Reading → Text**. A live preview sits above the sheet, which has two tabs,
   **Text** and **Format**; tap or swipe to switch between them. On a book with
   several sections the preview takes a fraction of a second. Page numbers and

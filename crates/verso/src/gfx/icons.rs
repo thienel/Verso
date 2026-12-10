@@ -21,6 +21,18 @@ pub enum Icon {
     PanelAlert,
     /// Frozen reader-format glyphs, retained from the approved reference.
     ReaderFormat,
+    ReaderView,
+    ReaderPreviousChapter,
+    ReaderNextChapter,
+    ReaderChevron,
+
+    ReaderNotes,
+    ReaderLayout,
+    ReaderContents,
+    ReaderSearch,
+    ReaderBookmark,
+    ReaderBookmarkFilled,
+
     AlignLeft,
     AlignJustify,
     ParagraphIndent,
@@ -105,7 +117,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 73] = [
+    pub const ALL: [Icon; 83] = [
         Icon::PaginationPrevious,
         Icon::PaginationNext,
         Icon::PaginationFirst,
@@ -118,6 +130,16 @@ impl Icon {
         Icon::KeyboardRight,
         Icon::PanelAlert,
         Icon::ReaderFormat,
+        Icon::ReaderView,
+        Icon::ReaderPreviousChapter,
+        Icon::ReaderNextChapter,
+        Icon::ReaderChevron,
+        Icon::ReaderNotes,
+        Icon::ReaderLayout,
+        Icon::ReaderContents,
+        Icon::ReaderSearch,
+        Icon::ReaderBookmark,
+        Icon::ReaderBookmarkFilled,
         Icon::AlignLeft,
         Icon::AlignJustify,
         Icon::ParagraphIndent,
@@ -189,6 +211,16 @@ impl Icon {
             Icon::KeyboardLeft => include_str!("../../../../assets/icons/keyboard-left.svg"),
             Icon::KeyboardRight => include_str!("../../../../assets/icons/keyboard-right.svg"),
             Icon::PanelAlert => include_str!("../../../../assets/icons/panel-alert.svg"),
+            Icon::ReaderNotes => include_str!("../../../../assets/icons/reader-notes.svg"),
+            Icon::ReaderLayout => include_str!("../../../../assets/icons/reader-layout.svg"),
+            Icon::ReaderContents => include_str!("../../../../assets/icons/reader-contents.svg"),
+            Icon::ReaderSearch => include_str!("../../../../assets/icons/reader-search.svg"),
+            Icon::ReaderBookmark => include_str!("../../../../assets/icons/reader-bookmark.svg"),
+            Icon::ReaderBookmarkFilled => include_str!("../../../../assets/icons/reader-bookmark-filled.svg"),
+            Icon::ReaderView => include_str!("../../../../assets/icons/reader-view.svg"),
+            Icon::ReaderPreviousChapter => include_str!("../../../../assets/icons/reader-previous-chapter.svg"),
+            Icon::ReaderNextChapter => include_str!("../../../../assets/icons/reader-next-chapter.svg"),
+            Icon::ReaderChevron => include_str!("../../../../assets/icons/reader-chevron.svg"),
             Icon::ReaderFormat => include_str!("../../../../assets/icons/reader-format.svg"),
             Icon::AlignLeft => include_str!("../../../../assets/icons/align-left.svg"),
             Icon::AlignJustify => include_str!("../../../../assets/icons/align-justify.svg"),
