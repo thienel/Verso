@@ -709,3 +709,101 @@ fn an_untitled_book_is_named_by_its_file() {
     test_cx(&theme, |cx| r.receive(opened("A Quiet Test Book"), cx));
     assert_eq!(r.metadata.title, "A Quiet Test Book");
 }
+
+#[test]
+fn required_save_recovery_keeps_context_and_retries_the_close_once() -> anyhow::Result<()> {
+    let (mut r, commands) = end_reader("required-save-recovery", 10, 2, BookState::default());
+    let root = settings_path(&r).parent().unwrap().to_owned();
+    r.save_pending = true;
+    r.after_present();
+    r.flush_position()?;
+    let original = r.last_presented.clone().unwrap();
+    let block = root.join("books/book.json.tmp");
+    std::fs::create_dir(&block)?;
+    r.settings.typography.size_pt = 17.0;
+    r.settings_save_pending = true;
+    r.target = 4;
+    r.shown = Some(test_page(1, 4));
+    r.save_pending = true;
+    r.after_present();
+    let retained = r.last_presented.clone().unwrap();
+    let _ = commands.try_iter().count();
+    let theme = Theme::for_dpi(150);
+    let render = |r: &mut Reader| {
+        let (mut canvas, mut text, mut icons) =
+            (crate::gfx::Canvas::new(600, 800), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
+        r.recovery_draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+    };
+    test_cx(&theme, |cx| {
+        assert!(matches!(r.leave_book(Leave::Home, cx), Action::None));
+        assert!(r.recovery.is_some());
+        assert!(Arc::ptr_eq(r.shown.as_ref().unwrap(), &retained));
+        assert_eq!(r.store.book("book").position, original.position);
+        render(&mut r);
+        let buttons = &r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons;
+        let (stay, retry) = (buttons[0].rect().center(), buttons[1].rect().center());
+        // Outside and hardware navigation cannot bypass the recovery gate.
+        r.on_gesture(Gesture::Down(crate::geom::Point::new(1, 1)), cx);
+        r.on_gesture(Gesture::Tap(crate::geom::Point::new(1, 1)), cx);
+        assert!(r.recovery.is_some());
+        r.on_key(KeyAction::PageNext, cx);
+        assert_eq!(r.target, 4);
+        r.on_gesture(Gesture::Down(stay), cx);
+        r.on_gesture(Gesture::Tap(stay), cx);
+        assert!(r.recovery.is_none());
+        assert!(r.unsaved());
+        draw_reader(&mut r, &theme);
+        let indicator = r.unsaved_hit.expect("persistent recovery affordance").center();
+        r.on_gesture(Gesture::Down(indicator), cx);
+        r.on_gesture(Gesture::Tap(crate::geom::Point::new(590, 500)), cx);
+        assert_eq!(r.target, 4, "a gesture beginning on Not saved never turns the page");
+        assert!(Arc::ptr_eq(r.shown.as_ref().unwrap(), &retained));
+        assert!(r.on_quit().is_err());
+        assert!(r.recovery.is_some());
+        assert!(matches!(r.leave_book(Leave::Home, cx), Action::None));
+        render(&mut r);
+        r.on_gesture(Gesture::Down(retry), cx);
+        assert!(matches!(r.on_gesture(Gesture::Tap(retry), cx), Action::None));
+        assert!(r.shown.is_some() && r.recovery.is_some());
+        assert!(!commands.try_iter().any(|c| matches!(c, Command::Close)));
+    });
+    std::fs::remove_dir(&block)?;
+    test_cx(&theme, |cx| {
+        render(&mut r);
+        let retry = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[1].rect().center();
+        r.on_gesture(Gesture::Down(retry), cx);
+        assert!(matches!(r.on_gesture(Gesture::Tap(retry), cx), Action::Pop));
+    });
+    assert_eq!(commands.try_iter().filter(|c| matches!(c, Command::Close)).count(), 1);
+    assert!(matches!(r.take_leave(), Leave::Home));
+    assert!(!r.unsaved());
+    assert_eq!(r.store.book("book").position, retained.position);
+    assert_eq!(r.store.settings().typography.size_pt, 17.0);
+    drop(r);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_shared_lifecycle_retry_saves_without_inventing_an_application_exit() -> anyhow::Result<()> {
+    let (mut r, _) = end_reader("barrier-retry", 10, 2, BookState::default());
+    let path = settings_path(&r);
+    std::fs::create_dir_all(&path)?;
+    r.settings.typography.size_pt = 13.0;
+    r.settings_save_pending = true;
+    assert!(r.on_quit().is_err());
+    std::fs::remove_dir(&path)?;
+    let theme = Theme::for_dpi(150);
+    draw_reader(&mut r, &theme);
+    let retry = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[1].rect().center();
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(retry), cx);
+        assert!(matches!(r.on_gesture(Gesture::Tap(retry), cx), Action::None));
+    });
+    assert!(r.recovery.is_none() && !r.unsaved());
+    assert_eq!(r.store.settings().typography.size_pt, 13.0);
+    assert!(r.shown.is_some());
+    drop(r);
+    std::fs::remove_dir_all(path.parent().unwrap())?;
+    Ok(())
+}

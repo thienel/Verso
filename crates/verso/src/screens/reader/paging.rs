@@ -113,7 +113,9 @@ impl Reader {
                 Action::Pop
             }
             Err(e) => {
-                cx.toast(e.to_string(), None);
+                log::error!("closing book: {e:#}");
+                self.show_save_recovery(recovery::Intent::Close(leave));
+                cx.redraw();
                 Action::None
             }
         }

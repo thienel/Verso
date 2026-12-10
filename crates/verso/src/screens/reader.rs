@@ -22,6 +22,7 @@ mod menu_sync;
 mod navigation;
 mod offer;
 mod paging;
+mod recovery;
 mod replies;
 mod screen;
 mod search;
@@ -128,6 +129,11 @@ pub struct Reader {
     save_pending: bool,
     persistence: Writer,
     save_error: Option<String>,
+    /// A required lifecycle barrier failed; retained until that barrier succeeds.
+    required_save_failed: bool,
+    recovery: Option<recovery::SaveRecovery>,
+    unsaved_hit: Option<Rect>,
+    unsaved_touch: bool,
     settings_save_pending: bool,
     /// When text sheet changes are saved, once its steppers rest.
     settings_save_at: Option<Instant>,
@@ -471,6 +477,10 @@ impl Reader {
             turned: false,
             save_pending: false,
             save_error: None,
+            required_save_failed: false,
+            recovery: None,
+            unsaved_hit: None,
+            unsaved_touch: false,
             settings_save_pending: false,
             settings_save_at: None,
             error: None,

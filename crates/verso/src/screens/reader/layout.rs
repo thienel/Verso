@@ -773,7 +773,7 @@ impl LayoutView {
                 };
                 Some((text, if down { PAPER } else { gray }))
             });
-            bars::slots(cx, &texts, rect, &style);
+            let _ = bars::slots(cx, &texts, rect, &style);
         }
     }
 }

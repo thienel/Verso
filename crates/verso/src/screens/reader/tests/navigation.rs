@@ -296,3 +296,46 @@ fn return_waits_for_a_matching_page_that_can_actually_draw_in_the_current_polari
         assert!(r.back.is_none());
     });
 }
+
+#[test]
+fn menu_arrows_seek_toc_anchors_and_disable_missing_or_stale_destinations() {
+    let t = Theme::for_dpi(150);
+    for (page, stale, previous, next) in [
+        (0, false, None, Some(10)),
+        (10, false, Some(0), Some(30)),
+        (39, false, Some(30), None),
+        (10, true, None, None),
+    ] {
+        for (forward, expected) in [(false, previous), (true, next)] {
+            let (mut r, commands) = opened(&format!("i34-chapter-{page}-{stale}-{forward}"));
+            r.toc = [0, 10, 30]
+                .into_iter()
+                .map(|p| TocEntry {
+                    page: p,
+                    position: Position(format!("chapter-{p}")),
+                    title: format!("Chapter {p}"),
+                    level: 1,
+                    y: None,
+                })
+                .collect();
+            r.target = page;
+            r.shown = Some(test_page(1, page));
+            r.bars.pages_stale = stale;
+            r.open_menu(&t);
+            draw_reader(&mut r, &t);
+            tap_at(&mut r, &t, crate::geom::Point::new(if forward { 560 } else { 40 }, 680));
+            let destinations: Vec<_> = commands
+                .try_iter()
+                .filter_map(|c| match c {
+                    Command::Position { position, .. } => Some(position.0),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                destinations,
+                expected.map(|p| vec![format!("chapter-{p}")]).unwrap_or_default(),
+                "page={page}, stale={stale}, forward={forward}"
+            );
+        }
+    }
+}

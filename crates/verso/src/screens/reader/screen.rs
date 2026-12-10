@@ -26,7 +26,8 @@ impl Screen for Reader {
     /// while the book is laid out either, so turning back and forth doesn't
     /// stack relayouts.
     fn can_auto_turn(&self) -> bool {
-        !self.layout.running()
+        self.recovery.is_none()
+            && !self.layout.running()
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
             && !self.selection.extending
@@ -56,6 +57,9 @@ impl Screen for Reader {
     /// Plain reading (no selection, highlight extension or search bar) and
     /// the Reader Menu, which the drawer replaces.
     fn allows_top_drawer(&self) -> bool {
+        if self.recovery.is_some() {
+            return false;
+        }
         match self.overlay {
             Overlay::Menu(ref menu) => !menu.editing(),
             Overlay::None => {
@@ -74,13 +78,7 @@ impl Screen for Reader {
 
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
         match action {
-            TopDrawerBookAction::CloseBook => match self.close() {
-                Ok(()) => Action::Pop,
-                Err(e) => {
-                    cx.toast(e.to_string(), None);
-                    Action::None
-                }
-            },
+            TopDrawerBookAction::CloseBook => self.leave_book(Leave::Back, cx),
             TopDrawerBookAction::Search => {
                 self.open_search(None, cx);
                 Action::None
@@ -133,6 +131,8 @@ impl Screen for Reader {
         }
         // Once per draw: the bars, the bookmark mark and the folded search bar.
         let geometry = self.page_geometry(t.dpi);
+        let unsaved = self.unsaved();
+        self.unsaved_hit = None;
         if let Some(page) = &self.shown {
             if page.dark == self.dark {
                 match page.color {
@@ -156,7 +156,7 @@ impl Screen for Reader {
                     .chapter_starts();
                     self.bars.ticks = Some(ticks);
                 }
-                let data = bar_data(
+                let mut data = bar_data(
                     &self.toc,
                     &self.metadata,
                     &self.page_map,
@@ -165,7 +165,8 @@ impl Screen for Reader {
                     self.pages,
                     &self.bars,
                 );
-                bars::draw(cx, layout, &geometry, &data, self.is_rtl());
+                data.unsaved = unsaved;
+                self.unsaved_hit = bars::draw(cx, layout, &geometry, &data, self.is_rtl());
                 log::debug!("bars drawn in {} us", started.elapsed().as_micros());
             }
         } else if let Some(error) = &self.error {
@@ -302,11 +303,22 @@ impl Screen for Reader {
                 pill.draw_above(cx, t.mm(26.0));
             }
         }
+        if unsaved && self.unsaved_hit.is_none() {
+            let w = cx.text.width("Not saved", t.caption).ceil() as i32 + t.mm(2.0);
+            let rect = Rect::new(self.screen.right() - t.margin - w, self.screen.bottom() - t.mm(10.0), w, t.mm(8.0));
+            cx.fill(rect, crate::ui::theme::PAPER);
+            cx.line("Not saved", t.caption, rect, HAlign::Right);
+            self.unsaved_hit = Some(rect);
+        }
+        self.recovery_draw(cx);
     }
     /// Page buttons turn pages in plain reading, like a tap on a page-turn
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
+        if self.recovery.is_some() {
+            return Action::None;
+        }
         if self.card_visible() {
             self.offer_answer(offer::Answer::Stay, Some(cx));
         }
@@ -447,6 +459,7 @@ impl Screen for Reader {
         }
         // A failure shows in the pill.
         if self.settings_save_at.is_some_and(|t| cx.now >= t) && self.flush_text_settings().is_err() {
+            self.show_save_recovery(recovery::Intent::Reading);
             cx.redraw();
         }
         if self.opening_notice_at.is_some_and(|t| cx.now >= t) {
@@ -543,12 +556,18 @@ impl Screen for Reader {
                 cx.toast("Couldn't save your place", None);
             }
         }
+        if !had_error && self.save_error.is_some() && self.recovery.is_none() {
+            self.show_save_recovery(recovery::Intent::Reading);
+        }
         // A failure that persists stays in the pill `draw` shows; it isn't toasted again on every wakeup.
         if had_error && self.save_error.is_none() {
             cx.redraw();
         }
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if self.recovery.is_some() {
+            return true;
+        }
         self.sync_menu_navigation(cx.now);
         match &mut self.overlay {
             Overlay::Menu(menu) => {
@@ -657,6 +676,12 @@ impl Screen for Reader {
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
-        self.save_all_and_dictionary()
+        let result = self.save_all_and_dictionary();
+        if result.is_err() {
+            // on_quit is also used by rotation/rebuild: the view must not invent
+            // an application exit when a retry completes that shared barrier.
+            self.show_save_recovery(recovery::Intent::Barrier);
+        }
+        result
     }
 }

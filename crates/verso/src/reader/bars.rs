@@ -43,6 +43,8 @@ pub struct BarData<'a> {
     /// counts are the old layout's, so the items built on them are hidden
     /// until the full layout lands.
     pub pages_stale: bool,
+    /// Required local saves are still unacknowledged after a failure.
+    pub unsaved: bool,
 }
 
 /// An item's text in two parts. `head` may end in "…" when space is short;
@@ -103,6 +105,9 @@ impl BarData<'_> {
 
     /// The text for `item`, or None for items that show nothing yet.
     pub fn text(&self, item: BarItem) -> Option<ItemText> {
+        if self.unsaved && item == BarItem::PageTotal {
+            return Some(ItemText::short("Not saved".into()));
+        }
         if self.pages_stale {
             match item {
                 BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter | BarItem::BookPage => return None,

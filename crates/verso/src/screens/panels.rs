@@ -6,14 +6,13 @@
 //! injected by tests, never guessed by a timer or represented as a real save.
 
 use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Icon, TextRenderer};
+use crate::gfx::{Family, HAlign, TextRenderer};
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::layout::ReferenceViewport;
-use crate::ui::theme::{INK, INK2, INK3, PAPER, ROW, RULE, Theme, TypeRole};
+use crate::ui::theme::{INK2, INK3, PAPER, Theme, TypeRole};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::feedback::Feedback;
 use crate::ui::widgets::keyboard::KeyboardState;
 use crate::ui::widgets::sheet::PanelGesture;
 use crate::ui::widgets::text_field::EditState;
@@ -188,39 +187,24 @@ impl Panels {
                 Sheet::contextual(panel, self.bounds, true)
             }
             Kind::Recovery => {
-                let width = if wide { t.px(288.0) } else { self.bounds.w };
-                let (heading, body) = recovery_copy(wide);
-                let title_style = t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(19.0));
-                let heading_h = text.measure(heading, title_style, Some((width - t.px(58.0)) as f32)).1.ceil() as i32;
-                let body_h = text
-                    .measure(body, t.text(TypeRole::Body).leading(1.45), Some((width - t.px(32.0)) as f32))
-                    .1
-                    .ceil() as i32;
-                let context_h = t.px(if wide { 72.0 } else { 36.0 });
-                let height = t.px(16.0 + 8.0 + 12.0 + 16.0 + 60.0) + heading_h + body_h + context_h;
-                let sheet = Sheet::docked(height, self.bounds, v, false);
-                if let Some(s) = &sheet {
-                    let panel = s.rect();
-                    let heading =
-                        Rect::new(panel.x + t.px(42.0), panel.y + t.px(16.0), panel.w - t.px(58.0), heading_h);
-                    let body =
-                        Rect::new(panel.x + t.px(16.0), heading.bottom() + t.px(8.0), panel.w - t.px(32.0), body_h);
-                    let context = Rect::new(body.x, body.bottom() + t.px(12.0), body.w, context_h);
-                    self.recovery = Some([heading, body, context]);
-                    let row = panel.bottom() - t.px(52.0);
-                    let w = (panel.w - t.px(40.0)) / 2;
-                    action(
-                        if wide { "Stay in book" } else { "Keep reading" },
-                        false,
-                        Rect::new(panel.x + t.px(16.0), row, w, t.px(44.0)),
-                        text,
-                    );
-                    action("Retry saving", true, Rect::new(panel.right() - t.px(16.0) - w, row, w, t.px(44.0)), text);
+                let (title, body) = recovery_copy(wide);
+                let presentation = crate::ui::widgets::recovery::Recovery::new(
+                    self.bounds,
+                    base,
+                    text,
+                    title,
+                    body,
+                    if wide { 2 } else { 1 },
+                    if wide { "Stay in book" } else { "Keep reading" },
+                );
+                presentation.map(|p| {
+                    self.recovery = Some(p.areas);
+                    self.buttons = p.buttons.into_iter().collect();
                     for b in &mut self.buttons {
                         b.enabled = !self.state.pending;
                     }
-                }
-                sheet
+                    p.sheet
+                })
             }
             Kind::Shell => {
                 action(
@@ -463,46 +447,22 @@ impl Panels {
             }
             Kind::Recovery => {
                 let wide = self.bounds.w > self.bounds.h;
-                let [heading, body, context] = self.recovery.expect("placed recovery");
                 let (title, detail) = recovery_copy(wide);
-                cx.icon(
-                    Icon::PanelAlert,
-                    Rect::new(panel.x + t.px(16.0), panel.y + t.px(17.0), t.px(18.0), t.px(18.0)),
-                    t.px(18.0),
-                    INK,
-                );
-                for (label, style, rect) in [
-                    (title, t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(19.0)), heading),
-                    (
-                        if self.state.pending { "Retrying save…" } else { detail },
-                        t.text(TypeRole::Body).leading(1.45),
-                        body,
-                    ),
-                ] {
-                    if let Some(f) = Feedback::measured(label, style, rect, cx.text) {
-                        f.draw(cx);
-                    } else {
-                        self.conflict = Some(format!("Feedback does not fit: {label}"));
-                    }
-                }
-                cx.canvas.fill_rounded_rect(context, t.px_f32(3.0), ROW);
-                cx.canvas.stroke_rounded_rect(context, t.px_f32(3.0), t.hairline as f32, RULE);
                 let facts = if wide {
                     vec![("Reading position", "Not saved"), ("Notes", "2 not saved")]
                 } else {
                     vec![("Not saved", "Chapter 9 · 68%")]
                 };
-                for (i, (label, value)) in facts.iter().enumerate() {
-                    let row = Rect::new(
-                        context.x + t.px(12.0),
-                        context.y + t.px(36.0 * i as f32),
-                        context.w - t.px(24.0),
-                        t.px(36.0),
-                    );
-                    cx.line(label, t.text(TypeRole::Secondary), row, HAlign::Left);
-                    cx.line(value, t.text(TypeRole::Label), row, HAlign::Right);
+                if !crate::ui::widgets::recovery::Recovery::body(
+                    cx,
+                    shell,
+                    self.recovery.expect("placed recovery"),
+                    title,
+                    if self.state.pending { "Retrying save…" } else { detail },
+                    &facts,
+                ) {
+                    self.conflict = Some("Recovery feedback does not fit".into());
                 }
-                shell.divider(cx, Rect::new(panel.x, panel.bottom() - t.px(60.0), panel.w, t.hairline), RULE);
             }
             Kind::Shell => {}
         }

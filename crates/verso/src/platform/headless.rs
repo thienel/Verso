@@ -26,6 +26,7 @@ pub struct Headless {
     /// Events that wait [`SETTLE`] first, by how many events come before
     /// them, counted from the start.
     settles: Vec<usize>,
+    checkpoints: std::collections::BTreeMap<usize, (PathBuf, Option<Instant>)>,
     /// Events taken so far.
     taken: usize,
     /// What the "screen" shows: 8-bit gray, or RGBA on a color preset
@@ -64,6 +65,7 @@ impl Headless {
         let mut t = Instant::now();
         let mut events = VecDeque::new();
         let mut settles = Vec::new();
+        let mut checkpoints = std::collections::BTreeMap::new();
         events.push_back(None); // Wait for initial library discovery before playing touches.
         let touch = |events: &mut VecDeque<_>, phase, pos, at: Instant| {
             events.push_back(Some(Event::Touch(Touch { id: 0, phase, pos, time: at })))
@@ -91,7 +93,12 @@ impl Headless {
                     touch(&mut events, TouchPhase::Up, b, held_at + Duration::from_millis(650));
                 }
                 ScriptStep::Press(p) => touch(&mut events, TouchPhase::Down, p, t),
+                ScriptStep::Quit => events.push_back(Some(Event::Quit)),
+                ScriptStep::Wake => events.push_back(Some(Event::Wake)),
                 ScriptStep::Settle => settles.push(events.len()),
+                ScriptStep::Checkpoint(path) => {
+                    checkpoints.insert(events.len(), (path, None));
+                }
                 ScriptStep::Sleep => {
                     settles.push(events.len());
                     events.push_back(Some(Event::Sleep));
@@ -114,6 +121,7 @@ impl Headless {
             native: (width, height),
             events,
             settles,
+            checkpoints,
             taken: 0,
             panel: vec![255; (width * height) as usize * if device.color { 4 } else { 1 }],
             out: out.to_owned(),
@@ -196,6 +204,23 @@ impl Platform for Headless {
         if let Some(event) = self.settle() {
             return Ok(event);
         }
+        // Explicit test coordination, independent of engine timing. Only the
+        // headless CLI can install these markers; production has no failure hook.
+        if let Some((path, started)) = self.checkpoints.get_mut(&self.taken) {
+            if started.is_none() {
+                std::fs::write(&*path, b"ready\n")?;
+                *started = Some(Instant::now());
+            }
+            if path.exists() {
+                anyhow::ensure!(
+                    started.unwrap().elapsed() < Duration::from_secs(60),
+                    "checkpoint timed out: {}",
+                    path.display()
+                );
+                return Ok(self.wake_rx.recv_timeout(Duration::from_millis(10)).ok().map(|()| Event::Background));
+            }
+            self.checkpoints.remove(&self.taken);
+        }
         if self.events.front().is_some_and(Option::is_none) {
             if !self.barrier {
                 self.barrier = true;
@@ -216,6 +241,7 @@ impl Platform for Headless {
             if let Some(event) = self.settle() {
                 return Ok(event);
             }
+            return Ok(None);
         }
         self.taken += 1;
         Ok(self.events.pop_front().unwrap_or(Some(Event::Quit)))
@@ -231,15 +257,21 @@ impl Platform for Headless {
             if self.device.kaleido {
                 let mut shown = self.panel.clone();
                 super::kaleido::preview(&mut shown, w as usize, h as usize);
-                save_rgba_png(&self.out, w, h, &shown)?;
+                if self.out != Path::new("/dev/null") {
+                    save_rgba_png(&self.out, w, h, &shown)?;
+                }
             } else {
-                save_rgba_png(&self.out, w, h, &self.panel)?;
+                if self.out != Path::new("/dev/null") {
+                    save_rgba_png(&self.out, w, h, &self.panel)?;
+                }
             }
         } else {
             for u in updates {
                 canvas.copy_gray(u.rect, &mut self.panel, w as usize, dark);
             }
-            save_gray_png(&self.out, w, h, &self.panel)?;
+            if self.out != Path::new("/dev/null") {
+                save_gray_png(&self.out, w, h, &self.panel)?;
+            }
         }
         log::info!("saved {}", self.out.display());
         Ok(())

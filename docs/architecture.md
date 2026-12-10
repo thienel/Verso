@@ -280,7 +280,8 @@ drops queued refreshes and fast debt.
 
 User data: `/mnt/us/verso-redesign/data/` on Kindle; `$XDG_DATA_HOME/verso-redesign`
 or `VERSO_DATA` on desktop. `store::atomic_bytes` writes `<path>.tmp`, syncs,
-renames and syncs the parent (tolerating FAT/FUSE `EINVAL`/`ENOSYS`, cached per folder).
+renames, syncs the renamed file and parent (tolerating FAT/FUSE directory-sync
+`EINVAL`/`ENOSYS`, cached per folder).
 Writes reject stock paths and symlinks. Settings merge changed fields into raw
 JSON; book records retain unknown fields.
 
@@ -411,16 +412,17 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    prefetched pages never enter the FIFO.
 2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
    `Language`, `Seen` (KOReader), `Seed`, `HideNotes` and `HiddenSections` all serialize through `verso-position`
-   so background metadata never clobbers a newer reading position. `Stats`
-   uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
-   pause 10 minutes after the last, and a failure never blocks close. Consecutive
-   `Presented` saves coalesce to the newest without crossing barriers or status
-   changes.
+   so metadata never clobbers a newer position. Best-effort `Stats` joins `Flush`
+   or a turn/pause after 10 minutes; failures never block close. Consecutive
+   `Presented` coalesces to the newest without crossing barriers/status changes.
 3. **Authoritative vs derived:** `books/<id>.json` is authoritative; `home.json`
    and `opened.json` are derived caches serialized under `SUMMARY_WRITE` and
    updated only on fresh open, status change and `Flush`.
-4. **Barriers:** close, sleep, relayout and quit send `Flush`, which retries any
-   failed save and acknowledges only after durable disk commit.
+4. **Barriers:** close, sleep, relayout and quit send `Flush`. Submission is queued;
+   acknowledgement follows required atomic writes, including retries. File sync runs
+   before/after rename; directory sync may be unsupported on FAT/FUSE. This does not
+   prove power-loss safety. Failed normal close/quit retains Reader and I2.3 recovery;
+   Retry reuses the same barriers. Statistics and sync remain best effort.
 5. **External cache coherence:** `StoreBackend` tags its cached `BookState` with
    `Store::book_saves` so routine page turns skip FUSE re-reads yet pick up
    external writes (`set_finished`, bulk import, etc.). Every writer of a book
