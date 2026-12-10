@@ -300,11 +300,12 @@ fn return_waits_for_a_matching_page_that_can_actually_draw_in_the_current_polari
 #[test]
 fn menu_arrows_seek_toc_anchors_and_disable_missing_or_stale_destinations() {
     let t = Theme::for_dpi(150);
-    for (page, stale, previous, next) in [
-        (0, false, None, Some(10)),
-        (10, false, Some(0), Some(30)),
-        (39, false, Some(30), None),
-        (10, true, None, None),
+    for (page, target, stale, previous, next) in [
+        (0, 0, false, None, Some(10)),
+        (10, 10, false, Some(0), Some(30)),
+        (39, 39, false, Some(30), None),
+        (10, 10, true, None, None),
+        (3, 20, false, Some(0), Some(10)), // A pending slider target is not the reading page.
     ] {
         for (forward, expected) in [(false, previous), (true, next)] {
             let (mut r, commands) = opened(&format!("i34-chapter-{page}-{stale}-{forward}"));
@@ -318,7 +319,7 @@ fn menu_arrows_seek_toc_anchors_and_disable_missing_or_stale_destinations() {
                     y: None,
                 })
                 .collect();
-            r.target = page;
+            r.target = target;
             r.shown = Some(test_page(1, page));
             r.bars.pages_stale = stale;
             r.open_menu(&t);
@@ -338,4 +339,161 @@ fn menu_arrows_seek_toc_anchors_and_disable_missing_or_stale_destinations() {
             );
         }
     }
+}
+
+/// A slow physical lift is Cancel, even after the inactivity request has landed.
+#[test]
+fn slow_slider_lift_reconciles_the_whole_menu_with_the_presented_page() {
+    use crate::platform::{Touch, TouchPhase};
+    use crate::ui::gesture::{GestureConfig, GestureDetector};
+    let t = Theme::for_dpi(150);
+    for reply_before_lift in [true, false] {
+        let (mut r, _) = opened(&format!("i3pr-slow-{reply_before_lift}"));
+        r.pages = 102;
+        r.target = 25;
+        r.shown = Some(test_page(1, 25));
+        r.after_present();
+        r.toc = [(0, "First chapter"), (50, "Second chapter")]
+            .into_iter()
+            .map(|(page, title)| TocEntry {
+                page,
+                title: title.into(),
+                position: Position(format!("chapter-{page}")),
+                level: 1,
+                y: None,
+            })
+            .collect();
+        r.open_menu(&t);
+        draw_reader(&mut r, &t);
+        let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+        let rect = m.progress.rect();
+        let reference = crate::ui::layout::ReferenceViewport::new(r.screen);
+        let radius = t.with_reference(reference).px(6.5);
+        let point = |page: usize| {
+            crate::geom::Point::new(
+                rect.x + radius + ((rect.w - 2 * radius) as f32 * page as f32 / 101.0).round() as i32,
+                rect.center().y,
+            )
+        };
+        let (from, to) = (point(25), point(63));
+        let start = Instant::now();
+        let mut detector = GestureDetector::new(GestureConfig::for_dpi(150));
+        let mut send = |r: &mut Reader, phase, pos, ms| {
+            let now = start + Duration::from_millis(ms);
+            let gesture = detector.on_touch(&Touch { id: 0, phase, pos, time: now }).unwrap();
+            at(now, &t, |cx| {
+                r.on_gesture(gesture, cx);
+            });
+            gesture
+        };
+        send(&mut r, TouchPhase::Down, from, 0);
+        send(&mut r, TouchPhase::Move, to, 100);
+        at(start + Duration::from_millis(349), &t, |cx| {
+            r.on_tick(cx);
+        });
+        assert_eq!(r.target, 25, "250 ms inactivity, not time since Down");
+        at(start + Duration::from_millis(350), &t, |cx| {
+            r.on_tick(cx);
+        });
+        assert_eq!(r.target, 63);
+        assert_eq!(r.here().unwrap().page, 25, "pending requests cannot change the reading origin");
+        if reply_before_lift {
+            test_cx(&t, |cx| r.receive(Reply::Page(test_page(1, 63)), cx));
+            draw_reader(&mut r, &t);
+            r.after_present();
+        }
+        assert!(matches!(send(&mut r, TouchPhase::Up, to, 1200), Gesture::Cancel(_)));
+        if !reply_before_lift {
+            draw_reader(&mut r, &t);
+            let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+            assert_eq!(m.progress.value, 25.0, "pending reading state remains valid");
+            test_cx(&t, |cx| r.receive(Reply::Page(test_page(1, 63)), cx));
+        }
+        let render = |r: &mut Reader| {
+            let (mut canvas, mut text, mut icons) = (
+                crate::gfx::Canvas::new(600, 800),
+                crate::gfx::TextRenderer::new(),
+                crate::gfx::IconRenderer::default(),
+            );
+            let mut hints = vec![];
+            r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            assert!(hints.iter().all(|h| h.mode != RefreshMode::Fast), "lift retires slider Fast debt");
+            canvas.gray_data().to_vec()
+        };
+        let live = render(&mut r);
+        r.after_present();
+        assert_eq!(r.here().unwrap().page, 63);
+        assert_eq!(r.back.as_ref().unwrap().page, 25);
+        let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+        assert_eq!(m.progress.value, 63.0, "landed document, metadata and slider must agree");
+        r.open_menu(&t);
+        assert_eq!(live, render(&mut r), "all menu pixels, including chapter, percent and controls, match reopening");
+    }
+}
+
+#[test]
+fn slider_replies_keep_the_presented_state_and_never_replace_a_newer_draft_or_request() {
+    let t = Theme::for_dpi(150);
+    let (mut r, _) = opened("i3pr-slider-replies");
+    r.open_menu(&t);
+    // Use the production gesture/tick path; no direct assignment of the slider value.
+    let scrub = |r: &mut Reader, fraction: f32, now: Instant| {
+        draw_reader(r, &t);
+        let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+        let rect = m.progress.rect();
+        let p = crate::geom::Point::new(rect.x + (rect.w as f32 * fraction) as i32, rect.center().y);
+        at(now, &t, |cx| {
+            r.on_gesture(Gesture::Down(p), cx);
+            r.on_gesture(Gesture::Tap(p), cx);
+        });
+    };
+    let now = Instant::now();
+    scrub(&mut r, 0.5, now);
+    at(now + Duration::from_millis(250), &t, |cx| {
+        r.on_tick(cx);
+    });
+    let old = r.target;
+    draw_reader(&mut r, &t);
+    let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+    assert_eq!(m.progress.value, 3.0, "delayed reply retains the presented state");
+    scrub(&mut r, 0.8, now + Duration::from_millis(300));
+    let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+    let draft = m.progress.value;
+    // An accepted older reply during the new debounce cannot move that draft.
+    test_cx(&t, |cx| r.receive(Reply::Page(test_page(1, old)), cx));
+    draw_reader(&mut r, &t);
+    let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+    assert_eq!(m.progress.value, draft);
+    r.after_present();
+    at(now + Duration::from_millis(550), &t, |cx| {
+        r.on_tick(cx);
+    });
+    let newest = r.target;
+    assert_ne!(old, newest);
+    test_cx(&t, |cx| {
+        r.receive(Reply::Page(test_page(1, old)), cx);
+        r.receive(Reply::PageFailed { generation: 1, number: old, part: 0, message: "late failure".into() }, cx);
+        r.receive(Reply::Page(test_page(0, newest)), cx);
+        assert_eq!(r.target, newest);
+        assert_eq!(r.shown.as_ref().unwrap().number, old);
+        r.receive(Reply::PageFailed { generation: 1, number: newest, part: 0, message: "failure".into() }, cx);
+        assert_eq!(r.target, old);
+    });
+    draw_reader(&mut r, &t);
+    let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+    assert_eq!(m.progress.value, old as f32, "failure restores the last presented state");
+    scrub(&mut r, 0.95, now + Duration::from_secs(1));
+    at(now + Duration::from_millis(1250), &t, |cx| {
+        r.on_tick(cx);
+    });
+    let final_page = r.target;
+    test_cx(&t, |cx| r.receive(Reply::Page(test_page(1, final_page)), cx));
+    draw_reader(&mut r, &t);
+    r.after_present();
+    assert_eq!(r.here().unwrap().page, final_page);
+    assert_eq!(r.back.as_ref().unwrap().page, 3, "consecutive scrubs retain the first Return anchor");
+    r.open_menu(&t);
+    draw_reader(&mut r, &t);
+    let Overlay::Menu(m) = &r.overlay else { unreachable!() };
+    assert_eq!(m.progress.value, final_page as f32);
 }

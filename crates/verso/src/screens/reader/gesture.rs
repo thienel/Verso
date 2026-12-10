@@ -388,10 +388,11 @@ impl Reader {
                     Some(MenuEvent::ClearReturn) => self.clear_return(),
                     Some(MenuEvent::Page(page)) => self.jump_away_to_page(page, cx),
                     Some(MenuEvent::Chapter(delta)) => {
+                        let page = self.shown.as_ref().map_or(self.target, |p| p.number);
                         let chapter = if delta > 0 {
-                            self.toc.iter().find(|c| c.page > self.target)
+                            self.toc.iter().find(|c| c.page > page)
                         } else {
-                            self.toc.iter().rev().find(|c| c.page < self.target)
+                            self.toc.iter().rev().find(|c| c.page < page)
                         };
                         if let Some(c) = chapter {
                             let (page, position) = (c.page, c.position.clone());

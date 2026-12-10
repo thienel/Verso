@@ -616,6 +616,8 @@ pub enum ScriptStep {
     Tap(Point),
     LongPress(Point),
     HoldDrag(Point, Point),
+    /// Move, wait for inactivity navigation, then lift after the swipe timeout.
+    SlowDrag(Point, Point),
     /// Finger down, never lifted (to capture pressed states).
     Press(Point),
     Swipe(Point, Point),

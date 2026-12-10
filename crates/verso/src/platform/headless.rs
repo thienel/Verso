@@ -93,6 +93,12 @@ impl Headless {
                     touch(&mut events, TouchPhase::Up, b, held_at + Duration::from_millis(650));
                 }
                 ScriptStep::Press(p) => touch(&mut events, TouchPhase::Down, p, t),
+                ScriptStep::SlowDrag(a, b) => {
+                    touch(&mut events, TouchPhase::Down, a, t);
+                    touch(&mut events, TouchPhase::Move, b, t + Duration::from_millis(100));
+                    settles.push(events.len());
+                    touch(&mut events, TouchPhase::Up, b, t + Duration::from_millis(1200));
+                }
                 ScriptStep::Quit => events.push_back(Some(Event::Quit)),
                 ScriptStep::Wake => events.push_back(Some(Event::Wake)),
                 ScriptStep::Settle => settles.push(events.len()),
