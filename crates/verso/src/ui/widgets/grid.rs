@@ -54,6 +54,21 @@ impl Grid {
         Paging::new(self.count, self.cols * self.rows)
     }
 
+    /// Deliberate layout change, measured from complete content/target minima.
+    /// Returns false and exposes no cells when even one complete item cannot fit.
+    pub fn place_measured(&mut self, rect: Rect, min_w: i32, min_h: i32, gap_x: i32, gap_y: i32) -> bool {
+        let anchor = self.paging().range(self.page).start;
+        let cols = crate::ui::layout::whole_capacity(rect.w, min_w, gap_x);
+        let rows = crate::ui::layout::whole_capacity(rect.h, min_h, gap_y);
+        self.cols = cols.max(1);
+        self.rows = rows.max(1);
+        self.place(if cols == 0 || rows == 0 { Rect::default() } else { rect }, gap_x, gap_y);
+        self.page = self.paging().page_of(anchor);
+        self.press = Press::default();
+        self.pressed = None;
+        cols > 0 && rows > 0
+    }
+
     /// The cells on `page`: (item index, rect).
     pub fn cells_for_page(&self, page: usize) -> Vec<(usize, Rect)> {
         self.page_cells(page).collect()
@@ -66,7 +81,7 @@ impl Grid {
 
     fn page_cells(&self, page: usize) -> impl Iterator<Item = (usize, Rect)> + '_ {
         let range = self.paging().range(page);
-        range.clone().map(move |i| (i, self.slot(i - range.start)))
+        range.clone().filter(|_| !self.rect.is_empty()).map(move |i| (i, self.slot(i - range.start)))
     }
 
     fn slot(&self, slot: usize) -> Rect {
@@ -76,7 +91,7 @@ impl Grid {
     /// Item `i`'s cell, if it is on the current page.
     pub fn cell_rect(&self, i: usize) -> Option<Rect> {
         let range = self.paging().range(self.page);
-        range.contains(&i).then(|| self.slot(i - range.start))
+        (!self.rect.is_empty() && range.contains(&i)).then(|| self.slot(i - range.start))
     }
 
     /// The uniform base cell size `(width, height)`, ignoring 1 px remainder
@@ -159,5 +174,22 @@ mod tests {
             assert!((0..12).filter(|i| !on_page(i)).all(|i| g.cell_rect(i).is_none()), "page {page}");
         }
         assert_eq!(g.cells_for_page(0).iter().map(|(_, r)| *r).collect::<Vec<_>>(), g.rect.grid(3, 2, 5, 3));
+    }
+}
+
+#[cfg(test)]
+mod measured_tests {
+    use super::*;
+    #[test]
+    fn measured_capacity_preserves_context_and_never_exposes_partial_cells() {
+        let mut g = Grid::new(20, 1, 1);
+        assert!(g.place_measured(Rect::new(0, 0, 310, 210), 100, 100, 5, 10));
+        assert_eq!(g.paging().per_page, 6);
+        g.page = 1;
+        assert!(g.place_measured(Rect::new(0, 0, 210, 310), 100, 100, 10, 5));
+        assert!(g.paging().range(g.page).contains(&6));
+        assert!(!g.place_measured(Rect::new(0, 0, 99, 210), 100, 100, 5, 10));
+        assert!(g.cells().is_empty());
+        assert!(g.cell_rect(0).is_none());
     }
 }

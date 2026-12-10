@@ -24,6 +24,8 @@ fn label_pad(t: &Theme) -> i32 {
 pub enum Segment {
     Text(String),
     Icon(Icon),
+    /// A frozen choice tile with an icon and a complete measured label.
+    IconText(Icon, String),
     /// Draws its own picture in the segment, in the given gray.
     Glyph(fn(&mut DrawCx, Rect, u8)),
     /// A highlight colour's sample (`DrawCx::swatch`).
@@ -39,6 +41,9 @@ pub struct Segmented {
     pub disabled: Vec<usize>,
     /// Segments share the pill proportionally to label length rather than equally.
     proportional: bool,
+    foundation: bool,
+    control_gap: i32,
+    vertical: bool,
     rect: Rect,
     /// The segment the current touch started on.
     down_on: Option<usize>,
@@ -52,6 +57,9 @@ impl Segmented {
             dot: None,
             disabled: Vec::new(),
             proportional: false,
+            foundation: false,
+            control_gap: 0,
+            vertical: false,
             rect: Rect::default(),
             down_on: None,
         }
@@ -59,6 +67,47 @@ impl Segmented {
 
     pub fn texts(labels: &[&str], selected: usize) -> Self {
         Self::new(labels.iter().map(|s| Segment::Text((*s).to_owned())).collect(), selected)
+    }
+
+    pub fn control(labels: &[&str], selected: usize) -> Self {
+        Self { foundation: true, ..Self::texts(labels, selected) }
+    }
+
+    /// Place only a whole measured group; a false result leaves no live targets.
+    pub fn place_control(&mut self, rect: Rect, t: &Theme, text: &mut crate::gfx::TextRenderer) -> bool {
+        self.down_on = None;
+        if rect.w < self.measured_width(t, text) || rect.h < t.control_target() {
+            self.rect = Rect::default();
+            return false;
+        }
+        self.control_gap = t.mm(2.3);
+        self.place(rect);
+        true
+    }
+
+    /// Measured equal-column width; the host wraps/recomposes the entire group.
+    pub fn measured_width(&self, t: &Theme, text: &mut crate::gfx::TextRenderer) -> i32 {
+        let widest = self
+            .items
+            .iter()
+            .map(|item| match item {
+                Segment::Text(s) | Segment::IconText(_, s) => {
+                    text.width(s, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32
+                        + if matches!(item, Segment::IconText(_, _)) {
+                            match item {
+                                Segment::IconText(icon, _) => super::button::control_icon_size(t, *icon) + t.mm(2.0),
+                                _ => 0,
+                            }
+                        } else {
+                            0
+                        }
+                }
+                _ => t.icon_small,
+            })
+            .max()
+            .unwrap_or(0);
+        let n = self.items.len() as i32;
+        n * (widest + 2 * t.mm(3.0)).max(t.control_target()) + (n - 1).max(0) * t.mm(2.3)
     }
 
     /// Gives longer labels wider segments instead of equal columns.
@@ -75,6 +124,48 @@ impl Segmented {
         self.rect = rect;
     }
 
+    /// Navigation tabs retain the same selection/input owner, with an edge
+    /// indicator rather than a filled choice tile. The host reserves each target.
+    pub fn place_tabs(&mut self, rect: Rect, vertical: bool) {
+        self.vertical = vertical;
+        self.rect = rect;
+        self.control_gap = 0;
+    }
+
+    pub fn draw_tabs(&self, cx: &mut DrawCx) {
+        use crate::ui::theme::{SECONDARY, TypeRole};
+        let t = cx.theme;
+        for (i, (r, item)) in self.segments().zip(&self.items).enumerate() {
+            let selected = i == self.selected;
+            let fg = if selected { INK } else { SECONDARY };
+            let style = t.text(TypeRole::Label).gray(fg);
+            match item {
+                Segment::Text(label) => cx.line(label, style, r, HAlign::Center),
+                Segment::IconText(icon, label) => {
+                    let iw = t.mm(4.6);
+                    if self.vertical {
+                        cx.icon(*icon, Rect { h: r.h / 2, ..r }, iw, fg);
+                        cx.line(label, style, Rect { y: r.y + r.h / 2, h: r.h / 2, ..r }, HAlign::Center);
+                    } else {
+                        let w = cx.text.width(label, style).ceil() as i32;
+                        let x = r.center().x - (iw + t.mm(2.0) + w) / 2;
+                        cx.icon(*icon, Rect::new(x, r.y, iw, r.h), iw, fg);
+                        cx.line(label, style, Rect::new(x + iw + t.mm(2.0), r.y, w + 1, r.h), HAlign::Left);
+                    }
+                }
+                _ => {}
+            }
+            if selected {
+                let line = if self.vertical {
+                    Rect::new(r.right() - t.mm(0.6), r.y + t.mm(3.0), t.mm(0.6), r.h - t.mm(6.0))
+                } else {
+                    Rect::new(r.x, r.bottom() - t.mm(0.6), r.w, t.mm(0.6))
+                };
+                cx.fill(line, INK);
+            }
+        }
+    }
+
     pub fn rect(&self) -> Rect {
         self.rect
     }
@@ -89,8 +180,16 @@ impl Segmented {
         let total: i32 = if self.proportional { self.items.iter().map(weight).sum() } else { 0 };
         let mut acc = 0;
         self.items.iter().enumerate().map(move |(i, item)| {
+            if self.vertical {
+                return Rect::new(
+                    self.rect.x,
+                    self.rect.y + self.rect.h * i as i32 / n as i32,
+                    self.rect.w,
+                    self.rect.h * (i as i32 + 1) / n as i32 - self.rect.h * i as i32 / n as i32,
+                );
+            }
             if !self.proportional {
-                return self.rect.column(n, 0, i);
+                return self.rect.column(n, if self.foundation { self.control_gap } else { 0 }, i);
             }
             let x0 = self.rect.x + self.rect.w * acc / total;
             acc += weight(item);
@@ -100,7 +199,15 @@ impl Segmented {
     }
 
     fn segment_at(&self, p: crate::geom::Point) -> Option<usize> {
+        if self.rect.is_empty() {
+            return None;
+        }
         self.segments().position(|r| r.contains(p)).filter(|i| !self.disabled.contains(i))
+    }
+
+    /// Snapshot for hosts that invalidate only visible state changes.
+    pub fn visual_state(&self) -> (usize, Option<usize>) {
+        (self.selected, self.down_on)
     }
 
     /// Returns the newly selected index when a different segment is tapped.
@@ -158,6 +265,65 @@ impl Segmented {
 
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        if self.foundation {
+            if self.rect.is_empty() {
+                return;
+            }
+            use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, DIVIDER, ROW, TypeRole};
+            for (i, (target, item)) in self.segments().zip(&self.items).enumerate() {
+                let disabled = self.disabled.contains(&i);
+                let selected = i == self.selected;
+                let pressed = self.down_on == Some(i) && !disabled;
+                let r = target.center_box(target.w, t.control_height());
+                let fill = if disabled {
+                    PAPER
+                } else if selected || pressed {
+                    INK_FILL
+                } else {
+                    ROW
+                };
+                let fg = if disabled {
+                    DISABLED_TEXT
+                } else if selected || pressed {
+                    PAPER
+                } else {
+                    INK
+                };
+                cx.canvas.fill_rounded_rect(r, t.control_radius(), fill);
+                cx.canvas.stroke_rounded_rect(
+                    r,
+                    t.control_radius(),
+                    t.hairline as f32,
+                    if disabled {
+                        DISABLED_BORDER
+                    } else if selected || pressed {
+                        INK_FILL
+                    } else {
+                        DIVIDER
+                    },
+                );
+                if pressed {
+                    cx.hint(r, crate::platform::RefreshMode::Fast);
+                }
+                match item {
+                    Segment::Text(s) => {
+                        cx.line(s, t.text(TypeRole::Label).gray(fg), r.inset_xy(t.mm(3.0), 0), HAlign::Center)
+                    }
+                    Segment::IconText(icon, label) => {
+                        let style = t.text(TypeRole::Label).gray(fg);
+                        let w = cx.text.width(label, style).ceil() as i32;
+                        let icon_size = super::button::control_icon_size(t, *icon);
+                        let x = r.center().x - (icon_size + t.mm(2.0) + w) / 2;
+                        cx.icon(*icon, Rect::new(x, r.y, icon_size, r.h), icon_size, fg);
+                        cx.line(label, style, Rect::new(x + icon_size + t.mm(2.0), r.y, w + 1, r.h), HAlign::Left);
+                    }
+                    Segment::Icon(icon) => cx.icon(*icon, r, t.icon_small, fg),
+                    Segment::Glyph(draw) => draw(cx, r, fg),
+                    Segment::Swatch(tint) => cx.swatch(r.center_box(t.mm(9.0), t.icon_small), *tint, fg),
+                }
+            }
+            return;
+        }
         let radius = self.rect.h as f32 / 2.0;
         cx.canvas.fill_rounded_rect(self.rect, radius, PAPER);
         let segs = self.segments();
@@ -230,6 +396,10 @@ impl Segmented {
                     } else {
                         cx.line(s, style.gray(fg), inner, HAlign::Center);
                     }
+                }
+                Segment::IconText(icon, label) => {
+                    cx.icon(*icon, seg, t.icon_small, fg);
+                    cx.line(label, style.gray(fg), seg, HAlign::Right);
                 }
                 Segment::Icon(icon) => cx.icon(*icon, seg, t.icon_small, fg),
                 Segment::Glyph(draw) => draw(cx, seg, fg),

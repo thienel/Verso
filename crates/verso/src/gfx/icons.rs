@@ -8,10 +8,15 @@ use resvg::{tiny_skia, usvg};
 use super::Canvas;
 use crate::geom::Rect;
 
-/// The Lucide icons in `assets/icons/`.
+/// Monochrome UI icons in `assets/icons/`.
 #[allow(dead_code)] // some are for screens still to come (library, settings)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
+    /// Frozen reader-format glyphs, retained from the approved reference.
+    AlignLeft,
+    AlignJustify,
+    ParagraphIndent,
+    ParagraphSpaced,
     ArrowLeft,
     ChevronLeft,
     ChevronRight,
@@ -87,7 +92,11 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 57] = [
+    pub const ALL: [Icon; 61] = [
+        Icon::AlignLeft,
+        Icon::AlignJustify,
+        Icon::ParagraphIndent,
+        Icon::ParagraphSpaced,
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -149,6 +158,11 @@ impl Icon {
 
     fn svg(self) -> &'static str {
         match self {
+            Icon::AlignLeft => include_str!("../../../../assets/icons/align-left.svg"),
+            Icon::AlignJustify => include_str!("../../../../assets/icons/align-justify.svg"),
+            Icon::ParagraphIndent => include_str!("../../../../assets/icons/paragraph-indent.svg"),
+            Icon::ParagraphSpaced => include_str!("../../../../assets/icons/paragraph-spaced.svg"),
+
             Icon::ArrowLeft => include_str!("../../../../assets/icons/arrow-left.svg"),
             Icon::ChevronLeft => include_str!("../../../../assets/icons/chevron-left.svg"),
             Icon::ChevronRight => include_str!("../../../../assets/icons/chevron-right.svg"),

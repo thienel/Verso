@@ -56,6 +56,13 @@ come from `platform::storage::paths()` and the device's name in text from
 opens; the Wi-Fi page writes `{{DEVICE}}`); don't hardcode `/mnt/us`, "Kindle"
 or add `cfg(feature = "kindle")` above `platform/`.
 
+Redesign widgets opt in through `control` constructors; incumbent callers retain
+existing metrics. Measure labels/groups before placing them. Reserve complete hit
+targets independently of visible bounds; never overlap expanded targets. Layout's
+whole-item/group capacity and List/Grid measured placement reject partial items.
+Reserve adjustment/footer zones before measuring capacity; a child opening does
+not repaginate its parent's collection. Font roles stay independent of document type.
+
 Settings pages are data (`screens/settings/`): sections of rows built from the
 stored settings and the page's state, which search also indexes, so a new
 setting is one row rather than drawing and touch code. `SettingsPage` builds

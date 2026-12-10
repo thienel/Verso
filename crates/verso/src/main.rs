@@ -10,7 +10,7 @@
 //! `--device pw6` (or another preset: `basic-167`, `oasis3`, `colorsoft`,
 //! `clara-bw`, `libra-colour`, …) picks the simulated Kindle or Kobo, with
 //! or without a window (platform/sim_device.rs).
-//! Desktop `--screen typography` shows isolated metrics/type specimens.
+//! Desktop `--screen typography` and `--screen controls` show isolated foundation specimens.
 //! `VERSO_WHATS_NEW_FROM=<version>` shows "What's new" since that version.
 
 // The Kobo backend is a stub that refuses to run until the Kobo display
@@ -253,6 +253,10 @@ fn start_screens(
     }
     Ok(vec![match name {
         "gallery" => Box::new(screens::gallery::Gallery::new(theme, rect, worker)),
+        #[cfg(feature = "desktop")]
+        "controls" | "controls-format" | "controls-inherited" => {
+            Box::new(screens::controls::Controls::new(rect, name != "controls", name == "controls-inherited"))
+        }
         #[cfg(feature = "desktop")]
         "typography" => Box::new(screens::typography::Typography::new(rect)),
         "home" | "library" | "books" | "reader" => {

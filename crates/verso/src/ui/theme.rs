@@ -108,7 +108,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Physical proposals for I2.1 owner review. At 300 dpi the 10.5 pt
+    /// Approved initial I2.1 physical foundation. At 300 dpi the 10.5 pt
     /// label is 44 px, independently of portrait, landscape or panel width.
     /// The frozen 13 px label is an optical reference, never a global scale.
     pub fn text(&self, role: TypeRole) -> TextStyle {
@@ -125,6 +125,18 @@ impl Theme {
         };
         let style = TextStyle::new(self.pt(pt), weight, family).gray(gray).tracking(tracking).leading(leading);
         if matches!(role, TypeRole::Value) { style.tabular_numbers() } else { style }
+    }
+
+    /// Adopted controls preserve the frozen 44 px target proposal at PW5
+    /// optical scale (12.8 mm), rather than reducing it to the initial 9 mm.
+    pub fn control_target(&self) -> i32 {
+        self.mm(12.8).max(self.target)
+    }
+    pub fn control_height(&self) -> i32 {
+        self.mm(10.5)
+    }
+    pub fn control_radius(&self) -> f32 {
+        self.mm(0.9) as f32
     }
 
     pub fn space(&self, space: Space) -> i32 {

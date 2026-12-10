@@ -214,10 +214,36 @@ impl List {
         Paging::new(self.rows.len(), (self.rect.h / self.row_h).max(1) as usize)
     }
 
+    /// Measure all complete label/value pairs before choosing columns.
+    pub fn selector_width(&self, t: &Theme, text: &mut crate::gfx::TextRenderer) -> i32 {
+        self.rows
+            .iter()
+            .map(|row| {
+                text.width(&row.label, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32
+                    + row.value.as_ref().map_or(0, |v| {
+                        text.width(v, t.text(crate::ui::theme::TypeRole::Value)).ceil() as i32 + t.mm(3.0)
+                    })
+                    + 2 * t.mm(3.0)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Deliberate size/orientation change keeps the previously first item visible.
+    pub fn place_measured(&mut self, rect: Rect, row_h: i32, pad: i32) -> bool {
+        let anchor = self.paging().range(self.page).start;
+        self.place(rect, row_h, pad);
+        self.page = self.paging().page_of(anchor);
+        self.press = Press::default();
+        self.pressed = None;
+        self.fits()
+    }
+
     /// The visible rows: (index, rect).
-    fn visible(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
+    pub fn visible(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
         self.paging()
             .range(self.page)
+            .filter(|_| self.fits())
             .enumerate()
             .map(|(k, i)| (i, Rect::new(self.rect.x, self.rect.y + k as i32 * self.row_h, self.rect.w, self.row_h)))
     }
@@ -312,6 +338,62 @@ impl List {
 
     fn pressed_part(&self, index: usize) -> Option<Part> {
         self.pressed.filter(|(i, _)| *i == index && self.press.is_down()).map(|(_, part)| part)
+    }
+
+    /// Compact visual selectors in separately reserved normal-height targets.
+    /// Selected state uses fill alone, without a redundant checkmark.
+    pub fn draw_selectors(&self, cx: &mut DrawCx, selected: Option<usize>) {
+        use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, DIVIDER, ROW, TypeRole};
+        let t = cx.theme;
+        for (i, target) in self.visible() {
+            let row = &self.rows[i];
+            let r = target.center_box(target.w, t.mm(9.3));
+            let active = row.enabled && (selected == Some(i) || self.is_pressed(i));
+            cx.canvas.fill_rounded_rect(
+                r,
+                t.control_radius(),
+                if active {
+                    INK_FILL
+                } else if row.enabled {
+                    ROW
+                } else {
+                    PAPER
+                },
+            );
+            cx.canvas.stroke_rounded_rect(
+                r,
+                t.control_radius(),
+                t.hairline as f32,
+                if active {
+                    INK_FILL
+                } else if row.enabled {
+                    DIVIDER
+                } else {
+                    DISABLED_BORDER
+                },
+            );
+            if self.is_pressed(i) && row.enabled {
+                cx.hint(r, RefreshMode::Fast);
+            }
+            let fg = if !row.enabled {
+                DISABLED_TEXT
+            } else if active {
+                PAPER
+            } else {
+                INK
+            };
+            let inner = r.inset_xy(t.mm(3.0), 0);
+            let value_w = row.value.as_ref().map_or(0, |v| cx.text.width(v, t.text(TypeRole::Value)).ceil() as i32);
+            cx.line(
+                &row.label,
+                t.text(TypeRole::Label).gray(fg),
+                Rect { w: inner.w - value_w - t.mm(3.0), ..inner },
+                HAlign::Left,
+            );
+            if let Some(value) = &row.value {
+                cx.line(value, t.text(TypeRole::Value).gray(fg), inner, HAlign::Right);
+            }
+        }
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
@@ -614,5 +696,22 @@ mod tests {
         l.rows[0].enabled = false;
         assert_eq!(tap(&mut l, Point::new(5, 150)), None);
         assert_eq!(tap(&mut l, Point::new(460, 150)), None);
+    }
+}
+
+#[cfg(test)]
+mod measured_tests {
+    use super::*;
+    #[test]
+    fn short_area_is_inert_and_rotation_keeps_the_first_item_visible() {
+        let mut l = List::new((0..20).map(|i| Row::new(i.to_string())).collect());
+        assert!(l.place_measured(Rect::new(0, 0, 500, 400), 100, 0));
+        l.page = 2;
+        assert!(l.place_measured(Rect::new(0, 0, 400, 500), 100, 0));
+        assert!(l.paging().range(l.page).contains(&8));
+        assert!(!l.place_measured(Rect::new(0, 0, 500, 99), 100, 0));
+        assert_eq!(l.visible().count(), 0);
+        assert_eq!(l.on_gesture(&Gesture::Down(Point::new(20, 20))), None);
+        assert_eq!(l.on_gesture(&Gesture::Tap(Point::new(20, 20))), None);
     }
 }

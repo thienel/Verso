@@ -14,6 +14,8 @@ pub enum ButtonKind {
     Primary,
     /// Black outline.
     Secondary,
+    /// Borderless action; keeps its full reserved touch target.
+    Text,
 }
 
 /// The style and side padding for a button label in a button `width` wide.
@@ -38,11 +40,25 @@ pub fn fit_label(
     (style, pad)
 }
 
+/// The frozen reader-format glyphs use a 24 px optical box, independently
+/// of the smaller accessory icon and the control's touch target.
+pub(crate) fn control_icon_size(t: &Theme, icon: Icon) -> i32 {
+    match icon {
+        Icon::AlignLeft | Icon::AlignJustify | Icon::ParagraphIndent | Icon::ParagraphSpaced => t.mm(7.0),
+        _ => t.icon_small,
+    }
+}
+
 pub struct Button {
     pub label: String,
     pub icon: Option<Icon>,
     pub kind: ButtonKind,
     pub enabled: bool,
+    /// Persistent choice state; independent multiple choices may show a check.
+    pub selected: bool,
+    pub check: bool,
+    choice: bool,
+    foundation: bool,
     rect: Rect,
     hit: Rect,
     press: Press,
@@ -55,10 +71,23 @@ impl Button {
             icon: None,
             kind,
             enabled: true,
+            selected: false,
+            check: false,
+            choice: false,
+            foundation: false,
             rect: Rect::default(),
             hit: Rect::default(),
             press: Press::default(),
         }
+    }
+
+    /// Frozen rectangular control, with measured labels at their semantic size.
+    pub fn control(label: impl Into<String>, kind: ButtonKind) -> Self {
+        Self { foundation: true, ..Self::new(label, kind) }
+    }
+
+    pub fn choice(label: impl Into<String>, selected: bool) -> Self {
+        Self { choice: true, selected, ..Self::control(label, ButtonKind::Secondary) }
     }
 
     pub fn with_icon(mut self, icon: Icon) -> Self {
@@ -73,7 +102,18 @@ impl Button {
 
     pub fn place(&mut self, rect: Rect, theme: &Theme) {
         self.rect = rect;
-        self.hit = rect.at_least(theme.target, theme.target);
+        let target = if self.foundation { theme.control_target() } else { theme.target };
+        self.hit = rect.at_least(target, target);
+    }
+
+    pub fn measured_width(&self, text: &mut TextRenderer, theme: &Theme) -> i32 {
+        let style = if self.foundation { theme.text(TypeRole::Label) } else { theme.button };
+        text.width(&self.label, style).ceil() as i32
+            + 2 * theme.mm(3.0)
+            + self.icon.map_or(0, |icon| {
+                (if self.foundation { control_icon_size(theme, icon) } else { theme.icon_small }) + theme.mm(2.0)
+            })
+            + if self.check { theme.mm(6.0) } else { 0 }
     }
 
     pub fn rect(&self) -> Rect {
@@ -118,7 +158,11 @@ impl Button {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
-        self.draw_style(cx, cx.theme.button, INK3, LINE);
+        if self.foundation {
+            self.draw_with_role(cx, TypeRole::Label);
+        } else {
+            self.draw_style(cx, cx.theme.button, INK3, LINE);
+        }
     }
 
     /// Adopt a semantic Theme role without changing incumbent button callers.
@@ -126,12 +170,21 @@ impl Button {
         self.draw_style(cx, cx.theme.text(role), DISABLED_TEXT, DISABLED_BORDER);
     }
 
+    /// Font-preview actions can use an explicit document/serif style without
+    /// changing interface roles or the configured interface font.
+    pub fn draw_with_style(&self, cx: &mut DrawCx, style: TextStyle) {
+        self.draw_style(cx, style, DISABLED_TEXT, DISABLED_BORDER);
+    }
+
     fn draw_style(&self, cx: &mut DrawCx, style: TextStyle, disabled_text: u8, disabled_border: u8) {
         let t = cx.theme;
-        let (r, radius, border) = (self.rect, t.radius, t.border as f32);
+        let (r, radius, border) =
+            (self.rect, if self.foundation { t.control_radius() } else { t.radius }, t.border as f32);
         let pressed = self.press.is_down();
         let fg = if !self.enabled {
-            cx.canvas.stroke_rounded_rect(r, radius, border, disabled_border);
+            if self.kind != ButtonKind::Text {
+                cx.canvas.stroke_rounded_rect(r, radius, border, disabled_border);
+            }
             disabled_text
         } else if pressed {
             // Inverted: a primary button turns white with an outline.
@@ -141,11 +194,18 @@ impl Button {
                     cx.canvas.stroke_rounded_rect(r, radius, border, INK);
                     INK
                 }
-                ButtonKind::Secondary => {
+                ButtonKind::Secondary | ButtonKind::Text => {
                     cx.canvas.fill_rounded_rect(r, radius, INK_FILL);
                     PAPER
                 }
             }
+        } else if self.foundation && self.selected {
+            cx.canvas.fill_rounded_rect(r, radius, INK_FILL);
+            PAPER
+        } else if self.foundation && self.choice {
+            cx.canvas.fill_rounded_rect(r, radius, crate::ui::theme::ROW);
+            cx.canvas.stroke_rounded_rect(r, radius, t.hairline as f32, crate::ui::theme::DIVIDER);
+            INK
         } else {
             match self.kind {
                 ButtonKind::Primary => {
@@ -156,21 +216,34 @@ impl Button {
                     cx.canvas.stroke_rounded_rect(r, radius, border, INK);
                     INK
                 }
+                ButtonKind::Text => INK,
             }
         };
+        if self.foundation && self.check && self.selected && self.enabled {
+            cx.icon(Icon::Check, Rect::new(r.right() - t.mm(8.0), r.y, t.mm(6.0), r.h), t.mm(3.5), fg);
+        }
+        let r = if self.foundation && self.check { Rect { w: r.w - t.mm(6.0), ..r } } else { r };
         let style = style.gray(fg);
         let Some(icon) = self.icon else {
-            let (style, pad) = fit_label(cx.text, &self.label, style, r.w, t);
+            let (style, pad) =
+                if self.foundation { (style, t.mm(3.0)) } else { fit_label(cx.text, &self.label, style, r.w, t) };
             cx.line(&self.label, style, r.inset_xy(pad, 0), HAlign::Center);
             return;
         };
         // Icon and label, centred together.
         let gap = t.mm(2.0);
-        let max_text = (r.w - t.icon_small - gap - 2 * t.mm(2.0)).max(0);
+        let icon_size = if self.foundation { control_icon_size(t, icon) } else { t.icon_small };
+        let max_text = (r.w - icon_size - gap - 2 * t.mm(2.0)).max(0);
         let text_w = (cx.text.width(&self.label, style).ceil() as i32).min(max_text);
-        let x = r.center().x - (t.icon_small + gap + text_w) / 2;
-        let icon_rect = Rect::new(x, r.y, t.icon_small, r.h);
-        cx.icon(icon, icon_rect, t.icon_small, fg);
+        let x =
+            if self.foundation && self.check { r.x + t.mm(3.0) } else { r.center().x - (icon_size + gap + text_w) / 2 };
+        if self.kind == ButtonKind::Text {
+            cx.icon(icon, Rect::new(r.right() - icon_size, r.y, icon_size, r.h), icon_size, fg);
+            cx.line(&self.label, style, Rect::new(r.x, r.y, r.w - icon_size - gap, r.h), HAlign::Right);
+            return;
+        }
+        let icon_rect = Rect::new(x, r.y, icon_size, r.h);
+        cx.icon(icon, icon_rect, icon_size, fg);
         cx.line(&self.label, style, Rect::new(icon_rect.right() + gap, r.y, text_w + 2, r.h), HAlign::Left);
     }
 }
@@ -186,6 +259,7 @@ pub struct IconButton {
     pub size: Option<i32>,
     /// Circular press highlight (radius = height / 2) instead of `theme.radius`.
     pub round: bool,
+    foundation: bool,
     rect: Rect,
     press: Press,
 }
@@ -198,9 +272,14 @@ impl IconButton {
             dimmed: false,
             size: None,
             round: false,
+            foundation: false,
             rect: Rect::default(),
             press: Press::default(),
         }
+    }
+
+    pub fn control(icon: Icon) -> Self {
+        Self { foundation: true, ..Self::new(icon) }
     }
 
     /// `rect` is the touch target; the icon is centred in it.
@@ -214,7 +293,8 @@ impl IconButton {
 
     /// Places a target-sized button centred on `center`.
     pub fn place_at(&mut self, center: crate::geom::Point, theme: &Theme) {
-        self.rect = Rect::centered(center, theme.target, theme.target);
+        let target = if self.foundation { theme.control_target() } else { theme.target };
+        self.rect = Rect::centered(center, target, target);
     }
 
     pub fn rect(&self) -> Rect {
@@ -232,7 +312,7 @@ impl IconButton {
     pub fn draw(&self, cx: &mut DrawCx) {
         let size = self.size.unwrap_or(cx.theme.icon);
         let fg = if !self.enabled || self.dimmed && !self.press.is_down() {
-            INK3
+            if self.foundation { DISABLED_TEXT } else { INK3 }
         } else if self.press.is_down() {
             let radius = if self.round { self.rect.h as f32 / 2.0 } else { cx.theme.radius };
             cx.canvas.fill_rounded_rect(self.rect, radius, INK_FILL);
@@ -306,5 +386,31 @@ mod tests {
         // 40 px tall, but a finger 30 px below the top edge still hits it.
         b.on_gesture(&Gesture::Down(Point::new(130, 70)));
         assert!(b.on_gesture(&Gesture::Tap(Point::new(130, 70))));
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use crate::gfx::{Canvas, IconRenderer};
+    #[test]
+    fn controls_keep_gray_states_and_tight_fast_hints() {
+        let t = Theme::for_dpi(300);
+        let (mut canvas, mut text, mut icons, mut hints) =
+            (Canvas::new(800, 400), TextRenderer::new(), IconRenderer::default(), Vec::new());
+        let mut b = Button::choice("Indent", true);
+        let r = Rect::new(100, 100, 500, t.control_height());
+        b.place(r, &t);
+        let pixel = |c: &Canvas| c.gray_data()[(r.y + 20) as usize * 800 + (r.x + 40) as usize];
+        b.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        assert_eq!(pixel(&canvas), INK_FILL, "selection never uses pure black fill");
+        b.selected = false;
+        b.on_gesture(&Gesture::Down(b.hit_rect().center()));
+        b.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        assert!(hints.iter().any(|h| h.rect == r && h.mode == RefreshMode::Fast));
+        b.enabled = false;
+        assert!(!b.on_gesture(&Gesture::Tap(b.hit_rect().center())));
+        assert!(!b.is_pressed());
+        assert_eq!(b.hit_rect().h, t.control_target());
     }
 }

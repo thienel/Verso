@@ -4,6 +4,8 @@
 
 pub mod books;
 pub mod contents;
+#[cfg(feature = "desktop")]
+pub mod controls;
 pub mod developer;
 pub mod dictionaries;
 pub mod dictionary;
