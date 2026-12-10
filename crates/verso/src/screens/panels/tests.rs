@@ -202,3 +202,27 @@ fn custom_font_conflicts_are_reported_without_changing_fixed_composition() {
         }
     }
 }
+
+#[test]
+fn note_return_cannot_save_and_panel_save_tracks_blank_state() {
+    let t = Theme::for_dpi(167);
+    let mut text = TextRenderer::new();
+    let mut p = Panels::new(Rect::new(0, 0, 600, 800), Kind::Note);
+    p.input(TextInput::Clear);
+    p.layout(&t, &mut text);
+    assert!(!p.buttons[0].enabled);
+    p.input(TextInput::Insert("\n".into()));
+    p.layout(&t, &mut text);
+    assert!(!p.state.closed && !p.buttons[0].enabled);
+    p.input(TextInput::Insert("draft".into()));
+    p.layout(&t, &mut text);
+    p.input(TextInput::Submit);
+    assert!(!p.state.closed && p.buttons[0].enabled);
+    let before = p.area.state();
+    p.input(TextInput::Dismiss);
+    p.layout(&t, &mut text);
+    assert_eq!(p.area.state(), before);
+    let at = p.buttons[0].rect().center();
+    tap(&mut p, at, &t, &mut text);
+    assert!(p.state.closed);
+}

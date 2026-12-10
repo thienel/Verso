@@ -1,7 +1,7 @@
 //! A multi-line box that wraps its text, for notes. Editing shares the
 //! single-line field's grapheme-safe logic, and the box scrolls to keep the
-//! cursor in view. There is no newline key; line breaks already in a value
-//! (an imported note) are kept.
+//! cursor in view. Adopted multiline editing accepts newline and selected-range
+//! replacement; legacy edit callers retain their single-line input filtering.
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text_field;
@@ -16,6 +16,7 @@ use crate::ui::widget::{DrawCx, Press, PressEvent};
 pub struct TextArea {
     value: String,
     cursor: usize,
+    selection: Option<(usize, usize)>,
     rect: Rect,
     press: Press,
     /// The first wrapped line shown.
@@ -32,12 +33,18 @@ impl TextArea {
         Self { placeholder, limit, ..Self::default() }
     }
     pub fn state(&self) -> text_field::EditState {
-        text_field::EditState { value: self.value.clone(), cursor: self.cursor, scroll: self.scroll }
+        text_field::EditState {
+            value: self.value.clone(),
+            cursor: self.cursor,
+            scroll: self.scroll,
+            selection: self.selection,
+        }
     }
     pub fn restore(&mut self, state: &text_field::EditState) {
         self.set_value(&state.value);
         self.cursor = text_field::snap(&self.value, state.cursor.min(self.value.len()));
         self.scroll = state.scroll;
+        self.selection = state.selection;
         self.press = Press::default();
     }
     pub fn value(&self) -> &str {
@@ -48,6 +55,7 @@ impl TextArea {
         self.value.clear();
         self.cursor = 0;
         self.scroll = 0;
+        self.selection = None;
         let mut count = 0;
         for g in text.graphemes(true) {
             count += g.chars().count();
@@ -91,6 +99,64 @@ impl TextArea {
         }
         text_field::edit(&mut self.value, &mut self.cursor, input)
     }
+    /// Set an existing host selection; offsets must be grapheme boundaries.
+    pub fn select(&mut self, start: usize, end: usize) -> bool {
+        let boundary = |n| n == self.value.len() || self.value.grapheme_indices(true).any(|(i, _)| i == n);
+        if start > end || !boundary(start) || !boundary(end) {
+            return false;
+        }
+        self.cursor = end;
+        self.selection = (start != end).then_some((start, end));
+        true
+    }
+
+    /// Multiline context only: preserve hard breaks, replace a selected range
+    /// atomically, and count newlines toward the existing scalar limit.
+    pub fn edit_multiline(&mut self, input: &TextInput) -> bool {
+        if let TextInput::Insert(insert) = input {
+            let (start, end) = self.selection.unwrap_or((self.cursor, self.cursor));
+            let room = self.limit.saturating_sub(self.value.chars().count() - self.value[start..end].chars().count());
+            let mut taken = String::new();
+            for g in insert.graphemes(true) {
+                let clean: String = g.chars().filter(|c| *c == '\n' || !c.is_control()).collect();
+                if taken.chars().count() + clean.chars().count() > room {
+                    break;
+                }
+                taken.push_str(&clean);
+            }
+            if taken.is_empty() {
+                return false;
+            }
+            self.value.replace_range(start..end, &taken);
+            self.cursor = text_field::snap(&self.value, start + taken.len());
+            self.selection = None;
+            return true;
+        }
+        if let Some((start, end)) = self.selection.take() {
+            match input {
+                TextInput::Backspace | TextInput::Delete => {
+                    self.value.replace_range(start..end, "");
+                    self.cursor = start;
+                    return true;
+                }
+                TextInput::Left => {
+                    self.cursor = start;
+                    return false;
+                }
+                TextInput::Right => {
+                    self.cursor = end;
+                    return false;
+                }
+                TextInput::Submit | TextInput::Dismiss => {
+                    self.selection = Some((start, end));
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        self.edit(input)
+    }
+
     pub fn draw_editor(&mut self, cx: &mut DrawCx) {
         self.draw_with_style(
             cx,
@@ -305,5 +371,34 @@ mod tests {
         let (mx_o, my_o) = drawn_caret_pos(&mut mixed, &mut text, &t);
         assert_eq!(my_h, my_o);
         assert!(mx_o > mx_h, "advancing in wrapped embedded LTR should move caret right: {mx_h} -> {mx_o}");
+    }
+}
+
+#[cfg(test)]
+mod multiline_tests {
+    use super::*;
+    #[test]
+    fn return_replaces_selection_preserves_context_and_never_submits() {
+        let mut a = TextArea::new("Note", 10);
+        a.set_value("AéBC");
+        a.edit_multiline(&TextInput::Left);
+        assert!(a.edit_multiline(&TextInput::Insert("\n".into())));
+        assert_eq!(a.value(), "AéB\nC");
+        assert!(a.select(1, 5));
+        a.edit_multiline(&TextInput::Insert("\n".into()));
+        assert_eq!(a.value(), "A\n\nC");
+        let state = a.state();
+        assert!(!a.edit_multiline(&TextInput::Submit));
+        let mut rebuilt = TextArea::new("Note", 10);
+        rebuilt.restore(&state);
+        assert_eq!(rebuilt.state(), state);
+        assert!(rebuilt.select(1, 3));
+        let state = rebuilt.state();
+        rebuilt.restore(&state);
+        rebuilt.edit_multiline(&TextInput::Backspace);
+        assert_eq!(rebuilt.value(), "AC");
+        let mut legacy = TextArea::new("Legacy", 10);
+        legacy.edit(&TextInput::Insert("A\nB".into()));
+        assert_eq!(legacy.value(), "AB");
     }
 }

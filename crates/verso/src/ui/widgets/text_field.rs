@@ -16,6 +16,7 @@ pub struct EditState {
     pub value: String,
     pub cursor: usize,
     pub scroll: usize,
+    pub selection: Option<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -39,7 +40,7 @@ impl TextField {
         Self { reference: true, ..Self::new(placeholder) }
     }
     pub fn state(&self) -> EditState {
-        EditState { value: self.value.clone(), cursor: self.cursor, scroll: 0 }
+        EditState { value: self.value.clone(), cursor: self.cursor, scroll: 0, selection: None }
     }
     pub fn restore(&mut self, state: &EditState) {
         self.value.clone_from(&state.value);
