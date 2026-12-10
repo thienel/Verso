@@ -1,5 +1,7 @@
 //! Buttons with a label (and optional icon), and icon-only buttons.
 //! Pressed means inverted, refreshed with `Fast`; it acts when the finger lifts.
+//! Adopted controls use frozen reference geometry and explicit disjoint hit
+//! allocations; legacy callers retain their physical metrics and fit behavior.
 
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer, TextStyle};
@@ -44,7 +46,7 @@ pub fn fit_label(
 /// of the smaller accessory icon and the control's touch target.
 pub(crate) fn control_icon_size(t: &Theme, icon: Icon) -> i32 {
     match icon {
-        Icon::AlignLeft | Icon::AlignJustify | Icon::ParagraphIndent | Icon::ParagraphSpaced => t.mm(7.0),
+        Icon::AlignLeft | Icon::AlignJustify | Icon::ParagraphIndent | Icon::ParagraphSpaced => t.px(24.0),
         _ => t.icon_small,
     }
 }
@@ -100,20 +102,34 @@ impl Button {
         self
     }
 
+    /// Adopted controls keep this exact allocation; use `place_with_hit` to
+    /// reserve safe expansion separately. Legacy buttons retain the 9 mm floor.
     pub fn place(&mut self, rect: Rect, theme: &Theme) {
         self.rect = rect;
         let target = if self.foundation { theme.control_target() } else { theme.target };
-        self.hit = rect.at_least(target, target);
+        self.hit = if self.foundation { rect } else { rect.at_least(target, target) };
+    }
+
+    /// Expand only inside space already allocated by the host. A disjoint
+    /// allocation is the host's responsibility; visual geometry never changes.
+    pub fn place_with_hit(&mut self, visual: Rect, hit: Rect) -> bool {
+        if visual.is_empty() || !hit.contains_rect(&visual) {
+            return false;
+        }
+        self.rect = visual;
+        self.hit = hit;
+        true
     }
 
     pub fn measured_width(&self, text: &mut TextRenderer, theme: &Theme) -> i32 {
         let style = if self.foundation { theme.text(TypeRole::Label) } else { theme.button };
         text.width(&self.label, style).ceil() as i32
-            + 2 * theme.mm(3.0)
+            + 2 * if self.foundation { theme.px(12.0) } else { theme.mm(3.0) }
             + self.icon.map_or(0, |icon| {
-                (if self.foundation { control_icon_size(theme, icon) } else { theme.icon_small }) + theme.mm(2.0)
+                (if self.foundation { control_icon_size(theme, icon) } else { theme.icon_small })
+                    + if self.foundation { theme.px(8.0) } else { theme.mm(2.0) }
             })
-            + if self.check { theme.mm(6.0) } else { 0 }
+            + if self.check { theme.px(32.0) } else { 0 }
     }
 
     pub fn rect(&self) -> Rect {
@@ -204,7 +220,7 @@ impl Button {
             PAPER
         } else if self.foundation && self.choice {
             cx.canvas.fill_rounded_rect(r, radius, crate::ui::theme::ROW);
-            cx.canvas.stroke_rounded_rect(r, radius, t.hairline as f32, crate::ui::theme::DIVIDER);
+            cx.canvas.stroke_rounded_rect(r, radius, t.hairline as f32, crate::ui::theme::RULE);
             INK
         } else {
             match self.kind {
@@ -220,23 +236,26 @@ impl Button {
             }
         };
         if self.foundation && self.check && self.selected && self.enabled {
-            cx.icon(Icon::Check, Rect::new(r.right() - t.mm(8.0), r.y, t.mm(6.0), r.h), t.mm(3.5), fg);
+            cx.icon(Icon::Check, Rect::new(r.right() - t.px(24.0), r.y, t.px(12.0), r.h), t.px(12.0), fg);
         }
-        let r = if self.foundation && self.check { Rect { w: r.w - t.mm(6.0), ..r } } else { r };
+        let r = if self.foundation && self.check { Rect { w: r.w - t.px(32.0), ..r } } else { r };
         let style = style.gray(fg);
         let Some(icon) = self.icon else {
             let (style, pad) =
-                if self.foundation { (style, t.mm(3.0)) } else { fit_label(cx.text, &self.label, style, r.w, t) };
+                if self.foundation { (style, t.px(12.0)) } else { fit_label(cx.text, &self.label, style, r.w, t) };
             cx.line(&self.label, style, r.inset_xy(pad, 0), HAlign::Center);
             return;
         };
         // Icon and label, centred together.
-        let gap = t.mm(2.0);
+        let gap = if self.foundation { t.px(if self.kind == ButtonKind::Text { 4.0 } else { 8.0 }) } else { t.mm(2.0) };
         let icon_size = if self.foundation { control_icon_size(t, icon) } else { t.icon_small };
-        let max_text = (r.w - icon_size - gap - 2 * t.mm(2.0)).max(0);
+        let max_text = (r.w - icon_size - gap - 2 * if self.foundation { t.px(12.0) } else { t.mm(2.0) }).max(0);
         let text_w = (cx.text.width(&self.label, style).ceil() as i32).min(max_text);
-        let x =
-            if self.foundation && self.check { r.x + t.mm(3.0) } else { r.center().x - (icon_size + gap + text_w) / 2 };
+        let x = if self.foundation && self.check {
+            r.x + t.px(12.0)
+        } else {
+            r.center().x - (icon_size + gap + text_w) / 2
+        };
         if self.kind == ButtonKind::Text {
             cx.icon(icon, Rect::new(r.right() - icon_size, r.y, icon_size, r.h), icon_size, fg);
             cx.line(&self.label, style, Rect::new(r.x, r.y, r.w - icon_size - gap, r.h), HAlign::Right);
@@ -248,7 +267,8 @@ impl Button {
     }
 }
 
-/// A 5 mm icon in a 9 mm touch target.
+/// Icon-only action. Legacy metrics are physical; adopted controls use the
+/// reference Theme and a separately allocated target around the visible glyph.
 pub struct IconButton {
     pub icon: Icon,
     pub enabled: bool,
@@ -400,7 +420,7 @@ mod control_tests {
             (Canvas::new(800, 400), TextRenderer::new(), IconRenderer::default(), Vec::new());
         let mut b = Button::choice("Indent", true);
         let r = Rect::new(100, 100, 500, t.control_height());
-        b.place(r, &t);
+        assert!(b.place_with_hit(r, r.at_least(t.control_target(), t.control_target())));
         let pixel = |c: &Canvas| c.gray_data()[(r.y + 20) as usize * 800 + (r.x + 40) as usize];
         b.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert_eq!(pixel(&canvas), INK_FILL, "selection never uses pure black fill");

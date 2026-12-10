@@ -1,4 +1,6 @@
-//! [smaller] value [larger], in a pill outline. Holding a side repeats.
+//! [smaller] value [larger]. Legacy controls use a pill outline; adopted
+//! controls retain the frozen separated 36 px squares in 40 px allocations.
+//! Holding a side repeats; visual geometry never depends on physical minima.
 
 use std::time::{Duration, Instant};
 
@@ -64,11 +66,10 @@ impl Stepper {
         Self { foundation: true, ..Self::new(label(), label(), value) }
     }
 
-    /// 40 px side targets, 44 px fixed value, two 8 px gaps at PW5 optical scale.
-    /// The target is never reduced below the incumbent 9 mm proposal.
+    /// Frozen 40 px side allocations, 44 px value and two 8 px gaps.
+    /// Physical size is reported by the host, never enforced over the design.
     pub fn control_size(t: &Theme) -> (i32, i32) {
-        let side = t.mm(11.6).max(t.target);
-        (2 * side + t.mm(12.8) + 2 * t.mm(2.3), side)
+        (t.px(140.0), t.px(40.0))
     }
 
     pub fn place_control(&mut self, area: Rect, t: &Theme) -> bool {
@@ -79,8 +80,8 @@ impl Stepper {
             self.repeat_at = None;
             return false;
         }
-        self.value_w = t.mm(12.8);
-        self.place(area.center_box(w, h), h);
+        self.value_w = t.px(44.0);
+        self.place(area.center_box(w, h), t.px(40.0));
         true
     }
 
@@ -190,7 +191,7 @@ impl Stepper {
                     cx.canvas.stroke_rounded_rect(
                         visual,
                         t.control_radius(),
-                        t.border as f32,
+                        t.px_f32(1.25),
                         if enabled { INK } else { DISABLED_BORDER },
                     );
                 }
@@ -202,7 +203,7 @@ impl Stepper {
                     DISABLED_TEXT
                 };
                 let c = visual.center();
-                let d = t.mm(2.6);
+                let d = t.px(9.0);
                 cx.fill(Rect::new(c.x - d / 2, c.y - t.border / 2, d, t.border), gray);
                 if step == Step::More {
                     cx.fill(Rect::new(c.x - t.border / 2, c.y - d / 2, t.border, d), gray);
@@ -210,7 +211,7 @@ impl Stepper {
             }
             cx.line(
                 &self.value,
-                t.text(TypeRole::Value).size(t.pt(14.8)).gray(if self.can_less || self.can_more {
+                t.text(TypeRole::Value).size(t.px(18.0) as f32).leading(1.0).gray(if self.can_less || self.can_more {
                     INK
                 } else {
                     DISABLED_TEXT

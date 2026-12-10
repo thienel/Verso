@@ -13,6 +13,7 @@ use crate::geom::Rect;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     /// Frozen reader-format glyphs, retained from the approved reference.
+    ReaderFormat,
     AlignLeft,
     AlignJustify,
     ParagraphIndent,
@@ -92,7 +93,8 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 61] = [
+    pub const ALL: [Icon; 62] = [
+        Icon::ReaderFormat,
         Icon::AlignLeft,
         Icon::AlignJustify,
         Icon::ParagraphIndent,
@@ -158,6 +160,7 @@ impl Icon {
 
     fn svg(self) -> &'static str {
         match self {
+            Icon::ReaderFormat => include_str!("../../../../assets/icons/reader-format.svg"),
             Icon::AlignLeft => include_str!("../../../../assets/icons/align-left.svg"),
             Icon::AlignJustify => include_str!("../../../../assets/icons/align-justify.svg"),
             Icon::ParagraphIndent => include_str!("../../../../assets/icons/paragraph-indent.svg"),
