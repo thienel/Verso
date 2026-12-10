@@ -596,7 +596,9 @@ impl Reader {
                 }
                 match event {
                     Some(ContentsEvent::Close) => self.menu(cx),
+                    Some(ContentsEvent::PaginationError(message)) => cx.toast(message, None),
                     Some(ContentsEvent::Position(position)) => {
+                        self.contents_resume = None;
                         self.overlay = Overlay::None;
                         self.jump_away(None, position, cx);
                     }

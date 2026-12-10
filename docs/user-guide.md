@@ -467,6 +467,12 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   book, the contents can arrive a few seconds after the first page, when the
   book opens or after you change the text. Until then, Contents shows
   "Loading contents…" and the bars show no chapter.
+  The footer counts pages of entries. Its arrows stop at either end. Two or three
+  pages use dots; four or more show a counter you can tap to open navigation.
+  Drag the slider, or tap the outlined number and enter a page. The slider waits
+  until you stop moving for a quarter second. Return goes to the list page where
+  you opened navigation. Tap outside once to discard an unconfirmed number, then
+  again to close navigation. Closing navigation keeps the latest list page.
 - **Search in book:** matches appear as they're found, each with its chapter,
   page (following **Page numbers**) and surrounding text. Tap a match to jump
   to it and step between results from the bar at the bottom. A search typed

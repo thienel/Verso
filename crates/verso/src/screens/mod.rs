@@ -22,6 +22,8 @@ pub mod koreader_import;
 pub mod page_view;
 pub mod paged_text;
 #[cfg(feature = "desktop")]
+pub mod pagination;
+#[cfg(feature = "desktop")]
 pub mod panels;
 pub mod prompts;
 pub mod reader;
@@ -96,6 +98,7 @@ pub enum Action {
 pub struct RelayoutState {
     #[cfg(feature = "desktop")]
     pub panels: Option<panels::Resume>,
+    pub contents: Option<contents::Resume>,
     /// The open book's id.
     pub open_book: Option<String>,
     /// The open book's next-in-folder book, preserved across relayout.

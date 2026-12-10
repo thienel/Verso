@@ -9,13 +9,19 @@
 //! progress, or to count it in again; left-out entries are dimmed.
 
 use crate::document::{PageNumbering, Position, TocEntry};
+use std::time::Instant;
+
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::platform::TextInput;
 use crate::store::HiddenSection;
 use crate::ui::gesture::Gesture;
+use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{List, ListEvent, MenuEvent, Pager, PopupMenu, Row, ToggleCell, TopBar};
+use crate::ui::widgets::pager::collection::{Bounds, Collection, Navigation, Ticket};
+use crate::ui::widgets::pager::universal::{Intent, Placement, UniversalPagination};
+use crate::ui::widgets::{List, ListEvent, MenuEvent, PopupMenu, Row, ToggleCell, TopBar};
 
 /// Nesting deeper than this draws at this depth: deep tables would push
 /// titles off the screen.
@@ -23,10 +29,21 @@ const MAX_INDENT_DEPTH: usize = 3;
 
 pub enum ContentsEvent {
     Close,
+    PaginationError(String),
     Position(Position),
     HideNotes(bool),
     /// Leave this entry out of progress (true) or count it in again (false).
     LeaveOut(HiddenSection, bool),
+}
+/// In-memory collection/editor context across rotation or UI-font rebuild.
+/// Membership uses document positions, never their mutable page labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    members: Vec<(String, usize)>,
+    open: Vec<bool>,
+    folds: usize,
+    navigation: Collection,
+    draft: Option<crate::ui::widgets::text_field::EditState>,
 }
 pub struct Contents {
     screen: Rect,
@@ -34,7 +51,10 @@ pub struct Contents {
     hide_notes: Option<ToggleCell>,
     divider: Rect,
     list: List,
-    pager: Pager,
+    pager: UniversalPagination,
+    navigation: Collection,
+    pagination_theme: Theme,
+    bar: Rect,
     entries: Vec<TocEntry>,
     /// Per entry: formatted page label (`None` before the first book-page marker).
     labels: Vec<Option<String>>,
@@ -81,13 +101,16 @@ impl Contents {
     ) -> Self {
         let mut top = TopBar::new("Contents", true);
         top.place(screen, t);
-        let mut pager = Pager::new(1);
+        let pager = UniversalPagination::default();
+        let pagination_theme = t.with_reference(ReferenceViewport::new(screen));
         // The position on the left, the pager on the right.
         // A little inside the screen margin, to leave the titles room.
         let pad = t.mm(4.5);
-        let bar = Rect::new(pad, screen.bottom() - t.mm(11.0), screen.w - 2 * pad, t.mm(11.0));
-        let pager_w = t.mm(42.0).min(bar.w * 3 / 5);
-        pager.place(Rect::new(bar.right() - pager_w, bar.y, pager_w, bar.h), t);
+        // Reserve the frozen collapsed allocation before measuring whole rows.
+        // Expansion overlays these rows and never recomputes their capacity.
+        let footer_h = pagination_theme.px(44.0);
+        let bar = Rect::new(pad, screen.bottom() - footer_h, screen.w - 2 * pad, footer_h);
+
         let mut list = List::new(Vec::new());
         list.slot = t.mm(3.5);
         let (hide_cell, divider, list_top) = match hide_notes {
@@ -129,6 +152,9 @@ impl Contents {
             divider,
             list,
             pager,
+            navigation: Collection::new(1, per, Bounds::Known(1), 1),
+            pagination_theme,
+            bar,
             entries: toc.to_vec(),
             labels,
             parent,
@@ -146,7 +172,7 @@ impl Contents {
         contents.rebuild();
         let marked = contents.marked().and_then(|m| contents.shown.iter().position(|&i| i == m));
         contents.list.page = contents.list.paging().clamp(marked.unwrap_or(0) / per);
-        contents.pager.set(contents.list.page, contents.list.paging().pages());
+        contents.sync_pagination();
         contents
     }
 
@@ -295,7 +321,14 @@ impl Contents {
             .collect();
         self.list.rows = rows;
         self.list.page = self.list.paging().clamp(self.list.page);
-        self.pager.set(self.list.page, self.list.paging().pages());
+        // A fold changes membership; keep the visible page but reset Return.
+        self.navigation.reconfigure(
+            1,
+            self.folds as u64,
+            self.list.paging().range(0).len(),
+            Bounds::Known(self.list.paging().pages()),
+        );
+        self.sync_pagination();
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
@@ -306,11 +339,20 @@ impl Contents {
             cx.fill(self.divider, LINE);
         }
         self.list.draw(cx);
-        self.pager.draw(cx);
+
         let t = cx.theme;
-        let bar = self.pager.rect();
+        let bar = self.bar;
         let pad = cx.canvas.width() as i32 - bar.right();
-        cx.line(&self.position, t.small.gray(INK2), Rect::new(pad, bar.y, bar.x - pad, bar.h), HAlign::Left);
+        let owner = Rect::new(bar.right() - bar.w * 3 / 5, bar.y, bar.w * 3 / 5, bar.h);
+        let placement = Placement { owner, parent: self.screen, screen: self.screen, centered: false };
+        self.pager.place(placement, &self.navigation, &self.pagination_theme, cx.text);
+        if self.navigation.expanded && self.pager.geometry.bar.is_empty() {
+            self.navigation.collapse();
+            self.pager.cancel_edit();
+            self.pager.place(placement, &self.navigation, &self.pagination_theme, cx.text);
+        }
+        let trailing = self.pager.geometry.collapsed.x.max(bar.x);
+        cx.line(&self.position, t.small.gray(INK2), Rect::new(pad, bar.y, trailing - pad, bar.h), HAlign::Left);
         if self.entries.is_empty() {
             let empty_y = if self.hide_notes.is_some() { self.divider.bottom() + t.mm(1.0) } else { t.top_bar };
             cx.line(
@@ -319,6 +361,12 @@ impl Contents {
                 Rect::new(t.margin, empty_y, cx.canvas.width() as i32 - 2 * t.margin, t.row),
                 HAlign::Left,
             );
+        }
+        let mut hints = Vec::new();
+        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &self.pagination_theme, &mut hints);
+        self.pager.draw(&mut local, &self.navigation);
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
         }
         if let Some((_, menu)) = &self.popup {
             menu.draw(cx);
@@ -334,7 +382,7 @@ impl Contents {
     ) -> (
         bool,
         Option<bool>,
-        (usize, usize, bool, bool, bool),
+        (Collection, crate::ui::widgets::pager::universal::VisualState),
         (usize, Option<usize>, bool),
         usize,
         Option<(usize, Option<usize>)>,
@@ -342,20 +390,98 @@ impl Contents {
         (
             self.top.is_pressed(),
             self.hide_notes.as_ref().map(|c| c.toggle.on),
-            self.pager.visual_state(),
+            (self.navigation.clone(), self.pager.visual_state()),
             self.list.visual_state(),
             self.folds,
             self.popup.as_ref().map(|(i, menu)| (*i, menu.is_pressed())),
         )
     }
 
+    pub fn resume_state(&self) -> Resume {
+        Resume {
+            members: self.entries.iter().map(|e| (e.position.0.clone(), e.level)).collect(),
+            open: self.open.clone(),
+            folds: self.folds,
+            navigation: self.navigation.clone(),
+            draft: self.pager.draft(),
+        }
+    }
+    pub fn restore(&mut self, state: &Resume) {
+        if self.entries.iter().map(|e| (&e.position.0, e.level)).ne(state.members.iter().map(|(p, l)| (p, *l))) {
+            return;
+        }
+        self.open.clone_from(&state.open);
+        self.folds = state.folds;
+        self.rebuild();
+        self.navigation = state.navigation.clone();
+        self.navigation.reconfigure(
+            1,
+            self.folds as u64,
+            self.list.paging().range(0).len(),
+            Bounds::Known(self.list.paging().pages()),
+        );
+        self.list.page = self.navigation.displayed - 1;
+        self.pager.restore_draft(&state.draft, &self.navigation, self.screen, &self.pagination_theme);
+        // The in-memory collection can fulfill the retained desired page now.
+        if self.navigation.deadline().is_none() {
+            let ticket = self
+                .navigation
+                .pending
+                .or_else(|| self.navigation.navigate(Navigation::Page(self.navigation.requested)));
+            self.complete_page(ticket);
+        }
+    }
+
+    fn sync_pagination(&mut self) {
+        let ticket = self.navigation.navigate(Navigation::Page(self.list.page + 1));
+        self.complete_page(ticket);
+    }
+    fn complete_page(&mut self, ticket: Option<Ticket>) -> bool {
+        let Some(ticket) = ticket else { return false };
+        // Contents already owns the complete in-memory rows. No document worker
+        // request or reading-position write belongs to collection navigation.
+        if !self.navigation.accept(ticket) {
+            return false;
+        }
+        self.list.page = self.navigation.displayed - 1;
+        true
+    }
+    fn pagination_intent(&mut self, intent: Intent, now: Instant) -> Option<ContentsEvent> {
+        match intent {
+            Intent::Open => self.navigation.open(),
+            Intent::Collapse => self.navigation.collapse(),
+            Intent::Navigate(action) => {
+                let ticket = self.navigation.navigate(action);
+                self.complete_page(ticket);
+            }
+            Intent::Slide(page) => self.navigation.slide(page, now),
+            Intent::Invalid(message) => return Some(ContentsEvent::PaginationError(message)),
+            Intent::Consumed => {}
+        }
+        None
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.navigation.deadline()
+    }
+    pub fn on_tick(&mut self, now: Instant) -> bool {
+        let ticket = self.navigation.on_tick(now);
+        self.complete_page(ticket)
+    }
+    pub fn input(&mut self, input: &TextInput) -> (bool, Option<ContentsEvent>) {
+        let Some(intent) = self.pager.input(input, &self.navigation) else { return (false, None) };
+        (true, self.pagination_intent(intent, Instant::now()))
+    }
+
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
         if self.popup.is_some() {
             return false;
         }
-        let Some(page) = self.pager.on_key(key) else { return false };
-        self.list.page = page;
-        true
+        if self.pager.editing() {
+            return false;
+        }
+        let action = if key.step() < 0 { Navigation::Previous } else { Navigation::Next };
+        let ticket = self.navigation.navigate(action);
+        self.complete_page(ticket)
     }
 
     pub fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<ContentsEvent> {
@@ -378,6 +504,9 @@ impl Contents {
             }
             return None;
         }
+        if let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.pagination_theme) {
+            return self.pagination_intent(intent, Instant::now());
+        }
         if self.top.on_gesture(g) {
             return Some(ContentsEvent::Close);
         }
@@ -386,11 +515,18 @@ impl Contents {
         {
             return Some(ContentsEvent::HideNotes(on));
         }
-        self.pager.on_gesture(g);
         if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
+            use crate::ui::gesture::Direction;
+            let action = match dir {
+                Direction::Left => Some(Navigation::Next),
+                Direction::Right => Some(Navigation::Previous),
+                _ => None,
+            };
+            if let Some(action) = action {
+                let ticket = self.navigation.navigate(action);
+                self.complete_page(ticket);
+            }
         }
-        self.list.page = self.pager.page;
         match self.list.on_gesture(g) {
             Some(ListEvent::Tapped(row)) => {
                 return Some(ContentsEvent::Position(self.entries[self.shown[row]].position.clone()));
@@ -501,7 +637,9 @@ mod tests {
         let part5 = c.shown.iter().position(|&i| c.entries[i].title == "Part 5").unwrap();
         let page = part5 / per;
         let pages = c.list.paging().pages();
-        c.pager.set(page, pages);
+        c.list.page = page;
+        c.navigation.reconfigure(1, c.folds as u64, per, Bounds::Known(pages));
+        c.sync_pagination();
         let y = c.list.row_rect(part5 % per).center().y;
         assert!(tap(&mut c, Point::new(5, y)).is_none());
         assert_eq!(c.shown.len(), 21);
@@ -558,5 +696,127 @@ mod tests {
         );
         assert_eq!(stale_screen.position(), "");
         assert_eq!(stale_screen.row_values(), vec![Some("1"), Some("3"), Some("8")]);
+    }
+}
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::*;
+    use crate::document::PageMap;
+    use crate::geom::Point;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use crate::page_layout::PageNumbers;
+    use std::time::Duration;
+    fn contents(w: i32, h: i32, dpi: u32) -> Contents {
+        let toc: Vec<_> = (0..120)
+            .map(|i| TocEntry {
+                title: format!("Chapter {i}"),
+                level: 1,
+                page: i,
+                position: Position(i.to_string()),
+                y: None,
+            })
+            .collect();
+        Contents::new(
+            &Theme::for_dpi(dpi),
+            Rect::new(0, 0, w, h),
+            &toc,
+            PageNumbering {
+                map: &PageMap::default(),
+                mode: PageNumbers::Screen,
+                hidden: crate::reader::hidden::Hidden::none(),
+            },
+            0,
+            120,
+            false,
+            None,
+            None,
+        )
+    }
+    fn draw(c: &mut Contents) {
+        let mut canvas = Canvas::new(c.screen.w as u32, c.screen.h as u32);
+        let mut text = TextRenderer::new();
+        let mut icons = IconRenderer::default();
+        let mut hints = Vec::new();
+        c.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &Theme::for_dpi(300), &mut hints));
+    }
+    fn tap(c: &mut Contents, point: Point) {
+        c.on_gesture(&Gesture::Down(point), &Theme::for_dpi(300));
+        c.on_gesture(&Gesture::Tap(point), &Theme::for_dpi(300));
+    }
+    #[test]
+    fn real_collection_arrows_entry_debounce_return_and_boundaries() {
+        let mut c = contents(1236, 1648, 300);
+        draw(&mut c);
+        let next = c.pager.geometry.next.center();
+        tap(&mut c, next);
+        assert_eq!(c.list.page, 1);
+        draw(&mut c);
+        let counter = c.pager.geometry.counter.center();
+        tap(&mut c, counter);
+        assert!(c.navigation.expanded);
+        draw(&mut c);
+        let field = c.pager.geometry.field_hit.center();
+        tap(&mut c, field);
+        assert!(c.pager.editing());
+        c.pager.field.set_value("4");
+        assert!(c.input(&TextInput::Submit).0);
+        assert_eq!(c.list.page, 3);
+        let now = Instant::now();
+        c.pagination_intent(Intent::Slide(5), now);
+        assert_eq!(c.list.page, 3);
+        assert!(!c.on_tick(now + Duration::from_millis(249)));
+        assert!(c.on_tick(now + Duration::from_millis(250)));
+        assert_eq!(c.list.page, 4);
+        c.pagination_intent(Intent::Navigate(Navigation::Return), now);
+        assert_eq!(c.list.page, 1);
+        assert!(!c.navigation.return_enabled());
+        c.pagination_intent(Intent::Navigate(Navigation::Last), now);
+        let last = c.list.page;
+        c.pagination_intent(Intent::Navigate(Navigation::Next), now);
+        assert_eq!(c.list.page, last);
+        c.pagination_intent(Intent::Navigate(Navigation::First), now);
+        assert_eq!(c.list.page, 0);
+        c.pagination_intent(Intent::Navigate(Navigation::Previous), now);
+        assert_eq!(c.list.page, 0);
+    }
+    #[test]
+    fn rotation_restores_collection_projection_origin_and_unconfirmed_draft() {
+        let mut initial = contents(1236, 1648, 300);
+        initial.pagination_intent(Intent::Navigate(Navigation::Page(4)), Instant::now());
+        initial.navigation.open();
+        initial.pagination_intent(Intent::Navigate(Navigation::Page(7)), Instant::now());
+        draw(&mut initial);
+        let field = initial.pager.geometry.field_hit.center();
+        tap(&mut initial, field);
+        initial.pager.field.set_value("2");
+        let state = initial.resume_state();
+        for (w, h, dpi) in [
+            (600, 800, 167),
+            (800, 600, 167),
+            (1236, 1648, 300),
+            (1648, 1236, 300),
+            (1860, 2480, 300),
+            (2480, 1860, 300),
+        ] {
+            let mut c = contents(w, h, dpi);
+            c.restore(&state);
+            draw(&mut c);
+            let per = c.list.paging().range(0).len();
+            let old_per = initial.list.paging().range(0).len();
+            assert_eq!(c.navigation.displayed, ((7 - 1) * old_per / per + 1).min(c.list.paging().pages()));
+            assert_eq!(c.navigation.origin, Some(((4 - 1) * old_per / per + 1).min(c.list.paging().pages())));
+            assert_eq!(c.pager.field.value(), "2");
+            assert!(c.pager.editing());
+            assert_eq!(c.position, "p. 1 / 120");
+            assert!(c.pager.fit_error.is_none(), "{w}×{h}: {:?}", c.pager.fit_error);
+            let range = c.list.paging().range(c.list.page);
+            let last = c.list.row_rect(range.len() - 1);
+            assert!(last.bottom() <= c.bar.y, "row target must stay above the reserved footer");
+            assert!(c.pager.geometry.collapsed.y >= c.bar.y, "collapsed targets must fit their allocation");
+            // A cancelled draft changes neither the collection nor its origin.
+            assert!(c.input(&TextInput::Dismiss).0);
+            assert!(c.navigation.expanded);
+        }
     }
 }
