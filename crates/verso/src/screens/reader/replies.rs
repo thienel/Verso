@@ -150,6 +150,7 @@ impl Reader {
                 self.bars.flows = flows;
                 self.bars.starts = starts;
                 self.pdf = pdf;
+                self.refresh_text(cx.theme);
                 self.rebuild_hidden();
                 // The crop computed on first open, or a view the book thread
                 // corrected: saved in order with positions.

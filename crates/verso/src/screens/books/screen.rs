@@ -113,6 +113,7 @@ impl Screen for Books {
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.open_book = self.open_book_id().map(str::to_owned);
         state.contents = self.reader.as_ref().and_then(Reader::contents_resume);
+        state.reader_text = self.reader.as_ref().and_then(Reader::text_resume);
         state.reader_menu = self.reader.as_ref().is_some_and(Reader::menu_open);
         state.next_book = self.reader.as_ref().and_then(Reader::cached_next_book).cloned();
         state.library_open = self.is_in_library();
@@ -723,7 +724,7 @@ impl Screen for Books {
                 Reply::Fonts(fonts) => {
                     self.fonts = fonts.clone();
                     if let Some(r) = &mut self.reader {
-                        r.fonts = fonts;
+                        r.set_fonts(fonts, cx.theme);
                     }
                 }
                 Reply::Error { generation: 0, message } => {

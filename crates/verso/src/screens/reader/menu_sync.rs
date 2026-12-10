@@ -50,6 +50,25 @@ impl Reader {
     pub(super) fn menu(&mut self, cx: &EventCx) {
         self.open_menu(cx.theme);
     }
+    pub fn set_fonts(&mut self, fonts: Vec<FontFace>, theme: &Theme) {
+        self.fonts = fonts;
+        self.refresh_text(theme);
+    }
+    pub(super) fn refresh_text(&mut self, theme: &Theme) {
+        let state = self.text_resume();
+        self.restore_text(state.as_ref(), theme);
+    }
+    pub fn text_resume(&self) -> Option<crate::screens::text_sheet::ReaderResume> {
+        if let Overlay::Text(sheet) = &self.overlay { sheet.reader_state() } else { None }
+    }
+    pub fn restore_text(&mut self, state: Option<&crate::screens::text_sheet::ReaderResume>, theme: &Theme) {
+        if let Some(state) = state {
+            self.text(theme);
+            if let Overlay::Text(sheet) = &mut self.overlay {
+                sheet.restore_reader(state, &self.settings.typography);
+            }
+        }
+    }
     pub fn menu_open(&self) -> bool {
         matches!(self.overlay, Overlay::Menu(_))
     }
@@ -85,7 +104,15 @@ impl Reader {
         }
     }
     pub(super) fn text(&mut self, t: &Theme) {
-        self.overlay = Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography)));
+        self.overlay = Overlay::Text(Box::new(TextSheet::production(
+            t,
+            self.screen,
+            &self.settings.typography,
+            &self.fonts,
+            self.metadata.publisher_fonts,
+            &self.book_language(),
+            MoreFonts::new(&self.store.updates().offers()),
+        )));
     }
     /// A PDF's Page view sheet, in place of the text sheet.
     pub(super) fn page_view(&mut self, t: &Theme) {

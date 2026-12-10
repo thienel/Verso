@@ -1002,3 +1002,36 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn explicit_relayout_restores_production_text_selector_and_font_child() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("text-relayout")?;
+    let t = Theme::for_dpi(300);
+    let portrait = Rect::new(0, 0, 1272, 1696);
+    let landscape = Rect::new(0, 0, 1696, 1272);
+    let worker = Rc::new(Worker::stub());
+    let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
+    books.open_book(books.index.books[0].clone(), &t);
+    let reader = books.reader.as_mut().unwrap();
+    reader.restore_text(Some(&crate::screens::text_sheet::ReaderResume::default()), &t);
+    let viewport = crate::ui::layout::ReferenceViewport::new(portrait);
+    with_cx(&t, portrait, |cx| {
+        for p in [viewport.rect(267.0, 352.0, 1.0, 1.0).center(), viewport.rect(90.0, 244.0, 1.0, 1.0).center()] {
+            reader.on_gesture(Gesture::Down(p), cx);
+            reader.on_gesture(Gesture::Tap(p), cx);
+        }
+    });
+    let mut state = RelayoutState::default();
+    books.relayout_state(&mut state);
+    assert!(state.reader_text.is_some());
+    books.on_quit()?;
+    let mut rebuilt = Books::with_library(&t, landscape, worker, store.clone(), Some(LibraryWorker::stub()));
+    rebuilt.reopen_after_relayout(&state, &t, None);
+    assert_eq!(rebuilt.reader.as_ref().unwrap().text_resume(), state.reader_text);
+    rebuilt.on_quit()?;
+    drop(rebuilt);
+    drop(books);
+    drop(store);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

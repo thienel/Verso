@@ -242,7 +242,10 @@ impl Screen for TextScreen {
                     self.flush_save(Some(cx));
                 }
             }
-            Some(TextEvent::Close) | None => {
+            Some(TextEvent::Error(message)) => {
+                cx.toast(message, None);
+            }
+            Some(TextEvent::More) | Some(TextEvent::Close) | None => {
                 if self.save_pending && self.sheet.deadline().is_none() {
                     self.flush_save(Some(cx));
                 }

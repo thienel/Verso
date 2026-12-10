@@ -423,6 +423,9 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     for label in ["Size", "Contrast"] {
         r.text(&theme);
         let Overlay::Text(sheet) = &mut r.overlay else { unreachable!() };
+        let row = sheet.selector_rect(label).center();
+        sheet.on_gesture(&Gesture::Down(row), &mut r.settings.typography);
+        sheet.on_gesture(&Gesture::Tap(row), &mut r.settings.typography);
         let more = sheet.stepper_parts(label).2.center();
         let _ = sheet.on_gesture(&Gesture::Down(more), &mut r.settings.typography);
         let _ = sheet.on_gesture(&Gesture::LongPress(more), &mut r.settings.typography);
@@ -472,6 +475,11 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
     r.shown = Some(test_page(1, 3));
     r.cache.insert(test_page(1, 4), (3, 0));
     r.text(&theme);
+    if let Overlay::Text(sheet) = &mut r.overlay {
+        let row = sheet.selector_rect("Contrast").center();
+        sheet.on_gesture(&Gesture::Down(row), &mut r.settings.typography);
+        sheet.on_gesture(&Gesture::Tap(row), &mut r.settings.typography);
+    }
     let more = match &r.overlay {
         Overlay::Text(sheet) => sheet.stepper_parts("Contrast").2.center(),
         _ => unreachable!(),
