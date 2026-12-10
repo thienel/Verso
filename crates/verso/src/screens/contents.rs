@@ -781,6 +781,48 @@ mod pagination_tests {
         assert_eq!(c.list.page, 0);
     }
     #[test]
+    fn pagination_dismissal_requires_both_ends_outside_and_consumes_each_layer() {
+        for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300), (2480, 1860, 300)] {
+            let mut c = contents(w, h, dpi);
+            c.navigation.open();
+            draw(&mut c);
+            let before = c.navigation.clone();
+            let inside = Point::new(w / 2, c.pager.geometry.bar.y);
+            let outside = Point::new(inside.x, inside.y - 1);
+            assert!(c.on_gesture(&Gesture::Down(outside), &Theme::for_dpi(dpi)).is_none());
+            assert!(c.on_gesture(&Gesture::Tap(inside), &Theme::for_dpi(dpi)).is_none());
+            assert_eq!(c.navigation, before, "crossing into the bar cannot collapse or activate it");
+
+            let field = c.pager.geometry.field_hit.center();
+            tap(&mut c, field);
+            c.pager.field.set_value("2");
+            draw(&mut c);
+            let inside = Point::new(w / 2, c.pager.geometry.bar.bottom());
+            let outside = Point::new(inside.x, inside.y - 1);
+            tap(&mut c, outside);
+            assert!(!c.pager.editing() && c.navigation.expanded);
+            // Reopen and cross the keyboard boundary within tap slop.
+            draw(&mut c);
+            let field = c.pager.geometry.field_hit.center();
+            tap(&mut c, field);
+            c.pager.field.set_value("2");
+            draw(&mut c);
+            c.on_gesture(&Gesture::Down(outside), &Theme::for_dpi(dpi));
+            c.on_gesture(&Gesture::Tap(inside), &Theme::for_dpi(dpi));
+            assert!(c.pager.editing(), "crossing into the keyboard cannot dismiss or type");
+            assert_eq!(c.pager.field.value(), "2");
+            let row = c.entry_rect("Chapter 0").unwrap().center();
+            tap(&mut c, row);
+            assert!(!c.pager.editing() && c.navigation.expanded);
+            tap(&mut c, row);
+            assert!(!c.navigation.expanded);
+            assert_eq!((c.list.page, c.position.as_str()), (0, "p. 1 / 120"));
+            draw(&mut c);
+            assert!(c.on_gesture(&Gesture::Down(row), &Theme::for_dpi(dpi)).is_none());
+            assert!(matches!(c.on_gesture(&Gesture::Tap(row), &Theme::for_dpi(dpi)), Some(ContentsEvent::Position(_))));
+        }
+    }
+    #[test]
     fn rotation_restores_collection_projection_origin_and_unconfirmed_draft() {
         let mut initial = contents(1236, 1648, 300);
         initial.pagination_intent(Intent::Navigate(Navigation::Page(4)), Instant::now());

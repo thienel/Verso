@@ -741,7 +741,9 @@ impl Keyboard {
             self.active = false;
         }
         if self.outside {
-            return matches!(g, Gesture::Tap(_)).then_some(TextInput::Dismiss);
+            // Adopted trays share the panel rule: both ends must be outside.
+            return matches!(g, Gesture::Tap(p) if !self.reference || !self.rect.contains(*p))
+                .then_some(TextInput::Dismiss);
         }
         let mut fired = None;
         for key in &mut self.keys {

@@ -226,7 +226,14 @@ mod tests {
         assert!(c.return_enabled());
         let back = c.navigate(Navigation::Return).unwrap();
         assert!(c.return_enabled(), "requested origin is not yet displayed");
-        assert!(c.accept(back));
+        assert!(!c.fail(latest), "a stale failure cannot cancel Return");
+        assert_eq!(c.pending, Some(back));
+        assert!(c.fail(back));
+        assert_eq!((c.displayed, c.origin), (1199, Some(12)));
+        assert!(c.expanded && c.return_enabled(), "failed Return retains the expansion origin");
+        let retry = c.navigate(Navigation::Return).unwrap();
+        assert!(!c.accept(back));
+        assert!(c.accept(retry));
         assert!(!c.return_enabled());
         c.collapse();
         c.open();
