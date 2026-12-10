@@ -535,8 +535,7 @@ this build does not apply or prune them.
 Typography and layout settings are **global**: they apply to every book, so
 books reopen instantly.
 
-- **Text:** open it with **Text** in the Reader Menu, or from **Settings →
-  Reading → Text**. A live preview sits above the sheet, which has two tabs,
+- **Text:** open it with **Text** in the Reader Menu. A live preview sits above the sheet, which has two tabs,
   **Text** and **Format**; tap or swipe to switch between them. On a book with
   several sections the preview takes a fraction of a second. Page numbers and
   page counts in the bars are hidden while you try settings. When you close the
@@ -565,18 +564,24 @@ books reopen instantly.
     - **Contrast:** makes the letters darker or lighter, without laying the
       book out again.
     - **Hyphenation**
-    - **Book styles:** turn this off to ignore the book's own CSS.
-  - **Format tab:** **Word spacing** (50 to 200%), **Alignment** (the book's
-    own, *Left* or *Justify*) and **Paragraphs** (the book's own, *Indent*,
-    *Spaced* or *Both*). Hold `−` or `+` beside a number to keep changing it.
-    *Indent* and *Both* indent a paragraph only when it follows another one,
-    as printed books do. The first paragraph after a heading stays flush.
-    Centered and right-aligned lines are never indented, so chapter numbers and
-    scene breaks stay in place.
-  - **Book margins** (on the Format tab, on by default): many books add page
+    - **Book styles:** turn this off to ignore other publisher styling while
+      keeping the formatting groups you choose below independent.
+  - **Format tab:** Alignment and Paragraphs each have their own **Use book**
+    switch. On follows the publisher's formatting for each element, including
+    first paragraphs and quotations, even with Book styles off. The custom
+    controls stay visible and disabled. Off restores your previous custom choices.
+    Alignment offers **Left** or **Justify**, preserving centered and end-aligned
+    elements. **Indent** and **Spaced** are independent: select either, both or
+    neither. Custom Indent applies only when a paragraph follows another one;
+    a first paragraph after a heading stays flush. Centered and end-aligned lines
+    keep their axis. **Word spacing** ranges from 50 to 200% and is always enabled.
+    Hold `−` or `+` to keep changing it. These Reader preferences apply globally.
+  - **Use book margins** (on the Format tab, on by default): many books add page
     margins of their own on top of Verso's. Turn this off to remove them, so
     that only the margins you set in **Layout** apply. Margins the book puts on
-    individual parts, such as quotations, stay.
+    individual parts, such as quotations, stay. This switch controls publisher
+    body margin and padding independently of Book styles and the two Use book
+    groups. It does not change your Page Layout margins or their Reset.
 - **Page view**, for PDFs and comics: open it from the Reader Menu. Verso
   remembers it for each book.
   - **View:** *Page* fits the whole page on the screen. *Width* fills the

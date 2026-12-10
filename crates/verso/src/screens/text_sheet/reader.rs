@@ -35,9 +35,11 @@ pub(super) struct ReaderText {
     tabs: Segmented,
     adjustment: Rect,
     rules: Vec<Rect>,
-    // Compatible native Format controls. Independent inheritance is I4.1.
-    alignment: Segmented,
-    paragraphs: Segmented,
+    format_headers: [Rect; 2],
+    inheritance: [ToggleCell; 2],
+    alignment: [Button; 2],
+    paragraphs: [Button; 2],
+    format_rules: Vec<Rect>,
     margins: ToggleCell,
     fonts: Vec<FontFace>,
     publisher: bool,
@@ -112,20 +114,68 @@ impl ReaderText {
                 at(16.0, 221.0, 328.0, 1.0),
             ]
         };
-        let mut alignment = Segmented::control(&["Book", "Left", "Justify"], 0);
-        alignment.place(at(16.0, if wide { 39.0 } else { -5.0 }, if wide { 199.0 } else { 328.0 }, 36.0));
-        let mut paragraphs = Segmented::control(&["Book", "Indent", "Spaced", "Both"], 0);
-        if wide {
-            paragraphs.place_tabs(at(16.0, 105.0, 199.0, 144.0), true);
-        } else {
-            paragraphs.place(at(16.0, 61.0, 328.0, 36.0));
-        }
+        // Frozen FormatControls geometry, read directly from 03/10C source.
+        // Portrait's extra margins row grows upward; adjustment/tabs never move.
+        let format_panel = if wide { panel } else { screen.split_bottom(t.px(309.0)).0 };
+        let f = |x, y, w, h| {
+            Rect::new(format_panel.x + t.px(x), format_panel.y + t.px(y), t.px(x + w) - t.px(x), t.px(y + h) - t.px(y))
+        };
+        let width = if wide { 199.0 } else { 328.0 };
+        let format_headers =
+            [f(16.0, if wide { 5.5 } else { 9.0 }, width, 28.0), f(16.0, if wide { 116.5 } else { 89.0 }, width, 28.0)];
+        let toggle_width = ToggleCell::measured_width("Use book", &t, &mut crate::gfx::TextRenderer::new());
+        let inheritance = std::array::from_fn(|i| {
+            let header = format_headers[i];
+            let visual = Rect { x: header.right() - toggle_width, w: toggle_width, ..header };
+            ToggleCell::control_with_hit(
+                "Use book",
+                true,
+                visual,
+                Rect {
+                    h: if wide {
+                        let y = if i == 0 { 5.5 } else { 116.5 };
+                        t.px(y + 36.0) - t.px(y)
+                    } else {
+                        visual.h
+                    },
+                    ..visual
+                },
+                &t,
+            )
+        });
+        let alignment = [("Left", Icon::AlignLeft), ("Justify", Icon::AlignJustify)].map(|(label, icon)| {
+            let mut button = Button::choice(label, false).with_icon(icon);
+            let i = usize::from(label == "Justify");
+            let w = (width - 8.0) / 2.0;
+            button.place(
+                f(16.0 + i as f32 * (w + 8.0), if wide { 43.5 } else { 37.0 }, w, if wide { 44.0 } else { 36.0 }),
+                &t,
+            );
+            button
+        });
+        let paragraphs = [("Indent", Icon::ParagraphIndent), ("Spaced", Icon::ParagraphSpaced)].map(|(label, icon)| {
+            let mut button = Button::choice(label, false).with_icon(icon);
+            button.check = wide;
+            let i = usize::from(label == "Spaced");
+            let visual = if wide {
+                f(16.0, 154.5 + i as f32 * 46.0, width, 40.0)
+            } else {
+                f(16.0 + i as f32 * 168.0, 117.0, 160.0, 36.0)
+            };
+            let hit = if wide { f(16.0, 152.5 + i as f32 * 46.0, width, 44.0) } else { visual };
+            button.place_with_hit(visual, hit);
+            button
+        });
         let margins = ToggleCell::control(
             "Use book margins",
             typography.book_margins,
-            at(16.0, if wide { 254.0 } else { 104.0 }, if wide { 199.0 } else { 328.0 }, 36.0),
+            f(16.0, if wide { 248.5 } else { 165.0 }, width, 44.0),
             &t,
         );
+        let format_rules = vec![
+            f(16.0, if wide { 101.5 } else { 81.0 }, width, 1.0),
+            f(16.0, if wide { 248.5 } else { 165.0 }, width, 1.0),
+        ];
         let mut filtered = menu_fonts(fonts, &listing_folders(), language, &typography.font);
         if publisher {
             filtered.insert(0, FontFace { name: "Publisher font".into(), file: None });
@@ -157,8 +207,11 @@ impl ReaderText {
             tabs,
             adjustment,
             rules,
+            format_headers,
+            inheritance,
             alignment,
             paragraphs,
+            format_rules,
             margins,
             fonts: filtered,
             publisher,
@@ -197,13 +250,17 @@ impl ReaderText {
         self.toggles[0].toggle.on = t.hyphenate;
         self.toggles[1].toggle.on = t.book_styles;
         self.margins.toggle.on = t.book_margins;
-        self.alignment.selected = Alignment::ALL.iter().position(|a| *a == t.alignment).unwrap_or(0);
-        self.paragraphs.selected = PARAGRAPHS
-            .iter()
-            .position(|(_, p, indent)| {
-                *p == t.paragraphs && *indent == (t.spaced_indent && t.paragraphs == Paragraphs::Spaced)
-            })
-            .unwrap_or(0);
+        self.inheritance[0].toggle.on = t.alignment == Alignment::Book;
+        self.inheritance[1].toggle.on = t.paragraphs == Paragraphs::Book;
+        let custom = t.custom_paragraphs();
+        for (i, b) in self.alignment.iter_mut().enumerate() {
+            b.enabled = !self.inheritance[0].toggle.on;
+            b.selected = t.custom_alignment() == if i == 0 { Alignment::Left } else { Alignment::Justify };
+        }
+        for (i, b) in self.paragraphs.iter_mut().enumerate() {
+            b.enabled = !self.inheritance[1].toggle.on;
+            b.selected = if i == 0 { custom.indent } else { custom.spaced };
+        }
         let setting = if self.tab == 1 { Some(4) } else { self.selected };
         if let Some(i) = setting {
             let (range, value) = setting_value(i, t);
@@ -403,7 +460,14 @@ impl ReaderText {
                             .chain(self.selectors.visible().map(|(_, r)| r)),
                     );
                 } else {
-                    hits.extend(self.alignment.segments().chain(self.paragraphs.segments()).chain([self.margins.cell]));
+                    hits.extend(
+                        self.alignment
+                            .iter()
+                            .chain(self.paragraphs.iter())
+                            .map(Button::hit_rect)
+                            .chain(self.inheritance.iter().map(|c| c.cell))
+                            .chain([self.margins.cell]),
+                    );
                 }
                 hits.into_iter().find(|r| r.contains(*p))
             };
@@ -482,11 +546,27 @@ impl ReaderText {
                 t.book_styles = on;
             }
         } else {
-            if let Some(i) = self.alignment.on_gesture(g) {
-                t.alignment = Alignment::ALL[i];
+            if let Some(on) = self.inheritance[0].on_gesture(g) {
+                t.use_book_alignment(on);
             }
-            if let Some(i) = self.paragraphs.on_gesture(g) {
-                (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
+            if let Some(on) = self.inheritance[1].on_gesture(g) {
+                t.use_book_paragraphs(on);
+            }
+            for (i, button) in self.alignment.iter_mut().enumerate() {
+                if button.on_gesture(g) {
+                    t.set_custom_alignment(if i == 0 { Alignment::Left } else { Alignment::Justify });
+                }
+            }
+            for (i, button) in self.paragraphs.iter_mut().enumerate() {
+                if button.on_gesture(g) {
+                    let mut choices = t.custom_paragraphs();
+                    if i == 0 {
+                        choices.indent = !choices.indent;
+                    } else {
+                        choices.spaced = !choices.spaced;
+                    }
+                    t.set_custom_paragraphs(choices);
+                }
             }
             if let Some(on) = self.margins.on_gesture(g) {
                 t.book_margins = on;
@@ -545,6 +625,15 @@ impl ReaderText {
                 errors.push(format!("{} exceeds its frozen allocation", toggle.label));
             }
         }
+        if self.tab == 1 && !self.picker {
+            for button in self.alignment.iter().chain(self.paragraphs.iter()) {
+                let needed = text.width(&button.label, self.theme.text(TypeRole::Label))
+                    + self.theme.px_f32(32.0 + if button.check { 56.0 } else { 0.0 });
+                if needed.ceil() as i32 > button.rect().w {
+                    errors.push(format!("{} needs {needed:.1}px; frozen tile {}px", button.label, button.rect().w));
+                }
+            }
+        }
         if errors != self.fit_errors {
             for error in &errors {
                 log::warn!("Text fit conflict: {error}");
@@ -573,7 +662,7 @@ impl ReaderText {
         }
         let theme = cx.theme;
         for (i, rule) in self.rules.iter().enumerate() {
-            if self.tab == 0 || i >= 2 {
+            if self.tab == 0 || i >= 2 || (self.screen.w > self.screen.h && i == 0) {
                 self.shell.divider(cx, *rule, RULE);
             }
         }
@@ -591,20 +680,36 @@ impl ReaderText {
             }
             self.selectors.draw_selectors(cx, self.selected);
         } else {
-            let x = self.shell.rect().x + theme.px(16.0);
-            for (label, y) in [
-                ("Alignment", self.alignment.rect().y - theme.px(25.0)),
-                ("Paragraphs", self.paragraphs.rect().y - theme.px(25.0)),
-            ] {
+            for ((label, header), toggle) in
+                ["Alignment", "Paragraphs"].into_iter().zip(self.format_headers).zip(&self.inheritance)
+            {
                 cx.line(
                     label,
-                    theme.text(TypeRole::Label),
-                    Rect::new(x, y, self.alignment.rect().w, theme.px(24.0)),
+                    theme.text(TypeRole::Value),
+                    Rect { w: toggle.visual_rect().x - header.x - theme.px(8.0), ..header },
                     HAlign::Left,
                 );
+                toggle.draw(cx);
             }
-            self.alignment.draw(cx);
-            self.paragraphs.draw(cx);
+            for rule in &self.format_rules {
+                self.shell.divider(cx, *rule, RULE);
+            }
+            for button in self.alignment.iter().chain(self.paragraphs.iter()) {
+                button.draw(cx);
+            }
+            if self.screen.w <= self.screen.h {
+                for button in &self.paragraphs {
+                    if button.enabled && button.selected {
+                        let r = button.rect();
+                        cx.icon(
+                            Icon::Check,
+                            Rect::new(r.right() - theme.px(22.0), r.y, theme.px(12.0), r.h),
+                            theme.px(12.0),
+                            PAPER,
+                        );
+                    }
+                }
+            }
             self.margins.draw(cx);
         }
         let r = Rect::new(
@@ -613,7 +718,9 @@ impl ReaderText {
             self.adjustment.w - theme.px(172.0),
             theme.px(13.0),
         );
-        cx.line("ADJUSTING", theme.text(TypeRole::Section), r, HAlign::Left);
+        if self.tab == 0 {
+            cx.line("ADJUSTING", theme.text(TypeRole::Section), r, HAlign::Left);
+        }
         let label = if self.tab == 1 {
             "Word spacing (%)"
         } else {
@@ -627,8 +734,12 @@ impl ReaderText {
         };
         cx.line(
             label,
-            theme.text(TypeRole::Label),
-            Rect { y: r.bottom() + theme.px(2.0), h: theme.px(16.0), ..r },
+            theme.text(TypeRole::Label).weight(if self.tab == 1 { Weight::SemiBold } else { Weight::Medium }),
+            if self.tab == 1 {
+                Rect { y: self.adjustment.y + theme.px(9.0), h: theme.px(40.0), ..r }
+            } else {
+                Rect { y: r.bottom() + theme.px(2.0), h: theme.px(16.0), ..r }
+            },
             HAlign::Left,
         );
         self.stepper.draw(cx);
@@ -784,11 +895,81 @@ mod tests {
                 assert_eq!(step, r.stepper.rect());
                 assert!(r.shell.rect().contains_rect(&r.margins.cell));
                 assert!(r.margins.cell.bottom() <= r.adjustment.y);
+                draw(&mut r, &typography);
+                assert!(r.fit_errors.is_empty(), "{:?}", r.fit_errors);
                 let text_tab = r.tabs.segments().next().unwrap().center();
                 tap(&mut r, text_tab, &mut typography);
                 assert_eq!(r.selected, Some(3));
                 draw(&mut r, &typography);
             }
+        }
+    }
+    #[test]
+    fn format_inheritance_independent_choices_disabled_hits_and_rotation() {
+        for wide in [false, true] {
+            let screen = if wide { Rect::new(0, 0, 1648, 1236) } else { Rect::new(0, 0, 1236, 1648) };
+            let mut t = Typography { book_styles: false, ..Typography::default() };
+            let mut r = host(screen, &t);
+            let original_stepper = r.stepper.rect();
+            let tab = r.tabs.segments().nth(1).unwrap().center();
+            tap(&mut r, tab, &mut t);
+            assert_eq!(r.stepper.rect(), original_stepper);
+            let hits: Vec<_> = r
+                .alignment
+                .iter()
+                .chain(r.paragraphs.iter())
+                .map(Button::hit_rect)
+                .chain(r.inheritance.iter().map(|c| c.cell))
+                .chain([r.margins.cell])
+                .chain(r.tabs.segments())
+                .chain([r.stepper.parts().0, r.stepper.parts().2])
+                .collect();
+            for (i, a) in hits.iter().enumerate() {
+                assert!(r.shell.rect().contains_rect(a), "{a:?}");
+                for b in &hits[i + 1..] {
+                    assert!(a.intersect(b).is_none(), "{a:?} / {b:?}");
+                }
+            }
+            let left = r.alignment[0].hit_rect().center();
+            let indent = r.paragraphs[0].hit_rect().center();
+            let spaced = r.paragraphs[1].hit_rect().center();
+            let inherit_a = r.inheritance[0].cell.center();
+            let inherit_p = r.inheritance[1].cell.center();
+            let before = t.clone();
+            tap(&mut r, left, &mut t);
+            tap(&mut r, indent, &mut t);
+            assert_eq!(t, before, "inherited options cannot change remembered choices");
+            tap(&mut r, inherit_a, &mut t);
+            assert_eq!(t.alignment, Alignment::Justify);
+            tap(&mut r, left, &mut t);
+            tap(&mut r, inherit_a, &mut t);
+            assert_eq!(t.alignment, Alignment::Book);
+            tap(&mut r, inherit_p, &mut t);
+            assert_eq!(t.paragraph_mode(), 1);
+            for (point, expected) in [(indent, 4), (spaced, 2), (indent, 3), (spaced, 1)] {
+                tap(&mut r, point, &mut t);
+                assert_eq!(t.paragraph_mode(), expected);
+            }
+            tap(&mut r, spaced, &mut t); // Both
+            tap(&mut r, inherit_p, &mut t);
+            let state = r.state();
+            let mut rotated = host(Rect::new(0, 0, screen.h, screen.w), &t);
+            rotated.restore(&state, &t);
+            assert_eq!(rotated.tab, 1);
+            assert!(rotated.paragraphs.iter().all(|b| !b.enabled && b.selected));
+            let a = rotated.inheritance[0].cell.center();
+            let p = rotated.inheritance[1].cell.center();
+            tap(&mut rotated, a, &mut t);
+            tap(&mut rotated, p, &mut t);
+            assert_eq!(t.alignment, Alignment::Left);
+            assert_eq!(t.paragraph_mode(), 3);
+            assert!(!t.book_styles && t.book_margins);
+            let m = rotated.margins.cell.center();
+            tap(&mut rotated, m, &mut t);
+            assert!(!t.book_styles && !t.book_margins);
+            assert_eq!(t.alignment, Alignment::Left);
+            assert_eq!(t.paragraph_mode(), 3);
+            draw(&mut rotated, &t);
         }
     }
     #[test]
