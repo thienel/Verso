@@ -258,6 +258,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         assert_eq!(r.anchor, Position("page-5".into()));
         assert!(r.bars.pages_stale && !r.save_pending);
         assert_eq!((r.pages, r.target), (20, 5));
+        assert!(!r.busy(), "a landed preview with reprojected pagination is ready for the next adjustment");
         // The bars place the chapter by the anchor's page, not the preview's.
         let bars = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
         assert_eq!((bars.page, bars.progress), (5, 1234));

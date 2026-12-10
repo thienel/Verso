@@ -395,7 +395,16 @@ impl Screen for Reader {
             || self.jump != 0
             || self.selection.busy()
             || self.layout.busy()
-            || self.shown.as_ref().is_some_and(|p| !self.is_target(p) || p.dark != self.dark)
+            || self.shown.as_ref().is_some_and(|p| {
+                // A landed partial preview uses the new layout's page number;
+                // target deliberately keeps the pinned reading coordinate until
+                // finalization. That difference is not outstanding engine work.
+                let preview = self.trying_text()
+                    && self.layout.trying()
+                    && self.bars.pages_stale
+                    && p.generation == self.generation();
+                (!preview && !self.is_target(p)) || p.dark != self.dark
+            })
     }
     fn deadline(&self) -> Option<Instant> {
         let step = match &self.overlay {
