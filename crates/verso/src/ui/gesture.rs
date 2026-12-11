@@ -250,6 +250,28 @@ mod tests {
     }
 
     #[test]
+    fn diagonal_axis_is_resolved_once_before_pagination_filtering() {
+        use crate::ui::widgets::pager::gesture::{Outcome, Owner, PaginationGesture};
+        use crate::{geom::Rect, store::PaginationSwipe};
+        let owner = Owner { key: 1, revision: 0, body: Rect::new(0, 0, 1000, 1000) };
+        for (dx, dy, dir) in [
+            (-200, -200, Direction::Left),
+            (200, 200, Direction::Right),
+            (-199, -200, Direction::Up),
+            (199, 200, Direction::Down),
+        ] {
+            let mut raw = Script::new();
+            let mut pager = PaginationGesture::default();
+            let down = raw.touch(1, Down, 500, 500, 0).unwrap();
+            pager.on_gesture(&down, owner, PaginationSwipe::Vertical);
+            let swipe = raw.touch(1, Up, 500 + dx, 500 + dy, 100).unwrap();
+            assert!(matches!(swipe,Gesture::Swipe{dir:d,..} if d==dir));
+            let result = pager.on_gesture(&swipe, owner, PaginationSwipe::Both);
+            assert_eq!(matches!(result, Outcome::Consumed), dx.abs() >= dy.abs());
+        }
+    }
+
+    #[test]
     fn moving_cancels_long_press_and_slow_drag_cancels() {
         let mut s = Script::new();
         s.touch(1, Down, 100, 100, 0);

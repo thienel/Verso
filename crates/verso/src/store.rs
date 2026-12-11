@@ -34,7 +34,8 @@ pub use dictionary_folders::{
 use serde::{Deserialize, Serialize};
 pub use settings::{
     AutoRotate, DRAWER_TILES, FolderPreview, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
-    ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
+    PaginationSwipe, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont,
+    fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
@@ -1451,6 +1452,31 @@ mod tests {
         assert!(fresh.hyphenate && fresh.book_styles && fresh.book_margins);
         Ok(())
     }
+    #[test]
+    fn pagination_swipe_defaults_round_trips_preserves_raw_and_rolls_back_on_failure() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        assert_eq!(store.settings().pagination_swipe, PaginationSwipe::Both);
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"future":42,"pagination_swipe":"future_mode"}"#)?;
+        store.update_settings(|s| s.page_flash = 3)?;
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        assert_eq!(raw["pagination_swipe"], "future_mode");
+        for mode in [PaginationSwipe::Horizontal, PaginationSwipe::Vertical, PaginationSwipe::Both] {
+            store.update_settings(|s| s.pagination_swipe = mode)?;
+            assert_eq!(Store::at(dir.path().to_path_buf()).settings().pagination_swipe, mode);
+        }
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        assert_eq!(raw["future"], 42);
+        std::fs::remove_file(&path)?;
+        std::fs::create_dir(&path)?;
+        let saves = store.settings_saves();
+        assert!(store.update_settings(|s| s.pagination_swipe = PaginationSwipe::Vertical).is_err());
+        assert_eq!(store.settings_saves(), saves);
+        assert_eq!(store.settings().pagination_swipe, PaginationSwipe::Both);
+        Ok(())
+    }
+
     #[test]
     fn copied_preferences_keep_unknown_and_untouched_raw_values() -> Result<()> {
         let dir = tempfile::tempdir()?;

@@ -70,11 +70,67 @@ def run(name,book,steps=(),wide=False,settings=None):
     sim.run(png,[*opening(book),*steps,'--settle'],data,BOOKS,device='pw5',log=OUT/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':'/private/tmp','VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'})
     assert sha(sim.VERSO)==REPORT['binary_sha256'], 'Binary changed during verification'
     state=json.loads(png.with_suffix('.state.json').read_text())
-    assert state['screen']=='Reader' and state['ready'] and state['error'] is None,(name,state)
+    assert state['screen']=='Reader' and (state['ready'] or ('--pagination-swipe' in sys.argv and state['overlay'] in ['text','layout'] and state['presented'])) and state['error'] is None,(name,state)
     REPORT['cases'].append({'name':name,'book':book,'wide':wide,'steps':steps,'state':state,'png_sha256':sha(png)})
     (OUT/'verification.json').write_text(json.dumps(REPORT,indent=2)+'\n')
     print(name,'captured',flush=True)
     return state,png
+
+# Nonvisual pagination checks reuse real Reader routes and disposable state.
+if '--pagination-swipe' in sys.argv:
+    REPORT['design_base']='41a7e68'
+    def swipe(x,y,dx,dy):
+        return ['--swipe',','.join(str(round(v*SCALE)) for v in (x,y,x+dx,y+dy))]
+    contents=[*menu(),*action(0)]
+    first,_=run('swipe-contents-base','outline.epub',contents)
+    for mode in ['horizontal','vertical','both']:
+        moved,_=run('swipe-contents-'+mode,'outline.epub',[*contents,*swipe(180,180,0,-100)],settings={'pagination_swipe':mode})
+        assert moved['presented']==first['presented']
+        assert moved['contents']['page']==(first['contents']['page'] if mode=='horizontal' else first['contents']['page']+1),moved['contents']
+    search=[*menu(),*action(4),'--text','ada','--edit','submit']
+    results,_=run('swipe-search-base','search.epub',search)
+    moved,_=run('swipe-search-next','search.epub',[*search,*swipe(180,180,0,-100)])
+    assert moved['search']['list_page']==1 and moved['presented']==results['presented']
+    keyboard,_=run('swipe-search-keyboard','search.epub',[*menu(),*action(4),*swipe(180,180,0,-100)])
+    assert keyboard['search']['keyboard'] and keyboard['search']['list_page']==0
+    # One real marker resolves a long whole-file footnote.
+    with ZipFile(BOOKS/'long-notes.epub') as src, ZipFile(BOOKS/'swipe-note.epub','w') as dst:
+        for item in src.infolist():
+            data=src.read(item.filename)
+            if item.filename=='text.xhtml':
+                data=b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Marker<a href="star.xhtml">*</a></p></body></html>'
+            dst.writestr(item,data)
+    origin,_=run('swipe-note-origin','swipe-note.epub')
+    note_steps=center(origin['links'][0]['rect'])
+    note,_=run('swipe-note-base','swipe-note.epub',note_steps)
+    x,y,w,h=note['footnote']['rect']
+    bx,by=(x+w/2)/SCALE,(y+h/2)/SCALE
+    moved,_=run('swipe-note-next','swipe-note.epub',[*note_steps,*swipe(bx,by,0,-80)])
+    assert moved['footnote']['page']==1 and moved['presented']==note['presented']
+    outside,_=run('swipe-note-outside','swipe-note.epub',[*note_steps,*swipe(180,80,-100,0)])
+    assert outside['footnote']['page']==0 and outside['presented']==note['presented']
+    fonts=[*menu(),*action(2),*tap(90,235)]
+    font,_=run('swipe-font-base','reader.epub',fonts)
+    assert font['font_pagination']['picker'],font
+    x,y,w,h=font['font_pagination']['body']
+    font_after,_=run('swipe-font-previous','reader.epub',[*fonts,*swipe((x+w/2)/SCALE,(y+h/2)/SCALE,0,100)])
+    assert font_after['font_pagination']['page']==max(1,font['font_pagination']['page']-1)
+    assert font_after['typography']==font['typography'] and font_after['presented']==font['presented']
+    bars=[*menu(),*action(3),*tap(205,88),*tap(60,365),*tap(260,448)]
+    bar,_=run('swipe-bars-base','reader.epub',bars)
+    assert bar['draft']['picker']==1,bar
+    bar_after,_=run('swipe-bars-next','reader.epub',[*bars,*swipe(180,330,0,-70)])
+    assert bar_after['draft']['picker']==2 and bar_after['presented']==bar['presented']
+    for case in REPORT['cases']:
+        records=list((OUT/'state'/case['name']/'books').glob('*.json'))
+        assert len(records)==1,(case['name'],records)
+        saved=json.loads(records[0].read_text())
+        assert saved['position']==case['state']['presented']['position'],case['name']
+    REPORT['saved_position_checks']=len(REPORT['cases'])
+    REPORT['verified']='All five adopted production surfaces; modes, modal input, outside note isolation and unchanged Reader presentation.'
+    (OUT/'verification.json').write_text(json.dumps(REPORT,indent=2)+'\n')
+    print('Pagination swipe production checks passed',flush=True)
+    sys.exit(0)
 
 chosen={'contents':[],'search':[],'footnote':[]}
 if '--fidelity' in sys.argv:

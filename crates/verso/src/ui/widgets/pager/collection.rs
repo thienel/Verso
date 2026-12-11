@@ -77,6 +77,9 @@ impl Collection {
             due: None,
         }
     }
+    pub fn gesture_owner(&self, body: crate::geom::Rect) -> super::gesture::Owner {
+        super::gesture::Owner { key: self.key, revision: self.revision, body }
+    }
     pub fn open(&mut self) {
         if self.bounds.total().is_some_and(|n| n >= 4) && !self.expanded {
             self.origin = Some(self.displayed);

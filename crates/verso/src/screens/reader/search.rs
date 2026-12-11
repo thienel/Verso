@@ -13,9 +13,11 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::TextInput;
 use crate::reader;
+use crate::store::PaginationSwipe;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK2, INK3, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, TextField};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -239,6 +241,8 @@ pub(super) struct SearchView {
     status: Rect,
     list: Rect,
     pager: crate::ui::widgets::pager::universal::UniversalPagination,
+    swipe: PaginationGesture,
+    pub pagination_swipe: PaginationSwipe,
     navigation: crate::ui::widgets::pager::collection::Collection,
     heights: Vec<i32>,
     breaks: Vec<usize>,
@@ -286,6 +290,8 @@ impl SearchView {
             pager: Default::default(),
             navigation: Collection::new(2, 1, Bounds::Known(1), session.list_page + 1),
             heights: vec![],
+            swipe: PaginationGesture::default(),
+            pagination_swipe: PaginationSwipe::Both,
             breaks: vec![0],
             measured: 0,
             query: session.query.clone(),
@@ -475,6 +481,7 @@ impl SearchView {
     }
     pub fn on_gesture(&mut self, g: &Gesture, session: &mut Session, _t: &Theme) -> Option<SearchEvent> {
         if self.recovery {
+            self.swipe.cancel();
             if let Some(choice) = self.recovery_view.as_mut().and_then(|v| v.gesture(g)) {
                 self.recovery = false;
                 self.recovery_view = None;
@@ -485,6 +492,7 @@ impl SearchView {
             return None;
         }
         if self.keyboard.visible {
+            self.swipe.cancel();
             if self.field.on_gesture(g) {
                 self.field.focused = true;
                 return None;
@@ -495,6 +503,7 @@ impl SearchView {
             return None;
         }
         if let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.theme) {
+            self.swipe.cancel();
             self.intent(intent, session);
             return None;
         }
@@ -514,17 +523,27 @@ impl SearchView {
         if session.error.is_some() && self.retry.on_gesture(g) {
             return Some(SearchEvent::Submit(session.query.clone()));
         }
-        if let Gesture::Swipe { dir, .. } = g {
-            use crate::ui::widgets::pager::collection::Navigation;
-            let n = match dir {
-                Direction::Left => Some(Navigation::Next),
-                Direction::Right => Some(Navigation::Previous),
-                _ => None,
-            };
-            if let Some(n) = n {
-                self.intent(crate::ui::widgets::pager::universal::Intent::Navigate(n), session);
+        match self.swipe.on_gesture(
+            g,
+            self.navigation.gesture_owner(if session.error.is_some() && session.hits.is_empty() {
+                Rect::default()
+            } else {
+                self.list
+            }),
+            self.pagination_swipe,
+        ) {
+            Outcome::Navigate(n) => {
+                self.press.on_gesture(&Gesture::Cancel(g.pos()), self.list);
+                self.pressed = None;
+                self.intent(crate::ui::widgets::pager::universal::Intent::Navigate(n.into()), session);
+                return None;
             }
-            return None;
+            Outcome::Consumed => {
+                self.press.on_gesture(&Gesture::Cancel(g.pos()), self.list);
+                self.pressed = None;
+                return None;
+            }
+            Outcome::Ignored => {}
         }
         if let Gesture::Down(p) = g {
             self.pressed = self.rows(session).iter().find(|(_, r)| r.contains(*p)).map(|(i, _)| *i);

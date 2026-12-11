@@ -199,6 +199,9 @@ pub struct List {
 }
 
 impl List {
+    pub fn body_rect(&self) -> Rect {
+        self.rect
+    }
     pub fn new(rows: Vec<Row>) -> Self {
         Self { rows, page: 0, slot: 0, rect: Rect::default(), row_h: 1, pad: 0, pressed: None, press: Press::default() }
     }

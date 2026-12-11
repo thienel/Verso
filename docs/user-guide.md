@@ -464,6 +464,14 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 
 ### Reader Menu, Contents, Search and Footnotes
 
+Contents, Search results, long Footnotes, the Reader Font picker and the Page Layout
+bar-content picker accept horizontal and vertical swipes by default. Swipe left or up
+for the next collection page, right or down for the previous one. Swipes stop at the
+ends. These list and panel gestures do not change document page-turn gestures.
+The pagination swipe preference is shared across these panels; its Settings control
+will be integrated separately. Search keeps the keyboard modal, and swiping outside
+a Footnote does not page the note or the book.
+
 - **Reader Menu:** a headerless panel covers the bottom of the page in portrait
   and the right side in landscape. It shows the chapter, progress (using your
   **Page numbers** setting), bookmark ribbon, chapter arrows and slider. The tools

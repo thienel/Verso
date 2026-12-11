@@ -46,6 +46,9 @@ impl Pages<'_> {
     }
 }
 impl Rows {
+    pub fn body_rect(&self) -> Rect {
+        self.rect
+    }
     pub fn new(rows: Vec<Row>) -> Self {
         Self {
             rows,
