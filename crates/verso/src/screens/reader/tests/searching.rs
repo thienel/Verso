@@ -45,6 +45,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(page(2));
     r.target = 2;
+    r.last_presented = r.shown.clone();
     r.cache.insert(page(2), (2, 0));
     r.cache.insert(page(3), (2, 0));
     let mut cx = EventCx {
@@ -59,7 +60,16 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         dark: false,
     };
     // Neighbour prefetches are covered elsewhere.
-    let drain = || commands.try_iter().filter(|c| !matches!(c, Command::Page { .. })).collect::<Vec<_>>();
+    let drain = || {
+        commands
+            .try_iter()
+            .filter(|c| match c {
+                Command::Page { .. } => false,
+                Command::Select { request, .. } => request.id & (1 << 62) == 0,
+                _ => true,
+            })
+            .collect::<Vec<_>>()
+    };
     r.open_search(Some("  Ada "), &mut cx);
     let request = match drain().as_slice() {
         [Command::Search { request, query }] if query == "Ada" => *request,
@@ -83,6 +93,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
 
     // A cached hit page shows at once, then its range is highlighted.
     r.on_search(SearchEvent::Open(0), &mut cx);
+    r.after_present();
     assert!(matches!(r.overlay, Overlay::None));
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
     assert_eq!(r.search.origin.as_ref().unwrap().position, Position("page-2".into()));
@@ -116,6 +127,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     // Opening a hit from Results unfolds the bar.
     r.search_bar.as_mut().unwrap().set_folded(true);
     r.open_hit(0, true, &mut cx);
+    r.after_present();
     assert!(!r.turn_pending);
     assert!(!folded(&r));
     drain();
@@ -131,6 +143,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.on_gesture(Gesture::Tap(on_bar), &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
     assert!(r.link_pending.is_none());
+    r.on_search(SearchEvent::Close, &mut cx);
 
     // The fold button folds the bar; the rest of the strip is the page's
     // again. With the bottom bar on, the folded bar shows in its band:
@@ -186,6 +199,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.receive(Reply::Selection { request: highlight, result: Ok(Some(found)) }, &mut cx);
     assert!(r.highlight.is_none(), "a different page drops the old highlight");
     r.receive(Reply::Jumped { jump, page: page(7) }, &mut cx);
+    r.after_present();
     assert_eq!(r.shown.as_ref().unwrap().number, 7);
     assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
     assert!(folded(&r));
@@ -203,10 +217,18 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.receive(Reply::Search { request, result: Ok(batch) }, &mut cx);
     assert!(r.highlight.is_none() && r.highlight_pending.is_none() && r.highlight_found.is_none());
     assert!(r.search_bar.is_some() && r.search.origin.is_some());
-    r.on_bar(BarEvent::Next, &mut cx);
+    r.open_hit(0, true, &mut cx);
+    if r.jump != 0 {
+        r.receive(Reply::Jumped { jump: r.jump, page: page(3) }, &mut cx);
+    }
+    r.after_present();
     assert_eq!(r.search.current, Some(0));
     assert!(drain().iter().any(|c| matches!(c, Command::Select { request, .. } if request.page == 3)));
     r.on_bar(BarEvent::Next, &mut cx);
+    if r.jump != 0 {
+        r.receive(Reply::Jumped { jump: r.jump, page: page(7) }, &mut cx);
+    }
+    r.after_present();
     assert_eq!(r.search.current, Some(1));
     drain();
 
@@ -216,6 +238,8 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         _ => panic!("expected a jump back to the origin"),
     };
     r.receive(Reply::Jumped { jump, page: page(2) }, &mut cx);
+    assert!(r.search.origin.is_some(), "Return ends only after presentation");
+    r.after_present();
     assert_eq!(r.shown.as_ref().unwrap().number, 2);
     r.cache.insert(page(3), (2, 0));
     assert!(r.search.origin.is_none() && r.search_bar.is_none());
@@ -224,15 +248,29 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.on_gesture(Gesture::Tap(forward), &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 3, "normal reading resumes");
 
-    // The session survives; a relayout re-runs the query for its pages.
+    // Return ended that session. Reopening captures a fresh origin and refreshes the retained query.
     r.open_search(None, &mut cx);
-    assert_eq!(r.search.hits.len(), 2);
-    assert!(drain().is_empty());
+    let request = drain()
+        .iter()
+        .find_map(|c| if let Command::Search { request, .. } = c { Some(*request) } else { None })
+        .unwrap();
+    r.receive(
+        Reply::Search {
+            request,
+            result: Ok(SearchBatch {
+                hits: vec![hit(3), hit(7)],
+                searched_pages: 10,
+                pages: 10,
+                status: SearchStatus::Finished,
+            }),
+        },
+        &mut cx,
+    );
     r.overlay = Overlay::None;
     r.changed();
     // A hit stepped to during the debounce keeps the old hits and goes by
     // its text position; the search waits for the Layout.
-    r.on_bar(BarEvent::Previous, &mut cx);
+    r.open_hit(0, false, &mut cx);
     assert!(drain().is_empty());
     assert_eq!((r.search.hits.len(), r.pending_position.clone()), (2, Some(Position("hit-3".into()))));
     cx.now = Instant::now() + Duration::from_secs(1);
@@ -283,6 +321,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
     r.receive(opened, &mut cx);
     r.receive(Reply::Page(Arc::new(Page { parts: 2, ..(*test_page(1, 0)).clone() })), &mut cx);
     commands.try_iter().for_each(drop);
+    r.after_present();
     // A hit at the foot of page 3, in its bottom part.
     let boxes = vec![[300.0, 740.0, 306.0, 752.0]];
     let at = pdf::position(2, 1);
@@ -347,4 +386,105 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
     assert_eq!(r.highlight.clone().map(|(_, r)| r), Some(rects));
     assert!(r.highlight_found.is_none());
     remove_store("pdf-hit");
+}
+
+#[test]
+fn failed_hit_and_return_keep_the_session_until_the_matching_page_is_presented() {
+    use crate::document::{SearchBatch, SearchHit, SearchStatus, TextRange, thread::SearchRequest};
+    let (mut r, commands) = test_reader("search-failure");
+    let t = Theme::for_dpi(150);
+    r.pages = 10;
+    r.target = 2;
+    r.shown = Some(test_page(1, 2));
+    r.last_presented = r.shown.clone();
+    r.layout = LayoutState::Idle { trying: false };
+    r.bars.pages_stale = false;
+    test_cx(&t, |cx| {
+        r.open_search(Some("Ada"), cx);
+        let request = commands
+            .try_iter()
+            .find_map(|c| if let Command::Search { request, .. } = c { Some(request) } else { None })
+            .unwrap();
+        let hit = SearchHit {
+            range: TextRange { start: Position("hit-7".into()), end: Position("end-7".into()) },
+            page: 7,
+            before: String::new(),
+            matched: "Ada".into(),
+            after: String::new(),
+            boxes: vec![],
+        };
+        let batch = SearchBatch { hits: vec![hit], searched_pages: 10, pages: 10, status: SearchStatus::Finished };
+        r.receive(
+            Reply::Search { request: SearchRequest { id: request.id + 1, ..request }, result: Ok(batch.clone()) },
+            cx,
+        );
+        assert!(r.search.hits.is_empty());
+        r.receive(Reply::Search { request, result: Ok(batch) }, cx);
+        let origin = r.search.origin.clone();
+        r.open_hit(0, true, cx);
+        let failed = r.jump;
+        assert!(matches!(r.overlay, Overlay::Search(_)));
+        assert_eq!(r.search.current, None);
+        r.receive(Reply::JumpFailed { generation: 1, jump: failed, message: "target unavailable".into() }, cx);
+        assert!(matches!(r.overlay, Overlay::Search(_)));
+        assert_eq!(r.search.origin, origin);
+        r.open_hit(0, true, cx);
+        let retry = r.jump;
+        r.receive(Reply::Jumped { jump: failed, page: test_page(1, 7) }, cx);
+        assert_eq!(r.shown.as_ref().unwrap().number, 2, "obsolete navigation cannot replace the page");
+        r.receive(Reply::Jumped { jump: retry, page: test_page(1, 7) }, cx);
+        assert_eq!(r.search.current, None);
+        r.after_present();
+        assert_eq!(r.search.current, Some(0));
+        r.on_bar(BarEvent::Return, cx);
+        let failed = r.jump;
+        r.receive(Reply::JumpFailed { generation: 1, jump: failed, message: "return unavailable".into() }, cx);
+        assert_eq!(r.search.origin, origin);
+        assert!(r.search_bar.is_some());
+        r.on_bar(BarEvent::Return, cx);
+        let retry = r.jump;
+        r.receive(Reply::Jumped { jump: retry, page: test_page(1, 2) }, cx);
+        assert_eq!(r.search.origin, origin);
+        r.after_present();
+        assert!(r.search.origin.is_none() && r.search_bar.is_none());
+    });
+    remove_store("search-failure");
+}
+
+#[test]
+fn closing_search_or_submitting_a_new_query_cancels_an_unpresented_hit() {
+    use crate::document::{SearchHit, TextRange};
+    for close in [true, false] {
+        let name = if close { "search-cancel-close" } else { "search-cancel-query" };
+        let (mut r, _commands) = test_reader(name);
+        let t = Theme::for_dpi(150);
+        r.pages = 10;
+        r.target = 2;
+        r.shown = Some(test_page(1, 2));
+        r.last_presented = r.shown.clone();
+        r.layout = LayoutState::Idle { trying: false };
+        r.bars.pages_stale = false;
+        test_cx(&t, |cx| {
+            r.open_search(Some("Ada"), cx);
+            r.search.hits = vec![SearchHit {
+                range: TextRange { start: Position("hit-7".into()), end: Position("end-7".into()) },
+                page: 7,
+                before: String::new(),
+                matched: "Ada".into(),
+                after: String::new(),
+                boxes: vec![],
+            }];
+            r.open_hit(0, true, cx);
+            let obsolete = r.jump;
+            if close {
+                r.on_bar(BarEvent::Close, cx);
+            } else {
+                r.on_search(SearchEvent::Submit("Lovelace".into()), cx);
+            }
+            r.receive(Reply::Jumped { jump: obsolete, page: test_page(1, 7) }, cx);
+            assert_eq!(r.shown.as_ref().unwrap().number, 2, "a cancelled hit never replaces the reading page");
+            assert_eq!(r.search.origin.is_none(), close);
+        });
+        remove_store(name);
+    }
 }

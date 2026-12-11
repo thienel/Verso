@@ -856,13 +856,10 @@ impl Document for CreDocument {
                 |field| read_string(|buf, len| unsafe { sys::verso_cre_toc_entry(self.raw, i, field, buf, len) });
             let page =
                 unsafe { sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_PAGE, std::ptr::null_mut(), 0) };
-            if page < 0 {
-                continue;
-            }
             entries.push(TocEntry {
                 title: string(sys::VERSO_CRE_TOC_NAME)?,
-                position: Position(string(sys::VERSO_CRE_TOC_POSITION)?),
-                page: page as usize,
+                position: if page < 0 { Position::default() } else { Position(string(sys::VERSO_CRE_TOC_POSITION)?) },
+                page: page.max(0) as usize,
                 level: unsafe {
                     sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_LEVEL, std::ptr::null_mut(), 0)
                 }
@@ -874,7 +871,6 @@ impl Document for CreDocument {
                 .filter(|&y| y <= 10_000),
             });
         }
-        entries.sort_by_key(|e| e.page);
         Ok(entries)
     }
 

@@ -61,7 +61,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     let Overlay::Footnote(sheet) = &r.overlay else { unreachable!() };
     let go = sheet.go_rect().center();
     tap(&mut r, go);
-    assert!(matches!(r.overlay, Overlay::None));
+    assert!(matches!(r.overlay, Overlay::Footnote(_)), "Go to note keeps the sheet until navigation succeeds");
     let (position, jump) = commands
         .try_iter()
         .find_map(|c| match c {
@@ -417,7 +417,7 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
     });
-    assert!(matches!(r.overlay, Overlay::None));
+    assert!(matches!(r.overlay, Overlay::Contents(_)), "keep the panel until the worker confirms navigation");
     assert_eq!(r.shown.as_ref().unwrap().number, 0, "old page 1 must not use the new cached page 1");
     assert!(
         matches!(commands.try_recv(), Ok(Command::Position { generation: 2, position: Position(p), .. }) if p == "chapter")
@@ -470,7 +470,7 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
     });
-    assert!(matches!(r.overlay, Overlay::None));
+    assert!(matches!(r.overlay, Overlay::Contents(_)), "keep the panel until the worker confirms navigation");
     assert!(
         matches!(commands.try_recv(), Ok(Command::Position { position: Position(pos), .. }) if pos == "ch1"),
         "tapping the populated row jumps to the chapter"

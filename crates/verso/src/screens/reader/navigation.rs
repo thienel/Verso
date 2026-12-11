@@ -16,9 +16,10 @@ impl Reader {
     pub(super) fn sync_menu_navigation(&mut self, now: Instant) {
         let identity = self.navigation_identity();
         if let Overlay::Menu(menu) = &mut self.overlay {
-            if self.pdf.is_some() {
-                menu.set_capabilities(self.metadata.searchable, !self.toc.is_empty());
-            }
+            menu.set_capabilities(
+                self.pdf.is_none() || self.metadata.searchable,
+                !self.toc.is_empty() || self.contents_pending || self.contents_failed,
+            );
             menu.synchronize(
                 identity,
                 self.pages,
@@ -150,6 +151,8 @@ impl Reader {
         }
 
         self.last_presented = Some(page.clone());
+        self.search_presented(destination);
+        self.request_search_marks();
         if self.returning && self.return_destination == Some(destination) {
             self.clear_return();
             self.navigation_redraw = true;

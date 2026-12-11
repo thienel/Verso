@@ -30,13 +30,16 @@ impl Reader {
             self.screen,
             &self.toc,
             self.page_numbering(),
-            self.target,
+            self.last_presented.as_ref().map_or(self.target, |p| p.number),
             self.pages,
             self.bars.pages_stale,
             hide_notes,
             left_out,
         );
         contents.set_pending(self.contents_pending);
+        if self.contents_failed {
+            contents.set_failed();
+        }
         if let Some(resume) = &resume {
             contents.restore(resume);
         }
@@ -104,10 +107,11 @@ impl Reader {
             self.kind(),
             self.is_rtl(),
         )));
-        if self.pdf.is_some()
-            && let Overlay::Menu(menu) = &mut self.overlay
-        {
-            menu.set_capabilities(self.metadata.searchable, !self.toc.is_empty());
+        if let Overlay::Menu(menu) = &mut self.overlay {
+            menu.set_capabilities(
+                self.pdf.is_none() || self.metadata.searchable,
+                !self.toc.is_empty() || self.contents_pending || self.contents_failed,
+            );
         }
         self.sync_menu_navigation(Instant::now());
     }

@@ -481,36 +481,52 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   page turns, text changes and rotation. Return resolves the same passage in the new
   layout; a failed Return keeps it for retry. Its independent X discards the place
   without moving. The row is absent when there is no Return position.
-- **Contents:** the table of contents is indented by level and spread over
-  pages. It opens at the entry you're reading, which is marked with a bar, and
-  shows your current page. Entry numbers and your current page follow
-  **Settings → Reading → Page numbers**. A table longer than two pages opens
-  folded to the top level, except around the entry you're reading. Tap `▸` or
-  `▾` to open or fold a section, and tap a title to go there. In a very large
-  book, the contents can arrive a few seconds after the first page, when the
-  book opens or after you change the text. Until then, Contents shows
-  "Loading contents…" and the bars show no chapter.
+- **Contents:** the document’s outline is indented by level and split into pages
+  of complete rows. It opens around your current chapter, with that chapter’s
+  ancestors expanded. Tap a parent title to open or fold its children. A parent
+  that also has a destination has a separate page-and-arrow target at the right;
+  tap it to go there. Tap a leaf row to open its passage. Folding a section never
+  moves the reading page. A folded section containing your current chapter shows
+  “Now reading” beneath its title. Long titles wrap without reducing their size.
+  Entry numbers follow **Settings → Reading → Page numbers**. While the document
+  resolves its outline or new page numbers, the view shows a loading or updating
+  message. A failed outline can be retried; a failed destination keeps Contents open.
+  X closes Contents at the same reading position. Unsupported documents have no
+  Contents action, and Verso does not add placeholder chapters.
   The footer counts pages of entries. Its arrows stop at either end. Two or three
   pages use dots; four or more show a counter you can tap to open navigation.
-  Drag the slider, or tap the outlined number and enter a page. The slider waits
-  until you stop moving for a quarter second. Return goes to the list page where
-  you opened navigation. Tap outside once to discard an unconfirmed number, then
-  again to close navigation. Closing navigation keeps the latest list page.
-- **Search in book:** matches appear as they're found, each with its chapter,
-  page (following **Page numbers**) and surrounding text. Tap a match to jump
-  to it and step between results from the bar at the bottom. A search typed
-  without accents or vowel marks also finds words written with them, so
-  "cafe" finds "café". A search with accents finds only that spelling. In Thai
-  and the Indian scripts, vowel signs always count. Tap `⌄` (**Fold**)
-  or swipe down to tuck the bar away so the whole page shows. The page's bottom
-  bar then shows your search and `‹ 10 of 200 ›`, so you can keep stepping
-  through matches. Tap **Show bar** or swipe up from the bottom edge to bring
-  the search bar back (if you've turned the page's bottom bar off, a short line
-  on the bottom edge marks where to tap).
-- **Footnotes and links:** tapping a footnote marker opens the note in a
-  **Note** sheet, with pages if it's long. **Go to note** shows the full passage
-  in the book. Other links inside the book jump straight to their target, and
-  **Return** in Reader Menu brings you back.
+  Drag the slider, or tap the outlined number and enter a list page. The slider
+  waits until you stop moving for a quarter second. Return goes to the list page
+  where you opened navigation. Tap outside once to discard an unconfirmed number,
+  then again to close navigation. Closing navigation keeps the latest list page.
+- **Search in book:** type a word or phrase, then use the keyboard’s **Search**
+  key. Editing the field keeps the previous results until you submit. Empty drafts
+  are ignored. Results arrive as they are found, with supplied chapter and page
+  references above the matching text. Their footer has its own list pagination.
+  A search without Latin accents also finds accented words, so “cafe” finds “café”;
+  including accents requires that spelling. Vowel signs in Thai and Indian scripts
+  always count. Search retains the document engine’s matching rules; image-only
+  PDFs and comics have no text Search.
+  Tap a result to visit its passage. The bottom search bar shows the selected hit,
+  with Previous and Next stopping at the ends. A normal page turn does not change
+  the selected hit. Tap its query to return to Results; X there returns to your
+  current reading context and keeps the search session. Tap the exposed reading
+  page or **Fold** to tuck the bar away. It also folds when it would cover the hit.
+  **Show search** in the configured bottom bar brings it back. With that bar off,
+  an edge handle appears only when it fits outside the text; otherwise reopen
+  Search from Reader Menu. A manual unfold keeps the current hit’s bar open.
+  **Return** restores the passage where the session began, including after text
+  changes or rotation, and ends the session only after it is shown. **Close** ends
+  at the current passage. Failed navigation retains the session for retry. Partial
+  failed searches keep their results; tap the incomplete status for recovery.
+- **Footnotes and links:** a document-resolved footnote opens in a sheet over the
+  unchanged reading page. The sheet fits its text up to 55% of the screen, above
+  or below the marker so the marker stays visible. Long notes have whole-line
+  pages. Tap outside to dismiss it without turning the reading page. There is no
+  generic Close or Back button. **Go to note** opens the full passage and closes
+  the sheet when navigation succeeds; Reader Menu’s **Return** brings you back.
+  Other internal links navigate directly. Links inside the preview are shown as
+  note text; use Go to note for the document’s own navigation.
 - **Image viewer:** long-press a diagram, illustration or inline SVG to open it
   full screen. Long-pressing a tiny inline icon, or text near an image, still
   selects text, and tapping an image that is a link follows the link. Blank

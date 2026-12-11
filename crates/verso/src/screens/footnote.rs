@@ -1,13 +1,14 @@
-//! A book's footnote, shown over the page its marker is on. The reading
-//! position stays put; "Go to note" jumps to the note in the book, and the
-//! reader's back pill returns from there.
+//! A document-resolved footnote over its unchanged marker page. Whole-line
+//! pages dock above/below the marker; only Go to note requests navigation.
 use crate::{
     document::{Note, Position},
     geom::Rect,
-    screens::styled_sheet::{StyledSheet, StyledSheetEvent},
+    gfx::HAlign,
+    screens::{dictionary::styled_blocks, paged_text::PagedText},
     ui::{
         gesture::Gesture,
-        theme::Theme,
+        layout::ReferenceViewport,
+        theme::{Theme, TypeRole},
         widget::DrawCx,
         widgets::{Button, ButtonKind, Sheet},
     },
@@ -17,161 +18,158 @@ pub enum FootnoteEvent {
     Close,
     GoTo(Position),
 }
-
 pub struct Footnote {
-    view: StyledSheet,
+    sheet: Sheet,
+    text: PagedText,
     target: Position,
+    go: Button,
+    title: String,
+    theme: Theme,
+    screen: Rect,
+    marker: Rect,
+    placed: bool,
 }
-
-/// "Note 12" for a numbered marker, "Note" for a symbol or linked phrase.
 fn title(label: &str) -> String {
-    let numbered = !label.is_empty() && label.chars().count() <= 6 && label.chars().all(char::is_alphanumeric);
-    if numbered { format!("Note {label}") } else { "Note".into() }
+    if label.is_empty() { "Footnote".into() } else { format!("Footnote {label}") }
 }
-
 impl Footnote {
-    /// `marker` is where the tapped link is on the page. A bottom sheet as
-    /// tall as the note needs, up to 3/5 of the screen; in landscape a side
-    /// panel away from the marker.
     pub fn new(note: &Note, target: Position, t: &Theme, screen: Rect, marker: Rect) -> Self {
-        let side = screen.w > screen.h;
-        let title = title(&note.label);
-        let sheet = if side {
-            let right = marker.center().x < screen.center().x;
-            Sheet::side(title, (screen.w * 11 / 20).max(t.mm(72.0)).min(screen.w), right, screen, t)
-        } else {
-            Sheet::open(title, screen.h * 3 / 5, screen, t)
-        };
-        let go = Button::new("Go to note", ButtonKind::Secondary);
-        let mut view =
-            StyledSheet::new(sheet, screen, &note.html, "This note has no text.", "note", t).with_button(go, t);
-        if side {
-            view = view.at_side();
+        let mut theme = t.with_reference(ReferenceViewport::new(screen));
+        theme.dictionary_body = theme.dictionary_body.size(theme.px_f32(12.5)).leading(18. / 12.5);
+        let html = if note.html.trim().is_empty() { "This note has no text." } else { &note.html };
+        let mut blocks: Vec<_> = styled_blocks(&crate::dictionary::html_blocks(html), &theme).collect();
+        if blocks.iter().all(|b| !matches!(b,crate::gfx::StyledBlock::Paragraph(p) if !p.text.trim().is_empty())) {
+            blocks = styled_blocks(&[crate::dictionary::Block::plain("This note has no text.")], &theme).collect();
         }
-        Self { view, target }
+        let mut f = Self {
+            sheet: Sheet::panel(Rect::default(), screen),
+            text: PagedText::new(blocks, "note"),
+            target,
+            go: Button::control("Go to note", ButtonKind::Text).with_icon(crate::gfx::Icon::ChevronRight),
+            title: title(&note.label),
+            theme,
+            screen,
+            marker,
+            placed: false,
+        };
+        f.place((screen.h as f32 * 0.55).floor() as i32);
+        f
     }
-
+    fn place(&mut self, height: i32) {
+        let t = &self.theme;
+        let s = self.screen;
+        let bottom = s.bottom() - height;
+        let top = bottom < self.marker.bottom() + t.px(10.);
+        let available =
+            if top { self.marker.y - s.y - t.px(10.) } else { s.bottom() - self.marker.bottom() - t.px(10.) };
+        let height = height.min(available.max(t.px(106.)));
+        let rect = Rect::new(s.x, if top { s.y } else { s.bottom() - height }, s.w, height);
+        self.sheet = Sheet::contextual(rect, s, true).expect("footnote fits viewport");
+        let go = Rect::new(rect.right() - t.px(16.) - t.px(110.), rect.y, t.px(110.), t.px(44.));
+        self.go.place_with_hit(go, go);
+        self.text.pager.reference = true;
+        self.text.pager.compact = true;
+        self.text
+            .place(Rect::new(rect.x + t.px(16.), rect.y + t.px(44.), rect.w - 2 * t.px(16.), rect.h - t.px(56.)), t);
+    }
     #[cfg(test)]
     pub fn go_rect(&self) -> Rect {
-        self.view.button.as_ref().unwrap().rect()
+        self.go.rect()
     }
-
     pub fn visual_state(&self) -> (bool, bool, (usize, usize, bool, bool, bool)) {
-        self.view.visual_state()
+        (self.sheet.is_pressed(), self.go.is_pressed(), self.text.visual_state())
     }
-
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<FootnoteEvent> {
-        match self.view.on_gesture(g)? {
-            StyledSheetEvent::Close => Some(FootnoteEvent::Close),
-            StyledSheetEvent::Button => Some(FootnoteEvent::GoTo(self.target.clone())),
+        if self.sheet.on_gesture(g) {
+            return Some(FootnoteEvent::Close);
+        }
+        if self.go.on_gesture(g) {
+            return Some(FootnoteEvent::GoTo(self.target.clone()));
+        }
+        self.text.on_gesture(g);
+        None
+    }
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        self.text.on_key(key)
+    }
+    pub fn draw(&mut self, cx: &mut DrawCx) {
+        if !self.placed {
+            self.text.lay_out(cx.text);
+            if let Some(h) = self.text.one_page_height() {
+                self.place(h + self.theme.px(56.));
+                self.text.lay_out(cx.text);
+            }
+            self.placed = true;
+        }
+        let mut hints = vec![];
+        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &self.theme, &mut hints);
+        self.sheet.draw(&mut local);
+        let r = self.sheet.rect();
+        local.line(
+            &self.title,
+            self.theme.text(TypeRole::ScreenTitle).size(self.theme.px_f32(16.)),
+            Rect::new(r.x + self.theme.px(16.), r.y, r.w - self.theme.px(152.), self.theme.px(44.)),
+            HAlign::Left,
+        );
+        self.go.draw(&mut local);
+        self.text.draw(&mut local);
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
         }
     }
-
-    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
-        self.view.on_key(key)
-    }
-
-    pub fn draw(&mut self, cx: &mut DrawCx) {
-        self.view.draw(cx);
+    #[cfg(feature = "desktop")]
+    pub fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"rect":[self.sheet.rect().x,self.sheet.rect().y,self.sheet.rect().w,self.sheet.rect().h],"page":self.text.pager.page,"pages":self.text.pager.pages,"go":[self.go.rect().x,self.go.rect().y,self.go.rect().w,self.go.rect().h],"target":self.target.0})
     }
 }
-
-/// A note too long for one page, for `screens/fit_tests.rs`.
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
-    let note = Note { label: "12".into(), html: "<p>A long note that runs on. </p>".repeat(80) };
-    let f = Footnote::new(&note, Position::default(), t, screen, Rect::new(screen.w / 4, screen.h / 3, 20, 20));
-    let v = &f.view;
-    let line = t.body.line_height().ceil() as i32;
+    let f = Footnote::new(
+        &Note { label: "12".into(), html: "<p>A long note that runs on.</p>".repeat(80) },
+        Position::default(),
+        t,
+        screen,
+        Rect::new(0, screen.h / 3, 20, 20),
+    );
     vec![
-        crate::ui::fit::Parts::new("Footnote", v.sheet.rect(), [v.text.pager.rect(), f.go_rect()])
-            .body(v.text.body(), line),
+        crate::ui::fit::Parts::new("Footnote", f.sheet.rect(), [f.text.pager.rect(), f.go_rect()])
+            .body(f.text.body(), f.theme.dictionary_body.line_height().ceil() as i32)
+            .reference(16., 16., 44.),
     ]
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::{StyledBlock, TextRenderer};
-
     #[test]
-    fn notes_keep_their_text_and_styles() {
-        let t = Theme::for_dpi(300);
-        let screen = Rect::new(0, 0, 1272, 1696);
-        let note = Note {
-            label: "2".into(),
-            html: "<div><div><b></b></div><div> Second note, with <i>italic</i> words.</div><div></div></div>".into(),
-        };
-        let f = Footnote::new(&note, Position("p".into()), &t, screen, Rect::new(100, 100, 20, 20));
-        let texts: Vec<_> = f
-            .view
-            .text
-            .blocks()
-            .iter()
-            .filter_map(|b| if let StyledBlock::Paragraph(p) = b { Some(p.text.as_str()) } else { None })
-            .collect();
-        assert_eq!(texts, ["Second note, with italic words."]);
-        let StyledBlock::Paragraph(p) = &f.view.text.blocks()[0] else { panic!() };
-        assert!(
-            p.spans
-                .iter()
-                .any(|s| &p.text[s.bytes.clone()] == "italic" && s.style.contains(crate::gfx::SpanStyle::ITALIC))
-        );
-        assert_eq!(f.view.sheet.title, "Note 2");
-        let empty = Footnote::new(
-            &Note { label: "*".into(), html: "<div></div>".into() },
-            Position("p".into()),
-            &t,
-            screen,
-            Rect::default(),
-        );
-        assert!(
-            matches!(&empty.view.text.blocks()[0], StyledBlock::Paragraph(p) if p.text == "This note has no text.")
-        );
-    }
-
-    #[test]
-    fn short_notes_get_a_short_sheet_and_landscape_a_side_panel() {
-        let t = Theme::for_dpi(300);
-        let (mut canvas, mut text, mut icons) =
-            (crate::gfx::Canvas::new(1272, 1696), TextRenderer::new(), crate::gfx::IconRenderer::default());
-        let note = Note { label: "1".into(), html: "<div>One line.</div>".into() };
-        let screen = Rect::new(0, 0, 1272, 1696);
-        let mut f = Footnote::new(&note, Position("p".into()), &t, screen, Rect::default());
-        let full = f.view.sheet.rect();
-        let mut hints = vec![];
-        f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-        assert!(
-            f.view.sheet.rect().h < full.h / 2 && f.view.sheet.rect().bottom() == screen.bottom(),
-            "{:?}",
-            f.view.sheet.rect()
-        );
-        assert!(f.go_rect().bottom() <= screen.bottom() && f.view.text.body().bottom() <= f.go_rect().y);
-        let long = Note { label: "1".into(), html: "<p>A long note sentence goes on.</p>".repeat(300) };
-        let mut f = Footnote::new(&long, Position("p".into()), &t, screen, Rect::default());
-        f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-        assert_eq!(f.view.sheet.rect(), full, "a long note keeps the tall sheet");
-        assert!(f.view.text.pager.pages > 1);
-        assert!(
-            f.on_gesture(&Gesture::Swipe {
-                dir: crate::ui::gesture::Direction::Left,
-                from: f.view.text.body().center(),
-                to: f.view.text.body().center()
-            })
-            .is_none()
-        );
-        assert_eq!(f.view.text.pager.page, 1);
-        let wide = Rect::new(0, 0, 1696, 1272);
-        let f = Footnote::new(&note, Position("p".into()), &t, wide, Rect::new(100, 100, 20, 20));
-        assert_eq!(f.view.sheet.rect().right(), wide.right(), "away from a marker on the left");
-    }
-
-    #[test]
-    fn titles_name_numbered_markers() {
-        assert_eq!(title("12"), "Note 12");
-        assert_eq!(title("iv"), "Note iv");
-        assert_eq!(title("*"), "Note");
-        assert_eq!(title("Gilfanon a · Davrobel"), "Note");
-        assert_eq!(title(""), "Note");
+    fn notes_dock_away_from_the_marker_in_both_orientations_without_navigation_controls() {
+        for (w, h) in [(1236, 1648), (1648, 1236)] {
+            for marker_y in [h / 5, h * 4 / 5] {
+                let t = Theme::for_dpi(300);
+                let s = Rect::new(0, 0, w, h);
+                let marker = Rect::new(100, marker_y, 20, 20);
+                let mut f = Footnote::new(
+                    &Note { label: "2".into(), html: "<p>Second note with <i>italic</i> words.</p>".into() },
+                    Position("note".into()),
+                    &t,
+                    s,
+                    marker,
+                );
+                let (mut canvas, mut text, mut icons) = (
+                    crate::gfx::Canvas::new(w as u32, h as u32),
+                    crate::gfx::TextRenderer::new(),
+                    crate::gfx::IconRenderer::default(),
+                );
+                f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+                let r = f.sheet.rect();
+                assert!(r.h <= h * 55 / 100);
+                assert!(r.bottom() <= marker.y || r.y >= marker.bottom());
+                assert_eq!(f.text.pager.pages, 1);
+                assert!(f.text.pager.reference && f.text.pager.compact);
+                let outside =
+                    if r.y == 0 { crate::geom::Point::new(w / 2, h - 1) } else { crate::geom::Point::new(w / 2, 0) };
+                f.on_gesture(&Gesture::Down(outside));
+                assert!(matches!(f.on_gesture(&Gesture::Tap(outside)), Some(FootnoteEvent::Close)));
+            }
+        }
     }
 }

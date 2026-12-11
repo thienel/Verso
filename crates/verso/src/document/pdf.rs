@@ -1164,16 +1164,18 @@ impl Document for PdfDocument {
     }
 
     fn toc(&mut self) -> Result<Vec<TocEntry>> {
-        let mut entries: Vec<TocEntry> = self
+        let entries: Vec<TocEntry> = self
             .pdf
             .outline()?
             .into_iter()
-            .filter_map(|(depth, title, page)| {
-                let page = page?;
-                Some(TocEntry { title, level: depth + 1, page, position: position(page, 0), y: None })
+            .map(|(depth, title, page)| TocEntry {
+                title,
+                level: depth + 1,
+                page: page.unwrap_or(0),
+                position: page.map_or_else(Position::default, |p| position(p, 0)),
+                y: None,
             })
             .collect();
-        entries.sort_by_key(|e| e.page);
         Ok(entries)
     }
 

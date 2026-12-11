@@ -189,9 +189,15 @@ impl Screen for Reader {
             let line = if cx.canvas.mode() == crate::gfx::ColorMode::Color32 { line * 3 / 2 } else { line };
             crate::document::thread::Paint::draw(&page.painted, cx.canvas, line);
         }
-        if matching_page && let Some((_, rects)) = &self.highlight {
+        self.draw_search_marks(cx);
+        if matching_page
+            && !self.layout.busy()
+            && !self.search.stale(self.cache.generation)
+            && let Some((_, rects)) = &self.highlight
+        {
             for rect in rects {
-                cx.canvas.invert_rect(*rect);
+                let line = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen)).px(2.5);
+                cx.fill(Rect::new(rect.x, rect.bottom() - line, rect.w, line), INK);
             }
         }
         // Looked up at draw time, so toggling never renders the page again.
@@ -213,6 +219,11 @@ impl Screen for Reader {
             && self.search_bar.as_ref().is_some_and(|bar| !bar.folded() || self.shown.is_some())
             && let Some(bar) = &mut self.search_bar
         {
+            if let Some((_, rects)) = &self.highlight {
+                bar.auto_fold(rects);
+            }
+            bar.set_updating(self.layout.busy() || self.search.stale(self.cache.generation));
+            bar.bottom_clearance(geometry.bottom);
             bar.place_folded(geometry.bottom_bar);
             bar.draw(cx, &self.search);
         }
@@ -264,8 +275,8 @@ impl Screen for Reader {
                         identity,
                         return_reference: return_reference.as_deref(),
                         pending: self.turn_pending || self.jump != 0,
-                        previous_chapter: self.toc.iter().any(|c| c.page < reading_page),
-                        next_chapter: self.toc.iter().any(|c| c.page > reading_page),
+                        previous_chapter: self.toc.iter().any(|c| !c.position.0.is_empty() && c.page < reading_page),
+                        next_chapter: self.toc.iter().any(|c| !c.position.0.is_empty() && c.page > reading_page),
                     },
                 );
             }
@@ -282,7 +293,7 @@ impl Screen for Reader {
                     mode: self.settings.page_numbers(),
                     hidden: &self.bars.hidden,
                 };
-                view.draw(cx, &self.search, &self.toc, self.cache.generation, numbering);
+                view.draw(cx, &mut self.search, &self.toc, self.cache.generation, numbering);
             }
             Overlay::Highlights(view) => {
                 let numbering =
@@ -414,12 +425,14 @@ impl Screen for Reader {
             Overlay::PageView(s) => s.deadline(),
             Overlay::Layout(view) => view.deadline(),
             Overlay::Contents(view) => view.deadline(),
+            Overlay::Search(view) => view.deadline(),
             _ => None,
         };
         let opening_dots =
             (self.shown.is_none() && self.error.is_none()).then(|| self.opening_dots.deadline()).flatten();
         [
             self.layout.due(),
+            self.search_deadline(),
             match self.layout.notice() {
                 Notice::At(at) => Some(at),
                 _ => None,
@@ -443,6 +456,10 @@ impl Screen for Reader {
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         self.sync_menu_navigation(cx.now);
+        self.request_search_marks();
+        if self.search_tick(cx.now) {
+            cx.redraw();
+        }
         if let Overlay::Menu(menu) = &mut self.overlay
             && let Some(MenuEvent::Page(page)) = menu.on_tick(cx.now)
         {
@@ -453,6 +470,14 @@ impl Screen for Reader {
             && view.on_tick(cx.now)
         {
             cx.redraw();
+        }
+        if let Overlay::Search(view) = &mut self.overlay
+            && view.tick(&mut self.search, cx.now)
+        {
+            cx.redraw();
+        }
+        if self.search.origin.is_some() && self.layout.due().is_none() && !self.layout.busy() {
+            self.search.refresh(self.cache.generation, &self.worker);
         }
         if let Overlay::Text(s) = &mut self.overlay {
             let typography = self.settings.typography.clone();
@@ -628,7 +653,7 @@ impl Screen for Reader {
                 consumed
             }
             Overlay::Search(view) => {
-                let (consumed, event) = view.on_text_input(input);
+                let (consumed, event) = view.input(input, &mut self.search);
                 if consumed {
                     cx.redraw();
                 }
@@ -698,6 +723,9 @@ impl Screen for Reader {
             Overlay::End(_) => "finished",
             Overlay::Menu(_) => "menu",
             Overlay::Text(_) => "text",
+            Overlay::Contents(_) => "contents",
+            Overlay::Search(_) => "search",
+            Overlay::Footnote(_) => "footnote",
             _ => "none",
         };
         let recovery = self.recovery.as_ref().map(|s| match &s.intent {
@@ -708,7 +736,7 @@ impl Screen for Reader {
             recovery::Intent::Barrier => "barrier",
             recovery::Intent::Rebuild => "rebuild",
         });
-        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
+        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
     }
     fn on_relayout(&mut self) -> anyhow::Result<()> {
         // Rotation flushes applied state; the tool retains the unapplied draft.

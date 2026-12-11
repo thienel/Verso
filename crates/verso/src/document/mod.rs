@@ -490,6 +490,7 @@ pub struct TocEntry {
     pub title: String,
     pub level: usize,
     pub page: usize,
+    /// Empty for an outline grouping with no document destination. Its page is not a reference.
     pub position: Position,
     /// Where the entry starts, in ten-thousandths of the book's height (the
     /// units of `PageList::starts`); None when unknown.

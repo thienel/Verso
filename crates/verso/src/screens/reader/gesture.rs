@@ -397,9 +397,9 @@ impl Reader {
                     Some(MenuEvent::Chapter(delta)) => {
                         let page = self.shown.as_ref().map_or(self.target, |p| p.number);
                         let chapter = if delta > 0 {
-                            self.toc.iter().find(|c| c.page > page)
+                            self.toc.iter().filter(|c| !c.position.0.is_empty() && c.page > page).min_by_key(|c| c.page)
                         } else {
-                            self.toc.iter().rev().find(|c| c.page < page)
+                            self.toc.iter().filter(|c| !c.position.0.is_empty() && c.page < page).max_by_key(|c| c.page)
                         };
                         if let Some(c) = chapter {
                             let (page, position) = (c.page, c.position.clone());
@@ -506,10 +506,17 @@ impl Reader {
                     cx.redraw();
                 }
                 match event {
-                    Some(FootnoteEvent::Close) => self.overlay = Overlay::None,
-                    Some(FootnoteEvent::GoTo(position)) => {
+                    Some(FootnoteEvent::Close) => {
+                        self.cancel_tool_navigation();
                         self.overlay = Overlay::None;
+                    }
+                    Some(FootnoteEvent::GoTo(position)) => {
                         self.jump_away(None, position, cx);
+                        if self.jump == 0 {
+                            self.overlay = Overlay::None;
+                        } else {
+                            self.pending_tool_jump = Some(self.jump);
+                        }
                     }
                     None => {}
                 }
@@ -594,12 +601,22 @@ impl Reader {
                     cx.redraw();
                 }
                 match event {
-                    Some(ContentsEvent::Close) => self.menu(cx),
+                    Some(ContentsEvent::Close) => {
+                        self.cancel_tool_navigation();
+                        self.overlay = Overlay::None;
+                    }
+                    Some(ContentsEvent::Retry) => {
+                        self.worker.send(Command::Contents { generation: self.cache.generation })
+                    }
                     Some(ContentsEvent::PaginationError(message)) => cx.toast(message, None),
                     Some(ContentsEvent::Position(position)) => {
                         self.contents_resume = None;
-                        self.overlay = Overlay::None;
                         self.jump_away(None, position, cx);
+                        if self.jump == 0 {
+                            self.overlay = Overlay::None;
+                        } else {
+                            self.pending_tool_jump = Some(self.jump);
+                        }
                     }
                     Some(ContentsEvent::HideNotes(on)) => {
                         self.set_hide_notes(on);
@@ -663,6 +680,7 @@ impl Reader {
                         // missing its tap areas doesn't open the menu.
                         if let Some(bar) = &mut self.search_bar
                             && bar.folded()
+                            && bar.can_unfold_from_edge()
                         {
                             bar.set_folded(false);
                             cx.redraw();

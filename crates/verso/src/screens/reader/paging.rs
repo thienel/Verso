@@ -18,6 +18,21 @@ pub(super) enum PageStatus {
 }
 
 impl Reader {
+    pub(super) fn cancel_tool_navigation(&mut self) {
+        if self.pending_tool_jump.take().is_none() && self.search.pending.is_none() {
+            return;
+        }
+        self.retain_presented();
+        self.jump = 0;
+        self.jump_destination = None;
+        self.pending_position = None;
+        self.search.pending = None;
+        self.highlight_pending = None;
+        self.highlight_found = None;
+        self.turn_pending = false;
+        self.target_shown();
+    }
+
     /// A page turn: one part or page back, or forward, or past the last
     /// page, which opens the end-of-book sheet.
     pub(super) fn step(&mut self, step: isize, cx: &mut EventCx) {
@@ -183,6 +198,8 @@ impl Reader {
     }
     /// `page` is the position's page in the current layout, when known.
     pub(super) fn jump_position(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) -> bool {
+        self.search.pending = None;
+        self.pending_tool_jump = None;
         self.retain_presented();
         self.pending_turn = false;
         if self.layout.busy() {

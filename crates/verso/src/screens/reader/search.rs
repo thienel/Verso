@@ -11,18 +11,18 @@ use crate::document::{
 };
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
-use crate::platform::{RefreshMode, TextInput};
+use crate::platform::TextInput;
 use crate::reader;
 use crate::ui::gesture::{Direction, Gesture};
-use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
+use crate::ui::theme::{INK, INK2, INK3, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, TextField};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Must match `SNIPPET_BEFORE` in the crengine shim: a context this long was cut.
 const SNIPPET_BEFORE: usize = 80;
 
-/// The page the reader showed when the user first opened a result.
+/// The last presented document location when the Search session began.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Origin {
     pub position: Position,
@@ -47,15 +47,58 @@ pub(super) struct Session {
     pub current: Option<usize>,
     pub origin: Option<Origin>,
     pub list_page: usize,
+    pub(super) pending: Option<Pending>,
+    restore_hit: Option<Position>,
+    remapping: bool,
+    reveal_result: bool,
+    mark_page: Option<(u64, usize, usize, usize)>,
+    mark_requests: Vec<(SelectionRequest, Position)>,
+    marks: Vec<(Position, Vec<Rect>)>,
+}
+#[derive(Clone)]
+pub(super) struct Pending {
+    jump: u64,
+    destination: Option<(u64, usize, usize)>,
+    hit: Option<usize>,
+    notice_at: Instant,
+    notice: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    book: String,
+    query: String,
+    origin: Option<Origin>,
+    hit: Option<Position>,
+    draft: Option<crate::ui::widgets::text_field::EditState>,
+    keyboard: Option<crate::ui::widgets::keyboard::KeyboardState>,
+    folded: Option<bool>,
+    results: bool,
+    keyboard_visible: bool,
+    collection: Option<CollectionResume>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CollectionResume {
+    expanded: bool,
+    displayed: Option<Position>,
+    requested: Option<Position>,
+    origin: Option<Position>,
+    draft: Option<crate::ui::widgets::text_field::EditState>,
 }
 
 impl Session {
     /// Starts a new query from the beginning of the book.
     pub fn start(&mut self, query: &str, generation: u64, worker: &Worker) {
+        self.remapping = false;
+        self.reveal_result = false;
         self.query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         self.hits.clear();
+        self.mark_page = None;
+        self.mark_requests.clear();
+        self.marks.clear();
         self.error = None;
         self.current = None;
+        self.pending = None;
+        self.restore_hit = None;
         self.list_page = 0;
         self.searched_pages = 0;
         self.interrupted = false;
@@ -72,8 +115,8 @@ impl Session {
         worker.send(Command::Search { request, query: self.query.clone() });
     }
 
-    /// Re-runs the query after a relayout or interruption. Results come back in
-    /// the same order, so the opened hit, list page and origin stay meaningful.
+    /// Reconcile the opened hit by its document range after layout/interruption.
+    /// An old ordinal never identifies a hit in a new layout.
     pub fn refresh(&mut self, generation: u64, worker: &Worker) {
         if self.request.is_none() || !self.interrupted && !self.stale(generation) {
             return;
@@ -87,10 +130,19 @@ impl Session {
         if self.request.is_none() {
             return;
         }
-        let (current, list_page) = (self.current, self.list_page);
+        let (hit, list_page) = (
+            self.current
+                .and_then(|i| self.hits.get(i))
+                .map(|h| h.range.start.clone())
+                .or_else(|| self.restore_hit.clone()),
+            self.list_page,
+        );
+        let remapping = self.stale(generation);
         let query = self.query.clone();
         self.start(&query, generation, worker);
-        self.current = current;
+        self.remapping = remapping;
+        self.reveal_result = remapping;
+        self.restore_hit = hit;
         self.list_page = list_page;
     }
 
@@ -117,13 +169,23 @@ impl Session {
         match result {
             Ok(batch) => {
                 self.hits.extend(batch.hits);
+                if let Some(at) = &self.restore_hit
+                    && let Some(i) = self.hits.iter().position(|h| &h.range.start == at)
+                {
+                    self.current = Some(i);
+                    self.restore_hit = None;
+                }
                 self.searched_pages = batch.searched_pages;
                 self.pages = batch.pages;
                 self.status = Some(batch.status);
+                if batch.status != SearchStatus::Searching {
+                    self.remapping = false;
+                }
             }
             Err(message) => {
                 log::warn!("search: {message}");
                 self.error = Some(message);
+                self.remapping = false;
                 self.status = Some(SearchStatus::Finished);
             }
         }
@@ -132,19 +194,26 @@ impl Session {
 
     fn summary(&self) -> String {
         let n = self.hits.len();
-        let matches = if n == 1 { "1 match".to_owned() } else { format!("{n} matches") };
-        if let Some(e) = &self.error {
-            return format!("Couldn't search this book: {e}");
+        if self.remapping {
+            return "Updating results…".into();
+        }
+        if self.pending.as_ref().is_some_and(|p| p.notice) {
+            return "Opening…".into();
+        }
+        if self.error.is_some() {
+            return if n == 0 { "Couldn’t search".into() } else { format!("{n} results · incomplete") };
         }
         match self.status {
-            None => "Type a word or phrase".into(),
+            None => String::new(),
             Some(SearchStatus::Searching) => {
-                let percent = (self.searched_pages * 100).checked_div(self.pages).unwrap_or(0);
-                if n == 0 { format!("Searching… {percent}%") } else { format!("{matches} so far · {percent}%") }
+                if n == 0 {
+                    "Searching…".into()
+                } else {
+                    format!("Searching… · {n} found")
+                }
             }
-            Some(SearchStatus::Finished) if n == 0 => format!("No matches for “{}”", self.query),
-            Some(SearchStatus::Finished) => matches,
-            Some(SearchStatus::Limited) => format!("First {n} matches"),
+            Some(SearchStatus::Finished) => format!("{n} results for ‘{}’", self.query),
+            Some(SearchStatus::Limited) => format!("{n} results · limit reached"),
         }
     }
 }
@@ -153,98 +222,187 @@ pub(super) enum SearchEvent {
     Close,
     Submit(String),
     Open(usize),
-    Return,
 }
 
-/// The full-screen query and results list.
+/// Fullscreen result collection. Document hits and origin remain in Session;
+/// this view owns only query editing, keyboard and collection presentation.
 pub(super) struct SearchView {
-    top: TopBar,
+    theme: Theme,
+    screen: Rect,
+    close: IconButton,
     field: TextField,
-    submit: Button,
     keyboard: Keyboard,
     status: Rect,
-    back: Button,
     list: Rect,
-    row_h: i32,
-    pager: Pager,
+    pager: crate::ui::widgets::pager::universal::UniversalPagination,
+    navigation: crate::ui::widgets::pager::collection::Collection,
+    heights: Vec<i32>,
+    breaks: Vec<usize>,
+    measured: usize,
+    query: String,
     press: Press,
     pressed: Option<usize>,
+    retry: Button,
+    recovery: bool,
+    recovery_view: Option<crate::ui::widgets::recovery::Recovery>,
+    reveal_hit: Option<usize>,
+    fixed: bool,
+    restore_collection: Option<CollectionResume>,
 }
-
 impl SearchView {
     pub fn new(t: &Theme, screen: Rect, session: &Session, focus: bool, layouts: &[KeyboardLayout]) -> Self {
-        let mut top = TopBar::new("Search in book", true);
-        top.place(screen, t);
-        let gap = t.mm(2.0);
-        let content = Rect::new(screen.x + t.margin, top.rect().bottom() + gap, screen.w - 2 * t.margin, t.target);
-        let submit_w = t.mm(22.0);
-        let mut field = TextField::new("Word or phrase");
-        field.place(Rect { w: content.w - submit_w - gap, ..content });
+        use crate::ui::{
+            layout::ReferenceViewport,
+            widgets::pager::collection::{Bounds, Collection},
+        };
+        let t = t.with_reference(ReferenceViewport::new(screen));
+        let wide = screen.w > screen.h;
+        let mut close = IconButton::control(Icon::Close);
+        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
+        let mut field = TextField::contextual("Search in this book");
+        field.place(if wide {
+            Rect::new(t.px(116.), t.px(4.), screen.w - t.px(170.), t.px(36.))
+        } else {
+            Rect::new(t.px(16.), t.px(48.), screen.w - t.px(32.), t.px(36.))
+        });
         field.edit(&TextInput::Insert(session.query.clone()));
         field.focused = focus;
-        let mut submit = Button::new("Search", ButtonKind::Primary);
-        submit.place(Rect::new(content.right() - submit_w, content.y, submit_w, t.target), t);
-        let row = Rect::new(content.x, content.bottom() + gap, content.w, t.target);
-        let back_w = t.mm(42.0);
-        let mut back = Button::new("Return", ButtonKind::Secondary);
-        back.place(Rect::new(row.right() - back_w, row.y, back_w, row.h), t);
-        let status = Rect { w: row.w - back_w - gap, ..row };
-        let mut pager = Pager::new(1);
-        pager.place(Rect::new(content.x, screen.bottom() - t.mm(11.0), content.w, t.mm(11.0)), t);
-        let row_h = t.caption.line_height().ceil() as i32 + 2 * t.body.line_height().ceil() as i32 + 2 * t.mm(2.0);
-        let list = Rect::new(screen.x, row.bottom() + gap, screen.w, pager.rect().y - row.bottom() - gap);
-        let mut keyboard = Keyboard::new(layouts);
-        keyboard.place(screen, t);
+        let mut keyboard = Keyboard::reference(layouts, Some("Search"));
+        keyboard.place(screen, &t);
         keyboard.visible = focus;
-        let mut view = Self {
-            top,
+        let status = Rect::new(t.px(16.), screen.bottom() - t.px(44.), screen.w - t.px(32.), t.px(44.));
+        let top = if wide { t.px(48.) } else { t.px(96.) };
+        let list = Rect::new(0, top, screen.w, status.y - top);
+        let mut retry = Button::control("Try again", ButtonKind::Secondary);
+        let r = Rect::new(t.px(16.), list.y + t.px(100.), t.px(110.), t.px(44.));
+        retry.place_with_hit(r, r);
+        Self {
+            theme: t,
+            screen,
+            close,
             field,
-            submit,
             keyboard,
             status,
-            back,
             list,
-            row_h,
-            pager,
+            pager: Default::default(),
+            navigation: Collection::new(2, 1, Bounds::Known(1), session.list_page + 1),
+            heights: vec![],
+            breaks: vec![0],
+            measured: 0,
+            query: session.query.clone(),
             press: Press::default(),
             pressed: None,
-        };
-        view.sync(session);
-        view
-    }
-
-    fn per_page(&self) -> usize {
-        (self.list.h / self.row_h).max(1) as usize
-    }
-
-    fn sync(&mut self, session: &Session) {
-        let pages = session.hits.len().div_ceil(self.per_page());
-        self.pager.set(session.list_page, pages);
-    }
-
-    /// Shows the page holding the last opened hit.
-    pub fn reveal(&mut self, session: &mut Session) {
-        if let Some(current) = session.current {
-            session.list_page = current / self.per_page();
+            retry,
+            recovery: false,
+            recovery_view: None,
+            reveal_hit: session.current,
+            fixed: false,
+            restore_collection: None,
         }
+    }
+    fn collection_resume(&self, session: &Session) -> CollectionResume {
+        let at = |page: usize| {
+            self.breaks.get(page.saturating_sub(1)).and_then(|&i| session.hits.get(i)).map(|h| h.range.start.clone())
+        };
+        CollectionResume {
+            expanded: self.navigation.expanded,
+            displayed: at(self.navigation.displayed),
+            requested: at(self.navigation.requested),
+            origin: self.navigation.origin.and_then(at),
+            draft: self.pager.draft(),
+        }
+    }
+    fn restore_collection(&mut self, session: &mut Session) {
+        if session.remapping || session.running() {
+            return;
+        }
+        let Some(state) = self.restore_collection.take() else { return };
+        let page = |at: &Option<Position>| {
+            at.as_ref()
+                .and_then(|at| session.hits.iter().position(|h| &h.range.start == at))
+                .map(|i| self.page_of(i) + 1)
+        };
+        let displayed = page(&state.displayed).unwrap_or(1);
+        let requested = page(&state.requested).unwrap_or(displayed);
+        let origin = page(&state.origin);
+        if let Some(ticket) =
+            self.navigation.navigate(crate::ui::widgets::pager::collection::Navigation::Page(displayed))
+        {
+            self.navigation.accept(ticket);
+        }
+        if state.expanded {
+            self.navigation.open();
+            self.navigation.origin = origin;
+        }
+        if let Some(ticket) =
+            self.navigation.navigate(crate::ui::widgets::pager::collection::Navigation::Page(requested))
+        {
+            self.navigation.accept(ticket);
+        }
+        session.list_page = self.navigation.displayed - 1;
+        self.pager.restore_draft(&state.draft, &self.navigation, self.screen, &self.theme);
+    }
+    fn page_of(&self, index: usize) -> usize {
+        self.breaks.partition_point(|&b| b <= index).saturating_sub(1)
+    }
+    fn sync(&mut self, session: &Session) {
+        use crate::ui::widgets::pager::collection::Bounds;
+        let n = self.breaks.len().max(1);
+        let bounds = if session.running() { Bounds::Unknown { available: n } } else { Bounds::Known(n) };
+        self.navigation.reconfigure(2, session.request.map_or(0, |r| r.id), 1, bounds);
+    }
+    pub fn reveal(&mut self, session: &mut Session) {
+        self.reveal_hit = session.current;
+    }
+    fn rows(&self, session: &Session) -> Vec<(usize, Rect)> {
+        let p = session.list_page.min(self.breaks.len() - 1);
+        let first = self.breaks[p];
+        let end = self.breaks.get(p + 1).copied().unwrap_or(self.heights.len()).min(session.hits.len());
+        let mut y = self.list.y;
+        (first..end)
+            .map(|i| {
+                let r = Rect::new(0, y, self.list.w, self.heights[i]);
+                y += r.h;
+                (i, r)
+            })
+            .collect()
+    }
+    fn measure(&mut self, cx: &mut DrawCx, session: &Session) {
+        if self.query != session.query || self.measured > session.hits.len() {
+            self.heights.clear();
+            self.breaks = vec![0];
+            self.measured = 0;
+            self.query = session.query.clone();
+        }
+        let t = &self.theme;
+        let style = t.dictionary_body.size(t.px_f32(12.5)).leading(18. / 12.5);
+        let width = self.list.w - t.px(32.);
+        let mut used = self.heights[self.breaks.last().copied().unwrap_or(0)..].iter().sum::<i32>();
+        for (i, hit) in session.hits.iter().enumerate().skip(self.measured) {
+            let lines = snippet_lines(hit, width, usize::MAX, |s, bold| {
+                cx.text.width(s, style.weight(if bold { Weight::SemiBold } else { Weight::Regular })).ceil() as i32
+            })
+            .len();
+            let h = (t.px(14.) + lines as i32 * t.px(18.) + t.px(20.)).max(t.px(44.));
+            if used + h > self.list.h && used > 0 {
+                self.breaks.push(i);
+                used = 0;
+            }
+            self.heights.push(h);
+            used += h;
+        }
+        self.measured = session.hits.len();
         self.sync(session);
     }
-
-    fn rows(&self, session: &Session) -> impl Iterator<Item = (usize, Rect)> + use<> {
-        let per = self.per_page();
-        let (list, row_h) = (self.list, self.row_h);
-        let first = session.list_page * per;
-        (first..session.hits.len().min(first + per))
-            .enumerate()
-            .map(move |(k, i)| (i, Rect::new(list.x, list.y + k as i32 * row_h, list.w, row_h)))
-    }
-
     pub fn on_text_input(&mut self, input: &TextInput) -> (bool, Option<SearchEvent>) {
+        if self.pager.editing() {
+            return (true, None);
+        }
         if !self.field.focused {
             return (false, None);
         }
         match input {
-            TextInput::Submit => {
+            TextInput::Submit if !self.field.value().trim().is_empty() => {
                 self.field.focused = false;
                 self.keyboard.visible = false;
                 return (true, Some(SearchEvent::Submit(self.field.value().to_owned())));
@@ -253,139 +411,290 @@ impl SearchView {
                 self.field.focused = false;
                 self.keyboard.visible = false;
             }
+            TextInput::Submit => {}
             _ => {
                 self.field.edit(input);
             }
         }
         (true, None)
     }
-
-    #[allow(clippy::type_complexity)]
-    pub fn visual_state(
-        &self,
-    ) -> (
-        (bool, usize, bool, u8, Option<usize>),
-        bool,
-        bool,
-        String,
-        bool,
-        bool,
-        (usize, usize, bool, bool, bool),
-        Option<usize>,
-    ) {
+    pub fn visual_state(&self) -> impl PartialEq + use<> {
         (
             self.keyboard.visual_state(),
-            self.top.is_pressed(),
-            self.field.focused,
             self.field.value().to_owned(),
-            self.submit.is_pressed(),
-            self.back.is_pressed(),
+            self.field.focused,
+            self.close.is_pressed(),
+            self.navigation.clone(),
             self.pager.visual_state(),
-            self.pressed.filter(|_| self.press.is_down()),
+            self.pressed,
+            self.recovery,
         )
     }
-
-    /// Pages the hits as a swipe would; not while typing.
+    fn intent(&mut self, intent: crate::ui::widgets::pager::universal::Intent, session: &mut Session) {
+        use crate::ui::widgets::pager::universal::Intent;
+        match intent {
+            Intent::Open => self.navigation.open(),
+            Intent::Collapse => self.navigation.collapse(),
+            Intent::Navigate(n) => {
+                if let Some(ticket) = self.navigation.navigate(n)
+                    && self.navigation.accept(ticket)
+                {
+                    session.list_page = self.navigation.displayed - 1;
+                }
+            }
+            Intent::Slide(p) => self.navigation.slide(p, Instant::now()),
+            _ => {}
+        }
+    }
+    pub fn input(&mut self, input: &TextInput, session: &mut Session) -> (bool, Option<SearchEvent>) {
+        if let Some(intent) = self.pager.input(input, &self.navigation) {
+            self.intent(intent, session);
+            return (true, None);
+        }
+        self.on_text_input(input)
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.navigation.deadline()
+    }
+    pub fn tick(&mut self, session: &mut Session, now: Instant) -> bool {
+        if let Some(ticket) = self.navigation.on_tick(now)
+            && self.navigation.accept(ticket)
+        {
+            session.list_page = self.navigation.displayed - 1;
+            return true;
+        }
+        false
+    }
     pub fn on_key(&mut self, key: crate::platform::KeyAction, session: &mut Session) -> bool {
-        if self.keyboard.visible {
+        if self.keyboard.visible || self.pager.editing() {
             return false;
         }
-        self.sync(session);
-        let Some(page) = self.pager.on_key(key) else { return false };
-        session.list_page = page;
+        use crate::ui::widgets::pager::collection::Navigation;
+        let n = if key.step() < 0 { Navigation::Previous } else { Navigation::Next };
+        self.intent(crate::ui::widgets::pager::universal::Intent::Navigate(n), session);
         true
     }
-
-    pub fn on_gesture(&mut self, g: &Gesture, session: &mut Session, t: &Theme) -> Option<SearchEvent> {
-        if self.keyboard.visible {
-            let input = self.keyboard.on_gesture(g, t)?;
-            return self.on_text_input(&input).1;
+    pub fn on_gesture(&mut self, g: &Gesture, session: &mut Session, _t: &Theme) -> Option<SearchEvent> {
+        if self.recovery {
+            if let Some(choice) = self.recovery_view.as_mut().and_then(|v| v.gesture(g)) {
+                self.recovery = false;
+                self.recovery_view = None;
+                if choice == 1 {
+                    return Some(SearchEvent::Submit(session.query.clone()));
+                }
+            }
+            return None;
         }
-        if self.top.on_gesture(g) {
+        if self.keyboard.visible {
+            if let Some(input) = self.keyboard.on_gesture(g, &self.theme) {
+                return self.on_text_input(&input).1;
+            }
+            return None;
+        }
+        if let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.theme) {
+            self.intent(intent, session);
+            return None;
+        }
+        if session.error.is_some() && !session.hits.is_empty() && matches!(g,Gesture::Tap(p)if self.status.contains(*p))
+        {
+            self.recovery = true;
+            return None;
+        }
+        if self.close.on_gesture(g) {
             return Some(SearchEvent::Close);
         }
         if self.field.on_gesture(g) {
             self.field.focused = true;
             self.keyboard.visible = true;
+            return None;
         }
-        if self.submit.on_gesture(g) {
-            return Some(SearchEvent::Submit(self.field.value().to_owned()));
+        if session.error.is_some() && self.retry.on_gesture(g) {
+            return Some(SearchEvent::Submit(session.query.clone()));
         }
-        if session.origin.is_some() && self.back.on_gesture(g) {
-            return Some(SearchEvent::Return);
-        }
-        self.sync(session);
-        self.pager.on_gesture(g);
         if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
+            use crate::ui::widgets::pager::collection::Navigation;
+            let n = match dir {
+                Direction::Left => Some(Navigation::Next),
+                Direction::Right => Some(Navigation::Previous),
+                _ => None,
+            };
+            if let Some(n) = n {
+                self.intent(crate::ui::widgets::pager::universal::Intent::Navigate(n), session);
+            }
+            return None;
         }
-        session.list_page = self.pager.page;
-        if let Gesture::Down(p) = *g {
-            self.pressed = self.rows(session).find(|(_, r)| r.contains(p)).map(|(i, _)| i);
+        if let Gesture::Down(p) = g {
+            self.pressed = self.rows(session).iter().find(|(_, r)| r.contains(*p)).map(|(i, _)| *i);
         }
-        let index = self.pressed?;
-        let area = self.rows(session).find(|(i, _)| *i == index).map_or_else(Rect::default, |(_, r)| r);
-        let event = self.press.on_gesture(g, area);
+        let i = self.pressed?;
+        let r = self.rows(session).iter().find(|(j, _)| *j == i).map(|(_, r)| *r).unwrap_or_default();
+        let event = self.press.on_gesture(g, r);
         if !self.press.is_down() {
             self.pressed = None;
         }
-        (event == Some(PressEvent::Tap)).then_some(SearchEvent::Open(index))
+        (event == Some(PressEvent::Tap)).then_some(SearchEvent::Open(i))
     }
-
     pub fn draw(
         &mut self,
-        cx: &mut DrawCx,
-        session: &Session,
+        outer: &mut DrawCx,
+        session: &mut Session,
         toc: &[TocEntry],
         generation: u64,
         numbering: PageNumbering<'_>,
     ) {
-        let t = cx.theme;
+        self.measure(outer, session);
+        if session.reveal_result
+            && let Some(i) = session.current
+        {
+            session.list_page = self.page_of(i);
+            session.reveal_result = false;
+        }
+        if let Some(i) = self.reveal_hit.take().or(session.current.filter(|_| self.measured == 0)) {
+            session.list_page = self.page_of(i);
+        }
+        self.restore_collection(session);
+        if self.navigation.displayed != session.list_page + 1
+            && let Some(ticket) =
+                self.navigation.navigate(crate::ui::widgets::pager::collection::Navigation::Page(session.list_page + 1))
+        {
+            self.navigation.accept(ticket);
+        }
+        let mut hints = vec![];
+        let mut local = DrawCx::new(outer.canvas, outer.text, outer.icons, &self.theme, &mut hints);
+        let cx = &mut local;
+        let t = &self.theme;
         cx.canvas.fill(PAPER);
-        self.top.draw(cx);
+        cx.line(
+            "Search",
+            t.text(crate::ui::theme::TypeRole::ScreenTitle),
+            Rect::new(t.px(16.), 0, t.px(96.), t.px(44.)),
+            HAlign::Left,
+        );
+        self.close.draw(cx);
         self.field.draw(cx);
-        self.submit.draw(cx);
-        let status = if let Some(origin) = &session.origin {
-            self.back.label = return_label(origin, generation, numbering);
-            self.back.draw(cx);
-            self.status
-        } else {
-            Rect { w: self.back.rect().right() - self.status.x, ..self.status }
-        };
-        cx.line(&session.summary(), t.small.gray(INK2), status, HAlign::Left);
-        self.sync(session);
         for (i, r) in self.rows(session) {
-            let pressed = self.pressed == Some(i) && self.press.is_down();
-            if pressed {
-                cx.fill(r, INK_FILL);
-                cx.hint(r, RefreshMode::Fast);
-            }
             let hit = &session.hits[i];
-            let (fg, fg2) = if pressed { (PAPER, PAPER) } else { (INK, INK2) };
-            let inner = r.inset_xy(t.margin, t.mm(2.0));
-            let chapter = reader::chapter(toc, hit.page).map_or("Book", |c| toc[c].title.as_str());
-            let caption = t.caption.line_height().ceil() as i32;
-            let context = result_context(chapter, hit.page, session.stale(generation), numbering);
-            cx.line(&context, t.caption.gray(fg2), Rect { h: caption, ..inner }, HAlign::Left);
-            let lines = Rect { y: inner.y + caption, h: inner.h - caption, ..inner };
-            draw_snippet(cx, hit, lines, fg, !pressed);
-            if session.current == Some(i) && !pressed {
-                cx.fill(Rect::new(r.x + t.margin - t.mm(2.5), inner.y, t.mm(0.8), inner.h), INK);
+            let inner = r.inset_xy(t.px(16.), t.px(10.));
+            if session.current == Some(i) {
+                cx.fill(r, crate::ui::theme::ROW);
+                cx.fill(Rect::new(r.x, r.y, t.px(3.), r.h), INK);
             }
-            if !pressed {
-                cx.hline(r.bottom() - t.hairline / 2 - 1, inner.x, inner.right(), t.hairline, LINE);
+            let chapter = reader::chapter(toc, hit.page).map_or("", |c| toc[c].title.as_str());
+            let caption = t.px(14.);
+            cx.line(
+                &if self.fixed
+                    && !session.stale(generation)
+                    && (numbering.mode == crate::page_layout::PageNumbers::Screen
+                        || numbering.map.format_page(hit.page).is_none())
+                {
+                    format!("{}{}Page {}", chapter, if chapter.is_empty() { "" } else { " · " }, hit.page + 1)
+                } else {
+                    result_context(chapter, hit.page, session.stale(generation), numbering)
+                },
+                t.text(crate::ui::theme::TypeRole::Metadata),
+                Rect { h: caption, ..inner },
+                HAlign::Left,
+            );
+            draw_snippet(cx, hit, Rect { y: inner.y + caption, h: inner.h - caption, ..inner }, INK, true);
+            cx.hline(r.bottom() - t.hairline, inner.x, inner.right(), t.hairline, crate::ui::theme::RULE);
+        }
+        if session.hits.is_empty() {
+            let title = if session.error.is_some() {
+                "Couldn’t search"
+            } else if session.status == Some(SearchStatus::Finished) {
+                "No results"
+            } else if session.running() {
+                "Searching…"
+            } else {
+                "Type a word or phrase, then tap Search."
+            };
+            cx.line(
+                title,
+                t.text(crate::ui::theme::TypeRole::Body),
+                Rect::new(t.px(16.), self.list.y + t.px(24.), self.list.w - t.px(32.), t.px(44.)),
+                HAlign::Left,
+            );
+            let detail = if session.error.is_some() {
+                "The search could not be completed.".into()
+            } else if session.status == Some(SearchStatus::Finished) {
+                format!("No matches for ‘{}’ in this book.", session.query)
+            } else {
+                String::new()
+            };
+            cx.text.draw(
+                cx.canvas,
+                &detail,
+                t.text(crate::ui::theme::TypeRole::Body),
+                Rect::new(t.px(16.), self.list.y + t.px(68.), self.list.w - t.px(32.), t.px(60.)),
+                HAlign::Left,
+            );
+            if session.error.is_some() {
+                self.retry.draw(cx);
             }
         }
-        self.pager.draw(cx);
+        use crate::ui::widgets::pager::universal::Placement;
+        let owner = Rect::new(self.status.right() - t.px(132.), self.status.y, t.px(132.), self.status.h);
+        self.pager.place(
+            Placement { owner, parent: self.screen, screen: self.screen, centered: false },
+            &self.navigation,
+            t,
+            cx.text,
+        );
+        cx.line(
+            &session.summary(),
+            t.text(crate::ui::theme::TypeRole::Metadata),
+            Rect {
+                w: if self.pager.geometry.collapsed.is_empty() {
+                    self.status.w
+                } else {
+                    (self.pager.geometry.collapsed.x - self.status.x - t.px(8.)).max(0)
+                },
+                ..self.status
+            },
+            HAlign::Left,
+        );
+        self.pager.draw(cx, &self.navigation);
+        if (self.keyboard.visible || self.navigation.expanded)
+            && self.field.value() != session.query
+            && !session.query.is_empty()
+        {
+            cx.line(
+                &format!("Showing results for ‘{}’", session.query),
+                t.text(crate::ui::theme::TypeRole::Metadata),
+                Rect::new(t.px(16.), self.keyboard.rect().y - t.px(24.), self.list.w - t.px(32.), t.px(24.)),
+                HAlign::Left,
+            );
+        }
         self.keyboard.draw(cx);
-    }
-}
-
-fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>) -> String {
-    if origin.generation == generation {
-        format!("Return to {}", numbering.reference_label(origin.page))
-    } else {
-        "Return".into()
+        if self.recovery {
+            use crate::ui::widgets::recovery::Recovery;
+            let title = "Search didn’t finish";
+            let body = "The search stopped before reaching the end of the book. The results found so far are kept.";
+            if self.recovery_view.is_none() {
+                self.recovery_view = Recovery::new(self.screen, t, cx.text, title, body, 2, "Keep results");
+                if let Some(v) = &mut self.recovery_view {
+                    v.buttons[1].label = "Try again".into();
+                }
+            }
+            if let Some(v) = &self.recovery_view {
+                v.sheet.draw(cx);
+                Recovery::body(
+                    cx,
+                    &v.sheet,
+                    v.areas,
+                    title,
+                    body,
+                    &[("Query", &session.query), ("Results kept", &session.hits.len().to_string())],
+                );
+                for b in &v.buttons {
+                    b.draw(cx);
+                }
+                v.sheet.draw_border(cx);
+            }
+        }
+        for hint in hints {
+            outer.hint(hint.rect, hint.mode);
+        }
     }
 }
 
@@ -393,7 +702,11 @@ fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumber
     if stale {
         chapter.to_owned()
     } else {
-        format!("{} · {}", crate::gfx::isolate_bidi(chapter), numbering.reference_label(page))
+        if chapter.is_empty() {
+            numbering.reference_label(page)
+        } else {
+            format!("{} · {}", crate::gfx::isolate_bidi(chapter), numbering.reference_label(page))
+        }
     }
 }
 
@@ -568,11 +881,11 @@ fn reorder_rtl_runs<T>(
     }
 }
 
-fn draw_snippet(cx: &mut DrawCx, hit: &SearchHit, rect: Rect, fg: u8, invert_match: bool) {
+fn draw_snippet(cx: &mut DrawCx, hit: &SearchHit, rect: Rect, fg: u8, underline_match: bool) {
     let t = cx.theme;
-    let regular = t.body.gray(fg);
-    let bold = t.body.weight(Weight::SemiBold).gray(fg);
-    let line_h = t.body.line_height().ceil() as i32;
+    let regular = t.dictionary_body.size(t.px_f32(12.5)).leading(18. / 12.5).gray(fg);
+    let bold = regular.weight(Weight::SemiBold);
+    let line_h = regular.line_height().ceil() as i32;
     let lines = (rect.h / line_h).max(1) as usize;
     let laid = snippet_lines(hit, rect.w, lines, |s, matched| {
         cx.text.width(s, if matched { bold } else { regular }).ceil() as i32
@@ -584,14 +897,14 @@ fn draw_snippet(cx: &mut DrawCx, hit: &SearchHit, rect: Rect, fg: u8, invert_mat
             let style = if piece.matched { bold } else { regular };
             let w = cx.text.width(&piece.text, style).ceil() as i32;
             let r = Rect::new(rect.x + piece.x, y, (w + pad).min(rect.right() - rect.x - piece.x).max(0), line_h);
-            if piece.matched && invert_match {
+            if piece.matched && underline_match {
                 // Exactly the glyphs, so touching punctuation stays visible;
                 // adjacent words of a phrase join into one block.
                 let joined = k > 0 && line[k - 1].matched;
                 let left =
                     if joined { line[k - 1].x + cx.text.width(&line[k - 1].text, bold).ceil() as i32 } else { piece.x };
-                cx.fill(Rect::new(rect.x + left, y + pad, piece.x + w - left, line_h - 2 * pad), INK_FILL);
-                cx.line(&piece.text, style.gray(PAPER), r, HAlign::Left);
+                cx.fill(Rect::new(rect.x + left, y + line_h - t.px(2.), piece.x + w - left, t.hairline), INK);
+                cx.line(&piece.text, style, r, HAlign::Left);
             } else {
                 cx.line(&piece.text, style, r, HAlign::Left);
             }
@@ -613,12 +926,15 @@ pub(super) enum BarEvent {
 
 /// The hit counter, `10 of 200`, with `…` while the search runs.
 fn counter(session: &Session) -> String {
+    if session.remapping {
+        return "Updating…".into();
+    }
     let total = if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
     // No hit of a new query opened yet, or while a restarted search streams
     // hits again, the opened one may not be back yet.
     match session.current {
-        Some(current) if current < session.hits.len() => format!("{} of {total}", current + 1),
-        _ => total,
+        Some(current) if current < session.hits.len() => format!("{} / {total}", current + 1),
+        _ => format!("{} results", session.hits.len()),
     }
 }
 
@@ -635,15 +951,9 @@ enum FoldedPart {
     Show,
 }
 
-/// A strip over the bottom margin while visiting results: previous/next hit,
-/// back to the list, return to where the search began, fold, or stay here.
-/// The fold button (or a swipe down on the bar) folds it so the whole page
-/// shows. Folded, it never draws over text: with the bottom bar on it takes
-/// that bar's band (query, `‹ 10 of 200 ›`, Show bar), whose tap areas reach
-/// up over the last line; with the bottom bar off it is a short line on the
-/// bottom edge. Show bar, a tap on the line, or a swipe up from the bottom
-/// edge unfolds it. It never folds itself: a hit under it stays under it
-/// until the reader folds the bar.
+/// Frozen 52 px row: Return, Close, query/results, Fold, Previous and Next.
+/// Folding uses the configured bottom bar or a handle wholly outside the text.
+/// Page taps fold and are consumed; manual unfolding holds for the active hit.
 pub(super) struct SearchBar {
     rect: Rect,
     folded: bool,
@@ -666,39 +976,35 @@ pub(super) struct SearchBar {
     fold: IconButton,
     close: IconButton,
     owns: bool,
+    page_touch: bool,
+    manual_unfold: bool,
+    updating: bool,
+    theme: Theme,
 }
 
 impl SearchBar {
     pub fn new(t: &Theme, screen: Rect) -> Self {
-        let pad = t.mm(1.5);
-        let rect = screen.split_bottom(t.target + 2 * pad).0;
-        let row = rect.inset_xy(t.margin, pad);
-        let gap = t.mm(1.5);
-        let flexible = (row.w - 4 * t.target - 6 * gap) / 3;
-        let mut x = row.x;
-        let mut take = |w: i32| {
-            let r = Rect::new(x, row.y, w, row.h);
-            x += w + gap;
-            r
-        };
-        let mut previous = IconButton::new(Icon::ChevronLeft);
-        previous.place(take(t.target));
-        let counter = take(flexible);
-        let mut next = IconButton::new(Icon::ChevronRight);
-        next.place(take(t.target));
-        let mut results = Button::new("Results", ButtonKind::Secondary);
-        results.place(take(flexible), t);
-        let mut back = Button::new("Return", ButtonKind::Secondary);
-        back.place(take(flexible), t);
-        let mut fold = IconButton::new(Icon::ChevronDown);
-        fold.place(take(t.target));
-        let mut close = IconButton::new(Icon::Close);
-        close.place(take(t.target));
-        let centre = screen.center().x;
-        let (edge_w, edge_h) = (t.mm(30.0), t.mm(1.0));
-        let edge = Rect::new(centre - edge_w / 2, screen.bottom() - edge_h, edge_w, edge_h);
-        let touch_w = 2 * t.target;
-        let edge_touch = Rect::new(centre - touch_w / 2, screen.bottom() - t.target, touch_w, t.target);
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let rect = screen.split_bottom(t.px(52.)).0;
+        let row = Rect::new(rect.x, rect.y + t.px(4.), rect.w, t.px(44.));
+        let mut back = Button::control("Return", ButtonKind::Text);
+        let r = Rect::new(row.x, row.y, t.px(50.), row.h);
+        back.place_with_hit(r, r);
+        let mut close = IconButton::control(Icon::Close);
+        close.place(Rect::new(row.x + t.px(50.), row.y, t.px(44.), row.h));
+        let mut next = IconButton::control(Icon::ChevronRight);
+        next.place(Rect::new(row.right() - t.px(44.), row.y, t.px(44.), row.h));
+        let mut previous = IconButton::control(Icon::ChevronLeft);
+        previous.place(Rect::new(row.right() - t.px(88.), row.y, t.px(44.), row.h));
+        let mut fold = IconButton::control(Icon::ChevronDown);
+        fold.place(Rect::new(row.right() - t.px(132.), row.y, t.px(44.), row.h));
+        let query = Rect::new(close.rect().right(), row.y, fold.rect().x - close.rect().right(), row.h);
+        let counter = Rect::new(query.x, query.y + t.px(22.), query.w, t.px(20.));
+        let mut results = Button::control("", ButtonKind::Text);
+        results.place_with_hit(query, query);
+        let edge = Rect::new(screen.center().x - t.px(36.), screen.bottom() - t.px(3.), t.px(72.), t.px(3.));
+        // Hit area remains in the outer margin. It must never cover document text.
+        let edge_touch = Rect::new(screen.right() - t.px(12.), screen.center().y - t.px(36.), t.px(12.), t.px(72.));
         Self {
             rect,
             folded: false,
@@ -715,6 +1021,10 @@ impl SearchBar {
             fold,
             close,
             owns: false,
+            page_touch: false,
+            manual_unfold: false,
+            updating: false,
+            theme: t,
         }
     }
 
@@ -722,12 +1032,39 @@ impl SearchBar {
         self.folded
     }
 
+    pub fn set_updating(&mut self, value: bool) {
+        self.updating = value;
+    }
+    pub fn begin_hit(&mut self) {
+        self.manual_unfold = false;
+    }
+    pub fn auto_fold(&mut self, rects: &[Rect]) {
+        if !self.manual_unfold
+            && rects.iter().any(|r| r.bottom() - self.rect.y > self.theme.px(2.) && r.y < self.rect.bottom())
+        {
+            self.folded = true;
+        }
+    }
     pub fn set_folded(&mut self, folded: bool) {
         self.folded = folded;
+        self.manual_unfold = !folded;
     }
 
     /// Where the folded bar shows: the page's bottom bar band, or the edge
     /// line when that bar is off. Call before each `draw`.
+    pub fn bottom_clearance(&mut self, clearance: i32) {
+        let t = &self.theme;
+        if clearance < t.px(28.) {
+            self.edge = Rect::default();
+            self.edge_touch = Rect::default();
+        } else {
+            self.edge = Rect::new(self.rect.center().x - t.px(36.), self.rect.bottom() - t.px(3.), t.px(72.), t.px(3.));
+            self.edge_touch = Rect::new(self.edge.x, self.rect.bottom() - t.px(28.), self.edge.w, t.px(28.));
+        }
+    }
+    pub fn can_unfold_from_edge(&self) -> bool {
+        self.band.is_some() || !self.edge_touch.is_empty()
+    }
     pub fn place_folded(&mut self, bottom_bar: Option<Rect>) {
         self.band = bottom_bar;
     }
@@ -764,10 +1101,18 @@ impl SearchBar {
     /// a folded bar's tap areas).
     pub fn on_gesture(&mut self, g: &Gesture) -> (bool, Option<BarEvent>) {
         if let Gesture::Down(p) = *g {
+            self.page_touch = !self.folded && !self.rect.contains(p);
             self.pressed = if self.folded { self.folded_part(p) } else { None };
             self.owns = if self.folded { self.pressed.is_some() } else { self.rect.contains(p) };
         }
         if !self.owns {
+            if self.page_touch && matches!(g, Gesture::Tap(_)) {
+                self.page_touch = false;
+                return (true, Some(BarEvent::Fold));
+            }
+            if g.ends_touch() {
+                self.page_touch = false;
+            }
             return (false, None);
         }
         if g.ends_touch() {
@@ -804,10 +1149,15 @@ impl SearchBar {
         (true, event)
     }
 
-    pub fn draw(&mut self, cx: &mut DrawCx, session: &Session) {
-        let t = cx.theme;
-        self.previous.enabled = session.current.is_some_and(|c| c > 0);
-        self.next.enabled = next_hit(session) < session.hits.len();
+    pub fn draw(&mut self, outer: &mut DrawCx, session: &Session) {
+        let theme = self.theme.clone();
+        let mut hints = vec![];
+        let mut local = DrawCx::new(outer.canvas, outer.text, outer.icons, &theme, &mut hints);
+        let cx = &mut local;
+        let t = &theme;
+        self.previous.enabled = !self.updating && !session.remapping && session.current.is_some_and(|c| c > 0);
+        self.next.enabled =
+            !self.updating && !session.remapping && session.current.is_some() && next_hit(session) < session.hits.len();
         if self.folded {
             match self.band {
                 Some(band) => self.draw_band(cx, session, band),
@@ -822,14 +1172,34 @@ impl SearchBar {
         }
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), t.border, INK);
-        cx.line(&counter(session), t.small, self.counter, HAlign::Center);
+        let query = self.results.rect();
+        cx.line(
+            &session.query,
+            t.text(crate::ui::theme::TypeRole::Secondary),
+            Rect { h: t.px(22.), ..query },
+            HAlign::Left,
+        );
+        cx.line(
+            &format!("{} · Results", if self.updating { "Updating…".into() } else { counter(session) }),
+            t.text(crate::ui::theme::TypeRole::Metadata),
+            self.counter,
+            HAlign::Left,
+        );
         self.previous.draw(cx);
         self.next.draw(cx);
-        self.results.draw(cx);
+
         self.back.enabled = session.origin.is_some();
         self.back.draw(cx);
         self.fold.draw(cx);
         self.close.draw(cx);
+        if session.pending.as_ref().is_some_and(|p| p.notice) {
+            let r = Rect::new(self.rect.right() - t.px(88.), self.rect.y - t.px(18.), t.px(88.), t.px(18.));
+            cx.fill(r, PAPER);
+            cx.line("Opening…", t.text(crate::ui::theme::TypeRole::Metadata), r, HAlign::Right);
+        }
+        for hint in hints {
+            outer.hint(hint.rect, hint.mode);
+        }
     }
 
     /// The folded bar in the bottom bar's band, in place of its slots: the
@@ -856,7 +1226,7 @@ impl SearchBar {
         cx.icon(Icon::ChevronRight, next, chevron, gray(self.next.enabled));
 
         // Right: Show bar ⌃.
-        let label = "Show bar";
+        let label = "Show search";
         let label_w = cx.text.width(label, bold).ceil() as i32;
         let up = square(band.right() - chevron, chevron);
         let label_x = up.x - small_gap - label_w;
@@ -887,7 +1257,75 @@ impl SearchBar {
 }
 
 impl Reader {
+    pub(super) fn request_search_marks(&mut self) {
+        if self.search_bar.is_none() || self.layout.busy() || self.search.stale(self.cache.generation) {
+            return;
+        }
+        let Some(page) = &self.shown else { return };
+        let identity = (page.generation, page.number, page.part, self.search.hits.len());
+        if self.search.mark_page == Some(identity) {
+            return;
+        }
+        self.search.mark_page = Some(identity);
+        self.search.marks.clear();
+        self.search.mark_requests.clear();
+        for hit in self.search.hits.iter().filter(|h| h.page == page.number) {
+            self.next_highlight += 1;
+            let request = SelectionRequest {
+                generation: page.generation,
+                page: page.number,
+                id: (1 << 62) | self.next_highlight,
+            };
+            self.search.mark_requests.push((request, hit.range.start.clone()));
+            let query = if self.pdf.is_some() {
+                SelectionQuery::Boxes { at: hit.range.start.clone(), boxes: hit.boxes.clone() }
+            } else {
+                SelectionQuery::Range(hit.range.clone())
+            };
+            self.worker.send(Command::Select { request, query });
+        }
+    }
+    pub(super) fn search_mark_reply(
+        &mut self,
+        request: SelectionRequest,
+        result: Result<Option<crate::document::Selection>, String>,
+        cx: &mut EventCx,
+    ) {
+        let Some(i) = self.search.mark_requests.iter().position(|(r, _)| *r == request) else { return };
+        let (_, at) = self.search.mark_requests.remove(i);
+        if let Ok(Some(found)) = result
+            && self.hit_shown(request, &found.range.start)
+        {
+            self.search.marks.push((at, found.rects));
+            cx.redraw();
+        }
+    }
+    pub(super) fn draw_search_marks(&self, cx: &mut DrawCx) {
+        if self.layout.busy() || self.search.stale(self.cache.generation) || self.search_bar.is_none() {
+            return;
+        }
+        let Some(page) = &self.shown else { return };
+        if self.search.mark_page.is_none_or(|(g, n, p, _)| (g, n, p) != (page.generation, page.number, page.part)) {
+            return;
+        }
+        let active = self.search.current.and_then(|i| self.search.hits.get(i)).map(|h| &h.range.start);
+        let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+        for (at, rects) in &self.search.marks {
+            let selected = Some(at) == active;
+            let line = t.px(if selected { 2.5 } else { 1.25 });
+            for r in rects {
+                cx.fill(Rect::new(r.x, r.bottom() - line, r.w, line), if selected { INK } else { INK2 });
+            }
+        }
+    }
+    #[cfg(feature = "desktop")]
+    pub(super) fn search_capture(&self) -> serde_json::Value {
+        serde_json::json!({"query":self.search.query,"hits":self.search.hits.len(),"current":self.search.current,"origin":self.search.origin.as_ref().map(|o|&o.position.0),"pending":self.search.pending.is_some(),"folded":self.search_bar.as_ref().map(|b|b.folded()),"error":self.search.error,"results":match &self.overlay{Overlay::Search(v)=>v.rows(&self.search).iter().map(|(i,r)|serde_json::json!({"index":i,"position":self.search.hits[*i].range.start.0,"page":self.search.hits[*i].page,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),_=>vec![]},"pagination":match &self.overlay{Overlay::Search(v)=>Some(serde_json::json!({"expanded":v.navigation.expanded,"editing":v.pager.editing(),"draft":v.pager.field.value(),"counter":[v.pager.geometry.counter.x,v.pager.geometry.counter.y,v.pager.geometry.counter.w,v.pager.geometry.counter.h],"field":[v.pager.geometry.field_hit.x,v.pager.geometry.field_hit.y,v.pager.geometry.field_hit.w,v.pager.geometry.field_hit.h]})),_=>None},"draft":match &self.overlay{Overlay::Search(v)=>Some(v.field.value()),_=>None},"keyboard":matches!(&self.overlay,Overlay::Search(v)if v.keyboard.visible),"marks":self.search.marks.len(),"list_page":self.search.list_page})
+    }
     pub(super) fn open_search(&mut self, prefill: Option<&str>, cx: &mut EventCx) {
+        if self.search.origin.is_none() {
+            self.search.origin = self.here();
+        }
         let generation = self.cache.generation;
         let query = prefill.map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         if !query.is_empty() && query != self.search.query {
@@ -903,6 +1341,7 @@ impl Reader {
             self.search.query.is_empty(),
             &self.store.settings().keyboard_layouts,
         );
+        view.fixed = self.pdf.is_some();
         view.reveal(&mut self.search);
         self.overlay = Overlay::Search(Box::new(view));
         cx.redraw();
@@ -911,7 +1350,7 @@ impl Reader {
     /// rather than keeping its folded state (stepping from the bar).
     pub(super) fn open_hit(&mut self, index: usize, unfold: bool, cx: &mut EventCx) {
         let Some(hit) = self.search.hits.get(index).cloned() else { return };
-        let Some(shown) = self.shown.clone() else { return };
+        let Some(shown) = self.last_presented.clone() else { return };
         // During a relayout the page numbers are about to change: queue the
         // hit's stable text position, like any other jump.
         let relayout = self.layout.busy();
@@ -923,13 +1362,15 @@ impl Reader {
             page: shown.number,
             generation: shown.generation,
         });
-        self.search.current = Some(index);
+
         // The search bar's Return is the way back from hits.
         // General exploration Return retains its own anchor until Return or explicit X.
-        self.overlay = Overlay::None;
         let bar = self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen));
         if unfold {
             bar.set_folded(false);
+        }
+        if self.search.current != Some(index) {
+            bar.begin_hit();
         }
         self.highlight = None;
         self.highlight_found = None;
@@ -947,6 +1388,20 @@ impl Reader {
                 SelectionQuery::Range(hit.range.clone())
             };
             self.worker.send(Command::Select { request, query });
+        }
+        self.search.pending = Some(Pending {
+            jump: self.jump,
+            destination: if self.jump == 0 {
+                self.shown.as_ref().map(|p| (p.generation, p.number, p.part))
+            } else {
+                None
+            },
+            hit: Some(index),
+            notice_at: cx.now + Duration::from_millis(300),
+            notice: false,
+        });
+        if self.jump == 0 {
+            self.overlay = Overlay::None;
         }
         cx.redraw();
     }
@@ -968,18 +1423,124 @@ impl Reader {
     }
     fn return_to_origin(&mut self, cx: &mut EventCx) {
         let Some(origin) = self.search.origin.clone() else { return };
-        let page = (origin.generation == self.cache.generation).then_some(origin.page);
-        if self.jump_position(page, origin.position, cx) {
-            self.search.origin = None;
-            self.search_bar = None;
-            self.highlight = None;
-            self.highlight_pending = None;
-            self.highlight_found = None;
-            self.overlay = Overlay::None;
+        if self.jump_position(None, origin.position, cx) {
+            self.search.pending = Some(Pending {
+                jump: self.jump,
+                destination: if self.jump == 0 {
+                    self.shown.as_ref().map(|p| (p.generation, p.number, p.part))
+                } else {
+                    None
+                },
+                hit: None,
+                notice_at: cx.now + Duration::from_millis(300),
+                notice: false,
+            });
+            if self.jump == 0 {
+                self.overlay = Overlay::None;
+            }
         }
         cx.redraw();
     }
+    pub(super) fn search_deadline(&self) -> Option<Instant> {
+        self.search.pending.as_ref().filter(|p| !p.notice).map(|p| p.notice_at)
+    }
+    pub(super) fn search_tick(&mut self, now: Instant) -> bool {
+        if let Some(p) = &mut self.search.pending
+            && !p.notice
+            && now >= p.notice_at
+        {
+            p.notice = true;
+            return true;
+        }
+        false
+    }
+    pub(super) fn search_returning(&self) -> bool {
+        self.search.pending.as_ref().is_some_and(|p| p.hit.is_none())
+    }
+    pub(super) fn search_jump_arrived(&mut self, jump: u64, destination: (u64, usize, usize)) {
+        if let Some(p) = &mut self.search.pending
+            && p.jump == jump
+        {
+            p.destination = Some(destination);
+            self.overlay = Overlay::None;
+        }
+    }
+    pub(super) fn search_presented(&mut self, destination: (u64, usize, usize)) {
+        let Some(pending) = self.search.pending.as_ref().filter(|p| p.destination == Some(destination)) else { return };
+        let hit = pending.hit;
+        self.search.pending = None;
+        if let Some(i) = hit {
+            self.search.current = Some(i);
+        } else {
+            self.end_search();
+        }
+        self.navigation_redraw = true;
+        self.worker.waker().wake();
+    }
+    fn end_search(&mut self) {
+        self.search.cancel(&self.worker);
+        self.search.origin = None;
+        self.search.interrupted = true;
+        self.search.current = None;
+        self.search.pending = None;
+        self.search.mark_page = None;
+        self.search.mark_requests.clear();
+        self.search.marks.clear();
+        self.search_bar = None;
+        self.highlight = None;
+        self.highlight_pending = None;
+        self.highlight_found = None;
+    }
+    pub fn search_resume(&self) -> Option<Resume> {
+        if self.search.origin.is_none() && self.search.query.is_empty() {
+            return None;
+        }
+        let view = if let Overlay::Search(v) = &self.overlay { Some(v) } else { None };
+        Some(Resume {
+            book: self.id.clone(),
+            query: self.search.query.clone(),
+            origin: self.search.origin.clone(),
+            hit: self.search.current.and_then(|i| self.search.hits.get(i)).map(|h| h.range.start.clone()),
+            draft: view.map(|v| v.field.state()),
+            keyboard: view.map(|v| v.keyboard.state()),
+            folded: self.search_bar.as_ref().map(|b| b.folded()),
+            results: view.is_some(),
+            keyboard_visible: view.is_some_and(|v| v.keyboard.visible),
+            collection: view.map(|v| v.collection_resume(&self.search)),
+        })
+    }
+    pub fn restore_search(&mut self, resume: Option<&Resume>, t: &Theme) {
+        let Some(r) = resume.filter(|r| r.book == self.id) else { return };
+        self.search.query = r.query.clone();
+        self.search.origin = r.origin.clone();
+        self.search.restore_hit = r.hit.clone();
+        self.search.request = Some(SearchRequest { generation: 0, id: self.search.next_id });
+        self.search.interrupted = true;
+        if let Some(folded) = r.folded {
+            let mut bar = SearchBar::new(t, self.screen);
+            bar.set_folded(folded);
+            self.search_bar = Some(bar);
+        }
+        if r.results {
+            let mut view =
+                SearchView::new(t, self.screen, &self.search, false, &self.store.settings().keyboard_layouts);
+            view.fixed = self.pdf.is_some();
+            view.restore_collection = r.collection.clone();
+            if let Some(d) = &r.draft {
+                view.field.restore(d);
+            }
+            if let Some(k) = &r.keyboard {
+                view.keyboard.restore(k);
+                view.keyboard.visible = r.keyboard_visible;
+                view.field.focused = r.keyboard_visible;
+            }
+            self.overlay = Overlay::Search(Box::new(view));
+        }
+    }
     pub(super) fn on_bar(&mut self, event: BarEvent, cx: &mut EventCx) {
+        if matches!(event, BarEvent::Previous | BarEvent::Next) && self.layout.busy() {
+            return;
+        }
         // After a relayout the old hits are useless, so restart first; during
         // the layout debounce the book thread would drop that, so on_tick
         // restarts it once Layout is queued and a hit opened meanwhile goes by
@@ -997,15 +1558,13 @@ impl Reader {
                     self.open_hit(current - 1, false, cx);
                 }
             }
-            BarEvent::Next => self.open_hit(next_hit(&self.search), false, cx),
+            BarEvent::Next if self.search.current.is_some() => self.open_hit(next_hit(&self.search), false, cx),
+            BarEvent::Next => {}
             BarEvent::Results => self.open_search(None, cx),
             BarEvent::Return => self.return_to_origin(cx),
             BarEvent::Close => {
-                self.search.origin = None;
-                self.search_bar = None;
-                self.highlight = None;
-                self.highlight_pending = None;
-                self.highlight_found = None;
+                self.cancel_tool_navigation();
+                self.end_search();
             }
             BarEvent::Fold | BarEvent::Unfold => {
                 if let Some(bar) = &mut self.search_bar {
@@ -1020,6 +1579,18 @@ impl Reader {
     /// A new query: the old one's hit mark goes, but the bar and the way
     /// back to where searching began stay until a hit of the new one opens.
     fn start_query(&mut self, query: &str) {
+        let query = query.trim();
+        if query.is_empty()
+            || query == self.search.query
+                && self.search.error.is_none()
+                && self.search.status != Some(SearchStatus::Searching)
+        {
+            return;
+        }
+        if self.search.origin.is_none() {
+            self.search.origin = self.here();
+        }
+        self.cancel_tool_navigation();
         self.search_redraw = None;
         self.highlight = None;
         self.highlight_pending = None;
@@ -1028,10 +1599,12 @@ impl Reader {
     }
     pub(super) fn on_search(&mut self, event: SearchEvent, cx: &mut EventCx) {
         match event {
-            SearchEvent::Close => self.overlay = Overlay::None,
+            SearchEvent::Close => {
+                self.cancel_tool_navigation();
+                self.overlay = Overlay::None;
+            }
             SearchEvent::Submit(query) => self.start_query(&query),
             SearchEvent::Open(index) => self.open_hit(index, true, cx),
-            SearchEvent::Return => self.return_to_origin(cx),
         }
         cx.redraw();
     }
@@ -1193,7 +1766,7 @@ mod tests {
             status,
         };
         assert!(session.receive(first, Ok(batch(2, SearchStatus::Searching))));
-        assert_eq!(session.summary(), "2 matches so far · 50%");
+        assert_eq!(session.summary(), "Searching… · 2 found");
         session.current = Some(1);
         session.start("other", 4, &worker);
         assert!(!session.receive(first, Ok(batch(3, SearchStatus::Finished))), "obsolete request");
@@ -1214,9 +1787,9 @@ mod tests {
             Command::Search { request, .. } => request,
             _ => panic!("expected a resumed search"),
         };
-        assert_eq!(session.current, Some(0));
+        assert_eq!(session.current, None);
         assert!(session.receive(third, Ok(batch(1, SearchStatus::Finished))));
-        assert_eq!(session.summary(), "1 match");
+        assert_eq!(session.summary(), "1 results for ‘other’");
         session.refresh(4, &worker);
         assert!(commands.try_recv().is_err(), "fresh results are kept");
         session.refresh(5, &worker);
@@ -1227,9 +1800,38 @@ mod tests {
         assert!(session.stale(4) && !session.stale(5));
         session.start("   ", 5, &worker);
         assert!(matches!(commands.try_recv(), Ok(Command::CancelSearch)));
-        assert_eq!(session.summary(), "Type a word or phrase");
+        assert_eq!(session.summary(), "");
     }
 
+    #[test]
+    fn partial_failure_keeps_found_hits_and_the_session_origin() {
+        let (worker, commands) = Worker::recording_stub();
+        let mut session = Session {
+            origin: Some(Origin { position: Position("original sentence".into()), page: 2, generation: 4 }),
+            ..Default::default()
+        };
+        session.start("Ada", 4, &worker);
+        let request = match commands.try_recv().unwrap() {
+            Command::Search { request, .. } => request,
+            _ => panic!("search"),
+        };
+        session.receive(
+            request,
+            Ok(SearchBatch {
+                hits: vec![hit("", "Ada", "")],
+                searched_pages: 2,
+                pages: 10,
+                status: SearchStatus::Searching,
+            }),
+        );
+        session.receive(request, Err("read failed".into()));
+        assert_eq!(session.hits.len(), 1);
+        assert_eq!(session.summary(), "1 results · incomplete");
+        let origin = session.origin.clone();
+        session.start("Ada", 4, &worker);
+        assert_eq!(session.origin, origin);
+        assert!(session.hits.is_empty() && session.error.is_none());
+    }
     #[test]
     fn search_labels_use_book_pages_and_hide_stale_results() {
         use crate::document::{PageMap, PageMapEntry};
@@ -1246,11 +1848,5 @@ mod tests {
         assert_eq!(result_context("الفصل الأول", 3, true, book), "الفصل الأول");
         assert_eq!(result_context("Cover", 0, false, book), "Cover · Screen p. 1");
         assert_eq!(result_context("Chapter 1", 3, true, book), "Chapter 1");
-        let origin = Origin { position: Position("p".into()), page: 3, generation: 2 };
-        assert_eq!(return_label(&origin, 2, screen), "Return to p. 4");
-        assert_eq!(return_label(&origin, 2, book), "Return to Book p. 12–13");
-        assert_eq!(return_label(&origin, 3, book), "Return");
-        let front = Origin { position: Position("f".into()), page: 0, generation: 2 };
-        assert_eq!(return_label(&front, 2, book), "Return to Screen p. 1");
     }
 }

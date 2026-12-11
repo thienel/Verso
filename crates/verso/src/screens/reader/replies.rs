@@ -69,6 +69,9 @@ impl Reader {
                     Err(message) => log::warn!("search highlight: {message}"),
                 }
             }
+            Reply::Selection { request, result } if request.id & (1 << 62) != 0 && request.id & HIGHLIGHT_ID == 0 => {
+                self.search_mark_reply(request, result, cx)
+            }
             Reply::Selection { request, result } => {
                 let context = self.selection_context();
                 self.selection.receive(request, result, context, &self.worker, cx);
@@ -77,6 +80,10 @@ impl Reader {
             Reply::Jumped { jump, page }
                 if page.generation == self.cache.generation && jump == self.jump && jump != 0 =>
             {
+                self.search_jump_arrived(jump, (page.generation, page.number, page.part));
+                if self.pending_tool_jump.take() == Some(jump) {
+                    self.overlay = Overlay::None;
+                }
                 self.jump = 0;
                 self.jump_destination = None;
                 self.target = page.number;
@@ -105,7 +112,14 @@ impl Reader {
             Reply::JumpFailed { generation, jump, message }
                 if generation == self.cache.generation && jump == self.jump && jump != 0 =>
             {
-                let action = if self.returning { "return to reading position" } else { "open this position" };
+                let search_returning = self.search_returning();
+                self.search.pending = None;
+                self.pending_tool_jump = None;
+                let action = if self.returning || search_returning {
+                    "return to reading position"
+                } else {
+                    "open this position"
+                };
                 self.jump = 0;
                 self.jump_destination = None;
                 self.returning = false;
@@ -206,11 +220,20 @@ impl Reader {
                     cx.redraw();
                 }
             }
+            Reply::ContentsFailed { generation } if generation == self.cache.generation => {
+                self.contents_pending = false;
+                self.contents_failed = true;
+                if let Overlay::Contents(c) = &mut self.overlay {
+                    c.set_failed();
+                    cx.redraw();
+                }
+            }
             Reply::Contents { generation, toc } if generation == self.cache.generation => {
                 // The bars' chapter items and marks, the Contents list and
                 // chapter names now have it; the redraw shows what changed.
                 self.toc = toc;
                 self.contents_pending = false;
+                self.contents_failed = false;
                 self.bars.ticks = None;
                 if matches!(self.overlay, Overlay::Contents(_)) || self.contents_resume.is_some() {
                     self.open_contents(cx.theme);
