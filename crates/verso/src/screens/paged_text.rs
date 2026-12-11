@@ -46,7 +46,8 @@ impl PagedText {
     pub fn place(&mut self, area: Rect, t: &Theme) {
         let pager = Rect::new(area.x, area.bottom() - t.target, area.w, t.target);
         self.pager.place(pager, t);
-        self.paged = Rect { h: (pager.y - t.mm(3.0) - area.y).max(1), ..area };
+        self.paged =
+            Rect { h: (pager.y - if self.pager.reference { t.px(8.) } else { t.mm(3.0) } - area.y).max(1), ..area };
         if area != self.area {
             let kept = area.w == self.area.w && self.pages.as_mut().is_some_and(|p| p.refit_one_page(area.h));
             if !kept {

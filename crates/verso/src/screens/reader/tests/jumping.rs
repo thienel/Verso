@@ -465,7 +465,7 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
         assert_eq!(contents.position(), "");
         r.receive(Reply::Page(test_page(r.cache.generation, 0)), cx);
         let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
-        assert_eq!(contents.position(), "p. 1 / 10");
+        assert_eq!(contents.position(), "Reading p. 1 of 10");
         while commands.try_recv().is_ok() {}
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);

@@ -423,7 +423,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     };
     r.open_contents(&theme);
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
-    assert_eq!(contents.position(), "p. 8 / 25");
+    assert_eq!(contents.position(), "Reading p. 8 of 25");
     assert_eq!(contents.row_values(), vec![Some("1"), Some("8")]);
     settings.typography.size_pt = 18.0;
     settings.page_layout.bottom.on = true;
@@ -446,7 +446,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.settings.page_layout.bottom.on);
     assert_eq!(r.settings.page_numbers(), crate::page_layout::PageNumbers::Book);
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
-    assert_eq!(contents.position(), "Book p. 12");
+    assert_eq!(contents.position(), "Reading Book p. 12");
     assert_eq!(contents.row_values(), vec![Some("Screen p. 1"), Some("12")]);
     assert!(r.layout.due().is_some());
     // Changing Page numbers also refreshes an open Highlights overlay on return.

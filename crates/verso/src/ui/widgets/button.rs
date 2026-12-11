@@ -46,6 +46,7 @@ pub fn fit_label(
 /// of the smaller accessory icon and the control's touch target.
 pub(crate) fn control_icon_size(t: &Theme, icon: Icon) -> i32 {
     match icon {
+        Icon::PanelArrowRight => t.px(14.),
         Icon::ProgressTop | Icon::ProgressBottom => t.px(16.0),
         Icon::AlignLeft | Icon::AlignJustify | Icon::ParagraphIndent | Icon::ParagraphSpaced => t.px(24.0),
         _ => t.icon_small,
@@ -258,7 +259,7 @@ impl Button {
         };
         // Icon and label, centred together.
         let gap = if self.foundation {
-            t.px(if self.leading_icon {
+            t.px(if self.leading_icon || icon == Icon::PanelArrowRight {
                 6.0
             } else if self.kind == ButtonKind::Text {
                 4.0

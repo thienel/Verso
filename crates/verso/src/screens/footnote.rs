@@ -45,7 +45,7 @@ impl Footnote {
             sheet: Sheet::panel(Rect::default(), screen),
             text: PagedText::new(blocks, "note"),
             target,
-            go: Button::control("Go to note", ButtonKind::Text).with_icon(crate::gfx::Icon::ChevronRight),
+            go: Button::control("Go to note", ButtonKind::Text).with_icon(crate::gfx::Icon::PanelArrowRight),
             title: title(&note.label),
             theme,
             screen,
@@ -70,7 +70,7 @@ impl Footnote {
         self.text.pager.reference = true;
         self.text.pager.compact = true;
         self.text
-            .place(Rect::new(rect.x + t.px(16.), rect.y + t.px(44.), rect.w - 2 * t.px(16.), rect.h - t.px(56.)), t);
+            .place(Rect::new(rect.x + t.px(16.), rect.y + t.px(44.), rect.w - 2 * t.px(16.), rect.h - t.px(44.)), t);
     }
     #[cfg(test)]
     pub fn go_rect(&self) -> Rect {
@@ -113,13 +113,16 @@ impl Footnote {
         );
         self.go.draw(&mut local);
         self.text.draw(&mut local);
+        if self.text.pager.visible() {
+            local.hline(self.text.pager.rect().y, r.x, r.right(), self.theme.hairline, crate::ui::theme::DIVIDER);
+        }
         for hint in hints {
             cx.hint(hint.rect, hint.mode);
         }
     }
     #[cfg(feature = "desktop")]
     pub fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"rect":[self.sheet.rect().x,self.sheet.rect().y,self.sheet.rect().w,self.sheet.rect().h],"page":self.text.pager.page,"pages":self.text.pager.pages,"go":[self.go.rect().x,self.go.rect().y,self.go.rect().w,self.go.rect().h],"target":self.target.0})
+        serde_json::json!({"marker":[self.marker.x,self.marker.y,self.marker.w,self.marker.h],"rect":[self.sheet.rect().x,self.sheet.rect().y,self.sheet.rect().w,self.sheet.rect().h],"page":self.text.pager.page,"pages":self.text.pager.pages,"go":[self.go.rect().x,self.go.rect().y,self.go.rect().w,self.go.rect().h],"target":self.target.0})
     }
 }
 #[cfg(test)]
@@ -144,31 +147,39 @@ mod tests {
     fn notes_dock_away_from_the_marker_in_both_orientations_without_navigation_controls() {
         for (w, h) in [(1236, 1648), (1648, 1236)] {
             for marker_y in [h / 5, h * 4 / 5] {
-                let t = Theme::for_dpi(300);
-                let s = Rect::new(0, 0, w, h);
-                let marker = Rect::new(100, marker_y, 20, 20);
-                let mut f = Footnote::new(
-                    &Note { label: "2".into(), html: "<p>Second note with <i>italic</i> words.</p>".into() },
-                    Position("note".into()),
-                    &t,
-                    s,
-                    marker,
-                );
-                let (mut canvas, mut text, mut icons) = (
-                    crate::gfx::Canvas::new(w as u32, h as u32),
-                    crate::gfx::TextRenderer::new(),
-                    crate::gfx::IconRenderer::default(),
-                );
-                f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
-                let r = f.sheet.rect();
-                assert!(r.h <= h * 55 / 100);
-                assert!(r.bottom() <= marker.y || r.y >= marker.bottom());
-                assert_eq!(f.text.pager.pages, 1);
-                assert!(f.text.pager.reference && f.text.pager.compact);
-                let outside =
-                    if r.y == 0 { crate::geom::Point::new(w / 2, h - 1) } else { crate::geom::Point::new(w / 2, 0) };
-                f.on_gesture(&Gesture::Down(outside));
-                assert!(matches!(f.on_gesture(&Gesture::Tap(outside)), Some(FootnoteEvent::Close)));
+                for long in [false, true] {
+                    let t = Theme::for_dpi(300);
+                    let s = Rect::new(0, 0, w, h);
+                    let marker = Rect::new(100, marker_y, 20, 20);
+                    let mut f = Footnote::new(
+                        &Note {
+                            label: "2".into(),
+                            html: "<p>Second note with <i>italic</i> words.</p>".repeat(if long { 100 } else { 1 }),
+                        },
+                        Position("note".into()),
+                        &t,
+                        s,
+                        marker,
+                    );
+                    let (mut canvas, mut text, mut icons) = (
+                        crate::gfx::Canvas::new(w as u32, h as u32),
+                        crate::gfx::TextRenderer::new(),
+                        crate::gfx::IconRenderer::default(),
+                    );
+                    f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+                    let r = f.sheet.rect();
+                    assert!(r.h <= h * 55 / 100);
+                    assert!(r.bottom() <= marker.y || r.y >= marker.bottom());
+                    assert_eq!(f.text.pager.pages > 1, long);
+                    assert!(f.text.pager.reference && f.text.pager.compact);
+                    let outside = if r.y == 0 {
+                        crate::geom::Point::new(w / 2, h - 1)
+                    } else {
+                        crate::geom::Point::new(w / 2, 0)
+                    };
+                    f.on_gesture(&Gesture::Down(outside));
+                    assert!(matches!(f.on_gesture(&Gesture::Tap(outside)), Some(FootnoteEvent::Close)));
+                }
             }
         }
     }

@@ -66,7 +66,7 @@ pub struct Contents {
     shown: Vec<usize>,
     /// The entry holding the current page.
     current: Option<usize>,
-    /// "p. 12 / 340", "Book p. 12–13", "p. iv", or empty while opening,
+    /// "p. 12 / 340", "Reading Book p. 12–13", "p. iv", or empty while opening,
     /// before the first marker, or while pages are stale.
     position: String,
     /// True while the book hasn't finished opening (`pages == 0`).
@@ -338,7 +338,7 @@ impl Contents {
                 if Some(i) == marked {
                     row = row.mark();
                     if self.current != Some(i) {
-                        row = row.sub(format!("Now reading {}", self.entries[self.current.unwrap()].title));
+                        row = row.sub(format!("Now reading · {}", self.entries[self.current.unwrap()].title));
                     }
                 }
                 if self.left_out.as_ref().is_some_and(|l| l[i]) {
@@ -348,6 +348,7 @@ impl Contents {
             })
             .collect();
         self.list.depths = self.shown.iter().map(|&i| self.depth(i)).collect();
+        self.list.destinations = self.shown.iter().map(|&i| !self.entries[i].position.0.is_empty()).collect();
         self.list.rows = rows;
         self.list.prepare(&self.pagination_theme);
         self.measured = false;
@@ -403,6 +404,13 @@ impl Contents {
             HAlign::Left,
         );
         self.close.draw(cx);
+        cx.hline(
+            self.pagination_theme.px(44.) - self.pagination_theme.hairline,
+            self.screen.x,
+            self.screen.right(),
+            self.pagination_theme.hairline,
+            crate::ui::theme::RULE,
+        );
         if let Some(cell) = &self.hide_notes {
             cell.draw(cx);
             cx.fill(self.divider, LINE);
@@ -411,6 +419,7 @@ impl Contents {
 
         let t = cx.theme;
         let bar = self.bar;
+        cx.hline(bar.y, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::DIVIDER);
         let pad = cx.canvas.width() as i32 - bar.right();
         let owner = Rect::new(bar.right() - bar.w * 3 / 5, bar.y, bar.w * 3 / 5, bar.h);
         let placement = Placement { owner, parent: self.screen, screen: self.screen, centered: false };
@@ -676,17 +685,20 @@ impl Contents {
     }
 }
 
-/// Formats the current position ("p. 12 / 340", "Book p. 12–13", "p. iv"),
+/// Formats the canonical Reading footer using the supplied page-number mode,
 /// or empty when pages are stale or no label applies.
 fn format_position(numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) -> String {
     if pages_stale {
         return String::new();
     }
-    if numbering.mode == crate::page_layout::PageNumbers::Book && pages > 0 {
+    let label = if numbering.mode == crate::page_layout::PageNumbers::Book && pages > 0 {
         numbering.reference_label(current)
     } else {
-        numbering.position_label(current, pages).map_or_else(String::new, |label| format!("p. {label}"))
-    }
+        numbering
+            .position_label(current, pages)
+            .map_or_else(String::new, |label| format!("p. {}", label.replace(" / ", " of ")))
+    };
+    if label.is_empty() { label } else { format!("Reading {label}") }
 }
 
 /// Each entry's parent (the nearest earlier entry with a lower level) and
@@ -744,7 +756,7 @@ mod tests {
         let screen_num =
             PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
         let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false, None, None);
-        assert_eq!(c.position, "p. 55 / 200");
+        assert_eq!(c.position, "Reading p. 55 of 200");
         // The root opens by itself, and only the current part shows its chapters.
         let mut expected = vec!["Book".to_string()];
         for p in 0..20 {
@@ -801,13 +813,13 @@ mod tests {
         let book_num =
             PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
         let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None, None);
-        assert_eq!(c.position(), "Book p. 12–13");
+        assert_eq!(c.position(), "Reading Book p. 12–13");
         assert_eq!(c.row_values(), vec![Some("Screen p. 1"), Some("iv"), Some("12–13")]);
         let front = Contents::new(&theme, screen, &short_toc, book_num, 0, 25, false, None, None);
-        assert_eq!(front.position(), "Screen p. 1");
+        assert_eq!(front.position(), "Reading Screen p. 1");
         assert!(!front.loading);
         let roman = Contents::new(&theme, screen, &short_toc, book_num, 2, 25, false, None, None);
-        assert_eq!(roman.position(), "Book p. iv");
+        assert_eq!(roman.position(), "Reading Book p. iv");
         // While pages are stale, the header is hidden in both modes; rows keep theirs.
         let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true, None, None);
         assert_eq!(stale_book.position(), "");
@@ -959,7 +971,7 @@ mod pagination_tests {
             draw(&mut c);
             tap(&mut c, row);
             assert!(!c.navigation.expanded);
-            assert_eq!((c.list.page, c.position.as_str()), (0, "p. 1 / 120"));
+            assert_eq!((c.list.page, c.position.as_str()), (0, "Reading p. 1 of 120"));
             draw(&mut c);
             assert!(c.on_gesture(&Gesture::Down(row), &Theme::for_dpi(dpi)).is_none());
             assert!(matches!(c.on_gesture(&Gesture::Tap(row), &Theme::for_dpi(dpi)), Some(ContentsEvent::Position(_))));
@@ -993,7 +1005,7 @@ mod pagination_tests {
             assert_eq!(c.navigation.origin, Some(((4 - 1) * old_per / per + 1).min(c.list.paging().pages())));
             assert_eq!(c.pager.field.value(), "2");
             assert!(c.pager.editing());
-            assert_eq!(c.position, "p. 1 / 120");
+            assert_eq!(c.position, "Reading p. 1 of 120");
             assert!(c.pager.fit_error.is_none(), "{w}×{h}: {:?}", c.pager.fit_error);
             let range = c.list.paging().range(c.list.page);
             let last = c.list.row_rect(range.len() - 1);

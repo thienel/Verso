@@ -213,7 +213,7 @@ impl Session {
                 }
             }
             Some(SearchStatus::Finished) => format!("{n} results for ‘{}’", self.query),
-            Some(SearchStatus::Limited) => format!("{n} results · limit reached"),
+            Some(SearchStatus::Limited) => format!("{n}+ results · limit reached"),
         }
     }
 }
@@ -259,11 +259,11 @@ impl SearchView {
         let wide = screen.w > screen.h;
         let mut close = IconButton::control(Icon::Close);
         close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
-        let mut field = TextField::contextual("Search in this book");
+        let mut field = TextField::search();
         field.place(if wide {
-            Rect::new(t.px(116.), t.px(4.), screen.w - t.px(170.), t.px(36.))
+            Rect::new(t.px(116.), t.px(2.), screen.w - t.px(170.), t.px(40.))
         } else {
-            Rect::new(t.px(16.), t.px(48.), screen.w - t.px(32.), t.px(36.))
+            Rect::new(t.px(16.), t.px(46.), screen.w - t.px(32.), t.px(40.))
         });
         field.edit(&TextInput::Insert(session.query.clone()));
         field.focused = focus;
@@ -271,7 +271,7 @@ impl SearchView {
         keyboard.place(screen, &t);
         keyboard.visible = focus;
         let status = Rect::new(t.px(16.), screen.bottom() - t.px(44.), screen.w - t.px(32.), t.px(44.));
-        let top = if wide { t.px(48.) } else { t.px(96.) };
+        let top = if wide { t.px(44.) } else { t.px(88.) };
         let list = Rect::new(0, top, screen.w, status.y - top);
         let mut retry = Button::control("Try again", ButtonKind::Secondary);
         let r = Rect::new(t.px(16.), list.y + t.px(100.), t.px(110.), t.px(44.));
@@ -486,6 +486,10 @@ impl SearchView {
             return None;
         }
         if self.keyboard.visible {
+            if self.field.on_gesture(g) {
+                self.field.focused = true;
+                return None;
+            }
             if let Some(input) = self.keyboard.on_gesture(g, &self.theme) {
                 return self.on_text_input(&input).1;
             }
@@ -572,6 +576,11 @@ impl SearchView {
         );
         self.close.draw(cx);
         self.field.draw(cx);
+        cx.hline(t.px(44.) - t.hairline, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::RULE);
+        if self.screen.w <= self.screen.h {
+            cx.hline(self.list.y - t.hairline, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::RULE);
+        }
+        cx.hline(self.status.y, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::DIVIDER);
         for (i, r) in self.rows(session) {
             let hit = &session.hits[i];
             let inner = r.inset_xy(t.px(16.), t.px(10.));
@@ -591,12 +600,14 @@ impl SearchView {
                 } else {
                     result_context(chapter, hit.page, session.stale(generation), numbering)
                 },
-                t.text(crate::ui::theme::TypeRole::Metadata),
+                t.text(crate::ui::theme::TypeRole::Metadata)
+                    .weight(if session.current == Some(i) { Weight::SemiBold } else { Weight::Regular })
+                    .gray(if session.current == Some(i) { INK } else { INK2 }),
                 Rect { h: caption, ..inner },
                 HAlign::Left,
             );
             draw_snippet(cx, hit, Rect { y: inner.y + caption, h: inner.h - caption, ..inner }, INK, true);
-            cx.hline(r.bottom() - t.hairline, inner.x, inner.right(), t.hairline, crate::ui::theme::RULE);
+            cx.hline(r.bottom() - t.hairline, r.x, r.right(), t.hairline, crate::ui::theme::RULE);
         }
         if session.hits.is_empty() {
             let title = if session.error.is_some() {
@@ -929,11 +940,20 @@ fn counter(session: &Session) -> String {
     if session.remapping {
         return "Updating…".into();
     }
-    let total = if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
+    let total = if session.running() {
+        format!("{}…", session.hits.len())
+    } else if session.status == Some(SearchStatus::Limited) {
+        format!("{}+", session.hits.len())
+    } else if session.error.is_some() {
+        format!("{}…", session.hits.len())
+    } else {
+        session.hits.len().to_string()
+    };
     // No hit of a new query opened yet, or while a restarted search streams
     // hits again, the opened one may not be back yet.
     match session.current {
         Some(current) if current < session.hits.len() => format!("{} / {total}", current + 1),
+        _ if session.status == Some(SearchStatus::Limited) => format!("{}+ results", session.hits.len()),
         _ => format!("{} results", session.hits.len()),
     }
 }
@@ -1320,7 +1340,7 @@ impl Reader {
     }
     #[cfg(feature = "desktop")]
     pub(super) fn search_capture(&self) -> serde_json::Value {
-        serde_json::json!({"query":self.search.query,"hits":self.search.hits.len(),"current":self.search.current,"origin":self.search.origin.as_ref().map(|o|&o.position.0),"pending":self.search.pending.is_some(),"folded":self.search_bar.as_ref().map(|b|b.folded()),"error":self.search.error,"results":match &self.overlay{Overlay::Search(v)=>v.rows(&self.search).iter().map(|(i,r)|serde_json::json!({"index":i,"position":self.search.hits[*i].range.start.0,"page":self.search.hits[*i].page,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),_=>vec![]},"pagination":match &self.overlay{Overlay::Search(v)=>Some(serde_json::json!({"expanded":v.navigation.expanded,"editing":v.pager.editing(),"draft":v.pager.field.value(),"counter":[v.pager.geometry.counter.x,v.pager.geometry.counter.y,v.pager.geometry.counter.w,v.pager.geometry.counter.h],"field":[v.pager.geometry.field_hit.x,v.pager.geometry.field_hit.y,v.pager.geometry.field_hit.w,v.pager.geometry.field_hit.h]})),_=>None},"draft":match &self.overlay{Overlay::Search(v)=>Some(v.field.value()),_=>None},"keyboard":matches!(&self.overlay,Overlay::Search(v)if v.keyboard.visible),"marks":self.search.marks.len(),"list_page":self.search.list_page})
+        serde_json::json!({"summary":self.search.summary(),"status":format!("{:?}",self.search.status),"counter":counter(&self.search),"clear":match &self.overlay {Overlay::Search(v)=>{let r=v.field.clear_rect();Some([r.x,r.y,r.w,r.h])},_=>None},"query":self.search.query,"hits":self.search.hits.len(),"current":self.search.current,"origin":self.search.origin.as_ref().map(|o|&o.position.0),"pending":self.search.pending.is_some(),"folded":self.search_bar.as_ref().map(|b|b.folded()),"error":self.search.error,"results":match &self.overlay{Overlay::Search(v)=>v.rows(&self.search).iter().map(|(i,r)|serde_json::json!({"selected":self.search.current==Some(*i),"index":i,"position":self.search.hits[*i].range.start.0,"page":self.search.hits[*i].page,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),_=>vec![]},"pagination":match &self.overlay{Overlay::Search(v)=>Some(serde_json::json!({"expanded":v.navigation.expanded,"editing":v.pager.editing(),"draft":v.pager.field.value(),"counter":[v.pager.geometry.counter.x,v.pager.geometry.counter.y,v.pager.geometry.counter.w,v.pager.geometry.counter.h],"field":[v.pager.geometry.field_hit.x,v.pager.geometry.field_hit.y,v.pager.geometry.field_hit.w,v.pager.geometry.field_hit.h]})),_=>None},"draft":match &self.overlay{Overlay::Search(v)=>Some(v.field.value()),_=>None},"keyboard":matches!(&self.overlay,Overlay::Search(v)if v.keyboard.visible),"marks":self.search.marks.len(),"list_page":self.search.list_page})
     }
     pub(super) fn open_search(&mut self, prefill: Option<&str>, cx: &mut EventCx) {
         if self.search.origin.is_none() {
@@ -1744,6 +1764,32 @@ mod tests {
         // Match inside an RTL word keeps pieces unspaced in RTL order.
         let laid = snippet_lines(&hit("ב", "שלום", "ו"), 40, 2, mono);
         assert_eq!(text(&laid), ["ו[שלום]ב"]);
+    }
+
+    #[test]
+    fn clear_only_edits_the_draft_and_limited_counts_never_claim_an_exhaustive_total() {
+        let mut session = Session {
+            query: "Ada".into(),
+            hits: vec![hit("", "Ada", ""); 500],
+            status: Some(SearchStatus::Limited),
+            current: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(session.summary(), "500+ results · limit reached");
+        assert_eq!(counter(&session), "3 / 500+");
+        let t = Theme::for_dpi(300);
+        let mut view = SearchView::new(&t, Rect::new(0, 0, 1236, 1648), &session, false, &[]);
+        let point = view.field.clear_rect().center();
+        view.on_gesture(&Gesture::Down(point), &mut session, &t);
+        assert!(view.on_gesture(&Gesture::Tap(point), &mut session, &t).is_none());
+        assert!(view.field.value().is_empty() && view.keyboard.visible && view.field.focused);
+        assert_eq!((session.query.as_str(), session.hits.len(), session.current), ("Ada", 500, Some(2)));
+        view.on_text_input(&TextInput::Insert("draft".into()));
+        view.on_gesture(&Gesture::Down(point), &mut session, &t);
+        view.on_gesture(&Gesture::Tap(point), &mut session, &t);
+        assert!(view.field.value().is_empty() && view.keyboard.visible);
+        session.current = None;
+        assert_eq!(counter(&session), "500+ results");
     }
 
     #[test]
