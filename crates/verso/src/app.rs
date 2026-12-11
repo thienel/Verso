@@ -942,7 +942,11 @@ impl App {
 
     #[cfg(feature = "desktop")]
     pub fn capture_state(&self) -> serde_json::Value {
-        self.stack.last().map_or(serde_json::Value::Null, |s| s.capture_state())
+        let mut state = self.stack.last().map_or(serde_json::Value::Null, |s| s.capture_state());
+        if let Some(object) = state.as_object_mut() {
+            object.insert("transient_notice".into(), serde_json::json!(self.toast.as_ref().map(|t| &t.text)));
+        }
+        state
     }
     pub fn after_present(&mut self) {
         let covered = self.drawer.is_some()

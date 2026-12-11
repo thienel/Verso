@@ -138,6 +138,18 @@ impl SelectionActions {
         };
         let order = if screen.w > screen.h { [3, 4, 5, 2, 6, 1, 0] } else { [2, 6, 1, 0, 3, 4, 5] };
         bar.actions = order.map(|i| SELECTION_ACTIONS[i]);
+        let glyphs = [
+            Icon::SelectionHighlight,
+            Icon::SelectionNote,
+            Icon::SelectionSearch,
+            Icon::SelectionDictionary,
+            Icon::SelectionWiki,
+            Icon::SelectionTranslate,
+            Icon::SelectionExtend,
+        ];
+        for (action, i) in bar.actions.iter_mut().zip(order) {
+            action.0 = glyphs[i];
+        }
         bar.cells = std::array::from_fn(|i| {
             let r = bar.rect;
             if bar.vertical {
@@ -270,6 +282,13 @@ impl SelectionActions {
                     if self.vertical { HAlign::Left } else { HAlign::Center },
                 );
             }
+            let boundary = self.cells[if matches!(self.actions[0].2, SelectionAction::Dictionary) { 2 } else { 3 }];
+            let divider = if self.vertical {
+                Rect::new(self.rect.x, boundary.bottom(), self.rect.w, t.hairline)
+            } else {
+                Rect::new(boundary.right(), self.rect.y, t.hairline, self.rect.h)
+            };
+            cx.fill(divider, crate::ui::theme::DIVIDER);
             return;
         }
         let t = cx.theme;

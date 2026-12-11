@@ -24,7 +24,12 @@ impl View {
         let width = self.list_rect.w - t.px(50.);
         let quote = self.style(13., true).leading(18. / 13.);
         let note = self.style(11.5, false).leading(15. / 11.5);
-        let anchor = self.rows.first().map(|(i, _)| *i).or(self.row_down.take());
+        let anchor = self
+            .list_anchor
+            .as_ref()
+            .and_then(|id| state.visible_records().iter().position(|a| &a.id == id))
+            .or_else(|| self.rows.first().map(|(i, _)| *i))
+            .or(self.row_down.take());
         self.row_pages = vec![vec![]];
         let mut used = 0;
         for &i in &self.ids {
@@ -62,10 +67,15 @@ impl View {
         let owner = if self.subset {
             footer.inset_xy(t.px(16.), 0)
         } else {
-            Rect::new(t.px(146.), footer.y, self.screen.w - t.px(162.), footer.h)
+            Rect::new(
+                self.screen.right() - t.px(if self.screen.w > self.screen.h { 76. } else { 73. }),
+                footer.y,
+                t.px(64.),
+                footer.h,
+            )
         };
         self.universal.place(
-            Placement { owner, parent: footer, screen: self.screen, centered: false },
+            Placement { owner, parent: footer, screen: self.screen, centered: !self.subset },
             &self.navigation,
             t,
             cx.text,
@@ -77,11 +87,13 @@ impl View {
             Intent::Collapse => self.navigation.collapse(),
             Intent::Navigate(n) => {
                 if let Some(ticket) = self.navigation.navigate(n) {
+                    self.list_anchor = None;
                     self.navigation.accept(ticket);
                 }
             }
             Intent::Slide(p) => {
                 if let Some(ticket) = self.navigation.navigate(Navigation::Page(p)) {
+                    self.list_anchor = None;
                     self.navigation.accept(ticket);
                 }
             }
@@ -91,7 +103,12 @@ impl View {
     pub(super) fn header(&mut self, cx: &mut DrawCx, title: &str, meta: Option<String>, back: bool) {
         let t = &self.theme;
         let surface = if self.subset && matches!(self.mode, Mode::List) { self.picker } else { self.screen };
-        let title_rect = Rect::new(surface.x + t.px(16.), surface.y, surface.w - t.px(70.), t.px(44.));
+        let title_rect = Rect::new(
+            surface.x + t.px(16.),
+            surface.y,
+            surface.w - t.px(if !self.subset && matches!(self.mode, Mode::List) { 114. } else { 70. }),
+            t.px(44.),
+        );
         cx.line(title, t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(20.)), title_rect, HAlign::Left);
         if let Some(meta) = meta {
             let width = cx.text.width(title, self.style(20., true)).ceil() as i32;
@@ -122,24 +139,43 @@ impl View {
         );
         let t = &self.theme;
         if !self.subset {
-            cx.fill(Rect::new(self.list_rect.x, self.list_rect.y - t.hairline, self.list_rect.w, t.hairline), RULE);
-            let widths =
-                FILTERS.map(|s| (cx.text.width(s, self.style(13., false)).ceil() as i32 + t.px(16.)).max(t.px(44.)));
-            let total = widths.iter().sum::<i32>() + t.px(16.);
-            let mut x = (self.screen.w - total) / 2;
+            self.overflow.draw(cx);
+            let wide = self.screen.w > self.screen.h;
+            let widths = FILTERS.map(|s| {
+                (cx.text.width(s, self.style(13., false).weight(crate::gfx::Weight::SemiBold)).ceil() as i32 + t.px(8.))
+                    .max(t.px(44.))
+            });
+            let total = widths.iter().sum::<i32>() + t.px(4.);
+            let mut x = self.screen.x + (self.screen.w - total) / 2;
+            let rail = self.screen.right() - t.px(88.);
             for i in 0..3 {
-                let r = Rect::new(x, t.px(44.), widths[i], t.px(44.));
+                let r = if wide {
+                    Rect::new(rail, self.screen.center().y - t.px(68.) + i as i32 * t.px(46.), t.px(88.), t.px(44.))
+                } else {
+                    Rect::new(x, self.screen.bottom() - t.px(44.), widths[i], t.px(44.))
+                };
                 self.tabs[i] = r;
+                let selected = self.filter.selected == i;
+                let label = if wide { Rect { w: r.w - t.px(10.), ..r } } else { r };
                 cx.line(
                     FILTERS[i],
-                    self.style(13., false).gray(if self.filter.selected == i { INK } else { SECONDARY }),
-                    r,
-                    HAlign::Center,
+                    self.style(13., false)
+                        .weight(if selected { crate::gfx::Weight::SemiBold } else { crate::gfx::Weight::Regular })
+                        .gray(if selected { INK } else { SECONDARY }),
+                    label,
+                    if wide { HAlign::Right } else { HAlign::Center },
                 );
-                if self.filter.selected == i {
-                    cx.fill(Rect::new(r.x, r.bottom() - t.px(2.), r.w, t.px(2.)), INK);
+                if selected {
+                    cx.fill(
+                        if wide {
+                            Rect::new(r.right() - t.px(4.), r.y + t.px(5.), t.px(2.), r.h - t.px(10.))
+                        } else {
+                            Rect::new(r.x, r.bottom() - t.px(2.), r.w, t.px(2.))
+                        },
+                        INK,
+                    );
                 }
-                x += r.w + t.px(8.);
+                x += r.w + t.px(2.);
             }
         }
         self.rows.clear();
@@ -224,11 +260,10 @@ impl View {
         cx.fill(Rect::new(self.list_rect.x, self.list_rect.bottom(), self.list_rect.w, t.hairline), RULE);
         self.import.enabled = state.can_save() && !state.resolving;
         self.export.enabled = state.can_export();
-        if !self.subset {
-            self.import.draw(cx);
-            self.export.draw(cx);
-        }
         self.universal.draw(cx, &self.navigation);
+        if let Some(menu) = &mut self.menu {
+            menu.draw(cx);
+        }
     }
 }
 

@@ -15,7 +15,7 @@ use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{FILL, INK, LINE, PAPER, Theme};
+use crate::ui::theme::{DIVIDER, FILL, INK, PAPER, RULE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::IconButton;
 use picture::{Picture, ZOOMS};
@@ -65,12 +65,7 @@ impl ImageViewer {
                     size,
                 )
             } else {
-                Rect::new(
-                    bar.center().x - t.px(152.) + i * t.px(48.),
-                    bar.center().y - size / 2,
-                    if i == 5 { t.px(64.) } else { size },
-                    size,
-                )
+                Rect::new(bar.center().x - t.px(142.) + i * t.px(48.), bar.center().y - size / 2, size, size)
             }
         };
         let button = |icon, r| {
@@ -79,9 +74,9 @@ impl ImageViewer {
             b
         };
         let fit = button(Icon::ViewerFit, slot(0));
-        let zoom_out = button(Icon::ZoomOut, slot(1));
+        let zoom_out = button(Icon::ZoomOut, slot(if wide { 3 } else { 1 }));
         let label = slot(2);
-        let zoom_in = button(Icon::ZoomIn, slot(3));
+        let zoom_in = button(Icon::ZoomIn, slot(if wide { 1 } else { 3 }));
         let rotate = button(Icon::ViewerRotate, slot(4));
         let mut trim = button(Icon::Crop, slot(5));
         trim.enabled = picture.can_trim();
@@ -163,8 +158,19 @@ impl ImageViewer {
                     true
                 }
                 _ if trim => {
+                    let before = self.picture.trimmed();
                     self.picture.toggle_trim();
-                    true
+                    let changed = before != self.picture.trimmed();
+                    if changed {
+                        cx.toast(
+                            if self.picture.trimmed() { "White margins trimmed" } else { "Original margins restored" },
+                            None,
+                        );
+                        if let Some(notice) = cx.toast.as_mut() {
+                            notice.in_image_viewport();
+                        }
+                    }
+                    changed
                 }
                 _ => false,
             };
@@ -197,7 +203,7 @@ impl ImageViewer {
 
     pub fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"zoom":ZOOMS[self.picture.zoom()],"rotated":self.picture.rotated(),"trimmed":self.picture.trimmed(),"chrome":self.chrome,"crop":rect(self.picture.view().crop),"dest":rect(self.picture.view().dest),"fit":rect(self.fit.rect()),"in":rect(self.zoom_in.rect()),"out":rect(self.zoom_out.rect()),"rotate":rect(self.rotate.rect()),"trim":self.trim.as_ref().map(|b|rect(b.rect())),"close":rect(self.close.rect())})
+        serde_json::json!({"trim_action":if self.picture.trimmed() {"Restore"} else {"Trim"},"viewport":if self.screen.w>self.screen.h {[self.screen.w-self.bar.w,self.screen.h]} else {[self.screen.w,self.screen.h-self.bar.h]},"zoom":ZOOMS[self.picture.zoom()],"rotated":self.picture.rotated(),"trimmed":self.picture.trimmed(),"chrome":self.chrome,"crop":rect(self.picture.view().crop),"dest":rect(self.picture.view().dest),"fit":rect(self.fit.rect()),"in":rect(self.zoom_in.rect()),"out":rect(self.zoom_out.rect()),"rotate":rect(self.rotate.rect()),"trim":self.trim.as_ref().map(|b|rect(b.rect())),"close":rect(self.close.rect())})
     }
     #[cfg(test)]
     pub fn close_rect(&self) -> Rect {
@@ -212,7 +218,15 @@ impl ImageViewer {
             return;
         }
 
-        cx.fill(Rect { h: t.hairline, ..self.bar }, LINE);
+        if self.screen.w > self.screen.h {
+            cx.fill(Rect { w: t.hairline, ..self.bar }, DIVIDER);
+            cx.fill(Rect::new(self.bar.x, self.bar.y + t.px(44.), self.bar.w, t.hairline), RULE);
+        } else {
+            cx.fill(Rect { h: t.hairline, ..self.bar }, DIVIDER);
+        }
+        if self.picture.zoom() == 0 && !self.fit.is_pressed() {
+            cx.canvas.fill_rounded_rect(self.fit.rect(), t.radius, FILL);
+        }
         if let Some(trim) = &self.trim
             && self.picture.trimmed()
             && !trim.is_pressed()
@@ -227,19 +241,11 @@ impl ImageViewer {
             let r = trim.rect();
             let icon = t.px(18.);
             cx.icon(
-                Icon::Crop,
-                Rect::new(r.x, r.center().y - icon / 2, icon, icon),
+                if self.picture.trimmed() { Icon::ViewerRestore } else { Icon::ViewerTrim },
+                r.center_box(icon, icon),
                 icon,
                 if trim.enabled { INK } else { crate::ui::theme::DISABLED_TEXT },
             );
-            if self.screen.w < self.screen.h {
-                cx.line(
-                    if self.picture.trimmed() { "Restore" } else { "Trim" },
-                    t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(11.)),
-                    Rect::new(r.x + icon, r.y, r.w - icon, r.h),
-                    HAlign::Center,
-                );
-            }
         }
         let zoom = ZOOMS[self.picture.zoom()];
         let label = if zoom == 1.0 { "Fit".to_owned() } else { format!("{zoom}×") };
@@ -316,6 +322,61 @@ mod tests {
         play(&mut v, &t, &tap(trim.center()));
         assert!(v.picture.rotated() && !v.picture.trimmed());
         assert_eq!(play(&mut v, &t, &tap(close.center())), (true, clean, true));
+    }
+
+    #[test]
+    fn explicit_margin_changes_replace_the_shared_notice_and_keep_stable_slots() {
+        let t = Theme::for_dpi(300);
+        for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+            let mut v = ImageViewer::restore(&viewer(&t).resume(), screen, &t);
+            let slot = v.trim.as_ref().unwrap().rect();
+            let label = v.label;
+            assert_eq!((slot.w, slot.h), (44, 44));
+            if screen.w > screen.h {
+                assert!(v.zoom_in.rect().y < label.y && label.y < v.zoom_out.rect().y);
+                assert_eq!(slot.center().x, v.fit.rect().center().x);
+            } else {
+                assert!(v.zoom_out.rect().x < label.x && label.x < v.zoom_in.rect().x);
+            }
+            let mut toast = None;
+            let mut forced = vec![];
+            let mut redraw = false;
+            let mut swipe = None;
+            let mut cx = EventCx {
+                theme: &t,
+                screen,
+                now: std::time::Instant::now(),
+                battery: None,
+                dark: false,
+                toast: &mut toast,
+                forced: &mut forced,
+                needs_redraw: &mut redraw,
+                swipe: &mut swipe,
+            };
+            assert!(cx.toast.is_none(), "automatic trim has no notice");
+            let mut plain = ImageViewer::new(
+                ViewerImage { width: 100, height: 100, pixels: ViewerPixels::Gray8(vec![120; 10_000]) },
+                screen,
+                &t,
+            );
+            for g in tap(plain.trim.as_ref().unwrap().rect().center()) {
+                plain.on_gesture(&g, &mut cx);
+            }
+            assert!(cx.toast.is_none(), "unavailable trim has no success notice");
+            for message in ["Original margins restored", "White margins trimmed"] {
+                for g in tap(slot.center()) {
+                    v.on_gesture(&g, &mut cx);
+                }
+                assert_eq!(cx.toast.as_ref().unwrap().text, message);
+                assert_eq!(v.trim.as_ref().unwrap().rect(), slot);
+                assert_eq!(v.label, label);
+            }
+            let message = cx.toast.as_ref().unwrap().text.clone();
+            for g in tap(v.fit.rect().center()) {
+                v.on_gesture(&g, &mut cx);
+            }
+            assert_eq!(cx.toast.as_ref().unwrap().text, message, "Fit does not replace feedback");
+        }
     }
 
     #[test]

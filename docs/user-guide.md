@@ -542,7 +542,8 @@ a Footnote does not page the note or the book.
 - **Image viewer:** long-press a diagram, illustration or inline SVG to open it
   full screen. Tiny inline icons fall through to text selection; tapping a linked
   image follows its link. Meaningful blank margins are trimmed on opening.
-  **Restore** brings them back; **Trim** removes them again. The controls keep
+  The Restore icon brings them back; the Trim icon removes them again.
+  A brief notice confirms an explicit margin change. The controls keep
   their places even when trimming is unavailable. **Fit** fits the whole shown
   image; **−** and **+** step through Fit, 1.5×, 2×, 3× and 4×. **Rotate** toggles
   a 90° turn. Drag to pan once on release. Tap the viewport to hide or show all
@@ -708,8 +709,8 @@ or highlighting in this reader.
 Tap a highlight to open its details. When several overlap, choose one from the
 Highlight Picker. Reader Menu → Notes lists highlights and bookmarks in document
 order. All, Highlights and Bookmarks filter the collection. Rows show available
-location information, quotations and attached-note previews. The footer offers
-Import, Export and collection pagination. Body swipes follow the shared
+location information, quotations and attached-note previews. The overflow menu beside Close offers Import and Export. Portrait filters sit at
+the bottom; landscape filters sit in the right rail beside the collection. Body swipes follow the shared
 Horizontal, Vertical or Both preference. Detail content uses its paging buttons.
 
 Details provide Remove, Add note or Edit note, and Go to passage or Go to page.

@@ -17,13 +17,7 @@ impl View {
         match &self.mode {
             Mode::Import if self.field.focused => {
                 match input {
-                    TextInput::Submit => {
-                        self.field.focused = false;
-                        self.keyboard.visible = false;
-                        self.preview_path = Some(self.field.value().into());
-                        self.preview_stage = true;
-                        return (true, Some(Event::Preview(self.field.value().into())));
-                    }
+                    TextInput::Submit => {}
                     TextInput::Dismiss => {
                         self.field.focused = false;
                         self.keyboard.visible = false;
@@ -64,6 +58,7 @@ impl View {
             crate::platform::KeyAction::PagePrev => Navigation::Previous,
         };
         if let Some(ticket) = self.navigation.navigate(n) {
+            self.list_anchor = None;
             self.navigation.accept(ticket);
         }
         true
@@ -121,7 +116,28 @@ impl View {
             self.swipe.cancel();
             return None;
         }
-        // The header and explicit Save remain usable above an open keyboard.
+        if let Some(menu) = &mut self.menu {
+            let event = menu.on_gesture(g, &self.theme);
+            if let Some(event) = event {
+                self.menu = None;
+                match event {
+                    crate::ui::widgets::popup_menu::MenuEvent::Chosen(0) => {
+                        self.mode = Mode::Import;
+                        self.preview_stage = false;
+                        self.keyboard = Keyboard::reference(&self.layouts, None);
+                        self.keyboard.place(self.screen, &self.theme);
+                    }
+                    crate::ui::widgets::popup_menu::MenuEvent::Chosen(1) => {
+                        self.mode = Mode::Export;
+                        self.detail_pages.clear();
+                        return Some(Event::Export);
+                    }
+                    _ => {}
+                }
+            }
+            return None;
+        }
+        // The header and explicit actions remain usable above an open keyboard.
         if self.close.on_gesture(g) {
             return match &self.mode {
                 Mode::List => Some(Event::Close),
@@ -164,6 +180,16 @@ impl View {
             self.error_shown = false;
             return Some(Event::SaveNote(target, self.note.value().into()));
         }
+        if matches!(self.mode, Mode::Import) && self.primary.on_gesture(g) {
+            if self.preview_stage {
+                return Some(Event::Confirm);
+            }
+            self.field.focused = false;
+            self.keyboard.visible = false;
+            self.preview_path = Some(self.field.value().into());
+            self.preview_stage = true;
+            return Some(Event::Preview(self.field.value().into()));
+        }
         if self.keyboard.visible {
             self.swipe.cancel();
             if let Some(input) = self.keyboard.on_gesture(g, &self.theme) {
@@ -187,17 +213,20 @@ impl View {
                     return None;
                 }
                 if !self.subset {
-                    if self.import.on_gesture(g) {
-                        self.mode = Mode::Import;
-                        self.preview_stage = false;
-                        self.keyboard = Keyboard::reference(&self.layouts, Some("Preview"));
-                        self.keyboard.place(self.screen, &self.theme);
+                    if self.overflow.on_gesture(g) {
+                        self.swipe.cancel();
+                        self.row_down = None;
+                        self.row_press = Default::default();
+                        let mut menu = crate::ui::widgets::PopupMenu::reference(
+                            vec![(None, "Import".into()), (None, "Export".into())],
+                            self.overflow.rect(),
+                            self.screen,
+                            &self.theme,
+                        );
+                        menu.set_enabled(0, self.import.enabled);
+                        menu.set_enabled(1, self.export.enabled);
+                        self.menu = Some(menu);
                         return None;
-                    }
-                    if self.export.on_gesture(g) {
-                        self.mode = Mode::Export;
-                        self.detail_pages.clear();
-                        return Some(Event::Export);
                     }
                     if let Gesture::Down(p) = g {
                         self.tab_down = self.tabs.iter().position(|r| r.contains(*p));
@@ -207,6 +236,7 @@ impl View {
                         && self.tabs[i].contains(*p)
                     {
                         self.filter.selected = i;
+                        self.list_anchor = None;
                         self.rows.clear();
                         self.refresh(state, numbering, None);
                         self.show_here(state);
@@ -267,14 +297,6 @@ impl View {
                 if !self.preview_stage && self.field.on_gesture(g) {
                     self.field.focused = true;
                     self.keyboard.visible = true;
-                }
-                if self.primary.on_gesture(g) {
-                    if self.preview_stage {
-                        return Some(Event::Confirm);
-                    }
-                    self.preview_path = Some(self.field.value().into());
-                    self.preview_stage = true;
-                    return Some(Event::Preview(self.field.value().into()));
                 }
             }
             Mode::Export => {

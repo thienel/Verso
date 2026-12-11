@@ -152,6 +152,8 @@ enum Mode {
 const FILTERS: [&str; 3] = ["All", "Highlights", "Bookmarks"];
 pub(super) struct View {
     close: crate::ui::widgets::IconButton,
+    overflow: crate::ui::widgets::IconButton,
+    menu: Option<crate::ui::widgets::PopupMenu>,
     list: List,
     pager: Pager,
     detail_pagination: crate::ui::widgets::pager::universal::UniversalPagination,
@@ -191,6 +193,7 @@ pub(super) struct View {
     row_pages: Vec<Vec<(usize, i32)>>,
     row_press: crate::ui::widget::Press,
     row_down: Option<usize>,
+    list_anchor: Option<String>,
     measured: bool,
     revision: u64,
     universal: crate::ui::widgets::pager::universal::UniversalPagination,
@@ -225,6 +228,7 @@ mod tests;
 pub struct Resume {
     filter: usize,
     page: usize,
+    list_anchor: Option<String>,
     detail: Option<String>,
     subset: Option<Vec<String>>,
     direct: bool,

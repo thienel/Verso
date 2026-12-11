@@ -124,7 +124,7 @@ impl Reader {
         if !self.pill_visible() {
             return;
         }
-        let pill = Toast { text: self.pill_label(), icon: None, until: Instant::now() };
+        let pill = Toast::new(self.pill_label(), None, Instant::now());
         self.sync.rect = pill.draw_above(cx, bottom);
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if let Some(pill) = &mut self.sync.pill {

@@ -41,6 +41,7 @@ pub struct PopupMenu {
     /// The current choice, marked with a check at the right.
     checked: Option<usize>,
     choice: Option<Choice>,
+    reference: bool,
 }
 
 impl PopupMenu {
@@ -112,7 +113,23 @@ impl PopupMenu {
             enabled,
             checked: None,
             choice,
+            reference: false,
         }
+    }
+
+    /// Frozen overflow geometry, sharing item availability, press ownership and dismissal.
+    pub fn reference(items: Vec<(Option<Icon>, String)>, anchor: Rect, screen: Rect, theme: &Theme) -> Self {
+        let mut menu = Self::open_with_row(items, anchor.center(), screen, theme, theme.px(44.));
+        let w = theme.px(184.);
+        menu.rect = Rect::new(
+            (anchor.right() - w).max(screen.x + theme.px(8.)),
+            anchor.bottom(),
+            w,
+            theme.px(8.) + menu.rows as i32 * theme.px(44.),
+        );
+        menu.row_h = theme.px(44.);
+        menu.reference = true;
+        menu
     }
 
     /// Marks `item` as the current choice.
@@ -163,6 +180,14 @@ impl PopupMenu {
 
     /// Where item `k` is.
     fn item_rect(&self, k: usize, theme: &Theme) -> Rect {
+        if self.reference {
+            return Rect::new(
+                self.rect.x + theme.hairline,
+                self.rect.y + theme.px(4.) + k as i32 * self.row_h,
+                self.rect.w - 2 * theme.hairline,
+                self.row_h,
+            );
+        }
         let width = (self.rect.w - 2 * theme.border) / self.columns() as i32;
         Rect::new(
             self.rect.x + theme.border + (k / self.rows) as i32 * width,
@@ -216,6 +241,28 @@ impl PopupMenu {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
+        if self.reference {
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));
+            cx.fill(self.rect, PAPER);
+            cx.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, crate::ui::theme::DIVIDER);
+            for (k, (_, label)) in self.items.iter().enumerate() {
+                let r = self.item_rect(k, &t);
+                if self.pressed == Some(k) && self.press.is_down() {
+                    cx.fill(r, crate::ui::theme::ROW);
+                }
+                cx.line(
+                    label,
+                    t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.)).gray(if self.enabled[k] {
+                        INK
+                    } else {
+                        crate::ui::theme::DISABLED_TEXT
+                    }),
+                    r.inset_xy(t.px(16.), 0),
+                    HAlign::Left,
+                );
+            }
+            return;
+        }
         let t = cx.theme;
         let r = self.rect;
         cx.canvas.fill_rounded_rect(r.moved(t.mm(1.0), t.mm(1.0)), t.radius_sheet, cx.shadow_gray());
