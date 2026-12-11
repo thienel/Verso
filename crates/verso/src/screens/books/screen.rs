@@ -843,6 +843,9 @@ impl Screen for Books {
         }
         Ok(())
     }
+    fn owns_save_recovery(&self) -> bool {
+        self.reader.as_ref().is_some_and(|r| r.owns_save_recovery())
+    }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.persist_paste();
         // A failed navigation save is shown but doesn't keep the app open.

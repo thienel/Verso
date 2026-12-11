@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 OUT = Path(os.environ.get('VERSO_I42_OUT', '/private/tmp/verso-i42/evidence'))
 OUT.mkdir(parents=True, exist_ok=True)
 (OUT/'tmp').mkdir(exist_ok=True)
+CORRECTION = '--save-correction-only' in sys.argv
 sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
 REPORT = {'native_base':'f57a7ed0','specs_base':'9469f1e','binary_sha256':sha(sim.VERSO),
           'fixtures':{},'sessions':[],'assertions':{},'sheets':[]}
@@ -42,9 +43,10 @@ def copies(name, *fixtures):
     return folder
 
 EPUB=copies('epub','reader.epub')
-PDF=copies('pdf','columns.pdf','text.pdf','image.pdf','locked.pdf','truncated.pdf')
-COMIC=copies('comic','comic.cbz','comic.cbt')
-SERIES=copies('series','reader.epub','selection.epub')
+if not CORRECTION:
+    PDF=copies('pdf','columns.pdf','text.pdf','image.pdf','locked.pdf','truncated.pdf')
+    COMIC=copies('comic','comic.cbz','comic.cbt')
+    SERIES=copies('series','reader.epub','selection.epub')
 P=sim.Screen(*sim.DEVICES['pw5'])
 series_open=['--settle',*P.open_book(),'--settle']
 
@@ -153,7 +155,7 @@ if '--review-only' in sys.argv or '--fixed-only' in sys.argv:
     review()
     sys.exit(0)
 
-if not REUSE:
+if not REUSE and not CORRECTION:
     # Frozen Page Layout and D03: unapplied capture, then durable Apply/restart.
     data=fresh('layout-portrait')
     a,pa=run('layout-portrait',data,[*opening(),*layout_steps()],check=lambda s:expect(s,overlay='layout'))
@@ -282,19 +284,38 @@ if '--failure-only' not in sys.argv:
     def stayed(_):
         state=snap('save-stay');expect(state,recovery=None,unsaved=True)
         assert state['presented']==observed['save-home-failed']['presented']
+    def reading(_):
+        state=snap('save-reading-failed');expect(state,recovery='reading',unsaved=True)
+    def quit_failed(_):
+        state=snap('save-quit-failed');expect(state,recovery='barrier',unsaved=True)
+        assert state['presented']==observed['save-reading-failed']['presented']
+    def reopened(_):
+        state=snap('save-reopened');expect(state,recovery='reading',unsaved=True)
+        assert state['presented']==observed['save-home-failed']['presented']
     def repair(_):
         failed('save-repeated-retry')(_);block.rmdir()
     home=['--swipe','618,5,618,500','--settle',*tap(26,20),'--settle']
-    steps=[*opening(),'--checkpoint',str(marker('save-inject')),'--key','next','--settle',*tap(90,450),'--settle',
+    steps=[*opening(),'--checkpoint',str(marker('save-inject')),'--key','next','--settle',
+           '--checkpoint',str(marker('save-reading-failed')),*tap(90,450),'--settle',
+           '--quit','--settle','--checkpoint',str(marker('save-quit-failed')),*tap(90,450),'--settle',
            *home,'--checkpoint',str(marker('save-home-failed')),*tap(270,450),'--settle',
            '--checkpoint',str(marker('save-retry-failed')),*tap(90,450),'--settle',
-           '--checkpoint',str(marker('save-stayed')),*home,'--checkpoint',str(marker('save-repair')),
+           '--checkpoint',str(marker('save-stayed')),*tap(180,470),'--settle',
+           '--checkpoint',str(marker('save-reopened')),*tap(90,450),'--settle',
+           *home,'--checkpoint',str(marker('save-repair')),
            *tap(270,450),'--settle']
-    a,pf=run('save-recovery',fail,steps,checkpoints={marker('save-inject'):inject,marker('save-home-failed'):failed('save-home-failed'),marker('save-retry-failed'):failed('save-retry-failed'),marker('save-stayed'):stayed,marker('save-repair'):repair})
+    a,pf=run('save-recovery',fail,steps,checkpoints={marker('save-inject'):inject,marker('save-reading-failed'):reading,marker('save-quit-failed'):quit_failed,marker('save-home-failed'):failed('save-home-failed'),marker('save-retry-failed'):failed('save-retry-failed'),marker('save-stayed'):stayed,marker('save-reopened'):reopened,marker('save-repair'):repair})
     assert a['screen']=='Home'
     a,_=run('save-restart',fail,opening())
     assert a['presented']['position']==observed['save-home-failed']['presented']['position']
     REPORT['assertions']['authoritative_failure_retains_destination_retry_idempotent_stay_restart']=True
+if CORRECTION:
+    REPORT['native_base']='73c730656eefef1c5900aa4dc871221f2679be6e'
+    REPORT['specs_base']='5e660f4f361811afba1bba03dd3c38d2c87fd061'
+    REPORT['assertions']['not_saved_reopens_recovery_with_presented_context']=True
+    for fixture,digest in REPORT['fixtures'].items():assert sha(sim.FIXTURES/fixture)==digest
+    save()
+    sys.exit(0)
 # Fixed open failures use full surface and return to the launch origin; no password entry.
 errors=[]
 for fixture in ['locked.pdf','truncated.pdf']:

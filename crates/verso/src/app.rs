@@ -957,9 +957,11 @@ impl App {
     /// Refuse a normal exit if durable saves failed, so the error remains
     /// visible and the reader can retry rather than silently losing its place.
     pub fn on_quit(&mut self) -> bool {
-        if let Some(e) = self.stack.iter_mut().find_map(|s| s.on_quit().err()) {
+        if let Some((e, recovery_owned)) =
+            self.stack.iter_mut().find_map(|s| s.on_quit().err().map(|e| (e, s.owns_save_recovery())))
+        {
             log::error!("exit: {e:#}");
-            self.refuse_exit(e.to_string());
+            self.refuse_exit(e.to_string(), recovery_owned);
             return false;
         }
         // Save first: a failed save must keep both the app and SSH available.
@@ -967,7 +969,7 @@ impl App {
             && let Err(e) = crate::platform::ssh::stop()
         {
             log::error!("stopping SSH on exit: {e:#}");
-            self.refuse_exit("Couldn't stop SSH. Try again or choose Exit.".into());
+            self.refuse_exit("Couldn't stop SSH. Try again or choose Exit.".into(), false);
             return false;
         }
         true
@@ -986,8 +988,15 @@ impl App {
     }
 
     /// Undoes everything a confirmed exit set, whichever step refused it.
-    fn refuse_exit(&mut self, message: String) {
-        self.toast = Some(Toast::new(message, None, Instant::now()));
+    fn refuse_exit(&mut self, message: String, recovery_owned: bool) {
+        if recovery_owned {
+            self.toast = None;
+            self.toast_touch = false;
+            self.exit_prompt = None;
+            self.close_drawer();
+        } else {
+            self.toast = Some(Toast::new(message, None, Instant::now()));
+        }
         self.exit = false;
         // A launcher code left behind would turn a later plain exit into it.
         self.exit_code = None;

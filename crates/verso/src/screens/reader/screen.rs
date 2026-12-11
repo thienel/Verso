@@ -298,16 +298,14 @@ impl Screen for Reader {
         // Drawing the card may have taken a reply that matched another span.
         self.fit_selection();
         // Without a page, the centred message above is the only one.
-        let settings_failed = self.settings_save_pending && self.settings_save_at.is_none();
-        if self.shown.is_some()
-            && (self.layout_notice() || self.error.is_some() || self.save_error.is_some() || settings_failed)
-        {
-            let message = self
-                .error
-                .as_deref()
-                .or(self.save_error.as_ref().map(|_| "Couldn't save your place"))
-                .or(settings_failed.then_some("Couldn't save text settings"))
-                .unwrap_or(if self.trying_text() { "Updating preview…" } else { "Updating layout…" });
+        // Required-save failures use recovery / Not saved below, never this
+        // transient rendering feedback as a second surface for the same error.
+        if self.shown.is_some() && (self.layout_notice() || self.error.is_some()) {
+            let message = self.error.as_deref().unwrap_or(if self.trying_text() {
+                "Updating preview…"
+            } else {
+                "Updating layout…"
+            });
             // Styled like the back pill, its top where the plain line's was.
             let pill = Toast { text: message.to_owned(), icon: None, until: Instant::now() };
             if !matches!(&self.overlay, Overlay::Text(sheet) if sheet.draw_status(cx,message)) {
@@ -570,16 +568,14 @@ impl Screen for Reader {
         let had_error = self.save_error.is_some();
         for result in self.persistence.drain() {
             self.save_error = result.err().map(|e| format!("{e:#}"));
-            if self.save_error.is_some() {
-                // Report even a failure followed by a successful later save
-                // in this same batch of worker replies.
-                cx.toast("Couldn't save your place", None);
-            }
         }
+        // Recovery owns actionable save feedback, including the persistent Not saved
+        // affordance after Stay. Do not layer a toast over it. A later successful
+        // acknowledgement in this batch has already recovered the queued failure.
         if !had_error && self.save_error.is_some() && self.recovery.is_none() {
             self.show_save_recovery(recovery::Intent::Reading);
+            cx.redraw();
         }
-        // A failure that persists stays in the pill `draw` shows; it isn't toasted again on every wakeup.
         if had_error && self.save_error.is_none() {
             cx.redraw();
         }
@@ -722,6 +718,9 @@ impl Screen for Reader {
             self.show_save_recovery(recovery::Intent::Rebuild);
         }
         result
+    }
+    fn owns_save_recovery(&self) -> bool {
+        self.recovery.is_some()
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
