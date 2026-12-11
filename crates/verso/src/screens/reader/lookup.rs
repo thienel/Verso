@@ -100,9 +100,9 @@ impl Reader {
     /// The floating bar beside the selected passage; centred when its
     /// rectangles are unknown.
     pub(super) fn open_passage_actions(&mut self, cx: &mut EventCx) {
-        let passage = self.selected_rect().unwrap_or_else(|| Rect::centered(self.screen.center(), 0, 0));
+        let lines = self.selection.selected.as_ref().map_or(&[][..], |s| s.rects.as_slice());
         let text = self.selection.selected.as_ref().map_or("", |s| s.text.as_str());
-        let bar = SelectionActions::new(cx.theme, self.screen, passage, text);
+        let bar = SelectionActions::reader(cx.theme, self.screen, lines, text);
         self.overlay = Overlay::SelectionActions(Box::new(bar));
         cx.redraw();
     }

@@ -113,6 +113,8 @@ impl Screen for Books {
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.open_book = self.open_book_id().map(str::to_owned);
         state.reader_search = self.reader.as_ref().and_then(Reader::search_resume);
+        state.reader_image = self.reader.as_ref().and_then(Reader::image_resume);
+        state.reader_notes = self.reader.as_ref().and_then(Reader::notes_resume);
         state.contents = self.reader.as_ref().and_then(Reader::contents_resume);
         state.reader_text = self.reader.as_ref().and_then(Reader::text_resume);
         state.reader_layout = self.reader.as_ref().and_then(Reader::layout_resume);

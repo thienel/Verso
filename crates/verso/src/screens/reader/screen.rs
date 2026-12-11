@@ -27,15 +27,24 @@ impl Screen for Reader {
     fn can_auto_turn(&self) -> bool {
         self.recovery.is_none()
             && !self.layout.running()
-            && matches!(self.overlay, Overlay::None | Overlay::Layout(_) | Overlay::PageView(_) | Overlay::End(_))
+            && matches!(
+                self.overlay,
+                Overlay::None
+                    | Overlay::Layout(_)
+                    | Overlay::PageView(_)
+                    | Overlay::End(_)
+                    | Overlay::ImageViewer(_)
+                    | Overlay::Highlights(_)
+            )
             && !matches!(&self.overlay,Overlay::Layout(v) if v.deadline().is_some())
+            && !matches!(&self.overlay,Overlay::Highlights(v) if v.editing_note())
             && self.selection.selected.is_none()
             && !self.selection.extending
             && self.extension.is_none()
             && self.search_bar.is_none()
     }
     fn can_relayout(&self) -> bool {
-        self.recovery.is_none()
+        self.recovery.is_none() && !matches!(&self.overlay,Overlay::Highlights(v) if v.editing_note())
     }
     fn waiting_for_dark(&self) -> bool {
         self.error.is_none()
@@ -188,6 +197,11 @@ impl Screen for Reader {
             let line = t.mm(0.2).max(1);
             let line = if cx.canvas.mode() == crate::gfx::ColorMode::Color32 { line * 3 / 2 } else { line };
             crate::document::thread::Paint::draw(&page.painted, cx.canvas, line);
+        }
+        if let Some(page) = &self.shown
+            && page.dark == self.dark
+        {
+            self.selection.draw_fill(cx, page);
         }
         self.draw_search_marks(cx);
         if matching_page
@@ -581,6 +595,16 @@ impl Screen for Reader {
             }
             self.redraw_for_annotations(bookmarked, cx);
         }
+        if self.notes_resume.is_some() && self.annotations.ready {
+            self.restore_notes(self.notes_resume.clone(), cx.theme);
+        }
+        self.annotations_saved(cx);
+        if self.annotations.save_error.is_some()
+            && self.recovery.is_none()
+            && !matches!(self.overlay, Overlay::Highlights(_))
+        {
+            self.show_save_recovery(recovery::Intent::Annotations);
+        }
         if let Some(result) = self.annotations.koreader.take() {
             self.koreader_checked(result, cx);
         }
@@ -726,17 +750,21 @@ impl Screen for Reader {
             Overlay::Contents(_) => "contents",
             Overlay::Search(_) => "search",
             Overlay::Footnote(_) => "footnote",
+            Overlay::Highlights(_) => "annotations",
+            Overlay::ImageViewer(_) => "image",
+            Overlay::SelectionActions(_) => "selection",
             _ => "none",
         };
         let recovery = self.recovery.as_ref().map(|s| match &s.intent {
             recovery::Intent::Reading => "reading",
+            recovery::Intent::Annotations => "annotations",
             recovery::Intent::Close(Leave::Home) => "home",
             recovery::Intent::Close(Leave::Next(_)) => "next",
             recovery::Intent::Close(_) => "close",
             recovery::Intent::Barrier => "barrier",
             recovery::Intent::Rebuild => "rebuild",
         });
-        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"menu_header":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_header()),_=>None},"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"font_pagination":match &self.overlay {Overlay::Text(t)=>t.capture_pagination(),_=>None},"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
+        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"menu_header":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_header()),_=>None},"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"font_pagination":match &self.overlay {Overlay::Text(t)=>t.capture_pagination(),_=>None},"image_viewer":match &self.overlay{Overlay::ImageViewer(v)=>Some(v.capture_state()),_=>None},"selection":self.selection.selected.as_ref().map(|s|serde_json::json!({"text":s.text,"range":s.range,"rects":s.rects.iter().map(|r|[r.x,r.y,r.w,r.h]).collect::<Vec<_>>() })),"passage_actions":match &self.overlay{Overlay::SelectionActions(v)=>Some(v.capture_state()),_=>None},"annotations":match &self.overlay {Overlay::Highlights(v)=>Some(v.capture_state()),_=>None},"annotation_count":self.annotations.collection.records.len(),"annotation_pending":self.annotations.pending,"annotation_error":self.annotations.save_error,"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
     }
     fn on_relayout(&mut self) -> anyhow::Result<()> {
         // Rotation flushes applied state; the tool retains the unapplied draft.

@@ -5,6 +5,7 @@
 //! extended across pages.
 
 mod bookmarks;
+mod composition;
 mod draw;
 mod edits;
 mod extend_bar;
@@ -17,8 +18,10 @@ mod view;
 use import_export::import_summary;
 use view::{bookmark_label, format_page_status};
 
+#[cfg(test)]
+use crate::annotations::{Color, Style};
 use crate::{
-    annotations::{Annotation, Collection, Color, Kind, NOTE_LIMIT, Style, export::Export, import::Preview, worker},
+    annotations::{Annotation, Collection, Kind, NOTE_LIMIT, export::Export, import::Preview, worker},
     document::{
         Opening, PageMap, PageNumbering,
         thread::{Command, OpeningRequest, Reply, Resolved, Worker},
@@ -27,15 +30,12 @@ use crate::{
     gfx::{HAlign, Icon},
     page_layout::PageNumbers,
     platform::TextInput,
-    screens::{EventCx, dictionary::style_icon},
+    screens::EventCx,
     ui::{
         gesture::Gesture,
-        theme::{INK2, PAPER, Theme},
+        theme::{PAPER, Theme},
         widget::DrawCx,
-        widgets::{
-            Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Segment, Segmented, TextArea,
-            TextField, TopBar,
-        },
+        widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, List, Pager, Row, Segmented, TextArea, TextField},
     },
 };
 use std::path::PathBuf;
@@ -56,6 +56,8 @@ pub(super) struct State {
     pub resolving: bool,
     pub paint_pending: bool,
     pub pending: bool,
+    pub transition: Option<Completion>,
+    before_edit: Option<(Collection, Vec<Resolved>)>,
     /// Loading the committed collection failed; nothing can be saved.
     pub load_error: Option<String>,
     /// The latest save failed and its snapshot is waiting for a retry.
@@ -64,6 +66,7 @@ pub(super) struct State {
     /// preview became stale. Shown only in Import, separate from save retries.
     pub import_error: Option<String>,
     pub preview: Option<Preview>,
+    import_saved: Option<ImportCounts>,
     pub preview_resolved: Vec<Resolved>,
     pub import_id: u64,
     pub importing: bool,
@@ -93,6 +96,7 @@ pub(super) struct ImportCounts {
     pub bookmarks: usize,
     pub unresolved_bookmarks: usize,
     pub duplicates: usize,
+    pub updates: usize,
     pub unsupported: usize,
 }
 /// What toggling the bookmark on a page did or needs.
@@ -108,6 +112,13 @@ pub(super) enum Toggle {
 }
 /// Why a highlight or note can't be saved right now.
 pub(super) const NOT_READY: &str = "Highlights aren't ready to save yet. Try again in a moment.";
+pub(super) enum Completion {
+    Highlight,
+    Note,
+    Remove,
+    Import,
+}
+
 pub(super) enum Event {
     Close,
     Jump(usize),
@@ -119,8 +130,7 @@ pub(super) enum Event {
     /// Save the editor's note (raw text; blank means no note).
     SaveNote(NoteTarget, String),
     DeleteNote(usize),
-    /// Restyle highlight `.0`: what the details sheet now shows picked.
-    Style(usize, Style, Color),
+    CancelNote,
     Export,
 }
 /// What the note editor writes to.
@@ -135,58 +145,87 @@ enum Mode {
     List,
     Detail(usize),
     Import,
+    Export,
     Note(NoteTarget),
 }
 /// The Notes list's filter segments, in order.
 const FILTERS: [&str; 3] = ["All", "Highlights", "Bookmarks"];
 pub(super) struct View {
-    top: TopBar,
+    close: crate::ui::widgets::IconButton,
     list: List,
     pager: Pager,
-    /// All · Highlights · Bookmarks; hidden for a tapped overlap subset.
+    detail_pagination: crate::ui::widgets::pager::universal::UniversalPagination,
     filter: Segmented,
-    /// Colour screens: one chip per colour below the filter, hidden with it.
-    chips: Option<Segmented>,
-    /// The picked chip: only highlights of this colour are listed.
-    chip: Option<Color>,
-    /// A highlight's details: its style, and (colour screens) its colour.
-    styles: Segmented,
-    colors: Option<Segmented>,
     ids: Vec<usize>,
-    /// True when opened for a tapped overlap subset rather than the full list.
     subset: bool,
+    picker: Rect,
+    outside: bool,
+    direct: bool,
+    editor_from_reader: bool,
     mode: Mode,
     import: Button,
     export: Button,
     primary: Button,
     remove: Button,
-    retry: Button,
     edit_note: Button,
     delete_note: Button,
     save_note: Button,
-    cancel_note: Button,
     field: TextField,
     note: TextArea,
+    original: String,
     keyboard: Keyboard,
+    layouts: Vec<KeyboardLayout>,
     screen: Rect,
     body: Rect,
-    /// The list's rows: below the filter, down to the export status line.
     list_rect: Rect,
-    row_h: i32,
-    /// The page shown when the list opened: the list starts near it.
     here: Option<usize>,
-    /// A bookmark's details text; a highlight's ends above its style rows.
     detail_body: Rect,
-    highlight_body: Rect,
     detail_pages: Vec<String>,
+    detail_segments: Vec<Vec<(String, u8, i32)>>,
     preview_path: Option<PathBuf>,
+    preview_stage: bool,
+    theme: Theme,
+    tabs: [Rect; 3],
+    tab_down: Option<usize>,
+    rows: Vec<(usize, Rect)>,
+    row_pages: Vec<Vec<(usize, i32)>>,
+    row_press: crate::ui::widget::Press,
+    row_down: Option<usize>,
+    measured: bool,
+    revision: u64,
+    universal: crate::ui::widgets::pager::universal::UniversalPagination,
+    navigation: crate::ui::widgets::pager::collection::Collection,
+    swipe: crate::ui::widgets::pager::gesture::PaginationGesture,
+    pub pagination_swipe: crate::store::PaginationSwipe,
+    prompt: Option<Prompt>,
+    recovery: Option<crate::ui::widgets::recovery::Recovery>,
+    error_shown: bool,
+}
+#[derive(Clone, Copy)]
+enum Prompt {
+    Discard,
+    Remove(usize),
+    Blank(usize),
+    DeleteNote(usize),
 }
 pub(super) struct ExtendBar {
     buttons: Vec<Button>,
     rect: Rect,
     /// The current touch started on the bar (and not on a selection handle).
     owns: bool,
+    origin: Option<usize>,
+    counter: Rect,
 }
 
 #[cfg(test)]
 mod tests;
+
+/// In-memory list/detail context. Collection coordinates never become book positions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    filter: usize,
+    page: usize,
+    detail: Option<String>,
+    subset: Option<Vec<String>>,
+    direct: bool,
+}

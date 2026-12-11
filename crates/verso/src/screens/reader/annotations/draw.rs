@@ -1,185 +1,279 @@
-//! Drawing the Notes overlay.
-
+//! Frozen Notes, Detail, Editor and transfer presentations. Child dialogs keep
+//! the caller and draft alive. Save completion belongs to the durable worker.
 use super::*;
-
+use crate::ui::theme::{RULE, SECONDARY};
+use crate::ui::widgets::recovery::Recovery;
 impl View {
     pub fn draw(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
-        let t = cx.theme;
-        cx.canvas.fill(PAPER);
-        self.top.title = if self.editing_note() { "Note" } else { "Notes" }.into();
-        self.top.draw(cx);
+        let theme = self.theme.clone();
+        let mut hints = Vec::new();
+        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+        self.draw_content(&mut local, state, numbering);
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
+        }
+    }
+    fn draw_content(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
+        if self.subset && matches!(self.mode, Mode::List) {
+            cx.fill(self.picker, PAPER);
+        } else {
+            cx.canvas.fill(PAPER);
+        }
+        let t = self.theme.clone();
         match &self.mode {
-            Mode::List => {
-                self.import.enabled = state.ready && !state.pending && !state.resolving;
-                if state.save_error.is_some() && state.ready {
-                    self.retry.draw(cx);
-                } else {
-                    self.import.draw(cx);
-                }
-                self.export.label = if state.exporting { "Exporting…" } else { "Export" }.into();
-                self.export.enabled = state.can_export();
-                self.export.draw(cx);
-                if !self.subset {
-                    self.filter.draw(cx);
-                    if let Some(chips) = &mut self.chips {
-                        chips.selected =
-                            self.chip.and_then(|c| Color::ALL.iter().position(|&x| x == c)).unwrap_or(Color::ALL.len());
-                        chips.draw(cx);
+            Mode::List => self.draw_list(cx, state, numbering),
+            &Mode::Detail(i) => {
+                if let Some(a) = state.visible_records().get(i) {
+                    let kind = a.kind;
+                    let noted = a.note.is_some();
+                    self.header(cx, if kind == Kind::Highlight { "Highlight" } else { "Bookmark" }, None, !self.direct);
+                    if self.detail_pages.is_empty() {
+                        let location =
+                            state.pages().get(i).copied().flatten().map(|p| format_page_status(p, numbering));
+                        self.layout_detail(cx, a, location);
+                    }
+                    self.pager.set(self.pager.page, self.detail_pages.len());
+                    self.delete_note.enabled = false;
+                    if let Some(blocks) = self.detail_segments.get(self.pager.page) {
+                        let h = blocks.iter().map(|(_, _, h)| h).sum::<i32>();
+                        let mut y = self.detail_body.y
+                            + if kind == Kind::Bookmark && self.detail_pages.len() == 1 {
+                                (self.detail_body.h - h).max(0) / 2
+                            } else {
+                                0
+                            };
+                        for (text, k, h) in blocks {
+                            let quote = *k == 1;
+                            let x = self.detail_body.x + if quote { t.px(12.) } else { 0 };
+                            let r =
+                                Rect::new(x, y, self.detail_body.w - if quote { t.px(12.) } else { 0 }, *h - t.px(8.));
+                            if quote {
+                                cx.fill(Rect::new(self.detail_body.x, y, t.hairline, r.h), RULE);
+                            }
+                            if *k == 2 {
+                                cx.fill(Rect::new(self.detail_body.x, y, self.detail_body.w, t.hairline), RULE);
+                                cx.line(text, self.detail_style(*k), Rect::new(r.x, y, r.w, t.px(44.)), HAlign::Left);
+                            } else {
+                                cx.paragraph(text, self.detail_style(*k), r, HAlign::Left);
+                            }
+                            if *k == 2 {
+                                let hit = Rect::new(self.screen.right() - t.px(112.), y, t.px(96.), t.px(44.));
+                                self.delete_note.place_with_hit(hit.center_box(hit.w, t.px(32.)), hit);
+                                self.delete_note.enabled = state.can_save();
+                                self.delete_note.draw(cx);
+                            }
+                            y += h;
+                        }
+                    }
+                    self.primary.label = if kind == Kind::Bookmark { "Go to page" } else { "Go to passage" }.into();
+                    let primary_w =
+                        (cx.text.width(&self.primary.label, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32
+                            + t.px(24.))
+                        .max(t.px(104.));
+                    let x = self.screen.right() - t.px(16.) - primary_w;
+                    let y = self.screen.bottom() - t.px(48.);
+                    self.primary.place_with_hit(
+                        Rect::new(x, y, primary_w, t.px(36.)),
+                        Rect::new(x, y - t.px(4.), primary_w, t.px(44.)),
+                    );
+                    self.edit_note.place_with_hit(
+                        Rect::new(x - t.px(96.), y, t.px(88.), t.px(36.)),
+                        Rect::new(x - t.px(96.), y - t.px(4.), t.px(88.), t.px(44.)),
+                    );
+                    self.primary.enabled = !state.pending
+                        && !state.resolving
+                        && state.resolved.iter().any(|e| e.index == i && e.page.is_some());
+                    self.remove.enabled = state.can_save();
+                    self.edit_note.enabled = state.can_save();
+                    self.edit_note.label = if noted { "Edit note" } else { "Add note" }.into();
+                    cx.fill(
+                        Rect::new(self.screen.x, self.screen.bottom() - t.px(60.), self.screen.w, t.hairline),
+                        RULE,
+                    );
+                    self.remove.draw(cx);
+                    self.edit_note.draw(cx);
+                    self.primary.draw(cx);
+                    if self.detail_pages.len() > 1 {
+                        self.draw_detail_pagination(cx);
                     }
                 }
-                self.list.page = self.pager.page;
-                self.list.draw(cx);
-                self.pager.draw(cx);
-                if self.ids.is_empty() {
-                    let empty = match (self.chip, self.filter.selected) {
-                        (Some(c), _) => format!("No {} highlights", c.name().to_lowercase()),
-                        (None, 1) => "No highlights yet".into(),
-                        (None, 2) => "No bookmarks yet".into(),
-                        _ => "No highlights or bookmarks yet".into(),
-                    };
-                    cx.paragraph(
-                        state.load_error.as_deref().unwrap_or(if state.ready { &empty } else { "Loading notes…" }),
-                        t.body,
-                        self.list_rect,
-                        HAlign::Left,
-                    );
-                }
-                // The latest export stays visible (with its full path) below
-                // the list, apart from saving and import messages.
-                let status = match &state.export_result {
-                    Some(Ok(path)) => Some(format!("Exported to {}", path.display())),
-                    Some(Err(e)) => Some(format!("Couldn't export: {e}")),
-                    None => None,
-                };
-                if let Some(status) = status {
-                    let r = Rect::new(
-                        t.margin,
-                        self.list_rect.bottom() + t.mm(1.0),
-                        self.list_rect.w,
-                        self.pager.rect().y - self.list_rect.bottom() - t.mm(1.0),
-                    );
-                    cx.paragraph(&status, t.small.gray(INK2), r, HAlign::Left);
-                }
             }
-            &Mode::Detail(index) => {
-                if let Some(a) = state.collection.records.get(index) {
-                    if self.detail_pages.is_empty() {
-                        let page =
-                            state.pages().get(index).copied().flatten().map(|p| format_page_status(p, numbering));
-                        let place: Vec<String> = [Some(a.chapter.trim()), page.as_deref()]
+            Mode::Note(target) => {
+                let a = match target {
+                    NoteTarget::New(a) => Some(a.as_ref()),
+                    NoteTarget::Existing(i) => state.visible_records().get(*i),
+                };
+                let title = if self.original.is_empty() { "Add note" } else { "Edit note" };
+                let page = match target {
+                    NoteTarget::Existing(i) => state.pages().get(*i).copied().flatten(),
+                    NoteTarget::New(_) => self.here,
+                };
+                let location = page.map(|p| format_page_status(p, numbering));
+                let context = a.map(|a| {
+                    (
+                        [Some(a.chapter.trim()), location.as_deref()]
                             .into_iter()
                             .flatten()
                             .filter(|s| !s.is_empty())
-                            .map(|s| crate::gfx::isolate_bidi(s).into_owned())
-                            .collect();
-                        let mut header = place.join(" · ");
-                        if !header.is_empty() {
-                            header.push('\n');
-                        }
-                        let text = format!(
-                            "{header}{}\n\n{}{}{}",
-                            crate::annotations::created_local(&a.created),
-                            match a.kind {
-                                Kind::Highlight => a.quotation.clone(),
-                                Kind::Bookmark => {
-                                    format!("Bookmark · {}", crate::gfx::isolate_bidi(&bookmark_label(&a.quotation)))
-                                }
-                            },
-                            a.note.as_ref().map(|_| "\n\nNote\n").unwrap_or(""),
-                            a.note.as_deref().unwrap_or("")
-                        );
-                        let body = self.detail_body(a.kind);
-                        self.detail_pages = cx.text.pages(&text, t.body, body.w, body.h);
-                    }
-                    self.pager.set(self.pager.page, self.detail_pages.len());
-                    if let Some(text) = self.detail_pages.get(self.pager.page) {
-                        cx.paragraph(text, t.body, self.detail_body(a.kind), HAlign::Left);
-                    }
-                    if a.kind == Kind::Highlight {
-                        let style = Style::ALL.iter().position(|&s| s == a.style).unwrap_or(0);
-                        let color = Color::ALL.iter().position(|&c| c == a.color).unwrap_or(0);
-                        for (row, selected) in [(Some(&mut self.styles), style), (self.colors.as_mut(), color)] {
-                            let Some(row) = row else { continue };
-                            row.selected = selected;
-                            // Like notes, nothing saves while loading or saving.
-                            row.disabled = if state.can_save() {
-                                vec![]
-                            } else {
-                                (0..row.items.len()).filter(|&i| i != selected).collect()
-                            };
-                            row.draw(cx);
-                        }
-                    }
-                    self.primary.label =
-                        if a.kind == Kind::Bookmark { "Jump to page" } else { "Jump to passage" }.into();
-                    self.primary.enabled = state.resolved.iter().any(|e| e.index == index && e.page.is_some());
-                    self.primary.draw(cx);
-                    self.remove.enabled = !state.pending;
-                    self.remove.draw(cx);
-                    self.edit_note.label = if a.note.is_some() { "Edit note" } else { "Add note" }.into();
-                    self.edit_note.enabled = state.ready;
-                    self.edit_note.draw(cx);
-                    if a.note.is_some() {
-                        self.delete_note.enabled = state.can_save();
-                        self.delete_note.draw(cx);
-                    }
-                    self.pager.draw(cx);
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                        a.quotation.clone(),
+                    )
+                });
+                self.header(cx, title, None, false);
+                let (excerpt, area) = self.note_layout(&t);
+                if let (Some(r), Some((chapter, quote))) = (excerpt, context) {
+                    cx.line(
+                        &chapter,
+                        self.style(11., false).gray(SECONDARY),
+                        Rect::new(t.px(16.), t.px(56.), self.screen.w - t.px(32.), t.px(15.)),
+                        HAlign::Left,
+                    );
+                    cx.fill(Rect::new(r.x - t.px(12.), r.y, t.hairline, r.h), RULE);
+                    cx.paragraph(
+                        &format!("“{quote}”"),
+                        self.style(12., true).leading(1.5).gray(SECONDARY),
+                        r,
+                        HAlign::Left,
+                    );
                 }
+                self.note.place(area);
+                self.note.draw_editor(cx);
+                let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+                let h = t.px(if self.screen.w > self.screen.h && self.keyboard.visible { 48. } else { 52. });
+                let hit =
+                    Rect::new(self.screen.right() - t.px(92.), bottom - h + (h - t.px(44.)) / 2, t.px(76.), t.px(44.));
+                self.save_note.place_with_hit(hit.center_box(hit.w, t.px(36.)), hit);
+                self.save_note.enabled =
+                    state.can_save() && (!self.note.value().trim().is_empty() || !self.original.is_empty());
+                self.save_note.label = if state.pending { "Saving…" } else { "Save" }.into();
+                self.save_note.draw(cx);
+                cx.line(
+                    &format!("{} / 4,000", self.note.value().chars().count()),
+                    self.style(11., false).gray(SECONDARY),
+                    Rect::new(t.px(16.), bottom - h, t.px(140.), h),
+                    HAlign::Left,
+                );
+                self.keyboard.draw(cx);
             }
             Mode::Import => {
-                self.field.draw(cx);
+                self.header(
+                    cx,
+                    if self.preview_stage { "Import preview" } else { "Import annotations" },
+                    None,
+                    self.preview_stage,
+                );
+                if !self.preview_stage {
+                    self.field.draw(cx);
+                }
                 let stale = self.preview_path.as_ref().is_none_or(|p| p != std::path::Path::new(self.field.value()));
                 let status = if state.importing {
                     "Reading and validating…".into()
                 } else if let Some(e) = &state.import_error {
-                    format!("Couldn't preview this import: {e}\n\nPreview again to continue.")
-                } else if state.preview.is_some() && stale {
-                    "The path changed. Preview the new file to see what it contains.".into()
-                } else if state.preview.is_some() {
+                    format!("Couldn't preview this import: {e}")
+                } else if state.preview.is_some() && !stale {
                     import_summary(&state.preview_counts())
                 } else {
-                    "Choose a metadata.epub.lua file and preview the import.".into()
+                    "Choose a KOReader metadata file, then Preview.".into()
                 };
+                let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
                 cx.paragraph(
                     &status,
-                    t.body,
-                    Rect { y: self.body.y + t.target + t.mm(4.0), h: self.body.h - t.target - t.mm(4.0), ..self.body },
+                    self.style(14., false).leading(1.4),
+                    Rect::new(
+                        t.px(16.),
+                        t.px(if self.preview_stage { 60. } else { 120. }),
+                        self.screen.w - t.px(32.),
+                        (bottom - t.px(if self.preview_stage { 120. } else { 180. })).max(0),
+                    ),
                     HAlign::Left,
                 );
-                self.primary.label = if state.preview.is_some()
-                    && self.preview_path.as_ref().is_some_and(|p| p == std::path::Path::new(self.field.value()))
-                {
-                    "Confirm import"
+                let counts = state.preview_counts();
+                self.primary.label = if self.preview_stage {
+                    format!("Import {} · Update {}", counts.highlights + counts.bookmarks, counts.updates)
                 } else {
-                    "Preview import"
-                }
-                .into();
-                self.primary.enabled = !state.importing && !state.pending && !state.resolving;
+                    "Preview".into()
+                };
+                self.primary.enabled = state.can_save()
+                    && !state.importing
+                    && !state.resolving
+                    && (!self.preview_stage
+                        || (!stale
+                            && state.preview.is_some()
+                            && (counts.highlights + counts.bookmarks + counts.updates > 0)));
+                self.primary.place(Rect::new(t.px(16.), bottom - t.px(52.), self.screen.w - t.px(32.), t.px(40.)), &t);
                 self.primary.draw(cx);
                 self.keyboard.draw(cx);
             }
-            Mode::Note(target) => {
-                let quotation = match target {
-                    NoteTarget::New(a) => a.quotation.as_str(),
-                    NoteTarget::Existing(i) => state.collection.records.get(*i).map_or("", |a| a.quotation.as_str()),
+            Mode::Export => {
+                self.header(cx, "Export annotations", None, false);
+                let text = match &state.export_result {
+                    Some(Ok(p)) => format!("Exported to\n\n{}", p.display()),
+                    Some(Err(e)) => format!("Couldn't export: {e}"),
+                    None => "Exporting…".into(),
                 };
-                let (excerpt, area) = self.note_layout(t);
-                if let Some(r) = excerpt {
-                    let text = if self.note.full() {
-                        format!("A note can hold up to {NOTE_LIMIT} characters.")
-                    } else {
-                        format!("“{}”", quotation.split_whitespace().collect::<Vec<_>>().join(" "))
-                    };
-                    cx.paragraph(&text, t.small.gray(INK2), r, HAlign::Left);
+                if self.detail_pages.is_empty() {
+                    self.detail_pages =
+                        cx.text.pages(&text, self.style(14., false), self.detail_body.w, self.detail_body.h);
                 }
-                self.note.place(area);
-                self.note.draw(cx);
-                if !self.keyboard.visible {
-                    self.save_note.draw(cx);
-                    self.cancel_note.draw(cx);
+                self.pager.set(self.pager.page, self.detail_pages.len());
+                if let Some(text) = self.detail_pages.get(self.pager.page) {
+                    cx.paragraph(text, self.style(14., false), self.detail_body, HAlign::Left);
                 }
-                self.keyboard.draw(cx);
+                if self.detail_pages.len() > 1 {
+                    self.draw_detail_pagination(cx);
+                }
+                self.primary.label =
+                    if matches!(state.export_result, Some(Err(_))) { "Retry export" } else { "Done" }.into();
+                self.primary.enabled = !state.exporting;
+                self.primary.draw(cx);
             }
         }
+        if state.pending {
+            cx.line(
+                "Saving…",
+                self.style(11., false).gray(SECONDARY),
+                Rect::new(t.px(16.), t.px(24.), t.px(160.), t.px(18.)),
+                HAlign::Right,
+            );
+        }
+        if let Some(prompt) = self.prompt {
+            let (title, body, action) = match prompt {
+                Prompt::Discard => ("Discard changes?", "Your note has unsaved changes.", "Discard"),
+                Prompt::Blank(_) | Prompt::DeleteNote(_) => {
+                    ("Delete note?", "The highlight or bookmark will be kept.", "Delete note")
+                }
+                Prompt::Remove(_) => {
+                    ("Remove annotation?", "This removes the annotation and its attached note.", "Remove")
+                }
+            };
+            self.draw_dialog(cx, title, body, action);
+        } else if state.save_error.is_some() && !self.error_shown {
+            self.draw_dialog(
+                cx,
+                "Couldn't save annotations",
+                "Your changes are not saved. Keep them here and retry saving.",
+                "Retry saving",
+            );
+        } else {
+            self.recovery = None;
+        }
+    }
+    fn draw_dialog(&mut self, cx: &mut DrawCx, title: &str, body: &str, action: &str) {
+        if self.recovery.is_none() {
+            self.recovery = Recovery::new(self.screen, &self.theme, cx.text, title, body, 0, "Keep editing");
+        }
+        if let Some(v) = &mut self.recovery {
+            v.buttons[1].label = action.into();
+            v.sheet.draw(cx);
+            Recovery::body(cx, &v.sheet, v.areas, title, body, &[]);
+            for b in &v.buttons {
+                b.draw(cx);
+            }
+            v.sheet.draw_border(cx);
+        }
+    }
+    pub fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"dialog":self.recovery.as_ref().map(|v|v.buttons.iter().map(|b|{let r=b.rect();[r.x,r.y,r.w,r.h]}).collect::<Vec<_>>()),"edit":[self.edit_note.rect().x,self.edit_note.rect().y,self.edit_note.rect().w,self.edit_note.rect().h],"remove":[self.remove.rect().x,self.remove.rect().y,self.remove.rect().w,self.remove.rect().h],"delete_note":[self.delete_note.rect().x,self.delete_note.rect().y,self.delete_note.rect().w,self.delete_note.rect().h],"detail_page":self.pager.page,"detail_pages":self.detail_pages.len(),"mode":match self.mode {Mode::List=>"list",Mode::Detail(_)=>"detail",Mode::Note(_)=>"editor",Mode::Import=>"import",Mode::Export=>"export"},"ids":self.ids,"page":self.navigation.displayed,"pages":self.row_pages.len(),"filter":self.filter.selected,"rows":self.rows.iter().map(|(i,r)|serde_json::json!({"index":i,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),"keyboard":self.keyboard.visible,"draft":self.note.value(),"prompt":self.prompt.is_some(),"save":[self.save_note.rect().x,self.save_note.rect().y,self.save_note.rect().w,self.save_note.rect().h],"primary":[self.primary.rect().x,self.primary.rect().y,self.primary.rect().w,self.primary.rect().h]})
     }
 }

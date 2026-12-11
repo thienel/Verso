@@ -540,12 +540,15 @@ a Footnote does not page the note or the book.
   Other internal links navigate directly. Links inside the preview are shown as
   note text; use Go to note for the document’s own navigation.
 - **Image viewer:** long-press a diagram, illustration or inline SVG to open it
-  full screen. Long-pressing a tiny inline icon, or text near an image, still
-  selects text, and tapping an image that is a link follows the link. Blank
-  margins are trimmed when the image opens; tap **Trim** to bring them back.
-  **Rotate** turns the image 90°, and **−** and **+** zoom in steps from `Fit`
-  to `4×`. Drag to pan; the image moves when you lift your finger. Tap
-  anywhere else to show or hide the bar.
+  full screen. Tiny inline icons fall through to text selection; tapping a linked
+  image follows its link. Meaningful blank margins are trimmed on opening.
+  **Restore** brings them back; **Trim** removes them again. The controls keep
+  their places even when trimming is unavailable. **Fit** fits the whole shown
+  image; **−** and **+** step through Fit, 1.5×, 2×, 3× and 4×. **Rotate** toggles
+  a 90° turn. Drag to pan once on release. Tap the viewport to hide or show all
+  controls, including Close. Portrait uses a bottom toolbar; landscape uses a
+  right rail. Orientation changes retain the image state. Close returns to the
+  same reading context without creating a Return origin.
 - **End of book:** turning to the last page marks the book **Finished**.
   Tapping forward once more opens the **Finished** sheet, with **Mark unfinished**, **Next**
   (the next book in the folder, if there is one) and **Home**. Dismissing the
@@ -683,72 +686,59 @@ books reopen instantly.
 
 ## 5. Highlights, notes, bookmarks and export
 
-- **Single word:** long-press a word and lift your finger to open the
-  dictionary card. The card also has *Highlight*, *Note*, *Search* and
-  *Extend*.
-- **Longer matches:** dictionaries can find phrases around a long-pressed word,
-  including words in Chinese, Japanese, Thai and Vietnamese. The definition can
-  show a different headword, but the original selection, card query and actions
-  stay tied to what you selected. Choosing another dictionary does not resize
-  the selection or change the text sent to online tabs.
-- **Passage:** long-press and drag across the text, or adjust the handles after
-  you lift your finger, to open the floating bar: **Highlight**, **Note**,
-  **Search**, **Dict**, **Wiki**, **Translate** and **Extend**. To select
-  across pages, tap **Extend**, turn pages, tap where the passage ends, then tap
-  **Done**.
-- **Editing:** tap a highlight to view it, add, edit or delete its note, or
-  remove the highlight.
-- **Styles:** a highlight can be a **Highlight** (a shaded background), an
-  **Underline** or a **Strikethrough**. To change a highlight's style, tap it
-  and pick one of the three style buttons in its details. The change is saved
-  at once.
-- **Colours:** on a colour Kindle, such as the Kindle Colorsoft, a highlight can
-  also be yellow, orange, blue, pink or green. The colour applies to every
-  style, so underlines and strikethroughs can be coloured too. Pick a colour in
-  the row of swatches below the style buttons.
-- **Gray screens:** on a Kindle without a colour screen, the colour swatches
-  don't appear. Every highlight is drawn in the same gray, and underlines and
-  strikethroughs are black (white in dark mode). A highlight that has a
-  colour, such as one imported from KOReader, keeps it. The colour shows in
-  the export and on a colour Kindle.
-- **Your last choice is remembered:** **Highlight** in the floating bar and on
-  the dictionary card saves with the style and colour you last picked, either
-  in a highlight's details, by long-pressing **Highlight** (see below) or in
-  **Settings → Reading → Highlights**. On a Kindle without a colour screen,
-  that page has only the style. A new highlight still takes one tap. New
-  highlights start as yellow shaded highlights until you pick something else.
-- **Choosing a style as you highlight:** long-press **Highlight** in the
-  floating bar or on the dictionary card to see the three styles in its place.
-  On a colour Kindle, the five colours appear beside them. Your current choice
-  is selected. Tap a style to highlight in that style with your current colour,
-  or tap a colour to highlight in that colour with your current style. Your new
-  choice is remembered for the next **Highlight**. To keep the selection
-  without highlighting, tap anywhere outside the styles.
-- **Bookmarks:** tap the top-right corner of the page, or the ribbon in the
-  Reader Menu, to add or remove a bookmark.
-- **Notes screen** (Reader Menu → **Notes**): your highlights and bookmarks in
-  reading order. Filter them with **All**, **Highlights** or **Bookmarks**. The
-  screen also has **Import from KOReader** and **Export**. Each highlight's icon
-  shows its style.
-- **Filtering by colour:** on a colour Kindle, the Notes screen also shows each
-  highlight's colour, and a row of colour chips below the filter. Tap a chip to
-  list only highlights of that colour, whatever their style. Tap it again, or
-  tap **All** or **Bookmarks**, to see everything again. The chip is cleared
-  when you leave the Notes screen.
-- **Export** writes a Markdown file to
-  `/mnt/us/verso/data/exports/<Title> (<id>).md`, grouped by chapter. Each
-  entry includes its page number in the current layout (*p. 57 of 412*), plus
-  the publisher's page when the book has them. When a highlight isn't a yellow
-  shaded highlight, its line starts with its style and colour, for example
-  *Underline · Blue · p. 57 of 412*. You can also download highlights
-  from the Wi-Fi transfer web app, for one book or for all books as a zip,
-  without page numbers.
-- **Highlights from KOReader** keep their style and colour. KOReader's
-  underlined and struck-out highlights become underlines and strikethroughs,
-  and its other highlights become shaded highlights. Its red and purple become
-  pink, cyan becomes blue, olive becomes green, and gray or any other colour
-  becomes yellow. If you imported highlights before Verso had styles, import
-  again to bring in their styles and colours.
+Long-press one word and release to open its dictionary card. For a passage,
+long-press and drag across the text. The passage action bar offers Search,
+Extend, Note, Highlight, Dict, Wiki and Translate. It docks above or below the
+page; in landscape it uses a side panel when that leaves the selection clear.
+Drag either handle to adjust the range. A tap outside clears the selection
+without turning the page or opening a link.
+
+Extend provides Previous and Next buttons to continue a selection across pages.
+Done returns to the passage actions. Cancel restores the range and page from
+before Extend. Neither action saves a highlight.
+
+Highlight saves the selection once. Selecting an identical saved range creates
+no duplicate. A saved highlight uses a light gray fill; overlapping highlights
+use one darker level. Existing underline, strikethrough and color metadata are
+preserved, including when editing a note. Notes and passage actions do not add
+style or color pickers. The dictionary card and Settings retain their existing
+style choices. PDF and comic pages support bookmarks, but not text selection
+or highlighting in this reader.
+
+Tap a highlight to open its details. When several overlap, choose one from the
+Highlight Picker. Reader Menu → Notes lists highlights and bookmarks in document
+order. All, Highlights and Bookmarks filter the collection. Rows show available
+location information, quotations and attached-note previews. The footer offers
+Import, Export and collection pagination. Body swipes follow the shared
+Horizontal, Vertical or Both preference. Detail content uses its paging buttons.
+
+Details provide Remove, Add note or Edit note, and Go to passage or Go to page.
+Missing destinations disable Go to while the quotation and note remain available.
+An actual jump offers Return to the reading origin. Remove asks before deleting
+a highlight or a bookmark with a note. Delete note removes only the attached
+note. The page corner and Reader Menu ribbon add or remove a bookmark; if several
+bookmarks share the page, the ribbon keeps the existing all-on-page behavior.
+
+The fullscreen note editor has an explicit Save button above the keyboard.
+Return inserts a newline. Notes accept up to 4,000 Unicode characters, including
+line breaks. Tap outside the keyboard to hide it, then tap the writing area to
+resume. Sleep retains the draft. Closing a changed draft asks whether to discard
+it. A new blank note cannot be saved; clearing an existing note asks before
+removing its text. A note started from a selection creates its highlight only
+when saving succeeds. Failed saves keep the draft and offer Retry saving; the
+editor, selection and saved collection do not report success before that write
+is acknowledged.
+
+Import previews a KOReader metadata file before confirmation. New entries,
+eligible legacy style updates and skipped entries are counted separately;
+unresolved highlights can be imported without a destination, while unresolved
+bookmarks are skipped. Edited or deleted imports are protected. This is one-way
+import, with no writes to the KOReader sidecar.
+
+Export writes a Markdown file in Verso's data directory under
+`exports/<Title> (<id>).md`. The result shows the full output path. Entries retain
+style/color information and available current-layout page labels. The Wi-Fi
+transfer web app also provides highlight downloads for one book or all books.
 
 ---
 

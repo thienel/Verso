@@ -5,7 +5,38 @@
 use super::*;
 
 impl Reader {
+    pub fn notes_resume(&self) -> Option<NotesResume> {
+        self.notes_resume.clone().or_else(|| match &self.overlay {
+            Overlay::Highlights(v) => v.resume_state(&self.annotations),
+            _ => None,
+        })
+    }
+    pub fn restore_notes(&mut self, resume: Option<NotesResume>, t: &Theme) {
+        self.notes_resume = resume;
+        if !self.annotations.ready {
+            return;
+        }
+        let Some(resume) = self.notes_resume.take() else { return };
+        let here = self.shown.as_ref().map(|p| p.number);
+        let mut v = annotations::View::new(
+            t,
+            self.screen,
+            &self.annotations,
+            self.notes_numbering(),
+            None,
+            here,
+            &self.store.settings().keyboard_layouts,
+            false,
+        );
+        v.restore(&resume, &self.annotations, self.notes_numbering());
+        self.overlay = Overlay::Highlights(Box::new(v));
+    }
     pub(super) fn open_highlights(&mut self, ids: Option<Vec<usize>>, cx: &mut EventCx) {
+        let avoid = self
+            .shown
+            .as_ref()
+            .map(|p| p.annotations.iter().flat_map(|(_, r)| r.iter().copied()).collect::<Vec<_>>())
+            .unwrap_or_default();
         self.selection.clear();
         self.extension = None;
         let here = self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| p.number);
@@ -19,6 +50,9 @@ impl Reader {
             &self.store.settings().keyboard_layouts,
             self.store.color_mode() == crate::gfx::ColorMode::Color32,
         )));
+        if let Overlay::Highlights(v) = &mut self.overlay {
+            v.place_picker(&avoid);
+        }
         cx.redraw();
     }
     /// A new record for the current selection (not yet added or saved).
@@ -63,10 +97,7 @@ impl Reader {
             log::error!("saving the highlight style: {e:#}");
             cx.toast("Couldn’t remember the highlight style", None);
         }
-        self.annotations.resolve(self.cache.generation, &self.worker);
-        self.selection.clear();
-        self.extension = None;
-        self.overlay = Overlay::None;
+        self.annotations.transition = Some(annotations::Completion::Highlight);
         cx.redraw();
     }
     /// Opens the note editor for the selection; saving the note saves the
@@ -77,9 +108,18 @@ impl Reader {
             return;
         }
         let Some(a) = self.draft(self.store.settings().highlight) else { return };
+        let target = self
+            .annotations
+            .collection
+            .records
+            .iter()
+            .position(|old| old.kind == crate::annotations::Kind::Highlight && old.range == a.range)
+            .map_or_else(|| annotations::NoteTarget::New(Box::new(a)), annotations::NoteTarget::Existing);
+        let page = self.selection.selected.as_ref().map(|s| s.start_page);
         self.open_highlights(None, cx);
         if let Overlay::Highlights(view) = &mut self.overlay {
-            view.edit_note(annotations::NoteTarget::New(Box::new(a)), &self.annotations, cx.theme);
+            view.edit_note(target, &self.annotations, cx.theme);
+            view.return_to_reader(page);
         }
     }
     /// Book title and author for an export: library metadata, then the
@@ -97,34 +137,41 @@ impl Reader {
         use annotations::Event;
         match event {
             Event::Close => {
+                self.cancel_tool_navigation();
                 self.annotations.cancel_import();
                 self.overlay = Overlay::None;
             }
             Event::Jump(i) => {
                 if let Some(a) = self.annotations.collection.records.get(i) {
                     let p = a.range.start.clone();
-                    self.overlay = Overlay::None;
-                    self.jump_away(None, p, cx);
+                    if !self.annotations.resolving
+                        && self.annotations.resolved.iter().any(|e| e.index == i && e.page.is_some())
+                    {
+                        let destination = self.annotations.resolved.iter().find(|e| e.index == i).and_then(|e| e.page);
+                        let moved = self.last_presented.as_ref().is_some_and(|page| Some(page.number) != destination);
+                        let origin = self.back.clone().or_else(|| moved.then(|| self.here()).flatten());
+                        self.jump_position(None, p, cx);
+                        if self.jump == 0 {
+                            self.back = origin;
+                            self.overlay = Overlay::None;
+                        } else {
+                            self.annotation_jump = Some((self.jump, origin));
+                            self.pending_tool_jump = Some(self.jump);
+                        }
+                    }
                 }
             }
             Event::Remove(i) => {
                 if self.annotations.remove(i, self.cache.generation, &self.worker) {
-                    // A removed bookmark's mark goes when the list closes,
-                    // which draws the page again.
-                    if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering {
-                            map: &self.page_map,
-                            mode: self.settings.page_numbers(),
-                            hidden: Hidden::none(),
-                        };
-                        view.after_remove(&self.annotations, numbering, cx.theme);
-                    }
+                    self.annotations.transition = Some(annotations::Completion::Remove);
                 }
             }
             Event::Preview(path) => self.annotations.start_import(path),
             Event::Confirm => {
                 self.annotations.confirm(self.cache.generation, &self.worker);
-                self.open_highlights(None, cx);
+                if self.annotations.pending {
+                    self.annotations.transition = Some(annotations::Completion::Import);
+                }
             }
             Event::CancelImport => {
                 self.annotations.cancel_import();
@@ -132,83 +179,77 @@ impl Reader {
             }
             Event::Retry => self.annotations.save(),
             Event::SaveNote(target, text) => {
+                self.annotations.revise_failed();
                 let note = crate::annotations::clean_note(&text);
-                // A note that can't be saved yet stays in the open editor.
+                if note.is_none() {
+                    return;
+                }
                 let result = match target {
                     annotations::NoteTarget::New(mut a) => {
                         a.note = note;
-                        self.annotations.add(*a).map(|()| {
-                            self.annotations.resolve(self.cache.generation, &self.worker);
-                            self.overlay = Overlay::None;
-                        })
+                        self.annotations.add(*a).map(|()| true)
                     }
-                    annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note).map(|_| {
-                        if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering {
-                                map: &self.page_map,
-                                mode: self.settings.page_numbers(),
-                                hidden: Hidden::none(),
-                            };
-                            view.refresh_keep(&self.annotations, numbering);
-                            view.close_note(cx.theme);
-                        }
-                    }),
+                    annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note),
                 };
-                if let Err(message) = result {
-                    cx.toast(message, None);
+                match result {
+                    Ok(true) => {
+                        self.annotations.transition = Some(annotations::Completion::Note);
+                    }
+                    Ok(false) => {
+                        if let Overlay::Highlights(v) = &mut self.overlay {
+                            v.close_note(cx.theme);
+                        }
+                    }
+                    Err(e) => cx.toast(e, None),
+                }
+            }
+            Event::CancelNote => {
+                self.annotations.revise_failed();
+                if let Overlay::Highlights(v) = &mut self.overlay
+                    && v.saved(cx.theme)
+                {
+                    self.overlay = Overlay::None;
                 }
             }
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
-                Ok(_) => {
-                    if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering {
-                            map: &self.page_map,
-                            mode: self.settings.page_numbers(),
-                            hidden: Hidden::none(),
-                        };
-                        view.refresh_keep(&self.annotations, numbering);
-                        view.detail(i);
-                    }
-                }
-                Err(message) => cx.toast(message, None),
+                Ok(true) => self.annotations.transition = Some(annotations::Completion::Note),
+                Ok(false) => {}
+                Err(e) => cx.toast(e, None),
             },
-            Event::Style(i, style, color) => {
-                let before = self.annotations.collection.records.get(i).map(|a| (a.style, a.color));
-                match self.annotations.set_style(i, style, color, self.cache.generation, &self.worker) {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        // Remembered for the next Highlight: what was picked,
-                        // keeping the other half of the choice.
-                        let (old_style, old_color) = before.unwrap_or_default();
-                        let saved = self.store.update_settings(|s| {
-                            if style != old_style {
-                                s.highlight.style = style;
-                            }
-                            if color != old_color {
-                                s.highlight.color = color;
-                            }
-                        });
-                        if let Err(e) = saved {
-                            log::error!("saving the highlight style: {e:#}");
-                            cx.toast("Couldn’t remember the highlight style", None);
-                        }
-                        if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering {
-                                map: &self.page_map,
-                                mode: self.settings.page_numbers(),
-                                hidden: Hidden::none(),
-                            };
-                            view.refresh_keep(&self.annotations, numbering);
-                        }
-                    }
-                    Err(message) => cx.toast(message, None),
-                }
-            }
             Event::Export => {
                 let (title, author) = self.export_names();
                 self.annotations.export(title, author, self.pages, &self.page_map);
             }
         }
+        cx.redraw();
+    }
+    pub(super) fn annotations_saved(&mut self, cx: &mut EventCx) {
+        if self.annotations.pending || self.annotations.save_error.is_some() {
+            return;
+        }
+        let Some(completion) = self.annotations.transition.take() else { return };
+        let numbering =
+            PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
+        match completion {
+            annotations::Completion::Highlight => {
+                self.selection.clear();
+                self.extension = None;
+                self.overlay = Overlay::None;
+            }
+            annotations::Completion::Remove => {
+                if let Overlay::Highlights(v) = &mut self.overlay {
+                    v.after_remove(&self.annotations, numbering, cx.theme);
+                }
+            }
+            annotations::Completion::Note | annotations::Completion::Import => {
+                if let Overlay::Highlights(v) = &mut self.overlay
+                    && v.saved(cx.theme)
+                {
+                    self.overlay = Overlay::None;
+                }
+            }
+        }
+        self.annotations.resolve(self.cache.generation, &self.worker);
         cx.redraw();
     }
     /// The displayed page, when its bookmark can be toggled: laid out in the

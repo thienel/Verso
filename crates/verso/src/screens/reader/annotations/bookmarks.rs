@@ -9,12 +9,15 @@ impl State {
         self.bookmark_indices(page).collect()
     }
     fn bookmark_indices(&self, page: usize) -> impl Iterator<Item = usize> + '_ {
-        let known = !self.resolving && self.resolved.len() == self.collection.records.len();
-        self.resolved
+        let known = !self.resolving
+            && self.before_edit.as_ref().map_or(self.resolved.len(), |(_, r)| r.len()) == self.visible_records().len();
+        self.before_edit
+            .as_ref()
+            .map_or(&self.resolved, |(_, r)| r)
             .iter()
             .filter(move |e| known && e.page == Some(page))
             .map(|e| e.index)
-            .filter(|&i| self.collection.records.get(i).is_some_and(|a| a.kind == Kind::Bookmark))
+            .filter(|&i| self.visible_records().get(i).is_some_and(|a| a.kind == Kind::Bookmark))
     }
     /// Whether `page` shows the bookmark mark.
     pub fn bookmarked(&self, page: usize) -> bool {
@@ -59,6 +62,7 @@ impl State {
         if !confirmed && marks.iter().any(|&i| self.collection.records[i].note.is_some()) {
             return Ok(Toggle::Confirm);
         }
+        self.begin_edit();
         self.remove_resolved(&marks);
         self.save();
         self.quiet = true;

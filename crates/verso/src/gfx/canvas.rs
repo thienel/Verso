@@ -334,6 +334,11 @@ impl Canvas {
         self.darken(rect, gray, tint.shades(self.dark).0);
     }
 
+    /// Reader's capped grayscale fill; keeps dark text unchanged.
+    pub fn shade_rect(&mut self, rect: Rect, gray: u8) {
+        self.darken(rect, gray, Color::gray(gray));
+    }
+
     /// An underline or strikethrough: ink on a gray canvas (white on the
     /// panel in dark mode), the tint's line shade on a color one.
     pub fn mark_line(&mut self, rect: Rect, tint: Tint) {

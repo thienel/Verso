@@ -49,6 +49,9 @@ const CELLS: usize = SELECTION_ACTIONS.len();
 /// the selection, in the pop-up menu's style, leaving the page open.
 pub struct SelectionActions {
     rect: Rect,
+    reference: bool,
+    vertical: bool,
+    actions: [(Icon, &'static str, SelectionAction); CELLS],
     cells: [Rect; CELLS],
     /// The passage is too long for Wikipedia: Wiki is gray and ignores taps.
     long: bool,
@@ -86,7 +89,66 @@ impl SelectionActions {
             let w = if i + 1 == CELLS { inner.right() - x } else { cell_w };
             Rect::new(x, inner.y, w, inner.h)
         });
-        Self { rect, cells, long: too_long(text), pressed: None, press: Press::default(), outside: false, picker: None }
+        Self {
+            rect,
+            reference: false,
+            vertical: false,
+            actions: SELECTION_ACTIONS,
+            cells,
+            long: too_long(text),
+            pressed: None,
+            press: Press::default(),
+            outside: false,
+            picker: None,
+        }
+    }
+    /// Frozen I4.4 composition; incumbent Lookup bars keep their own layout.
+    pub fn reader(t: &Theme, screen: Rect, lines: &[Rect], text: &str) -> Self {
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let mut bar = Self::new(&t, screen, Rect::default(), text);
+        bar.reference = true;
+        let h = t.px(56.0);
+        // Include the independent 44px endpoint targets in collision tests.
+        let mut obstacles = lines.to_vec();
+        if let Some(first) = lines.first() {
+            obstacles.push(Rect::centered(crate::geom::Point::new(first.x, first.y - t.px(4.5)), t.px(44.), t.px(44.)));
+        }
+        if let Some(last) = lines.last() {
+            obstacles.push(Rect::centered(
+                crate::geom::Point::new(last.right(), last.bottom() + t.px(4.5)),
+                t.px(44.),
+                t.px(44.),
+            ));
+        }
+        let free = |r: Rect| obstacles.iter().all(|o| r.intersect(o).is_none());
+        let right = Rect::new(screen.right() - t.px(128.), screen.y, t.px(128.), screen.h);
+        let left = Rect::new(screen.x, screen.y, t.px(128.), screen.h);
+        let bottom = Rect::new(screen.x, screen.bottom() - h, screen.w, h);
+        let top = Rect::new(screen.x, screen.y, screen.w, h);
+        bar.vertical = screen.w > screen.h && (free(right) || free(left));
+        bar.rect = if bar.vertical {
+            if free(right) { right } else { left }
+        } else if free(bottom) {
+            bottom
+        } else if free(top) {
+            top
+        } else {
+            let hits = |r: Rect| obstacles.iter().skip(lines.len()).filter(|o| r.intersect(o).is_some()).count();
+            if hits(top) < hits(bottom) { top } else { bottom }
+        };
+        let order = if screen.w > screen.h { [3, 4, 5, 2, 6, 1, 0] } else { [2, 6, 1, 0, 3, 4, 5] };
+        bar.actions = order.map(|i| SELECTION_ACTIONS[i]);
+        bar.cells = std::array::from_fn(|i| {
+            let r = bar.rect;
+            if bar.vertical {
+                let y = r.y + r.h * i as i32 / CELLS as i32;
+                Rect::new(r.x, y, r.w, r.y + r.h * (i + 1) as i32 / CELLS as i32 - y)
+            } else {
+                let x = r.x + r.w * i as i32 / CELLS as i32;
+                Rect::new(x, r.y, r.x + r.w * (i + 1) as i32 / CELLS as i32 - x, r.h)
+            }
+        });
+        bar
     }
     #[cfg(test)]
     pub(crate) fn rect(&self) -> Rect {
@@ -104,16 +166,19 @@ impl SelectionActions {
         self.picker.as_ref()
     }
     fn enabled(&self, i: usize) -> bool {
-        !self.long || SELECTION_ACTIONS[i].2 != SelectionAction::Wikipedia
+        !self.long || self.actions[i].2 != SelectionAction::Wikipedia
+    }
+    pub fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"rect":[self.rect.x,self.rect.y,self.rect.w,self.rect.h],"vertical":self.vertical,"actions":self.actions.iter().zip(self.cells).map(|((_,label,_),r)|serde_json::json!({"label":label,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()})
     }
     /// The area the bar covers, including its shadow.
     pub fn bounds(&self, t: &Theme) -> Rect {
-        self.rect.union(&self.rect.moved(t.mm(1.0), t.mm(1.0)))
+        if self.reference { self.rect } else { self.rect.union(&self.rect.moved(t.mm(1.0), t.mm(1.0))) }
     }
     /// Where each action is, for tests.
     #[cfg(test)]
     pub(crate) fn cell(&self, action: SelectionAction) -> Rect {
-        let i = SELECTION_ACTIONS.iter().position(|(_, _, a)| *a == action).expect("an action of the bar");
+        let i = self.actions.iter().position(|(_, _, a)| *a == action).expect("an action of the bar");
         self.cells[i]
     }
     fn radius(t: &Theme) -> f32 {
@@ -142,11 +207,11 @@ impl SelectionActions {
             return g.ends_touch().then_some(SelectionAction::Dismiss);
         }
         let i = self.pressed?;
-        let action = SELECTION_ACTIONS[i].2;
+        let action = self.actions[i].2;
         let event = match self.press.on_gesture(g, self.cells[i]) {
             // While the finger is still down, like a long-press on a book;
             // the press ends, so lifting it does nothing more.
-            Some(PressEvent::LongPress) if action == SelectionAction::Highlight => {
+            Some(PressEvent::LongPress) if action == SelectionAction::Highlight && !self.reference => {
                 self.press = Press::default();
                 Some(SelectionAction::PickStyle)
             }
@@ -174,6 +239,39 @@ impl SelectionActions {
         cx.fill(Rect::new(x, r.bottom() - c, c, c), gray);
     }
     pub fn draw(&self, cx: &mut DrawCx) {
+        if self.reference {
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
+            cx.fill(self.rect, PAPER);
+            cx.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, LINE);
+            for (i, ((glyph, label, _), cell)) in self.actions.iter().zip(self.cells).enumerate() {
+                let gray = if self.enabled(i) { INK } else { INK3 };
+                if self.pressed == Some(i) && self.press.is_down() {
+                    cx.fill(cell, crate::ui::theme::ROW);
+                }
+                let icon = t.px(18.);
+                let (ir, lr) = if self.vertical {
+                    (
+                        Rect::new(cell.x + t.px(16.), cell.center().y - icon / 2, icon, icon),
+                        Rect::new(cell.x + t.px(46.), cell.y, cell.w - t.px(48.), cell.h),
+                    )
+                } else {
+                    (
+                        Rect::new(cell.center().x - icon / 2, cell.y + t.px(9.), icon, icon),
+                        Rect::new(cell.x, cell.y + t.px(31.), cell.w, t.px(17.)),
+                    )
+                };
+                cx.icon(*glyph, ir, icon, gray);
+                cx.line(
+                    label,
+                    t.text(crate::ui::theme::TypeRole::Label)
+                        .size(t.px_f32(if self.vertical { 13. } else { 11. }))
+                        .gray(gray),
+                    lr,
+                    if self.vertical { HAlign::Left } else { HAlign::Center },
+                );
+            }
+            return;
+        }
         let t = cx.theme;
         let (r, radius) = (self.rect, Self::radius(t));
         cx.canvas.fill_rounded_rect(r.moved(t.mm(1.0), t.mm(1.0)), radius, cx.shadow_gray());

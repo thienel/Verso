@@ -8,6 +8,7 @@
 //! `navigation` (presented origins, Return projection and rotation snapshots),
 //! `lifecycle`; `rg -n '^//!'` lists the rest.
 mod annotations;
+pub use annotations::Resume as NotesResume;
 mod bars;
 mod book_language;
 mod draw;
@@ -64,6 +65,7 @@ use crate::ui::widgets::{BusyDots, Toast};
 use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
 use image_viewer::ImageViewer;
+pub use image_viewer::Resume as ImageResume;
 use layout::LayoutEvent;
 use page_layout::ReaderLayout as LayoutView;
 use search::{Origin, SearchBar, SearchView, Session};
@@ -89,6 +91,7 @@ pub struct Reader {
     contents_pending: bool,
     contents_failed: bool,
     contents_resume: Option<crate::screens::contents::Resume>,
+    notes_resume: Option<NotesResume>,
     /// The publisher's page numbers; empty when the book has none, and then
     /// book pages show as screen pages.
     page_map: PageMap,
@@ -176,6 +179,7 @@ pub struct Reader {
     next_jump: u64,
     jump_destination: Option<Position>,
     pending_tool_jump: Option<u64>,
+    annotation_jump: Option<(u64, Option<Origin>)>,
     pending_position: Option<Position>,
     annotations: annotations::State,
     extension: Option<annotations::ExtendBar>,
@@ -462,6 +466,7 @@ impl Reader {
             contents_pending: false,
             contents_failed: false,
             contents_resume: None,
+            notes_resume: None,
             page_map: PageMap::default(),
             page_map_generation: 0,
             pages: 0,
@@ -513,6 +518,7 @@ impl Reader {
             next_jump: 0,
             jump_destination: None,
             pending_tool_jump: None,
+            annotation_jump: None,
             pending_position: None,
             annotations: annotations::State::default(),
             extension: None,
@@ -727,6 +733,17 @@ impl Reader {
         self.contents_resume = state;
         if self.contents_resume.is_some() && !self.toc.is_empty() {
             self.open_contents(t);
+        }
+    }
+    pub fn image_resume(&self) -> Option<ImageResume> {
+        match &self.overlay {
+            Overlay::ImageViewer(v) => Some(v.resume()),
+            _ => None,
+        }
+    }
+    pub fn restore_image(&mut self, resume: Option<ImageResume>, t: &Theme) {
+        if let Some(r) = resume {
+            self.overlay = Overlay::ImageViewer(Box::new(ImageViewer::restore(&r, self.screen, t)));
         }
     }
     /// The interface font changed and this reader was kept through the

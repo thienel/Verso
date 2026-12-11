@@ -29,16 +29,19 @@ impl Reader {
             }
             return Action::None;
         }
+        if self.annotations.pending && matches!(self.annotations.transition, Some(annotations::Completion::Highlight)) {
+            return Action::None;
+        }
         self.sync_menu_navigation(cx.now);
         if self.selection.extending {
             if let Some(bar) = &mut self.extension {
-                let on_handle = matches!(g, Gesture::Down(p) if self.selection.on_handle(p, cx.theme, None));
+                let on_handle = matches!(g, Gesture::Down(p) if self.selection.on_handle(p, &cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen)), None));
                 let (owned, event) = bar.gesture(&g, on_handle);
                 if owned {
                     if let Some(e) = event {
                         match e {
-                            0 => self.go(self.target.saturating_sub(1), cx),
-                            1 => self.go(self.target + 1, cx),
+                            0 => self.go_to(self.target.saturating_sub(1), false, cx),
+                            1 => self.go_to(self.target + 1, false, cx),
                             2 => {
                                 // Back to a plain passage selection, with the
                                 // usual actions; their Extend returns here.
@@ -47,8 +50,11 @@ impl Reader {
                                 self.open_passage_actions(cx);
                             }
                             _ => {
-                                self.selection.clear();
+                                if let Some((page, position)) = self.selection.cancel_extend() {
+                                    self.jump_position(Some(page), position, cx);
+                                }
                                 self.extension = None;
+                                self.open_passage_actions(cx);
                             }
                         }
                     }
@@ -186,7 +192,13 @@ impl Reader {
             Overlay::SelectionActions(bar) => matches!(g, Gesture::Down(p) if !bar.bounds(cx.theme).contains(p)),
             _ => false,
         };
-        if beside && self.selection.adjusting(g, cx.theme, self.handle_cover(cx.theme)) {
+        if beside
+            && self.selection.adjusting(
+                g,
+                &cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen)),
+                self.handle_cover(cx.theme),
+            )
+        {
             if matches!(self.overlay, Overlay::Lookup(_))
                 && let Some(worker) = &self.dictionary
             {
@@ -210,6 +222,7 @@ impl Reader {
             Overlay::Contents(v) => v.pagination_swipe = mode,
             Overlay::Search(v) => v.pagination_swipe = mode,
             Overlay::Footnote(v) => v.pagination_swipe = mode,
+            Overlay::Highlights(v) => v.pagination_swipe = mode,
             Overlay::Layout(v) => v.pagination_swipe = mode,
             Overlay::Text(v) => v.set_pagination_swipe(mode),
             _ => {}

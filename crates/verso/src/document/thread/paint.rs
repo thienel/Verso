@@ -47,6 +47,7 @@ pub struct Paint {
     /// lines, on colour pages and past the patch budget, where the canvas
     /// draws the mark itself.
     pub pixels: Vec<u8>,
+    pub shade: u8,
     pub style: Style,
     pub color: MarkColor,
     /// The text line a line style sits on, from a source rectangle holding
@@ -71,8 +72,12 @@ impl Paint {
         color: ColorMode,
         dark: bool,
     ) -> Vec<Self> {
+        let mut fill_rects = Vec::new();
         let mut groups = std::collections::BTreeMap::<(Style, MarkColor), Vec<(Rect, Option<TextLine>)>>::new();
         for (key, rect, text) in rects {
+            if key.0 == Style::Highlight {
+                fill_rects.push(rect);
+            }
             groups.entry(key).or_default().push((rect, text));
         }
         let bounds = Rect::new(0, 0, width as i32, height as i32);
@@ -94,22 +99,54 @@ impl Paint {
                             })
                             .flatten()
                             .unzip();
-                        Self { rect, pixels: Vec::new(), style, color, text, whole: whole.unwrap_or(false) }
+                        Self {
+                            rect,
+                            pixels: Vec::new(),
+                            shade: if dark { highlight_gray(true) } else { 229 },
+                            style,
+                            color,
+                            text,
+                            whole: whole.unwrap_or(false),
+                        }
                     })
                     .collect::<Vec<_>>()
             })
             .collect();
+        if color == ColorMode::Gray8 {
+            fill_rects.sort_by_key(|r| r.y);
+            let mut overlaps = Vec::new();
+            for (i, r) in fill_rects.iter().enumerate() {
+                for other in &fill_rects[i + 1..] {
+                    if other.y >= r.bottom() {
+                        break;
+                    }
+                    if let Some(r) = r.intersect(other).and_then(|r| r.intersect(&bounds)) {
+                        overlaps.push(r);
+                    }
+                }
+            }
+            for rect in crate::annotations::paint_union(overlaps.into_iter()) {
+                bands.push(Self {
+                    rect,
+                    pixels: Vec::new(),
+                    shade: if dark { highlight_gray(true) } else { 191 },
+                    style: Style::Highlight,
+                    color: MarkColor::default(),
+                    text: None,
+                    whole: false,
+                });
+            }
+        }
         let fills = || bands.iter().filter(|b| b.style == Style::Highlight);
         let cached = color == ColorMode::Gray8
             && fills().map(|b| b.rect.w as usize * b.rect.h as usize).sum::<usize>() <= 512 * 1024;
         if cached {
-            let gray = highlight_gray(dark);
             for band in bands.iter_mut().filter(|b| b.style == Style::Highlight) {
                 let rect = band.rect;
                 band.pixels.reserve(rect.w as usize * rect.h as usize);
                 for y in rect.y..rect.bottom() {
                     let row = y as usize * width as usize + rect.x as usize;
-                    band.pixels.extend(pixels[row..row + rect.w as usize].iter().map(|v| (*v).min(gray)));
+                    band.pixels.extend(pixels[row..row + rect.w as usize].iter().map(|v| (*v).min(band.shade)));
                 }
             }
         }
@@ -123,7 +160,11 @@ impl Paint {
         let color = canvas.mode() == ColorMode::Color32;
         for mark in marks.iter().filter(|m| m.style == Style::Highlight) {
             if mark.pixels.is_empty() || color {
-                canvas.highlight_rect(mark.rect, mark.color.tint());
+                if color {
+                    canvas.highlight_rect(mark.rect, mark.color.tint());
+                } else {
+                    canvas.shade_rect(mark.rect, mark.shade);
+                }
             } else {
                 canvas.blit_gray(mark.rect, &mark.pixels, mark.rect.w as usize);
             }

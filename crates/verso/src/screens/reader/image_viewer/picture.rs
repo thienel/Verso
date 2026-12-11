@@ -19,7 +19,7 @@ const BLANK: u8 = 248;
 const MIN_TRIM: f32 = 0.10;
 
 pub(super) struct Picture {
-    image: CoverImage,
+    image: std::sync::Arc<CoverImage>,
     /// The content with its blank margins cut, when they are worth cutting.
     trim: Option<Rect>,
     trimmed: bool,
@@ -44,6 +44,15 @@ pub(super) struct View {
     pub rotated: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Resume {
+    image: std::sync::Arc<CoverImage>,
+    trim: Option<Rect>,
+    trimmed: bool,
+    rotated: bool,
+    zoom: usize,
+    center: [u32; 2],
+}
 impl Picture {
     /// The image shown in `area`, fitted and trimmed when that helps.
     pub fn new(image: ViewerImage, area: Rect) -> Self {
@@ -56,7 +65,7 @@ impl Picture {
         };
         let trim = trim_bounds(&image);
         let mut viewer = Self {
-            image,
+            image: std::sync::Arc::new(image),
             trim,
             trimmed: trim.is_some(),
             rotated: false,
@@ -70,6 +79,30 @@ impl Picture {
         viewer
     }
 
+    pub fn resume(&self) -> Resume {
+        Resume {
+            image: self.image.clone(),
+            trim: self.trim,
+            trimmed: self.trimmed,
+            rotated: self.rotated,
+            zoom: self.zoom,
+            center: [self.center.0.to_bits(), self.center.1.to_bits()],
+        }
+    }
+    pub fn restore(r: &Resume, area: Rect) -> Self {
+        let mut p = Self {
+            image: r.image.clone(),
+            trim: r.trim,
+            trimmed: r.trimmed,
+            rotated: r.rotated,
+            zoom: r.zoom,
+            center: (f32::from_bits(r.center[0]), f32::from_bits(r.center[1])),
+            area,
+            view: None,
+        };
+        p.clamp();
+        p
+    }
     /// Whether the image has margins worth trimming (the bar's `Trim`).
     pub fn can_trim(&self) -> bool {
         self.trim.is_some()
@@ -79,7 +112,6 @@ impl Picture {
         self.trimmed
     }
 
-    #[cfg(test)]
     pub fn rotated(&self) -> bool {
         self.rotated
     }
@@ -114,6 +146,13 @@ impl Picture {
         let next = if zoom_in { (self.zoom + 1).min(ZOOMS.len() - 1) } else { self.zoom.saturating_sub(1) };
         let changed = next != self.zoom;
         self.zoom = next;
+        self.clamp();
+        changed
+    }
+
+    pub fn fit(&mut self) -> bool {
+        let changed = self.zoom != 0;
+        self.zoom = 0;
         self.clamp();
         changed
     }
@@ -183,6 +222,7 @@ impl Picture {
     /// The shown part as fractions `[x, y, w, h]` of the whole picture as
     /// shown (after turning), for the position box; `None` when all of it
     /// is on screen.
+    #[cfg(test)]
     pub fn visible(&self) -> Option<[f32; 4]> {
         let (b, c) = (self.bounds(), self.view().crop);
         if c == b {

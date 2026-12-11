@@ -383,6 +383,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     let mut page = (*test_page(1, 0)).clone();
     page.annotation_revision = 4;
     page.painted = vec![crate::document::thread::Paint {
+        shade: 229,
         rect: Rect::new(0, 0, 10, 10),
         pixels: vec![],
         style: Default::default(),

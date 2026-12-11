@@ -206,10 +206,12 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
     let request = opening(&commands).expect("asks for the opening words");
     assert_eq!((request.page, r.target), (3, 3), "a corner tap never turns the page");
     test_cx(&theme, |cx| r.receive(reply(request), cx));
+    assert!(!r.annotations.bookmarked(3), "not acknowledged yet");
+    r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
     assert!(r.annotations.bookmarked(3));
     assert!(draw(&mut r));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Page { .. } | Command::Resolve { .. })));
-    r.annotations.pending = false;
+    r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
     // The menu's ribbon shows the state and removes it; the menu stays.
     test_cx(&theme, |cx| {
         r.menu(cx);
@@ -217,7 +219,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         let ribbon = menu.bookmark_rect().center();
         tap(&mut r, ribbon, cx);
     });
-    assert!(matches!(r.overlay, Overlay::Menu(_)) && !r.annotations.bookmarked(3));
+    assert!(matches!(r.overlay, Overlay::Menu(_)) && r.annotations.bookmarked(3));
     // Tapping again while the removal saves says it isn't ready yet.
     let mut toast = None;
     let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
@@ -251,13 +253,13 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         },
     );
     assert_eq!(toast.map(|t| t.text).as_deref(), Some(annotations::NOT_READY));
-    r.annotations.pending = false;
+    r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
     r.overlay = Overlay::None;
     // A bookmark with a note is removed only after asking.
     test_cx(&theme, |cx| tap(&mut r, corner, cx));
     let request = opening(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(reply(request), cx));
-    r.annotations.pending = false;
+    r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
     r.annotations.collection.records[0].note = Some("Opening image".into());
     for remove in [false, true] {
         test_cx(&theme, |cx| tap(&mut r, corner, cx));
@@ -265,11 +267,15 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         let button = if remove { confirm.delete.rect() } else { confirm.cancel.rect() };
         test_cx(&theme, |cx| tap(&mut r, button.center(), cx));
         assert!(matches!(r.overlay, Overlay::None));
+        assert!(r.annotations.bookmarked(3), "removal is still saving");
+        if remove {
+            r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
+        }
         assert_eq!(r.annotations.bookmarked(3), !remove);
     }
     // With the corner tap off, the corner turns the page like the rest of
     // the forward zone.
-    r.annotations.pending = false;
+    r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
     r.settings.bookmark_corner = false;
     test_cx(&theme, |cx| tap(&mut r, corner, cx));
     assert_eq!(r.target, 4);

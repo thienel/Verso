@@ -24,7 +24,7 @@ mod wikipedia;
 pub use content::LookupEvent;
 pub(crate) use content::styled_blocks;
 pub use passage_bar::{SelectionAction, SelectionActions};
-pub use style_picker::style_icon;
+
 pub use tabs::{Languages, Tab, Tabs};
 
 use crate::{

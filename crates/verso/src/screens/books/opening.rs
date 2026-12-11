@@ -63,6 +63,8 @@ impl Books {
             self.clear_thumbnails();
             self.generation = self.generation.max(reader.generation());
             reader.interface_changed();
+            reader.restore_image(state.reader_image.clone(), t);
+            reader.restore_notes(state.reader_notes.clone(), t);
             reader.restore_contents(state.contents.clone(), t);
             reader.restore_search(state.reader_search.as_ref(), t);
             reader.restore_text(state.reader_text.as_ref(), t);
@@ -95,6 +97,8 @@ impl Books {
                     reader.next_book(Some(next.clone()));
                 }
                 if let Some(reader) = &mut self.reader {
+                    reader.restore_image(state.reader_image.clone(), t);
+                    reader.restore_notes(state.reader_notes.clone(), t);
                     reader.restore_contents(state.contents.clone(), t);
                     reader.restore_search(state.reader_search.as_ref(), t);
                     reader.restore_text(state.reader_text.as_ref(), t);

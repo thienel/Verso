@@ -6,6 +6,7 @@ use crate::ui::widgets::recovery::Recovery;
 
 pub(super) enum Intent {
     Reading,
+    Annotations,
     Close(Leave),
     Barrier,
     Rebuild,
@@ -41,7 +42,9 @@ impl Reader {
 
     pub(super) fn recovery_draw(&mut self, cx: &mut DrawCx) {
         let Some(state) = &mut self.recovery else { return };
-        let title = if matches!(state.intent, Intent::Reading) {
+        let title = if matches!(state.intent, Intent::Annotations) {
+            "Couldn't save annotations"
+        } else if matches!(state.intent, Intent::Reading) {
             if self.save_error.is_none() && !self.required_save_failed && self.settings_save_pending {
                 "Couldn't save text settings"
             } else {
@@ -90,6 +93,10 @@ impl Reader {
             Some(1) => {
                 let state = self.recovery.take().expect("recovery choice");
                 match state.intent {
+                    Intent::Annotations => {
+                        self.annotations.save();
+                        Action::None
+                    }
                     Intent::Close(leave) => self.leave_book(leave, cx),
                     Intent::Rebuild => {
                         if self.save_for_relayout().is_err() {

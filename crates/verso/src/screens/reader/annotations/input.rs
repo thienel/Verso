@@ -1,35 +1,53 @@
-//! Touches, keys and text input on the Notes overlay.
-
+//! Keyboard and editing own contacts before collection paging. Detail content
+//! deliberately retains buttons-only navigation pending the owner's decision.
 use super::*;
-
+use crate::ui::widget::PressEvent;
+use crate::ui::widgets::pager::{collection::Navigation, gesture::Outcome};
 impl View {
-    /// Text input for the import path or the note. Returns whether it was
-    /// consumed and, for the note's Save key, the save request.
     pub fn input(&mut self, input: &TextInput) -> (bool, Option<Event>) {
+        if self.prompt.is_some() || self.recovery.is_some() {
+            return (true, None);
+        }
+        if matches!(self.mode, Mode::List) && self.universal.editing() {
+            if let Some(intent) = self.universal.input(input, &self.navigation) {
+                self.intent(intent);
+            }
+            return (true, None);
+        }
         match &self.mode {
             Mode::Import if self.field.focused => {
                 match input {
-                    TextInput::Dismiss | TextInput::Submit => {
+                    TextInput::Submit => {
+                        self.field.focused = false;
+                        self.keyboard.visible = false;
+                        self.preview_path = Some(self.field.value().into());
+                        self.preview_stage = true;
+                        return (true, Some(Event::Preview(self.field.value().into())));
+                    }
+                    TextInput::Dismiss => {
                         self.field.focused = false;
                         self.keyboard.visible = false;
                     }
                     _ => {
-                        self.field.edit(input);
+                        if self.field.edit(input) {
+                            self.preview_stage = false;
+                            return (true, Some(Event::CancelImport));
+                        }
                     }
                 }
                 (true, None)
             }
-            Mode::Note(target) if self.note.focused => {
+            Mode::Note(_) if self.note.focused => {
                 match input {
-                    TextInput::Submit => {
-                        return (true, Some(Event::SaveNote(target.clone(), self.note.value().into())));
-                    }
                     TextInput::Dismiss => {
                         self.note.focused = false;
                         self.keyboard.visible = false;
                     }
+                    TextInput::Submit => {
+                        self.note.edit_multiline(&TextInput::Insert("\n".into()));
+                    }
                     _ => {
-                        self.note.edit(input);
+                        self.note.edit_multiline(input);
                     }
                 }
                 (true, None)
@@ -37,161 +55,235 @@ impl View {
             _ => (false, None),
         }
     }
-    /// Leaves the note editor: back to the entry's details, or (for a new
-    /// highlight) the caller closes the view.
-    pub fn close_note(&mut self, t: &Theme) {
-        if let Mode::Note(NoteTarget::Existing(i)) = self.mode {
-            self.focus_note(false, t);
-            self.detail(i);
-        }
-    }
-    /// Pages the list as a swipe would. Swipes don't page an entry's
-    /// details, so buttons don't either.
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
         if self.keyboard.visible || !matches!(self.mode, Mode::List) {
             return false;
         }
-        let Some(page) = self.pager.on_key(key) else { return false };
-        self.list.page = page;
+        let n = match key {
+            crate::platform::KeyAction::PageNext => Navigation::Next,
+            crate::platform::KeyAction::PagePrev => Navigation::Previous,
+        };
+        if let Some(ticket) = self.navigation.navigate(n) {
+            self.navigation.accept(ticket);
+        }
         true
     }
+    fn leave_editor(&mut self) -> Option<Event> {
+        Some(Event::CancelNote)
+    }
+    pub fn saved(&mut self, t: &Theme) -> bool {
+        self.recovery = None;
+        if self.editing_note() && self.editor_from_reader {
+            return true;
+        }
+        match self.mode {
+            Mode::Note(NoteTarget::New(_)) => true,
+            Mode::Note(NoteTarget::Existing(_)) => {
+                self.close_note(t);
+                false
+            }
+            Mode::Import => {
+                self.mode = Mode::List;
+                false
+            }
+            _ => false,
+        }
+    }
     pub fn gesture(&mut self, g: &Gesture, state: &State, numbering: PageNumbering<'_>, t: &Theme) -> Option<Event> {
-        if self.keyboard.visible {
-            if let Some(i) = self.keyboard.on_gesture(g, t) {
-                return self.input(&i).1;
+        if let Some(dialog) = &mut self.recovery {
+            let choice = dialog.gesture(g);
+            if let Some(choice) = choice {
+                self.recovery = None;
+                self.error_shown = choice == 0;
+                if let Some(prompt) = self.prompt.take() {
+                    if choice == 1 {
+                        return match prompt {
+                            Prompt::Discard => self.leave_editor(),
+                            Prompt::Remove(i) => Some(Event::Remove(i)),
+                            Prompt::Blank(i) | Prompt::DeleteNote(i) => Some(Event::DeleteNote(i)),
+                        };
+                    }
+                } else if choice == 1 {
+                    return Some(Event::Retry);
+                }
             }
             return None;
         }
-        if self.top.on_gesture(g) {
+        if self.subset && matches!(self.mode, Mode::List) {
+            if let Gesture::Down(p) = g {
+                self.outside = !self.picker.contains(*p);
+            }
+            if self.outside {
+                return if matches!(g, Gesture::Tap(_)) { Some(Event::Close) } else { None };
+            }
+        }
+        if state.pending {
+            self.swipe.cancel();
+            return None;
+        }
+        // The header and explicit Save remain usable above an open keyboard.
+        if self.close.on_gesture(g) {
             return match &self.mode {
                 Mode::List => Some(Event::Close),
-                Mode::Import => {
+                Mode::Detail(_) if self.direct => Some(Event::Close),
+                Mode::Detail(_) => {
+                    self.mode = Mode::List;
+                    if self.subset {
+                        self.place_picker(&[]);
+                    }
+                    None
+                }
+                Mode::Note(_) => {
+                    if self.note.value() != self.original {
+                        self.prompt = Some(Prompt::Discard);
+                        None
+                    } else {
+                        self.leave_editor()
+                    }
+                }
+                Mode::Import if self.preview_stage => {
+                    self.preview_stage = false;
+                    Some(Event::CancelImport)
+                }
+                Mode::Import | Mode::Export => {
                     self.mode = Mode::List;
                     Some(Event::CancelImport)
                 }
-                Mode::Detail(_) => {
-                    // Back to the list page the entry was opened from.
-                    self.mode = Mode::List;
-                    self.pager.set(self.list.page, self.list.paging().pages());
-                    None
-                }
-                Mode::Note(NoteTarget::New(_)) => Some(Event::Close),
-                Mode::Note(NoteTarget::Existing(_)) => {
-                    self.close_note(t);
-                    None
-                }
             };
+        }
+        if let Mode::Note(target) = &self.mode
+            && self.save_note.on_gesture(g)
+        {
+            if self.note.value().trim().is_empty() {
+                if let NoteTarget::Existing(i) = target {
+                    self.prompt = Some(Prompt::Blank(*i));
+                }
+                return None;
+            }
+            let target = target.clone();
+            self.error_shown = false;
+            return Some(Event::SaveNote(target, self.note.value().into()));
+        }
+        if self.keyboard.visible {
+            self.swipe.cancel();
+            if let Some(input) = self.keyboard.on_gesture(g, &self.theme) {
+                return self.input(&input).1;
+            }
+            if let Gesture::Tap(p) = g
+                && !self.keyboard.rect().contains(*p)
+            {
+                self.keyboard.visible = false;
+                self.note.focused = false;
+                self.field.focused = false;
+            }
+            return None;
         }
         match &self.mode {
             Mode::List => {
-                if state.save_error.is_some() && state.ready && self.retry.on_gesture(g) {
-                    return Some(Event::Retry);
-                }
-                if self.import.on_gesture(g) {
-                    self.mode = Mode::Import;
-                    self.preview_path = Some(self.field.value().into());
-                    return Some(Event::Preview(self.field.value().into()));
-                }
-                if self.export.on_gesture(g) {
-                    return Some(Event::Export);
-                }
-                if !self.subset && self.filter.on_gesture(g).is_some() {
-                    // A colour chip lists highlights: any other kind clears it.
-                    if self.filter.selected != 1 {
-                        self.chip = None;
-                    }
-                    self.refresh(state, numbering, None);
-                    self.show_here(state);
+                if let Some(intent) = self.universal.on_gesture(g, &self.navigation, self.screen, &self.theme) {
+                    self.swipe.cancel();
+                    self.row_press = Default::default();
+                    self.intent(intent);
                     return None;
                 }
-                if let Some(chips) = self.chips.as_mut().filter(|_| !self.subset)
-                    && let Some(i) = chips.tapped(g)
-                {
-                    let picked = Color::ALL[i];
-                    self.chip = (self.chip != Some(picked)).then_some(picked);
-                    if self.chip.is_some() {
-                        self.filter.selected = 1;
+                if !self.subset {
+                    if self.import.on_gesture(g) {
+                        self.mode = Mode::Import;
+                        self.preview_stage = false;
+                        self.keyboard = Keyboard::reference(&self.layouts, Some("Preview"));
+                        self.keyboard.place(self.screen, &self.theme);
+                        return None;
                     }
-                    self.refresh(state, numbering, None);
-                    self.show_here(state);
-                    return None;
+                    if self.export.on_gesture(g) {
+                        self.mode = Mode::Export;
+                        self.detail_pages.clear();
+                        return Some(Event::Export);
+                    }
+                    if let Gesture::Down(p) = g {
+                        self.tab_down = self.tabs.iter().position(|r| r.contains(*p));
+                    }
+                    if let Gesture::Tap(p) = g
+                        && let Some(i) = self.tab_down.take()
+                        && self.tabs[i].contains(*p)
+                    {
+                        self.filter.selected = i;
+                        self.rows.clear();
+                        self.refresh(state, numbering, None);
+                        self.show_here(state);
+                        return None;
+                    }
                 }
-                self.pager.on_gesture(g);
-                if let Gesture::Swipe { dir, .. } = g {
-                    self.pager.on_swipe(*dir);
+                let owner = self.navigation.gesture_owner(self.list_rect);
+                match self.swipe.on_gesture(g, owner, self.pagination_swipe) {
+                    Outcome::Navigate(step) => {
+                        self.row_press = Default::default();
+                        self.row_down = None;
+                        self.intent(crate::ui::widgets::pager::universal::Intent::Navigate(step.into()));
+                        return None;
+                    }
+                    Outcome::Consumed => {
+                        self.row_press = Default::default();
+                        return None;
+                    }
+                    Outcome::Ignored => {}
                 }
-                self.list.page = self.pager.page;
-                if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g)
-                    && let Some(&index) = self.ids.get(i)
+                if let Gesture::Down(p) = g {
+                    self.row_down = self.rows.iter().find(|(_, r)| r.contains(*p)).map(|(i, _)| *i);
+                }
+                if let Some(i) = self.row_down
+                    && let Some((_, r)) = self.rows.iter().find(|(j, _)| *j == i)
+                    && matches!(self.row_press.on_gesture(g, *r), Some(PressEvent::Tap | PressEvent::LongPressEnd))
                 {
-                    self.detail(index);
+                    self.row_down = None;
+                    self.detail(i);
                 }
             }
             &Mode::Detail(i) => {
-                self.pager.on_gesture(g);
+                self.swipe.cancel();
+                self.detail_pagination_gesture(g);
                 if self.primary.on_gesture(g) {
                     return Some(Event::Jump(i));
                 }
                 if self.remove.on_gesture(g) {
-                    return Some(Event::Remove(i));
+                    if state.collection.records.get(i).is_some_and(|a| a.kind == Kind::Highlight || a.note.is_some()) {
+                        self.prompt = Some(Prompt::Remove(i));
+                    } else {
+                        return Some(Event::Remove(i));
+                    }
                 }
                 if self.edit_note.on_gesture(g) {
                     self.edit_note(NoteTarget::Existing(i), state, t);
                 }
-                let noted = state.collection.records.get(i).is_some_and(|a| a.note.is_some());
-                if noted && self.delete_note.on_gesture(g) {
-                    return Some(Event::DeleteNote(i));
+                if state.collection.records.get(i).is_some_and(|a| a.note.is_some()) && self.delete_note.on_gesture(g) {
+                    self.prompt = Some(Prompt::DeleteNote(i));
                 }
-                if let Some(a) =
-                    state.collection.records.get(i).filter(|a| a.kind == Kind::Highlight && state.can_save())
-                {
-                    // As drawn: tapping the current choice changes nothing.
-                    self.styles.selected = Style::ALL.iter().position(|&s| s == a.style).unwrap_or(0);
-                    if let Some(row) = &mut self.colors {
-                        row.selected = Color::ALL.iter().position(|&c| c == a.color).unwrap_or(0);
-                    }
-                    if let Some(s) = self.styles.on_gesture(g) {
-                        return Some(Event::Style(i, Style::ALL[s], a.color));
-                    }
-                    if let Some(c) = self.colors.as_mut().and_then(|row| row.on_gesture(g)) {
-                        return Some(Event::Style(i, a.style, Color::ALL[c]));
-                    }
+            }
+            Mode::Note(_) => {
+                if self.note.on_gesture(g) {
+                    self.focus_note(true, t);
                 }
             }
             Mode::Import => {
-                if self.field.on_gesture(g) {
+                if !self.preview_stage && self.field.on_gesture(g) {
                     self.field.focused = true;
                     self.keyboard.visible = true;
                 }
                 if self.primary.on_gesture(g) {
-                    return Some(
-                        if state.preview.is_some()
-                            && self.preview_path.as_ref().is_some_and(|p| p == std::path::Path::new(self.field.value()))
-                        {
-                            Event::Confirm
-                        } else {
-                            self.preview_path = Some(self.field.value().into());
-                            Event::Preview(self.field.value().into())
-                        },
-                    );
+                    if self.preview_stage {
+                        return Some(Event::Confirm);
+                    }
+                    self.preview_path = Some(self.field.value().into());
+                    self.preview_stage = true;
+                    return Some(Event::Preview(self.field.value().into()));
                 }
             }
-            Mode::Note(target) => {
-                let target = target.clone();
-                if self.note.on_gesture(g) {
-                    self.focus_note(true, t);
-                }
-                if self.save_note.on_gesture(g) {
-                    return Some(Event::SaveNote(target, self.note.value().into()));
-                }
-                if self.cancel_note.on_gesture(g) {
-                    return match target {
-                        NoteTarget::New(_) => Some(Event::Close),
-                        NoteTarget::Existing(_) => {
-                            self.close_note(t);
-                            None
-                        }
-                    };
+            Mode::Export => {
+                self.detail_pagination_gesture(g);
+                if self.primary.on_gesture(g) {
+                    if matches!(state.export_result, Some(Err(_))) {
+                        return Some(Event::Export);
+                    }
+                    self.mode = Mode::List;
                 }
             }
         }

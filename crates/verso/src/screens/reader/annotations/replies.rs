@@ -35,7 +35,7 @@ impl State {
     /// Applies one ordered service reply; returns a message to show briefly.
     /// Each error lives in its own field, so a later successful save (including
     /// a retry completed by a flush) clears only the save error.
-    pub(super) fn apply(
+    pub(in crate::screens::reader) fn apply(
         &mut self,
         reply: worker::Reply,
         generation: u64,
@@ -61,8 +61,19 @@ impl State {
                 let quiet = std::mem::take(&mut self.quiet);
                 match result {
                     Ok(()) => {
+                        self.before_edit = None;
+                        if let Some(c) = self.import_saved.take() {
+                            self.save_error = None;
+                            return Some(format!(
+                                "Imported {} · Updated {} · Skipped {}",
+                                c.highlights + c.bookmarks,
+                                c.updates,
+                                c.duplicates + c.unresolved_bookmarks + c.unsupported
+                            ));
+                        }
                         let retried = self.save_error.take().is_some();
-                        (retried || !quiet).then(|| if retried { "Saved after retry" } else { "Saved" }.into())
+                        (self.transition.is_none() && (retried || !quiet))
+                            .then(|| if retried { "Saved after retry" } else { "Saved" }.into())
                     }
                     Err(e) => {
                         self.save_error = Some(e.clone());
@@ -126,7 +137,9 @@ impl State {
                 self.resolved = entries;
                 self.painted = painted;
                 self.resolving = false;
-                self.place_imported(openings);
+                if !self.pending {
+                    self.place_imported(openings);
+                }
                 return true;
             }
         }

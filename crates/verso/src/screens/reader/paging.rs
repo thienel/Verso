@@ -22,6 +22,7 @@ impl Reader {
         if self.pending_tool_jump.take().is_none() && self.search.pending.is_none() {
             return;
         }
+        self.annotation_jump = None;
         self.retain_presented();
         self.jump = 0;
         self.jump_destination = None;
@@ -142,6 +143,7 @@ impl Reader {
             }
         }
     }
+    #[cfg(test)]
     pub(super) fn go(&mut self, page: usize, cx: &mut EventCx) {
         self.go_to(page, true, cx);
     }
@@ -200,6 +202,7 @@ impl Reader {
     pub(super) fn jump_position(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) -> bool {
         self.search.pending = None;
         self.pending_tool_jump = None;
+        self.annotation_jump = None;
         self.retain_presented();
         self.pending_turn = false;
         if self.layout.busy() {

@@ -268,6 +268,7 @@ impl Annotation {
     }
     /// The same passage in another style and colour: a new record, like
     /// `with_note`.
+    #[cfg(test)]
     pub fn with_style(&self, style: Style, color: Color) -> Self {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let id = digest(format!("{}:{nanos}:{style:?}:{color:?}", self.id).as_bytes());
