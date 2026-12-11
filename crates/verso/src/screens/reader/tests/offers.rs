@@ -157,7 +157,7 @@ fn koreader_page_turns_before_and_after_the_reply() {
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     assert!(r.offer.card().is_some());
     r.cache.insert(test_page(1, 1), (0, 0));
-    tap_at(&mut r, &theme, Point::new(590, 400));
+    tap_at(&mut r, &theme, Point::new(590, 100));
     assert_eq!(r.shown.as_ref().unwrap().number, 0, "dismissal never turns the page");
     assert!(r.offer.card().is_none());
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
@@ -167,7 +167,7 @@ fn koreader_page_turns_before_and_after_the_reply() {
     test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
-    tap_at(&mut r, &theme, Point::new(300, 400));
+    tap_at(&mut r, &theme, Point::new(300, 100));
     assert!(matches!(r.overlay, Overlay::None) && r.offer.card().is_none());
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
     remove_store("koreader-menu");

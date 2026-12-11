@@ -9,6 +9,13 @@ impl Reader {
         if self.recovery.is_some() {
             return self.recovery_gesture(&g, cx);
         }
+        if self.shown.is_none() && self.error.is_some() {
+            cx.redraw();
+            if self.open_back.on_gesture(&g) {
+                return self.leave_book(Leave::Back, cx);
+            }
+            return Action::None;
+        }
         if matches!(g, Gesture::Down(_)) {
             self.unsaved_touch = self.unsaved() && self.unsaved_hit.is_some_and(|r| r.contains(g.pos()));
         }

@@ -418,7 +418,9 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
 3. **Authoritative vs derived:** `books/<id>.json` is authoritative; `home.json`
    and `opened.json` are derived caches serialized under `SUMMARY_WRITE` and
    updated only on fresh open, status change and `Flush`.
-4. **Barriers:** close, sleep, relayout and quit send `Flush`. Submission is queued;
+4. **Barriers:** close, sleep, relayout and quit send `Flush`. `Screen::on_relayout`
+   preserves the Reader Page Layout draft and tool snapshot while flushing applied
+   settings; a failed rebuild Retry uses that same barrier. Submission is queued;
    acknowledgement follows required atomic writes, including retries. File sync runs
    before/after rename; directory sync may be unsupported on FAT/FUSE. This does not
    prove power-loss safety. Failed normal close/quit retains Reader and I2.3 recovery;

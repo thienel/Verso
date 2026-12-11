@@ -634,6 +634,8 @@ pub struct Metadata {
     pub authors: String,
     pub language: String,
     pub publisher_fonts: bool,
+    /// True only when the adapter has found searchable document text.
+    pub searchable: bool,
 }
 
 #[derive(Clone, Debug)]

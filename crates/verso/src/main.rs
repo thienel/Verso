@@ -232,6 +232,15 @@ fn parse_args() -> Result<Options> {
                 let v = numbers(args.next(), 4, "--swipe")?;
                 opts.script.push(ScriptStep::Swipe(Point::new(v[0], v[1]), Point::new(v[2], v[3])));
             }
+            "--turn" => {
+                let name = args.next().context("--turn needs portrait or landscape")?;
+                let orientation = match name.as_str() {
+                    "portrait" => platform::Orientation::Portrait,
+                    "landscape" => platform::Orientation::Landscape,
+                    _ => bail!("--turn needs portrait or landscape"),
+                };
+                opts.script.push(ScriptStep::Turn(orientation));
+            }
             "--quit" => opts.script.push(ScriptStep::Quit),
             "--wake" => opts.script.push(ScriptStep::Wake),
             "--settle" => opts.script.push(ScriptStep::Settle),
@@ -590,6 +599,14 @@ fn run() -> Result<i32> {
             let present_us = t.elapsed().as_micros();
             let save_started = Instant::now();
             app.after_present();
+            #[cfg(feature = "desktop")]
+            if let Some(path) = &opts.screenshot
+                && path != std::path::Path::new("/dev/null")
+            {
+                // Captured after actual presentation, before teardown can apply a
+                // draft or close a tool. Checkpoint users can assert this state.
+                std::fs::write(path.with_extension("state.json"), serde_json::to_vec_pretty(&app.capture_state())?)?;
+            }
             watch.presented(&updates, t);
             let screen = app.screen_name();
             if screen != shown_screen {

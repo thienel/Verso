@@ -114,6 +114,9 @@ impl Screen for Books {
         state.open_book = self.open_book_id().map(str::to_owned);
         state.contents = self.reader.as_ref().and_then(Reader::contents_resume);
         state.reader_text = self.reader.as_ref().and_then(Reader::text_resume);
+        state.reader_layout = self.reader.as_ref().and_then(Reader::layout_resume);
+        state.reader_view = self.reader.as_ref().is_some_and(Reader::view_open);
+        state.reader_finished = self.reader.as_ref().is_some_and(Reader::finished_open);
         state.reader_navigation = self.reader.as_ref().and_then(Reader::navigation_resume);
         state.reader_menu = self.reader.as_ref().is_some_and(Reader::menu_open);
         state.next_book = self.reader.as_ref().and_then(Reader::cached_next_book).cloned();
@@ -799,6 +802,9 @@ impl Screen for Books {
         self.reader.as_ref().is_some_and(Screen::waiting_for_dark)
     }
     /// Plain reading, or Home or Library with nothing open over them.
+    fn can_relayout(&self) -> bool {
+        self.reader.as_ref().is_none_or(|r| r.can_relayout())
+    }
     fn can_auto_turn(&self) -> bool {
         match &self.reader {
             Some(reader) => reader.can_auto_turn(),
@@ -824,6 +830,18 @@ impl Screen for Books {
                 log::warn!("saving the last sleep picture: {e:#}");
             }
         }
+    }
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        self.reader.as_ref().map_or_else(|| serde_json::json!({"screen":self.name()}), |r| r.capture_state())
+    }
+    fn on_relayout(&mut self) -> anyhow::Result<()> {
+        self.persist_paste();
+        self.flush_navigation();
+        if let Some(r) = &mut self.reader {
+            r.on_relayout()?;
+        }
+        Ok(())
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.persist_paste();

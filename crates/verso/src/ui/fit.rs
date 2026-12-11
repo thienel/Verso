@@ -29,6 +29,8 @@ pub struct Parts {
     /// Buttons may be lower than a touch target, down to this: rows of a
     /// dense card, whose gaps make up for it.
     pub dense: Option<i32>,
+    /// Frozen-reference margins and minimum allocation, for adopted hosts only.
+    reference: Option<(f32, f32, f32)>,
 }
 
 impl Parts {
@@ -41,7 +43,13 @@ impl Parts {
             keyboard: None,
             title: None,
             dense: None,
+            reference: None,
         }
+    }
+
+    pub fn reference(mut self, leading: f32, trailing: f32, minimum: f32) -> Self {
+        self.reference = Some((leading, trailing, minimum));
+        self
     }
 
     pub fn body(mut self, rect: Rect, needed: i32) -> Self {
@@ -77,13 +85,18 @@ pub fn check(t: &Theme, screen: Rect, p: &Parts) -> Vec<String> {
     if !screen.contains_rect(&p.panel) {
         fail(format!("panel {:?} leaves the screen", p.panel));
     }
-    let margins = Rect { x: screen.x + t.margin, w: screen.w - 2 * t.margin, ..screen };
+    let reference = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+    let (leading, trailing, minimum) =
+        p.reference.map_or((t.margin, t.margin, p.dense.unwrap_or(t.target)), |(l, r, h)| {
+            (reference.px(l), reference.px(r), reference.px_f32(h).floor() as i32)
+        });
+    let margins = Rect { x: screen.x + leading, w: screen.w - leading - trailing, ..screen };
     let keyboard_y = p.keyboard.map_or(i32::MAX, |k| k.y);
     for (i, b) in p.buttons.iter().enumerate() {
         if !p.panel.contains_rect(b) || !margins.contains_rect(b) {
             fail(format!("button {b:?} leaves the panel {:?} or the margins", p.panel));
         }
-        let lowest = p.dense.unwrap_or(t.target);
+        let lowest = minimum;
         if b.h < lowest {
             fail(format!("button {b:?} is lower than a touch target ({lowest})"));
         }

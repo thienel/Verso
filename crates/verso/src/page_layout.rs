@@ -25,12 +25,22 @@ pub struct PageLayout {
     /// Ticks at chapter starts along the progress line.
     pub chapter_marks: bool,
     pub margins: Margins,
+    #[serde(default, deserialize_with = "optional_memory", skip_serializing_if = "Option::is_none")]
+    pub remembered_bars: Option<[bool; 2]>,
+    #[serde(default, deserialize_with = "optional_memory", skip_serializing_if = "Option::is_none")]
+    pub remembered_line: Option<ProgressLine>,
     /// Set once older settings are migrated: the line no longer needs its
     /// bar. Before, a line on a bar that was off was hidden, so on load a
     /// file without this turns such a line off rather than showing it.
     /// Missing in a saved layout reads as false, unlike the defaults.
     #[serde(default)]
     pub standalone_line: bool,
+}
+fn optional_memory<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
 }
 impl Default for PageLayout {
     fn default() -> Self {
@@ -44,6 +54,8 @@ impl Default for PageLayout {
             progress: ProgressLine::Bottom,
             chapter_marks: true,
             margins: Margins::default(),
+            remembered_bars: None,
+            remembered_line: None,
             standalone_line: true,
         }
     }
@@ -101,7 +113,7 @@ impl BarItem {
     pub fn label(self) -> &'static str {
         match self {
             BarItem::ChapterTitle => "Chapter title",
-            BarItem::ChapterPagesLeft => "Chapter and pages left",
+            BarItem::ChapterPagesLeft => "Chapter + pages left",
             BarItem::BookTitle => "Book title",
             BarItem::Author => "Author",
             BarItem::PagesLeft => "Pages left in chapter",
@@ -111,8 +123,8 @@ impl BarItem {
             BarItem::PageTotal => "Page / total",
             BarItem::BookPage => "Book page",
             BarItem::TimeLeftBook => "Time left in book",
-            BarItem::Clock24 => "Clock (24 h)",
-            BarItem::Clock12 => "Clock (12 h)",
+            BarItem::Clock24 => "Clock (24h)",
+            BarItem::Clock12 => "Clock (12h)",
             BarItem::Battery => "Battery",
         }
     }
@@ -447,6 +459,10 @@ mod tests {
         let off: PageLayout = serde_json::from_str(r#"{"chapter_marks":false}"#).unwrap();
         assert!(!off.chapter_marks);
         assert!(partial.bottom.on);
+        let invalid: PageLayout =
+            serde_json::from_str(r#"{"margins":{"top":9},"remembered_bars":"invalid","remembered_line":45}"#).unwrap();
+        assert_eq!(invalid.margins, partial.margins);
+        assert_eq!((invalid.remembered_bars, invalid.remembered_line), (None, None));
         // Saved before lines could stand alone: a line on a bar that is off
         // was hidden, and stays so. Once migrated, a standalone line is kept.
         let mut hidden: PageLayout = serde_json::from_str(r#"{"bottom":{"on":false},"progress":"bottom"}"#).unwrap();

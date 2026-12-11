@@ -1,0 +1,105 @@
+use super::*;
+fn tap(s: &mut ReaderLayout, r: Rect) {
+    let p = r.center();
+    let t = s.theme.clone();
+    let data = BarData::default();
+    s.on_gesture(&Gesture::Down(p), &t, &data);
+    s.on_gesture(&Gesture::Tap(p), &t, &data);
+}
+fn host() -> ReaderLayout {
+    ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
+}
+#[test]
+fn defaults_reset_and_cancel_keep_draft_independent_of_publisher_settings() {
+    let mut s = host();
+    assert_eq!(s.state.margin, 2);
+    assert_eq!(s.value(), 3);
+    let initial = s.layout.clone();
+    let t = s.theme.clone();
+    let p = s.stepper.parts().2.center();
+    s.on_gesture(&Gesture::Down(p), &t, &BarData::default());
+    s.on_gesture(&Gesture::Cancel(p), &t, &BarData::default());
+    assert_eq!(s.layout, initial);
+    s.step(Step::More);
+    s.layout.top.on = true;
+    s.layout.progress = ProgressLine::Top;
+    let reset = s.reset.rect();
+    tap(&mut s, reset);
+    assert_eq!(s.layout.margins, Margins::default());
+    assert!(s.layout.top.on);
+    assert_eq!(s.layout.progress, ProgressLine::Top);
+    assert!(crate::document::Typography::default().book_margins);
+}
+#[test]
+fn master_and_line_remember_their_choices_across_reopen_with_bottom_fallback() {
+    let mut s = host();
+    s.layout.top.on = true;
+    s.layout.bottom.on = false;
+    s.layout.progress = ProgressLine::Top;
+    s.state.line = ProgressLine::Top;
+    s.sync();
+    let master = s.master.cell;
+    tap(&mut s, master);
+    let progress = s.progress.cell;
+    tap(&mut s, progress);
+    assert!(!s.layout.top.on && !s.layout.bottom.on);
+    assert_eq!(s.layout.progress, ProgressLine::Off);
+    let mut reopened = ReaderLayout::new(&s.theme, s.screen, &s.layout, &Default::default());
+    let r = reopened.master.cell;
+    tap(&mut reopened, r);
+    let r = reopened.progress.cell;
+    tap(&mut reopened, r);
+    assert!(reopened.layout.top.on && !reopened.layout.bottom.on);
+    assert_eq!(reopened.layout.progress, ProgressLine::Top);
+    let mut off = PageLayout::default();
+    off.top.on = false;
+    off.bottom.on = false;
+    let mut s = ReaderLayout::new(&s.theme, s.screen, &off, &Default::default());
+    let r = s.master.cell;
+    tap(&mut s, r);
+    assert!(s.layout.bottom.on && !s.layout.top.on);
+}
+#[test]
+fn child_and_picker_restore_one_draft_and_outside_dismisses_only_one_level() {
+    let mut s = host();
+    let r = s.navigation.rect();
+    tap(&mut s, r);
+    assert!(s.state.child && s.state.selected.is_none());
+    let r = s.slots[3].rect();
+    tap(&mut s, r);
+    let r = s.selector.rect();
+    tap(&mut s, r);
+    assert_eq!(s.state.picker, Some(1));
+    let mut rotated = ReaderLayout::restore(&s.theme, Rect::new(0, 0, 1648, 1236), s.resume());
+    assert_eq!(rotated.state.selected, Some((1, 0)));
+    assert!(rotated.state.child && rotated.state.picker.is_some());
+    let r = rotated.preview;
+    tap(&mut rotated, r);
+    assert!(rotated.state.picker.is_none() && rotated.state.child);
+    let r = rotated.bars[1].cell;
+    tap(&mut rotated, r);
+    assert!(rotated.state.selected.is_none());
+    assert!(!rotated.layout.bottom.on);
+    assert!(s.layout.bottom.on, "original snapshot is unchanged");
+    let p = rotated.close_rect().center();
+    rotated.on_gesture(&Gesture::Down(p), &Theme::for_dpi(300), &BarData::default());
+    assert!(rotated.on_gesture(&Gesture::Tap(p), &Theme::for_dpi(300), &BarData::default()).is_none());
+    assert!(!rotated.state.child);
+    assert!(!rotated.layout.bottom.on);
+}
+
+#[test]
+fn picker_opens_on_the_current_types_page_instead_of_the_previous_collection_page() {
+    let mut s = host();
+    s.layout.top.on = true;
+    s.state.child = true;
+    s.state.selected = Some((0, 2));
+    s.rebuild();
+    let r = s.selector.rect();
+    tap(&mut s, r);
+    assert_eq!(s.state.picker, Some(3));
+    assert_eq!(s.collection.displayed, 3);
+    assert_eq!(s.rows.page, 2);
+    assert_eq!(s.rows.visible().count(), 5);
+    assert!(s.rows.visible().any(|(i, _)| i == 12), "the current Clock type is visible");
+}

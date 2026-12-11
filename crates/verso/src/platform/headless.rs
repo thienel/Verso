@@ -100,6 +100,7 @@ impl Headless {
                     touch(&mut events, TouchPhase::Up, b, t + Duration::from_millis(1200));
                 }
                 ScriptStep::Quit => events.push_back(Some(Event::Quit)),
+                ScriptStep::Turn(orientation) => events.push_back(Some(Event::Turned(orientation))),
                 ScriptStep::Wake => events.push_back(Some(Event::Wake)),
                 ScriptStep::Settle => settles.push(events.len()),
                 ScriptStep::Checkpoint(path) => {

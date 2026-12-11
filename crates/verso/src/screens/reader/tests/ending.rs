@@ -560,10 +560,10 @@ fn the_finished_sheet_counts_saved_and_unwritten_reading() {
         ..Default::default()
     };
     let saved = BookState { stats: Some(earlier), ..Default::default() };
-    assert_eq!(read_line(saved.clone(), 0).as_deref(), Some("Read in 1 h across 2 days"));
+    assert_eq!(read_line(saved.clone(), 0).as_deref(), Some("Reading time · 1 h"));
     // Today's sitting, not yet written, adds its time and its day.
-    assert_eq!(read_line(saved, 120).as_deref(), Some("Read in 1 h 2 min across 3 days"));
-    assert_eq!(read_line(BookState::default(), 120).as_deref(), Some("Read in 2 min"), "read in one sitting");
+    assert_eq!(read_line(saved, 120).as_deref(), Some("Reading time · 1 h 2 min"));
+    assert_eq!(read_line(BookState::default(), 120).as_deref(), Some("Reading time · 2 min"), "read in one sitting");
     assert_eq!(read_line(BookState::default(), 30), None, "under a minute");
 }
 

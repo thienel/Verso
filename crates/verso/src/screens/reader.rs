@@ -21,6 +21,7 @@ mod marks;
 mod menu_sync;
 mod navigation;
 mod offer;
+pub mod page_layout;
 mod paging;
 mod recovery;
 mod replies;
@@ -63,7 +64,8 @@ use crate::ui::widgets::{BusyDots, Toast};
 use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
 use image_viewer::ImageViewer;
-use layout::{LayoutEvent, LayoutView};
+use layout::LayoutEvent;
+use page_layout::ReaderLayout as LayoutView;
 use search::{Origin, SearchBar, SearchView, Session};
 use selection::SelectionState;
 use std::rc::Rc;
@@ -79,6 +81,8 @@ pub struct Reader {
     dark: bool,
     pub fonts: Vec<FontFace>,
     metadata: Metadata,
+    lifecycle_cover: Option<crate::library::covers::CoverImage>,
+    open_back: crate::ui::widgets::Button,
     toc: Vec<TocEntry>,
     /// `toc` is empty while the book thread works out its pages after the
     /// first page (`Reply::Contents` brings it).
@@ -450,6 +454,8 @@ impl Reader {
             dark,
             fonts,
             metadata: Metadata::default(),
+            lifecycle_cover: None,
+            open_back: crate::ui::widgets::Button::control("Go back", crate::ui::widgets::ButtonKind::Primary),
             toc: Vec::new(),
             contents_pending: false,
             contents_resume: None,
@@ -656,6 +662,8 @@ impl Reader {
     /// Starts the book's I/O thread: annotations and, when the setting is
     /// on, the KOReader check against `saved`, the state this open loaded.
     pub fn annotations(&mut self, mut book: crate::library::Book, saved: &crate::store::BookState) {
+        self.metadata.title = book.metadata.title.clone();
+        self.metadata.authors = book.metadata.authors.clone();
         self.language.tag = book.metadata.language.clone();
         self.page_progression = book.metadata.page_progression;
         self.language.title = book.metadata.title.clone();
@@ -687,6 +695,7 @@ impl Reader {
         self.next_book.as_ref()
     }
     /// Why the book didn't open (a broken file, a password-protected PDF).
+    #[cfg(test)]
     pub fn open_error(&self) -> Option<&str> {
         self.error.as_deref().filter(|_| self.shown.is_none())
     }
@@ -744,6 +753,7 @@ fn file_title(path: &std::path::Path) -> String {
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     let mut samples = end::fit_samples(t, screen);
     samples.extend(offer::fit_samples(t, screen));
+    samples.extend(page_layout::fit_samples(t, screen));
     samples
 }
 

@@ -610,6 +610,8 @@ impl std::fmt::Display for FrameCheck {
 #[derive(Clone, Debug)]
 #[cfg_attr(not(feature = "desktop"), allow(dead_code))] // screenshots are simulator-only
 pub enum ScriptStep {
+    /// A synthetic motion-sensor event for production orientation checks.
+    Turn(Orientation),
     Text(TextInput),
     /// A page-turn button press.
     Key(KeyAction),

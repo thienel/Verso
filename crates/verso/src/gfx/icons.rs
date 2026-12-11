@@ -22,6 +22,12 @@ pub enum Icon {
     /// Frozen reader-format glyphs, retained from the approved reference.
     ReaderFormat,
     ReaderView,
+    LayoutReset,
+    ProgressBottom,
+    ProgressTop,
+    ViewColumns,
+    ViewWidth,
+    ViewPage,
     ReaderPreviousChapter,
     ReaderNextChapter,
     ReaderChevron,
@@ -117,7 +123,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 83] = [
+    pub const ALL: [Icon; 89] = [
         Icon::PaginationPrevious,
         Icon::PaginationNext,
         Icon::PaginationFirst,
@@ -131,6 +137,12 @@ impl Icon {
         Icon::PanelAlert,
         Icon::ReaderFormat,
         Icon::ReaderView,
+        Icon::LayoutReset,
+        Icon::ProgressBottom,
+        Icon::ProgressTop,
+        Icon::ViewColumns,
+        Icon::ViewWidth,
+        Icon::ViewPage,
         Icon::ReaderPreviousChapter,
         Icon::ReaderNextChapter,
         Icon::ReaderChevron,
@@ -217,6 +229,12 @@ impl Icon {
             Icon::ReaderSearch => include_str!("../../../../assets/icons/reader-search.svg"),
             Icon::ReaderBookmark => include_str!("../../../../assets/icons/reader-bookmark.svg"),
             Icon::ReaderBookmarkFilled => include_str!("../../../../assets/icons/reader-bookmark-filled.svg"),
+            Icon::ViewPage => include_str!("../../../../assets/icons/viewpage.svg"),
+            Icon::ViewWidth => include_str!("../../../../assets/icons/viewwidth.svg"),
+            Icon::ViewColumns => include_str!("../../../../assets/icons/viewcolumns.svg"),
+            Icon::ProgressTop => include_str!("../../../../assets/icons/progresstop.svg"),
+            Icon::ProgressBottom => include_str!("../../../../assets/icons/progressbottom.svg"),
+            Icon::LayoutReset => include_str!("../../../../assets/icons/layout-reset.svg"),
             Icon::ReaderView => include_str!("../../../../assets/icons/reader-view.svg"),
             Icon::ReaderPreviousChapter => include_str!("../../../../assets/icons/reader-previous-chapter.svg"),
             Icon::ReaderNextChapter => include_str!("../../../../assets/icons/reader-next-chapter.svg"),

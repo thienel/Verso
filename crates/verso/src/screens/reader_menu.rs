@@ -82,6 +82,7 @@ pub struct ReaderMenu {
     tap_owner: Option<Rect>,
     scrub_origin: Option<f32>,
     kind: BookKind,
+    capabilities: [bool; 2],
     screen: Rect,
     has_return: bool,
     book_mode: bool,
@@ -189,6 +190,7 @@ impl ReaderMenu {
             tap_owner: None,
             scrub_origin: None,
             kind,
+            capabilities: [kind != BookKind::Comic; 2],
             screen,
             has_return,
             book_mode,
@@ -198,6 +200,44 @@ impl ReaderMenu {
     #[cfg(test)]
     pub fn navigation_rects(&self) -> [Rect; 3] {
         self.test_navigation_rects()
+    }
+    /// Remove unsupported document actions and reallocate the same toolbar.
+    pub fn set_capabilities(&mut self, search: bool, contents: bool) {
+        if self.capabilities == [search, contents] || self.progress.is_dragging() {
+            return;
+        }
+        let fresh = Self::compose(
+            &self.theme,
+            self.screen,
+            self.progress.value as usize,
+            self.progress.max as usize + 1,
+            self.kind,
+            self.rtl,
+            self.has_return,
+            self.book_mode,
+        );
+        self.tools = fresh.tools;
+        self.capabilities = [search, contents];
+        self.tools.retain(|tool| match tool.event {
+            MenuEvent::Search => search,
+            MenuEvent::Contents => contents,
+            _ => true,
+        });
+        let top = self.return_row.bottom().max(self.progress.bounds().bottom());
+        let panel = self.shell.rect();
+        let area = Rect::new(panel.x, top, panel.w, panel.bottom() - top);
+        let slots = if self.wide {
+            area.rows(self.tools.len(), 0)
+        } else {
+            area.inset_xy(self.theme.px(8.), 0).columns(self.tools.len(), 0)
+        };
+        for (tool, rect) in self.tools.iter_mut().zip(slots) {
+            tool.rect = rect;
+        }
+    }
+    #[cfg(feature = "desktop")]
+    pub fn capture_actions(&self) -> Vec<&'static str> {
+        self.tools.iter().map(|t| t.label).collect()
     }
     pub fn set_rtl(&mut self, rtl: bool) {
         self.rtl = rtl;
