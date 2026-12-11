@@ -5,7 +5,7 @@ use super::*;
 impl State {
     /// True when a new highlight or note can be saved now.
     pub fn can_save(&self) -> bool {
-        self.ready && !self.pending
+        self.ready && !self.pending && self.save_error.is_none()
     }
     /// Adds a highlight (with any note) and starts saving it; the caller
     /// starts a fresh resolution. Nothing changes when saving can't start.
@@ -13,6 +13,15 @@ impl State {
         if !self.can_save() {
             return Err(NOT_READY);
         }
+        if self
+            .collection
+            .records
+            .iter()
+            .any(|a| a.kind == Kind::Highlight && annotation.kind == Kind::Highlight && a.range == annotation.range)
+        {
+            return Ok(());
+        }
+        self.begin_edit();
         self.collection.add(annotation);
         self.save();
         Ok(())
@@ -29,6 +38,7 @@ impl State {
             return Ok(false);
         }
         let (id, new) = (old.id.clone(), old.with_note(note));
+        self.begin_edit();
         self.collection.replace(&id, new);
         self.save();
         Ok(true)
@@ -37,16 +47,7 @@ impl State {
     /// edit is a new record in the same place (like `set_note`), but it
     /// changes what pages paint, so a fresh resolution starts and the book
     /// thread renders the highlight's pages again. Ok(false): unchanged.
-    pub fn set_style(
-        &mut self,
-        index: usize,
-        style: Style,
-        color: Color,
-        generation: u64,
-        worker: &Worker,
-    ) -> Result<bool, &'static str> {
-        self.set_style_with(index, style, color, generation, &mut |c| worker.send(c))
-    }
+    #[cfg(test)]
     pub(super) fn set_style_with(
         &mut self,
         index: usize,
@@ -65,6 +66,7 @@ impl State {
             return Ok(false);
         }
         let (id, new) = (old.id.clone(), old.with_style(style, color));
+        self.begin_edit();
         self.collection.replace(&id, new);
         self.save();
         // The picked button is the confirmation; failures still show.
@@ -80,15 +82,20 @@ impl State {
         self.remove_with(index, generation, &mut |c| worker.send(c))
     }
     pub(super) fn remove_with(&mut self, index: usize, generation: u64, send: &mut dyn FnMut(Command)) -> bool {
+        if !self.can_save() {
+            return false;
+        }
         let Some(a) = self.collection.records.get(index) else { return false };
-        if a.kind == Kind::Bookmark && !self.resolving && self.resolved.len() == self.collection.records.len() {
+        let bookmark = a.kind == Kind::Bookmark;
+        let id = a.id.clone();
+        self.begin_edit();
+        if bookmark && !self.resolving && self.resolved.len() == self.collection.records.len() {
             self.remove_resolved(&[index]);
             self.save();
         } else {
-            let id = a.id.clone();
             self.collection.remove(&id);
             self.save();
-            self.resolve_with(generation, send);
+            let _ = (generation, send);
         }
         true
     }

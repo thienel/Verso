@@ -104,6 +104,8 @@ pub enum Icon {
     /// Home's Reading stats card (Lucide `bar-chart-2`).
     BarChart,
     /// The image viewer's zoom steps (Lucide `minus` and `plus`).
+    ViewerFit,
+    ViewerRotate,
     ZoomOut,
     ZoomIn,
     /// The image viewer's quarter turn (Lucide `rotate-cw-square`).
@@ -126,7 +128,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 92] = [
+    pub const ALL: [Icon; 94] = [
         Icon::PaginationPrevious,
         Icon::PaginationNext,
         Icon::PaginationFirst,
@@ -211,6 +213,8 @@ impl Icon {
         Icon::Power,
         Icon::Report,
         Icon::BarChart,
+        Icon::ViewerFit,
+        Icon::ViewerRotate,
         Icon::ZoomOut,
         Icon::ZoomIn,
         Icon::Rotate,
@@ -308,6 +312,8 @@ impl Icon {
             Icon::Power => include_str!("../../../../assets/icons/power.svg"),
             Icon::Report => include_str!("../../../../assets/icons/triangle-alert.svg"),
             Icon::BarChart => include_str!("../../../../assets/icons/bar-chart-2.svg"),
+            Icon::ViewerFit => include_str!("../../../../assets/icons/viewer-fit.svg"),
+            Icon::ViewerRotate => include_str!("../../../../assets/icons/viewer-rotate.svg"),
             Icon::ZoomOut => include_str!("../../../../assets/icons/minus.svg"),
             Icon::ZoomIn => include_str!("../../../../assets/icons/plus.svg"),
             Icon::Rotate => include_str!("../../../../assets/icons/rotate-cw-square.svg"),

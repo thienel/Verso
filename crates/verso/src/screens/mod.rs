@@ -99,6 +99,8 @@ pub struct RelayoutState {
     #[cfg(feature = "desktop")]
     pub panels: Option<panels::Resume>,
     pub contents: Option<contents::Resume>,
+    pub reader_notes: Option<reader::NotesResume>,
+    pub reader_image: Option<reader::ImageResume>,
     pub reader_search: Option<reader::search::Resume>,
     /// Presentation only: rebuild the headerless Reader Menu after rotation/font change.
     pub reader_menu: bool,

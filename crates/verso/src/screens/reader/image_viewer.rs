@@ -15,18 +15,10 @@ use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{FILL, INK, INK3, LINE, PAPER, Theme};
+use crate::ui::theme::{FILL, INK, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::IconButton;
 use picture::{Picture, ZOOMS};
-
-/// The bar's height and its buttons' size.
-const BAR_MM: f32 = 14.0;
-const BUTTON_MM: f32 = 10.0;
-/// The zoom label between − and +.
-const LABEL_MM: f32 = 14.0;
-/// The position box's longer side.
-const BOX_MM: f32 = 14.0;
 
 pub(super) struct ImageViewer {
     picture: Picture,
@@ -34,6 +26,7 @@ pub(super) struct ImageViewer {
     /// The bar (and the position box when zoomed) are shown.
     chrome: bool,
     bar: Rect,
+    fit: IconButton,
     zoom_out: IconButton,
     zoom_in: IconButton,
     rotate: IconButton,
@@ -44,35 +37,87 @@ pub(super) struct ImageViewer {
     drag: Option<Point>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    picture: picture::Resume,
+    chrome: bool,
+}
 impl ImageViewer {
     /// `image` on `screen`, trimmed when that helps, with the
     /// bar shown.
     pub fn new(image: ViewerImage, screen: Rect, t: &Theme) -> Self {
-        let bar_h = t.mm(BAR_MM);
-        let bar = Rect::new(screen.x, screen.bottom() - bar_h, screen.w, bar_h);
-        // Above the bar even while it's hidden, so hiding it never moves
-        // the picture and showing it never covers any.
-        let picture = Picture::new(image, Rect { h: screen.h - bar_h, ..screen });
-        let (size, gap) = (t.mm(BUTTON_MM), t.mm(2.0));
-        let button = |icon, x| {
-            let mut b = IconButton::new(icon);
-            b.place(Rect::new(x, bar.center().y - size / 2, size, size));
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let wide = screen.w > screen.h;
+        let bar = if wide {
+            Rect::new(screen.right() - t.px(76.), screen.y, t.px(76.), screen.h)
+        } else {
+            Rect::new(screen.x, screen.bottom() - t.px(56.), screen.w, t.px(56.))
+        };
+        let area = if wide { Rect { w: screen.w - bar.w, ..screen } } else { Rect { h: screen.h - bar.h, ..screen } };
+        let picture = Picture::new(image, area);
+        let size = t.px(44.);
+        let slot = |i: i32| {
+            if wide {
+                Rect::new(
+                    bar.center().x - size / 2,
+                    bar.y + size + (bar.h - size - 6 * size) / 2 + i * size,
+                    size,
+                    size,
+                )
+            } else {
+                Rect::new(
+                    bar.center().x - t.px(152.) + i * t.px(48.),
+                    bar.center().y - size / 2,
+                    if i == 5 { t.px(64.) } else { size },
+                    size,
+                )
+            }
+        };
+        let button = |icon, r| {
+            let mut b = IconButton::control(icon);
+            b.place(r);
             b
         };
-        let left = screen.x + t.margin;
-        let zoom_out = button(Icon::ZoomOut, left);
-        let label = Rect::new(left + size, bar.y, t.mm(LABEL_MM), bar.h);
-        let zoom_in = button(Icon::ZoomIn, label.right());
-        let close = button(Icon::Close, screen.right() - t.margin - size);
-        let trim = picture.can_trim().then(|| button(Icon::Crop, close.rect().x - gap - size));
-        let rotate_x = trim.as_ref().map_or(close.rect().x, |b| b.rect().x) - gap - size;
-        let rotate = button(Icon::Rotate, rotate_x);
+        let fit = button(Icon::ViewerFit, slot(0));
+        let zoom_out = button(Icon::ZoomOut, slot(1));
+        let label = slot(2);
+        let zoom_in = button(Icon::ZoomIn, slot(3));
+        let rotate = button(Icon::ViewerRotate, slot(4));
+        let mut trim = button(Icon::Crop, slot(5));
+        trim.enabled = picture.can_trim();
+        let trim = Some(trim);
+        let close = button(
+            Icon::Close,
+            Rect::new(if wide { bar.center().x - size / 2 } else { screen.right() - t.px(46.) }, screen.y, size, size),
+        );
         let mut viewer =
-            Self { picture, screen, chrome: true, bar, zoom_out, zoom_in, rotate, trim, close, label, drag: None };
+            Self { picture, screen, chrome: true, bar, fit, zoom_out, zoom_in, rotate, trim, close, label, drag: None };
         viewer.enable();
         viewer
     }
 
+    pub fn resume(&self) -> Resume {
+        Resume { picture: self.picture.resume(), chrome: self.chrome }
+    }
+    pub fn restore(r: &Resume, screen: Rect, t: &Theme) -> Self {
+        let mut v = Self::new(
+            ViewerImage { width: 1, height: 1, pixels: crate::document::ViewerPixels::Gray8(vec![255]) },
+            screen,
+            t,
+        );
+        let area = if screen.w > screen.h {
+            Rect { w: screen.w - v.bar.w, ..screen }
+        } else {
+            Rect { h: screen.h - v.bar.h, ..screen }
+        };
+        v.picture = Picture::restore(&r.picture, area);
+        v.chrome = r.chrome;
+        if let Some(trim) = &mut v.trim {
+            trim.enabled = v.picture.can_trim();
+        }
+        v.enable();
+        v
+    }
     /// − and + stop at the ends of the zoom steps.
     fn enable(&mut self) {
         let zoom = self.picture.zoom();
@@ -81,7 +126,9 @@ impl ImageViewer {
     }
 
     fn buttons(&mut self) -> impl Iterator<Item = &mut IconButton> {
-        [&mut self.zoom_out, &mut self.zoom_in, &mut self.rotate, &mut self.close].into_iter().chain(self.trim.as_mut())
+        [&mut self.fit, &mut self.zoom_out, &mut self.zoom_in, &mut self.rotate, &mut self.close]
+            .into_iter()
+            .chain(self.trim.as_mut())
     }
 
     fn pressed(&mut self) -> Vec<bool> {
@@ -91,7 +138,7 @@ impl ImageViewer {
     /// Handles a touch; true when the viewer closes.
     pub fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
         if let Gesture::Down(p) = *g {
-            self.drag = (!self.chrome || !self.bar.contains(p)).then_some(p);
+            self.drag = (!self.chrome || (!self.bar.contains(p) && !self.close.rect().contains(p))).then_some(p);
         }
         if self.chrome {
             let before = self.pressed();
@@ -103,11 +150,13 @@ impl ImageViewer {
                 tapped(&mut self.close),
             );
             let trim = self.trim.as_mut().is_some_and(tapped);
+            let fit = tapped(&mut self.fit);
             if close {
                 cx.refresh(self.screen, RefreshMode::Clean);
                 return true;
             }
             let changed = match () {
+                _ if fit => self.picture.fit(),
                 _ if out || zin => self.picture.step_zoom(zin),
                 _ if rotate => {
                     self.picture.rotate();
@@ -146,6 +195,10 @@ impl ImageViewer {
         false
     }
 
+    pub fn capture_state(&self) -> serde_json::Value {
+        let rect = |r: Rect| [r.x, r.y, r.w, r.h];
+        serde_json::json!({"zoom":ZOOMS[self.picture.zoom()],"rotated":self.picture.rotated(),"trimmed":self.picture.trimmed(),"chrome":self.chrome,"crop":rect(self.picture.view().crop),"dest":rect(self.picture.view().dest),"fit":rect(self.fit.rect()),"in":rect(self.zoom_in.rect()),"out":rect(self.zoom_out.rect()),"rotate":rect(self.rotate.rect()),"trim":self.trim.as_ref().map(|b|rect(b.rect())),"close":rect(self.close.rect())})
+    }
     #[cfg(test)]
     pub fn close_rect(&self) -> Rect {
         self.close.rect()
@@ -153,14 +206,12 @@ impl ImageViewer {
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.picture.draw(cx.canvas);
-        let t = cx.theme;
+        let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
         cx.fill(self.bar, PAPER);
         if !self.chrome {
             return;
         }
-        if let Some(visible) = self.picture.visible() {
-            self.draw_position(cx, visible);
-        }
+
         cx.fill(Rect { h: t.hairline, ..self.bar }, LINE);
         if let Some(trim) = &self.trim
             && self.picture.trimmed()
@@ -169,33 +220,35 @@ impl ImageViewer {
             // On: the margins are cut.
             cx.canvas.fill_rounded_rect(trim.rect(), t.radius, FILL);
         }
-        for b in self.buttons() {
+        for b in [&mut self.fit, &mut self.zoom_out, &mut self.zoom_in, &mut self.rotate, &mut self.close] {
             b.draw(cx);
+        }
+        if let Some(trim) = &self.trim {
+            let r = trim.rect();
+            let icon = t.px(18.);
+            cx.icon(
+                Icon::Crop,
+                Rect::new(r.x, r.center().y - icon / 2, icon, icon),
+                icon,
+                if trim.enabled { INK } else { crate::ui::theme::DISABLED_TEXT },
+            );
+            if self.screen.w < self.screen.h {
+                cx.line(
+                    if self.picture.trimmed() { "Restore" } else { "Trim" },
+                    t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(11.)),
+                    Rect::new(r.x + icon, r.y, r.w - icon, r.h),
+                    HAlign::Center,
+                );
+            }
         }
         let zoom = ZOOMS[self.picture.zoom()];
         let label = if zoom == 1.0 { "Fit".to_owned() } else { format!("{zoom}×") };
-        cx.line(&label, t.button.gray(INK), self.label, HAlign::Center);
-    }
-
-    /// A small box in the top right corner: the whole picture, with the part
-    /// on screen filled.
-    fn draw_position(&self, cx: &mut DrawCx, [x, y, w, h]: [f32; 4]) {
-        let t = cx.theme;
-        let (sw, sh) = self.picture.shown_size();
-        let longest = t.mm(BOX_MM) as f32;
-        let scale = longest / sw.max(sh).max(1) as f32;
-        let size = |v: i32| ((v as f32 * scale).round() as i32).max(t.mm(3.0));
-        let (bw, bh) = (size(sw), size(sh));
-        let outer = Rect::new(self.screen.right() - t.mm(3.0) - bw, self.screen.y + t.mm(3.0), bw, bh);
-        let inner = Rect::new(
-            outer.x + (x * bw as f32).round() as i32,
-            outer.y + (y * bh as f32).round() as i32,
-            ((w * bw as f32).round() as i32).max(2),
-            ((h * bh as f32).round() as i32).max(2),
+        cx.line(
+            &label,
+            t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(14.)).gray(INK),
+            self.label,
+            HAlign::Center,
         );
-        cx.fill(outer.inset(-t.border), PAPER);
-        cx.fill(inner, INK3);
-        cx.canvas.stroke_rounded_rect(outer, 0.0, t.border as f32, INK);
     }
 }
 
@@ -291,5 +344,29 @@ mod tests {
         play(&mut v, &t, &[Gesture::Down(to), Gesture::LongPress(to), Gesture::Move(from), Gesture::End(from)]);
         assert_eq!(v.picture.view(), before);
         assert!(v.chrome, "a drag isn't a tap");
+    }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+    #[test]
+    fn orientation_rebuild_preserves_zoom_rotation_trim_and_hidden_chrome() {
+        let t = Theme::for_dpi(167);
+        let image =
+            ViewerImage { width: 400, height: 300, pixels: crate::document::ViewerPixels::Gray8(vec![120; 400 * 300]) };
+        let mut v = ImageViewer::new(image, Rect::new(0, 0, 600, 800), &t);
+        v.picture.step_zoom(true);
+        v.picture.step_zoom(true);
+        v.picture.rotate();
+        v.chrome = false;
+        let resume = v.resume();
+        let wide = ImageViewer::restore(&resume, Rect::new(0, 0, 800, 600), &t);
+        assert_eq!(wide.picture.zoom(), 2);
+        assert!(wide.picture.rotated());
+        assert!(!wide.chrome);
+        let view = wide.picture.view();
+        assert!(view.dest.right() <= wide.bar.x);
+        assert_eq!(wide.picture.trimmed(), v.picture.trimmed());
     }
 }

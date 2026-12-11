@@ -24,7 +24,11 @@ fn prepared_highlights_preserve_cached_pixels_and_cap_patch_memory() {
             let inside = x < 10 && y < 10 || (5..15).contains(&x) && (5..15).contains(&y);
             assert_eq!(
                 canvas.gray_data()[y * 20 + x],
-                if inside { source[y * 20 + x].min(210) } else { source[y * 20 + x] }
+                if inside {
+                    source[y * 20 + x].min(if (5..10).contains(&x) && (5..10).contains(&y) { 191 } else { 229 })
+                } else {
+                    source[y * 20 + x]
+                }
             );
         }
     }
@@ -48,7 +52,11 @@ fn marks_merge_only_with_their_own_style_and_colour() {
     ];
     for (mode, patched) in [(ColorMode::Gray8, true), (ColorMode::Color32, false)] {
         let bands = Paint::prepare(rects.into_iter(), &[255; 400], (40, 10), mode, false);
-        let got: Vec<_> = bands.iter().map(|b| ((b.style, b.color), b.rect, !b.pixels.is_empty(), b.text)).collect();
+        let base = if mode == ColorMode::Gray8 { &bands[..bands.len() - 1] } else { &bands[..] };
+        if mode == ColorMode::Gray8 {
+            assert_eq!((bands.last().unwrap().rect, bands.last().unwrap().shade), (Rect::new(5, 0, 5, 10), 191));
+        }
+        let got: Vec<_> = base.iter().map(|b| ((b.style, b.color), b.rect, !b.pixels.is_empty(), b.text)).collect();
         assert_eq!(
             got,
             [
@@ -63,6 +71,7 @@ fn marks_merge_only_with_their_own_style_and_colour() {
 #[test]
 fn lines_sit_on_the_text_line_or_else_the_rectangle_on_every_canvas() {
     let mark = |style, y, h, baseline: Option<i32>, whole| Paint {
+        shade: 229,
         rect: Rect::new(0, y, 20, h),
         pixels: Vec::new(),
         style,

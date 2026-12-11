@@ -20,6 +20,8 @@ struct Fitted {
 pub(super) struct SelectionState {
     pub selected: Option<Selection>,
     pub extending: bool,
+    before_extend: Option<Selection>,
+    restoring: bool,
     needs_quote: bool,
     pending: Option<SelectionRequest>,
     next_id: u64,
@@ -39,6 +41,8 @@ pub(super) struct SelectionState {
 impl SelectionState {
     pub fn clear(&mut self) {
         self.extending = false;
+        self.restoring = false;
+        self.before_extend = None;
         self.needs_quote = false;
         self.selected = None;
         self.pending = None;
@@ -48,6 +52,9 @@ impl SelectionState {
         self.released = false;
     }
 
+    pub fn preserves_page_selection(&self) -> bool {
+        self.extending || self.restoring
+    }
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -75,8 +82,9 @@ impl SelectionState {
     /// Whether a touch at `p` would grab one of the selection's handles.
     /// `cover` is an overlay over the page: see `handles`.
     pub fn on_handle(&self, p: Point, theme: &crate::ui::theme::Theme, cover: Option<Rect>) -> bool {
-        self.handles(theme.mm(1.2).max(2), cover)
-            .is_some_and(|handles| handles.iter().any(|(center, _)| center.distance(p) <= theme.mm(4.0) as f32))
+        self.handles(theme.px(4.5).max(2), cover).is_some_and(|handles| {
+            handles.iter().any(|(center, _)| Rect::centered(*center, theme.px(44.), theme.px(44.)).contains(p))
+        })
     }
 
     fn finish(&mut self, context: SelectionRequest, worker: &Worker) {
@@ -120,6 +128,7 @@ impl SelectionState {
         true
     }
     pub fn extend(&mut self) {
+        self.before_extend = self.selected.clone();
         self.extending = true;
         self.released = false;
         // A dragged handle left the anchor at the other end only: the
@@ -128,7 +137,25 @@ impl SelectionState {
             self.anchor = Some(s.range.clone());
         }
     }
+    pub fn cancel_extend(&mut self) -> Option<(usize, crate::document::Position)> {
+        let previous = self.before_extend.take()?;
+        let destination = (previous.start_page, previous.range.start.clone());
+        self.pending = None;
+        self.queued = None;
+        self.extending = false;
+        self.restoring = true;
+        self.anchor = Some(previous.range.clone());
+        self.selected = Some(previous);
+        Some(destination)
+    }
     pub fn page(&mut self, context: SelectionRequest, worker: &Worker) {
+        if self.restoring {
+            self.restoring = false;
+            if let Some(s) = &self.selected {
+                self.request(context, SelectionQuery::Geometry(s.range.clone()), worker);
+            }
+            return;
+        }
         if !self.extending {
             self.clear();
             return;
@@ -181,18 +208,42 @@ impl SelectionState {
         ])
     }
 
-    pub fn draw(&self, cx: &mut DrawCx, cover: Option<Rect>) {
-        let Some(selection) = &self.selected else { return };
-        for rect in &selection.rects {
-            cx.canvas.invert_rect(*rect);
+    pub fn draw_fill(&self, cx: &mut DrawCx, page: &crate::document::thread::Page) {
+        let Some(s) = &self.selected else { return };
+        let width = cx.canvas.width() as usize;
+        for r in &s.rects {
+            let Some(r) = r.intersect(&cx.canvas.bounds()) else { continue };
+            if page.color == crate::gfx::ColorMode::Gray8 {
+                let mut patch = Vec::with_capacity((r.w * r.h) as usize);
+                let shade = if page.dark { 170 } else { 212 };
+                for y in r.y..r.bottom() {
+                    let start = y as usize * width + r.x as usize;
+                    patch.extend(page.pixels[start..start + r.w as usize].iter().map(|v| (*v).min(shade)));
+                }
+                cx.canvas.blit_gray(r, &patch, r.w as usize);
+            } else {
+                cx.canvas.shade_rect(r, 212);
+            }
         }
-        let radius = cx.theme.mm(1.2).max(2);
+    }
+    pub fn draw(&self, cx: &mut DrawCx, cover: Option<Rect>) {
+        let Some(_selection) = &self.selected else { return };
+        let reference = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
+        let radius = reference.px(4.5).max(2);
         if let Some(handles) = self.handles(radius, cover) {
             for (center, target) in handles {
                 if center.x < 0 {
                     continue;
                 }
-                cx.fill(Rect::new(center.x - 1, target.y.min(center.y), 3, (center.y - target.y).abs()), 0);
+                cx.fill(
+                    Rect::new(
+                        center.x - reference.px(1.),
+                        target.y.min(center.y),
+                        reference.px(2.),
+                        (center.y - target.y).abs(),
+                    ),
+                    0,
+                );
                 cx.canvas.fill_circle(center.x as f32, center.y as f32, radius as f32, 0);
             }
         }
@@ -234,12 +285,15 @@ impl SelectionState {
                 self.captured = true;
                 self.dragging = false;
                 self.moved = false;
-                let radius = cx.theme.mm(1.2).max(2);
+                let reference = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.screen));
+                let radius = reference.px(4.5).max(2);
                 let handle = self.handles(radius, None).and_then(|handles| {
                     handles
                         .into_iter()
                         .enumerate()
-                        .filter(|(_, (center, _))| center.distance(p) <= cx.theme.mm(4.0) as f32)
+                        .filter(|(_, (center, _))| {
+                            Rect::centered(*center, reference.px(44.), reference.px(44.)).contains(p)
+                        })
                         .min_by(|(_, (a, _)), (_, (b, _))| a.distance(p).total_cmp(&b.distance(p)))
                 });
                 if let Some((index, (_, target))) = handle {

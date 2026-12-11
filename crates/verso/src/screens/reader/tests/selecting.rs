@@ -436,7 +436,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
         })
     };
     let bar = open(&mut r);
-    assert_eq!(bar.y, lines[1].bottom() + theme.mm(4.5), "below the passage, clear of its handles");
+    assert_eq!(bar.bottom(), r.screen.bottom(), "frozen bottom dock when clear of the passage");
     // The end handle beside the bar closes it and drags the selection.
     let handle = Point::new(lines[1].right(), lines[1].bottom() + theme.mm(1.2));
     assert!(!bar.contains(handle));
@@ -475,46 +475,31 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     tap(&mut r, Point::new(300, 700));
     assert!(matches!(r.overlay, Overlay::None));
     assert!(r.selection.selected.is_none());
-    // A long-press on Highlight opens the style picker: a tap elsewhere
-    // returns to the bar with the selection kept, and a style saves the
-    // highlight with the remembered colour and is remembered.
-    use crate::annotations::{Color, Style};
+    // Highlight retains the native remembered mark, with no unapproved
+    // style controls. The selection remains until the durable acknowledgement.
     let book = crate::library::selection_tests::book(1);
     r.annotations.service =
         Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     open(&mut r);
-    let picker = |r: &Reader| match &r.overlay {
-        Overlay::SelectionActions(bar) => bar.picker().map(|p| p.style_rect(Style::Strikethrough).center()),
-        _ => panic!("no passage bar"),
-    };
     let highlight = match &r.overlay {
-        Overlay::SelectionActions(bar) => bar.cell(SelectionAction::Highlight).center(),
+        Overlay::SelectionActions(b) => b.cell(SelectionAction::Highlight).center(),
         _ => unreachable!(),
     };
-    let hold = |r: &mut Reader| {
-        test_cx(&theme, |cx| {
-            for g in [Gesture::Down(highlight), Gesture::LongPress(highlight), Gesture::End(highlight)] {
-                r.on_gesture(g, cx);
-            }
-        })
-    };
-    hold(&mut r);
-    assert!(picker(&r).is_some());
-    let (away, mut redrawn) = (Point::new(300, 700), false);
-    test_cx(&theme, |cx| {
-        r.on_gesture(Gesture::Down(away), cx);
-        r.on_gesture(Gesture::Tap(away), cx);
-        redrawn = *cx.needs_redraw;
-    });
-    assert!(picker(&r).is_none() && r.selection.selected.is_some() && redrawn, "back to the bar");
-    hold(&mut r);
-    let strikethrough = picker(&r).expect("the style picker");
-    tap(&mut r, strikethrough);
-    assert!(matches!(r.overlay, Overlay::None));
-    let saved = r.annotations.collection.records.last().unwrap();
-    assert_eq!((saved.style, saved.color), (Style::Strikethrough, Color::Yellow));
-    assert_eq!(r.store.settings().highlight.style, Style::Strikethrough);
+    tap(&mut r, highlight);
+    assert!(r.annotations.pending && r.selection.selected.is_some());
+    tap(&mut r, Point::new(300, 700));
+    assert!(r.selection.selected.is_some(), "required save keeps selection ownership");
+    let id = r.annotations.collection.records[0].id.clone();
+    r.annotations.apply(crate::annotations::worker::Reply::Saved(Err("disk".into())), 1, &mut |_| {});
+    test_cx(&theme, |cx| r.annotations_saved(cx));
+    assert!(r.selection.selected.is_some());
+    r.annotations.save();
+    r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
+    test_cx(&theme, |cx| r.annotations_saved(cx));
+    assert!(r.selection.selected.is_none());
+    assert_eq!(r.annotations.collection.records.len(), 1);
+    assert_eq!(r.annotations.collection.records[0].id, id);
     r.annotations.service = None;
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
@@ -560,9 +545,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     r.search_bar = search_bar;
     // Done, the third button, ends extending with the passage still
     // selected and opens the usual passage actions for it.
-    let gap = theme.mm(2.0);
-    let w = (r.screen.w - 2 * theme.margin - 3 * gap) / 4;
-    let done = crate::geom::Point::new(theme.margin + 2 * (w + gap) + w / 2, r.screen.h - theme.mm(10.0));
+    let done = r.extension.as_ref().unwrap().button_rect(2).center();
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(done), cx);
         r.on_gesture(Gesture::Tap(done), cx);
@@ -574,7 +557,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
     // Cancel is the fourth extension button, at the right end of the strip.
-    let p = crate::geom::Point::new(530, r.screen.h - theme.mm(10.0));
+    let p = r.extension.as_ref().unwrap().button_rect(3).center();
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
@@ -582,9 +565,39 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     assert!(!r.selection.extending && r.extension.is_none());
     assert!(r.search_bar.is_some());
     assert_eq!(r.search.query, "search");
-    let restored = draw(&mut r);
-    r.search_bar = None;
-    assert_ne!(restored, draw(&mut r), "the retained search bar is visible again");
+    assert!(r.selection.selected.is_some(), "Cancel restores the earlier range");
+    assert!(matches!(r.overlay, Overlay::SelectionActions(_)), "actions return without erasing selection");
+}
+
+#[test]
+fn cancelled_extension_survives_the_origin_page_presentation() {
+    use crate::document::{Selection, TextRange};
+    let (mut r, commands) = test_reader("extend-restore");
+    let t = Theme::for_dpi(150);
+    r.pages = 10;
+    r.target = 0;
+    r.shown = Some(test_page(1, 0));
+    r.layout = LayoutState::Idle { trying: false };
+    let range = TextRange { start: Position("a".into()), end: Position("b".into()) };
+    r.selection.selected = Some(Selection {
+        range: range.clone(),
+        text: "two words".into(),
+        rects: vec![Rect::new(30, 50, 100, 20)],
+        start_page: 0,
+        start_visible: true,
+        end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        context: None,
+    });
+    r.selection.extend();
+    r.target = 1;
+    test_cx(&t, |cx| r.display(test_page(1, 1), cx));
+    assert!(r.selection.cancel_extend().is_some());
+    r.target = 0;
+    test_cx(&t, |cx| r.display(test_page(1, 0), cx));
+    assert_eq!(r.selection.selected.as_ref().unwrap().range, range);
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Select { query: SelectionQuery::Geometry(_), .. })));
 }
 
 #[test]
@@ -799,49 +812,89 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
 }
 
 #[test]
-fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highlight() {
+fn editing_a_note_preserves_unexposed_style_and_waits_for_acknowledgement() {
     use crate::annotations::{Color, Style};
     let theme = Theme::for_dpi(150);
-    let (mut r, commands) = test_reader("highlight-style");
-    let book = crate::library::selection_tests::book(1);
-    r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+    let (mut r, _) = test_reader("note-style");
     r.annotations.ready = true;
-    let range = crate::document::TextRange { start: Position("/a".into()), end: Position("/b".into()) };
-    r.annotations.collection.add(crate::annotations::Annotation {
+    let a = crate::annotations::Annotation {
         version: 1,
         kind: crate::annotations::Kind::Highlight,
-        style: Style::Highlight,
+        style: Style::Underline,
         color: Color::Blue,
+        id: "styled".into(),
+        book: "book".into(),
+        fingerprint: String::new(),
+        range: crate::document::TextRange { start: Position("/a".into()), end: Position("/b".into()) },
+        quotation: "words".into(),
+        created: String::new(),
+        chapter: String::new(),
+        note: Some("old".into()),
+        provenance: None,
+    };
+    r.annotations.collection.add(a);
+    test_cx(&theme, |cx| {
+        r.open_highlights(None, cx);
+        if let Overlay::Highlights(v) = &mut r.overlay {
+            v.edit_note(annotations::NoteTarget::Existing(0), &r.annotations, &theme);
+        }
+        r.annotation_event(annotations::Event::SaveNote(annotations::NoteTarget::Existing(0), "new".into()), cx);
+        r.annotations_saved(cx);
+    });
+    assert!(matches!(&r.overlay,Overlay::Highlights(v) if v.editing_note()));
+    let a = &r.annotations.collection.records[0];
+    assert_eq!((a.style, a.color), (Style::Underline, Color::Blue));
+    r.annotations.pending = false;
+    test_cx(&theme, |cx| r.annotations_saved(cx));
+    assert!(matches!(&r.overlay,Overlay::Highlights(v) if !v.editing_note()));
+}
+
+#[test]
+fn annotation_navigation_commits_return_only_after_success_and_close_cancels_it() {
+    use crate::annotations::{Annotation, Kind};
+    let t = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("annotation-jump");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.shown = Some(test_page(1, 3));
+    r.target = 3;
+    r.navigation_presented();
+    r.annotations.ready = true;
+    r.annotations.collection.add(Annotation {
+        version: 1,
+        kind: Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
         id: "h".into(),
         book: "book".into(),
         fingerprint: String::new(),
-        range: range.clone(),
+        range: crate::document::TextRange { start: Position("target".into()), end: Position("end".into()) },
         quotation: "words".into(),
         created: String::new(),
         chapter: String::new(),
         note: None,
         provenance: None,
     });
-    let _: Vec<_> = commands.try_iter().collect();
-    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Style(0, Style::Underline, Color::Blue), cx));
-    assert_eq!(r.annotations.collection.records[0].style, Style::Underline);
-    assert!(r.annotations.pending && commands.try_iter().any(|c| matches!(c, Command::Resolve { .. })));
-    let mark = r.store.settings().highlight;
-    assert_eq!((mark.style, mark.color), (Style::Underline, Color::Yellow), "only what was picked");
-    r.selection.selected = Some(crate::document::Selection {
-        text: "new".into(),
-        range,
-        rects: vec![],
-        start_page: 0,
-        start_visible: true,
-        end_visible: true,
-        start_rtl: false,
-        end_rtl: false,
-        context: None,
+    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(8), last: 8 }];
+    test_cx(&t, |cx| {
+        r.open_highlights(None, cx);
+        r.annotation_event(annotations::Event::Jump(0), cx);
     });
-    let next = r.draft(r.store.settings().highlight).unwrap();
-    assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));
-    r.annotations.service = None;
-    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+    let failed = r.jump;
+    assert!(r.back.is_none() && r.annotation_jump.is_some());
+    test_cx(&t, |cx| r.receive(Reply::JumpFailed { generation: 1, jump: failed, message: "missing".into() }, cx));
+    assert!(r.back.is_none() && matches!(r.overlay, Overlay::Highlights(_)));
+    test_cx(&t, |cx| r.annotation_event(annotations::Event::Jump(0), cx));
+    let cancelled = r.jump;
+    test_cx(&t, |cx| {
+        r.annotation_event(annotations::Event::Close, cx);
+        r.receive(Reply::Jumped { jump: cancelled, page: test_page(1, 8) }, cx);
+    });
+    assert!(r.back.is_none());
+    assert_eq!(r.target, 3);
+    test_cx(&t, |cx| r.annotation_event(annotations::Event::Jump(0), cx));
+    let successful = r.jump;
+    test_cx(&t, |cx| r.receive(Reply::Jumped { jump: successful, page: test_page(1, 8) }, cx));
+    assert_eq!(r.back.as_ref().map(|o| o.page), Some(3));
+    assert_eq!(r.target, 8);
 }

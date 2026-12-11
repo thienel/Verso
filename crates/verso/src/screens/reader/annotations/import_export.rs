@@ -21,7 +21,7 @@ impl State {
         let mut resolved_pages = Vec::new();
         let mut book_pages = Vec::new();
         for i in self.ordered() {
-            if let Some(r) = self.collection.records.get(i) {
+            if let Some(r) = self.visible_records().get(i) {
                 let p = pages.get(i).copied().flatten();
                 let book_page = p.and_then(|p| page_map.format_page(p));
                 records.push(r.clone());
@@ -109,7 +109,14 @@ impl State {
     pub fn preview_counts(&self) -> ImportCounts {
         let Some(p) = &self.preview else { return ImportCounts::default() };
         let unresolved = self.preview_unresolved();
-        let mut counts = ImportCounts { duplicates: p.duplicates, unsupported: p.unsupported, ..Default::default() };
+        let mut eligible = self.collection.clone();
+        let updates = crate::annotations::import::restyle(&mut eligible, &p.restyles);
+        let mut counts = ImportCounts {
+            duplicates: p.duplicates.saturating_sub(updates),
+            updates,
+            unsupported: p.unsupported,
+            ..Default::default()
+        };
         for (a, lost) in p.records.iter().zip(unresolved) {
             match (a.kind, lost) {
                 (Kind::Highlight, false) => counts.highlights += 1,
@@ -138,11 +145,14 @@ impl State {
         self.confirm_with(generation, &mut |c| worker.send(c));
     }
     pub(super) fn confirm_with(&mut self, generation: u64, send: &mut dyn FnMut(Command)) {
-        if self.importing {
+        if self.importing || !self.can_save() || self.resolving {
             return;
         }
         let unresolved = self.preview_unresolved();
+        let counts = self.preview_counts();
         if let Some(p) = self.preview.take() {
+            self.import_saved = Some(counts);
+            self.begin_edit();
             for (i, a) in p.records.into_iter().enumerate() {
                 if a.kind == Kind::Bookmark && unresolved[i] {
                     continue;
@@ -151,7 +161,7 @@ impl State {
             }
             crate::annotations::import::restyle(&mut self.collection, &p.restyles);
             self.save();
-            self.resolve_with(generation, send);
+            let _ = (generation, send);
         }
     }
 }
@@ -161,12 +171,13 @@ impl State {
 pub(super) fn import_summary(c: &ImportCounts) -> String {
     let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut text = format!(
-        "New: {}, {} · {} already imported · {} unresolved · {} unsupported",
+        "New: {}, {} · {} already imported · {} unresolved · {} unsupported · {} style updates",
         count(c.highlights, "highlight", "highlights"),
         count(c.bookmarks, "bookmark", "bookmarks"),
         c.duplicates,
         c.unresolved_highlights + c.unresolved_bookmarks,
         c.unsupported,
+        c.updates,
     );
     // One paragraph after the counts, so the text stays clear of the
     // Confirm button on 6" screens in landscape.

@@ -63,6 +63,7 @@ pub struct Button {
     pub check: bool,
     choice: bool,
     foundation: bool,
+    content_padding: Option<i32>,
     leading_icon: bool,
     rect: Rect,
     hit: Rect,
@@ -80,6 +81,7 @@ impl Button {
             check: false,
             choice: false,
             foundation: false,
+            content_padding: None,
             leading_icon: false,
             rect: Rect::default(),
             hit: Rect::default(),
@@ -90,6 +92,12 @@ impl Button {
     /// Frozen rectangular control, with measured labels at their semantic size.
     pub fn control(label: impl Into<String>, kind: ButtonKind) -> Self {
         Self { foundation: true, ..Self::new(label, kind) }
+    }
+
+    /// Local frozen text actions can reserve their own content inset while
+    /// retaining independent visual and touch bounds.
+    pub fn content_padding(&mut self, pixels: i32) {
+        self.content_padding = Some(pixels);
     }
 
     /// Header Back uses a leading glyph; incumbent text actions keep theirs trailing.
@@ -252,8 +260,11 @@ impl Button {
         let r = if self.foundation && self.check { Rect { w: r.w - t.px(32.0), ..r } } else { r };
         let style = style.gray(fg);
         let Some(icon) = self.icon else {
-            let (style, pad) =
-                if self.foundation { (style, t.px(12.0)) } else { fit_label(cx.text, &self.label, style, r.w, t) };
+            let (style, pad) = if self.foundation {
+                (style, self.content_padding.unwrap_or_else(|| t.px(12.0)))
+            } else {
+                fit_label(cx.text, &self.label, style, r.w, t)
+            };
             cx.line(&self.label, style, r.inset_xy(pad, 0), HAlign::Center);
             return;
         };

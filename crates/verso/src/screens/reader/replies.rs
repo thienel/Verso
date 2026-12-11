@@ -81,6 +81,9 @@ impl Reader {
                 if page.generation == self.cache.generation && jump == self.jump && jump != 0 =>
             {
                 self.search_jump_arrived(jump, (page.generation, page.number, page.part));
+                if let Some((_, origin)) = self.annotation_jump.take().filter(|(id, _)| *id == jump) {
+                    self.back = origin;
+                }
                 if self.pending_tool_jump.take() == Some(jump) {
                     self.overlay = Overlay::None;
                 }
@@ -112,6 +115,7 @@ impl Reader {
             Reply::JumpFailed { generation, jump, message }
                 if generation == self.cache.generation && jump == self.jump && jump != 0 =>
             {
+                self.annotation_jump = None;
                 let search_returning = self.search_returning();
                 self.search.pending = None;
                 self.pending_tool_jump = None;
@@ -476,7 +480,7 @@ impl Reader {
         self.page_status = (turn == Turn::Forward).then_some(paging::PageStatus::TurnedForward);
         self.bars.stepping = false;
         self.bars.live_due = true;
-        if !self.selection.extending {
+        if !self.selection.preserves_page_selection() {
             self.selection.clear();
         }
         self.highlight = None;
@@ -498,7 +502,7 @@ impl Reader {
         }
         self.shown = Some(page.clone());
         self.pill_shown(cx);
-        if self.selection.extending
+        if self.selection.preserves_page_selection()
             && let Some(context) = self.selection_context()
         {
             self.selection.page(context, &self.worker);

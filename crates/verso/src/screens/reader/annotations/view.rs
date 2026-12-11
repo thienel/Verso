@@ -1,30 +1,26 @@
-//! The Notes overlay: building it, its rows and moving between its modes.
-
+//! Notes sessions retain their filter, collection page and caller while the
+//! durable annotation worker owns edits. No page label is an annotation ID.
 use super::*;
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::widgets::pager::{
+    collection::{Bounds, Collection},
+    universal::UniversalPagination,
+};
 
-/// A bookmark's opening words for its row and details, or what stands in
-/// for them on a page without text.
 pub(super) fn bookmark_label(opening: &str) -> String {
     let words = opening.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() { "A page without text".into() } else { format!("{words}…") }
 }
-pub(super) fn format_page_status(screen_page: usize, numbering: PageNumbering<'_>) -> String {
+pub(super) fn format_page_status(page: usize, numbering: PageNumbering<'_>) -> String {
     match numbering.mode {
-        PageNumbers::Book => numbering.reference_label(screen_page),
-        PageNumbers::Screen => {
-            if let Some(label) = numbering.map.format_page(screen_page) {
-                format!("p. {} (book {})", screen_page + 1, label)
-            } else {
-                format!("p. {}", screen_page + 1)
-            }
-        }
+        PageNumbers::Book => numbering.reference_label(page),
+        PageNumbers::Screen => numbering
+            .map
+            .format_page(page)
+            .map_or_else(|| format!("p. {}", page + 1), |s| format!("p. {} (book {s})", page + 1)),
     }
 }
-
 impl View {
-    /// The Notes list, or (`ids`) just the highlights under a tap. It opens
-    /// on the pager page holding the entry nearest page `here`. A `color`
-    /// screen also picks and filters by colour.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         t: &Theme,
@@ -34,286 +30,330 @@ impl View {
         ids: Option<Vec<usize>>,
         here: Option<usize>,
         layouts: &[KeyboardLayout],
-        color: bool,
+        _color: bool,
     ) -> Self {
-        let mut top = TopBar::new("Notes", true);
-        top.place(screen, t);
+        let theme = t.with_reference(ReferenceViewport::new(screen));
+        let t = &theme;
+        let mut close = crate::ui::widgets::IconButton::control(Icon::Close);
+        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
         let mut pager = Pager::new(1);
-        pager.place(Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0)), t);
-        let gap = t.mm(3.0);
-        let width = (screen.w - 2 * t.margin - gap) / 2;
-        let left = |y| Rect::new(t.margin, y, width, t.target);
-        let right = |y| Rect::new(screen.w - t.margin - width, y, width, t.target);
-        let mut import = Button::new("Import from KOReader", ButtonKind::Secondary);
-        import.place(left(t.top_bar + t.mm(2.0)), t);
-        let mut export = Button::new("Export", ButtonKind::Secondary);
-        export.place(right(t.top_bar + t.mm(2.0)), t);
-        let mut primary = Button::new("Jump to passage", ButtonKind::Primary);
-        let mut remove = Button::new("Remove", ButtonKind::Secondary);
-        let y = pager.rect().y - t.target - gap;
-        primary.place(left(y), t);
-        remove.place(right(y), t);
-        let mut edit_note = Button::new("Add note", ButtonKind::Secondary);
-        let mut delete_note = Button::new("Delete note", ButtonKind::Secondary);
-        let note_y = y - t.target - gap;
-        edit_note.place(left(note_y), t);
-        delete_note.place(right(note_y), t);
-        let mut save_note = Button::new("Save", ButtonKind::Primary);
-        let mut cancel_note = Button::new("Cancel", ButtonKind::Secondary);
-        save_note.place(left(y), t);
-        cancel_note.place(right(y), t);
-        let mut retry = Button::new("Retry saving", ButtonKind::Secondary);
-        retry.place(import.rect(), t);
-        let body = Rect::new(
-            t.margin,
-            import.rect().bottom() + gap,
-            screen.w - 2 * t.margin,
-            y - import.rect().bottom() - t.mm(5.0),
-        );
-        let detail_body = Rect { h: note_y - body.y - t.mm(2.0), ..body };
-        let row = |y| Rect::new(t.margin, y, body.w, t.target);
-        let icons = Style::ALL.iter().map(|&s| Segment::Icon(style_icon(s))).collect();
-        let mut styles = Segmented::new(icons, 0);
-        styles.place(row(note_y - t.target - gap));
-        let swatches = || Color::ALL.iter().map(|c| Segment::Swatch(c.tint())).collect();
-        let colors = color.then(|| {
-            let mut colors = Segmented::new(swatches(), 0);
-            colors.place(row(styles.rect().y - t.target - gap));
-            colors
-        });
-        let rows_top = colors.as_ref().unwrap_or(&styles).rect().y;
-        let highlight_body = Rect { h: rows_top - body.y - t.mm(2.0), ..body };
-        let mut filter = Segmented::texts(&FILTERS, 0);
-        filter.place(row(body.y));
-        let chips = color.then(|| {
-            let mut chips = Segmented::new(swatches(), Color::ALL.len());
-            chips.place(row(filter.rect().bottom() + t.mm(2.0)));
-            chips
-        });
-        let mut field = TextField::new("KOReader metadata path");
-        field.place(Rect::new(t.margin, body.y, body.w, t.target));
+        pager.place(Rect::new(t.px(16.), screen.bottom() - t.px(44.), screen.w - t.px(32.), t.px(44.)), t);
+        let button = |label, kind| Button::control(label, kind);
+        let mut field = TextField::contextual("KOReader metadata path");
         if let Some(w) = &state.service {
             field.edit(&TextInput::Insert(
                 w.book.path.with_extension("sdr").join("metadata.epub.lua").display().to_string(),
             ));
         }
-        let mut keyboard = Keyboard::new(layouts);
-        keyboard.place(screen, t);
+        let subset = ids.is_some();
+        let direct = ids.as_ref().is_some_and(|ids| ids.len() == 1);
         let mut v = Self {
-            top,
+            close,
             list: List::new(vec![]),
             pager,
+            detail_pagination: UniversalPagination::new(crate::ui::widgets::pager::universal::Variant::PassiveNumeric),
+            filter: Segmented::texts(&FILTERS, 0),
             ids: vec![],
-            subset: ids.is_some(),
+            subset,
+            picker: Rect::default(),
+            outside: false,
+            direct,
+            editor_from_reader: false,
             mode: Mode::List,
-            import,
-            export,
-            primary,
-            remove,
-            retry,
-            edit_note,
-            delete_note,
-            save_note,
-            cancel_note,
+            import: button("Import", ButtonKind::Text),
+            export: button("Export", ButtonKind::Text),
+            primary: button("Go to passage", ButtonKind::Primary),
+            remove: button("Remove", ButtonKind::Text),
+            edit_note: button("Add note", ButtonKind::Secondary),
+            delete_note: button("Delete note", ButtonKind::Text),
+            save_note: button("Save", ButtonKind::Primary),
             field,
             note: TextArea::new("Write a note", NOTE_LIMIT),
-            keyboard,
+            original: String::new(),
+            keyboard: Keyboard::reference_action(layouts, Some(("Return", TextInput::Insert("\n".into())))),
+            layouts: layouts.to_vec(),
             screen,
-            body,
+            body: Rect::default(),
             list_rect: Rect::default(),
-            row_h: t.row2,
             here,
-            detail_body,
-            highlight_body,
+            detail_body: Rect::default(),
             detail_pages: vec![],
+            detail_segments: vec![],
             preview_path: None,
-            filter,
-            chips,
-            chip: None,
-            styles,
-            colors,
+            preview_stage: false,
+            theme: theme.clone(),
+            tabs: [Rect::default(); 3],
+            tab_down: None,
+            rows: vec![],
+            row_pages: vec![],
+            row_press: Default::default(),
+            row_down: None,
+            measured: false,
+            revision: 0,
+            universal: UniversalPagination::default(),
+            navigation: Collection::new(44, 1, Bounds::Known(1), 1),
+            swipe: Default::default(),
+            pagination_swipe: Default::default(),
+            prompt: None,
+            recovery: None,
+            error_shown: false,
         };
+        for b in [&mut v.import, &mut v.export, &mut v.remove, &mut v.delete_note] {
+            b.content_padding(t.px(8.));
+        }
+        v.remove.content_padding(0);
         v.place_list(t);
+        if subset && !direct {
+            v.place_picker(&[]);
+        }
+        v.keyboard.place(screen, t);
         v.refresh(state, numbering, ids);
         v.show_here(state);
+        if direct && let Some(&i) = v.ids.first() {
+            v.detail(i);
+        }
         v
     }
-    /// The rows' area: under the filter (or right under the buttons for a
-    /// subset, which has none), leaving room for the export status line,
-    /// whose path can wrap once.
-    fn place_list(&mut self, t: &Theme) {
-        let above = self.chips.as_ref().unwrap_or(&self.filter).rect();
-        let top = if self.subset { self.body.y } else { above.bottom() + t.mm(3.0) };
-        let bottom = self.pager.rect().y - 2 * t.small.line_height() as i32 - t.mm(2.0);
-        self.list_rect = Rect::new(self.body.x, top, self.body.w, bottom - top);
+    pub fn place_picker(&mut self, avoid: &[Rect]) {
+        if !self.subset || self.direct {
+            return;
+        }
+        let t = &self.theme;
+        let s = self.screen;
+        let h = ((self.ids.len() as i32 * t.px(94.) + t.px(88.)).min((s.h as f32 * 0.55) as i32)).max(t.px(144.));
+        let bottom = Rect::new(s.x, s.bottom() - h, s.w, h);
+        let right = Rect::new(s.right() - t.px(264.), s.y, t.px(264.), s.h);
+        let covered = |r: Rect| avoid.iter().any(|a| a.intersect(&r).is_some());
+        self.picker = if s.w > s.h {
+            if covered(right) { Rect::new(s.x, s.y, right.w, s.h) } else { right }
+        } else if covered(bottom) {
+            Rect::new(s.x, s.y, s.w, h)
+        } else {
+            bottom
+        };
+        let p = self.picker;
+        self.list_rect = Rect::new(p.x, p.y + t.px(44.), p.w, p.h - t.px(88.));
+        self.close.place(Rect::new(p.right() - t.px(46.), p.y, t.px(44.), t.px(44.)));
+        self.measured = false;
     }
-    /// Turns the list to the pager page holding the entry nearest the page
-    /// the list was opened from: the last one starting on or before it, or
-    /// else the first after it.
+    fn place_list(&mut self, t: &Theme) {
+        self.list_rect = Rect::new(
+            self.screen.x,
+            self.screen.y + t.px(if self.subset { 44. } else { 88. }),
+            self.screen.w,
+            self.screen.h - t.px(if self.subset { 88. } else { 132. }),
+        );
+        self.body = self.list_rect;
+        self.detail_body = Rect::new(t.px(16.), t.px(60.), self.screen.w - t.px(32.), self.screen.h - t.px(136.));
+        let y = self.screen.bottom() - t.px(44.);
+        self.import.place_with_hit(Rect::new(t.px(8.), y, t.px(60.), t.px(44.)), Rect::new(0, y, t.px(68.), t.px(44.)));
+        self.export.place_with_hit(
+            Rect::new(t.px(76.), y, t.px(60.), t.px(44.)),
+            Rect::new(t.px(68.), y, t.px(76.), t.px(44.)),
+        );
+        self.filter.place(Rect::new(0, t.px(44.), self.screen.w, t.px(44.)));
+        let footer = self.screen.bottom() - t.px(60.);
+        self.remove.place_with_hit(
+            Rect::new(t.px(8.), footer + t.px(8.), t.px(64.), t.px(44.)),
+            Rect::new(0, footer, t.px(80.), t.px(60.)),
+        );
+        let w = t.px(104.);
+        let edit = t.px(88.);
+        let x = self.screen.right() - t.px(16.) - w;
+        self.primary.place_with_hit(
+            Rect::new(x, footer + t.px(12.), w, t.px(36.)),
+            Rect::new(x, footer + t.px(8.), w, t.px(44.)),
+        );
+        self.edit_note.place_with_hit(
+            Rect::new(x - t.px(8.) - edit, footer + t.px(12.), edit, t.px(36.)),
+            Rect::new(x - t.px(8.) - edit, footer + t.px(8.), edit, t.px(44.)),
+        );
+        self.field.place(Rect::new(t.px(16.), t.px(60.), self.screen.w - t.px(32.), t.px(44.)));
+        self.list.place(self.list_rect, t.px(72.), 0);
+    }
     pub(super) fn show_here(&mut self, state: &State) {
         let pages = state.pages();
-        let located: Vec<(usize, usize)> =
-            self.ids.iter().enumerate().filter_map(|(k, &i)| pages.get(i).copied().flatten().map(|p| (k, p))).collect();
-        let row = self.here.and_then(|here| {
-            located.iter().rev().find(|(_, p)| *p <= here).or_else(|| located.first()).map(|(k, _)| *k)
-        });
-        let page = self.list.paging().page_of(row.unwrap_or(0));
-        self.pager.set(page, self.list.paging().pages());
-        self.list.page = self.pager.page;
+        let row = self
+            .here
+            .and_then(|here| {
+                self.ids.iter().rev().find(|&&i| pages.get(i).copied().flatten().is_some_and(|p| p <= here))
+            })
+            .copied();
+        if let Some(index) = row {
+            self.row_down = Some(index);
+        }
     }
-    /// Back to the full list after an entry was removed (indices shifted, so
-    /// a tapped overlap subset no longer applies), keeping the filter.
-    pub fn after_remove(&mut self, state: &State, numbering: PageNumbering<'_>, t: &Theme) {
+    pub fn after_remove(&mut self, state: &State, numbering: PageNumbering<'_>, _t: &Theme) {
         self.subset = false;
-        self.place_list(t);
+        self.direct = false;
         self.mode = Mode::List;
         self.refresh(state, numbering, None);
     }
-    /// The details text's area: a highlight's ends above its style rows.
-    pub(super) fn detail_body(&self, kind: Kind) -> Rect {
-        if kind == Kind::Highlight { self.highlight_body } else { self.detail_body }
-    }
     pub fn detail(&mut self, index: usize) {
+        self.close.place(Rect::new(
+            self.screen.right() - self.theme.px(46.),
+            self.screen.y,
+            self.theme.px(44.),
+            self.theme.px(44.),
+        ));
         self.mode = Mode::Detail(index);
         self.detail_pages.clear();
         self.pager.set(0, 1);
+        self.swipe.cancel();
     }
-    /// Opens the note editor with the keyboard up.
-    pub fn edit_note(&mut self, target: NoteTarget, state: &State, t: &Theme) {
-        let current = match &target {
+    pub fn edit_note(&mut self, target: NoteTarget, state: &State, _t: &Theme) {
+        self.editor_from_reader = false;
+        self.original = match &target {
             NoteTarget::New(a) => a.note.clone(),
-            NoteTarget::Existing(i) => state.collection.records.get(*i).and_then(|a| a.note.clone()),
-        };
-        self.note.set_value(current.as_deref().unwrap_or(""));
+            NoteTarget::Existing(i) => state.visible_records().get(*i).and_then(|a| a.note.clone()),
+        }
+        .unwrap_or_default();
+        self.note.set_value(&self.original);
         self.mode = Mode::Note(target);
         self.field.focused = false;
-        self.focus_note(true, t);
+        self.focus_note(true, &self.theme.clone());
     }
-    pub(super) fn focus_note(&mut self, focused: bool, t: &Theme) {
+    pub fn return_to_reader(&mut self, page: Option<usize>) {
+        self.editor_from_reader = true;
+        self.here = page;
+    }
+    pub(super) fn focus_note(&mut self, focused: bool, _t: &Theme) {
         self.note.focused = focused;
-        self.keyboard.set_submit(if focused { "Save" } else { "" });
-        self.keyboard.place(self.screen, t);
+        self.keyboard = Keyboard::reference_action(&self.layouts, Some(("Return", TextInput::Insert("\n".into()))));
+        self.keyboard.place(self.screen, &self.theme);
         self.keyboard.visible = focused;
     }
-    /// The note editor is open; it survives sleep so typed text isn't lost.
     pub fn editing_note(&self) -> bool {
         matches!(self.mode, Mode::Note(_))
     }
-    #[cfg(test)]
-    pub fn row_subs(&self) -> Vec<Option<&str>> {
-        self.list.rows.iter().map(|r| r.sub.as_deref()).collect()
-    }
-    /// Follows the entries a resolution removed (`State::removed`, numbered
-    /// before the removal): later indices shift down, so an open entry, its
-    /// note editor and a tapped subset keep their records. An open entry
-    /// that was removed itself goes back to the list.
-    pub fn records_removed(&mut self, removed: &[usize], t: &Theme) {
-        if removed.is_empty() {
-            return;
+    pub fn close_note(&mut self, t: &Theme) {
+        if let Mode::Note(NoteTarget::Existing(i)) = self.mode {
+            self.focus_note(false, t);
+            self.detail(i);
         }
+    }
+    pub fn records_removed(&mut self, removed: &[usize], t: &Theme) {
         let shift = |i: usize| (!removed.contains(&i)).then(|| i - removed.iter().filter(|&&r| r < i).count());
         self.ids = self.ids.iter().filter_map(|&i| shift(i)).collect();
-        let (Mode::Detail(i) | Mode::Note(NoteTarget::Existing(i))) = &mut self.mode else { return };
-        if let Some(moved) = shift(*i) {
-            *i = moved;
-            return;
+        if let Mode::Detail(i) | Mode::Note(NoteTarget::Existing(i)) = &mut self.mode {
+            if let Some(j) = shift(*i) {
+                *i = j;
+            } else {
+                self.focus_note(false, t);
+                self.mode = Mode::List;
+            }
         }
-        if self.editing_note() {
-            self.focus_note(false, t);
-        }
-        self.mode = Mode::List;
     }
-    /// Refreshes after a worker reply. A view opened for a tapped overlap
-    /// keeps that subset; the full list refreshes from the whole collection so
-    /// opening it while highlights are still loading populates once ready.
     pub fn refresh_keep(&mut self, state: &State, numbering: PageNumbering<'_>) {
         let ids =
             self.subset.then(|| self.ids.iter().copied().filter(|i| *i < state.collection.records.len()).collect());
         self.refresh(state, numbering, ids);
     }
     pub fn refresh(&mut self, state: &State, numbering: PageNumbering<'_>, ids: Option<Vec<usize>>) {
-        self.detail_pages.clear();
-        let records = &state.collection.records;
+        let old = self.ids.clone();
         let kind = match self.filter.selected {
             1 => Some(Kind::Highlight),
             2 => Some(Kind::Bookmark),
             _ => None,
         };
-        let before = std::mem::take(&mut self.ids);
         self.ids = ids.unwrap_or_else(|| {
             state
                 .ordered()
                 .into_iter()
-                .filter(|&i| kind.is_none_or(|k| records.get(i).is_some_and(|a| a.kind == k)))
-                .filter(|&i| self.chip.is_none_or(|c| records.get(i).is_some_and(|a| a.color == c)))
+                .filter(|&i| state.visible_records().get(i).is_some_and(|a| kind.is_none_or(|k| a.kind == k)))
                 .collect()
         });
-        if self.ids != before {
-            // A held tap on a row would open whichever entry moved under it.
-            self.list.cancel_press();
+        if self.ids != old {
+            self.row_press = Default::default();
+            self.row_down = None;
+            self.swipe.cancel();
+            self.revision += 1;
         }
         let pages = state.pages();
         self.list.rows = self
             .ids
             .iter()
-            .filter_map(|i| {
-                state.collection.records.get(*i).map(|a| {
-                    // A fresh resolution batch clears earlier results; until it
-                    // finishes, no row is known to be unresolved.
+            .filter_map(|&i| {
+                state.visible_records().get(i).map(|a| {
                     let status = if state.resolving {
-                        "Locating…".to_string()
-                    } else if let Some(page) = pages.get(*i).copied().flatten() {
-                        format_page_status(page, numbering)
+                        "Locating…".into()
                     } else {
-                        "Unresolved".to_string()
+                        pages
+                            .get(i)
+                            .copied()
+                            .flatten()
+                            .map_or_else(|| "Unresolved".into(), |p| format_page_status(p, numbering))
                     };
-                    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-                    let mut chapter = a.chapter.trim().to_string();
-                    if a.note.is_some() && chapter.chars().count() > 24 {
-                        // Keep a long chapter title from hiding the note.
-                        chapter = format!("{}…", chapter.chars().take(24).collect::<String>().trim_end());
-                    }
-                    let mut sub: Vec<String> = [chapter, status]
+                    let sub = [a.chapter.trim().to_string(), status]
                         .into_iter()
                         .filter(|s| !s.is_empty())
-                        .map(|s| crate::gfx::isolate_bidi(&s).into_owned())
-                        .collect();
-                    if let Some(note) = a.note.as_deref() {
-                        sub.push(format!("Note: {}", crate::gfx::isolate_bidi(&one_line(note))));
-                    }
-                    let (icon, label) = match a.kind {
-                        Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
-                        Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation)),
-                    };
-                    let mut row = Row::new(label).icon(icon);
-                    if !sub.is_empty() {
-                        row = row.sub(sub.join(" · "));
-                    }
-                    if a.kind == Kind::Highlight && self.colors.is_some() {
-                        row.swatch = Some(a.color.tint());
-                    }
-                    row
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    Row::new(if a.kind == Kind::Bookmark { bookmark_label(&a.quotation) } else { a.quotation.clone() })
+                        .sub(sub)
                 })
             })
             .collect();
-        self.list.place(self.list_rect, self.row_h, 0);
-        if matches!(self.mode, Mode::List) {
-            self.pager.set(self.pager.page, self.list.paging().pages());
-        }
+        self.measured = false;
+        self.detail_pages.clear();
     }
-    /// The editor's quotation line, note box and (with the keyboard hidden)
-    /// Save · Cancel row. A short screen with the keyboard up drops the
-    /// quotation to keep room for typing; the keyboard's Save key saves.
-    pub(super) fn note_layout(&self, t: &Theme) -> (Option<Rect>, Rect) {
-        let top = self.top.rect().bottom() + t.mm(3.0);
-        let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.save_note.rect().y } - t.mm(3.0);
-        let excerpt_h = 2 * t.small.line_height() as i32;
-        let w = self.screen.w - 2 * t.margin;
-        if !self.keyboard.visible || bottom - top >= excerpt_h + t.mm(28.0) {
-            let area_y = top + excerpt_h + t.mm(3.0);
-            (Some(Rect::new(t.margin, top, w, excerpt_h)), Rect::new(t.margin, area_y, w, bottom - area_y))
+    #[cfg(test)]
+    pub fn row_subs(&self) -> Vec<Option<&str>> {
+        self.list.rows.iter().map(|r| r.sub.as_deref()).collect()
+    }
+    pub(super) fn note_layout(&self, _t: &Theme) -> (Option<Rect>, Rect) {
+        let t = &self.theme;
+        let show = !self.keyboard.visible || self.screen.h >= self.screen.w;
+        let y = t.px(if show { 128. } else { 52. });
+        let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+        let action = t.px(if self.keyboard.visible && self.screen.w > self.screen.h { 48. } else { 52. });
+        (
+            show.then(|| Rect::new(t.px(28.), t.px(75.), self.screen.w - t.px(44.), t.px(36.))),
+            Rect::new(t.px(16.), y, self.screen.w - t.px(32.), (bottom - action - y).max(t.px(22.))),
+        )
+    }
+}
+
+impl View {
+    pub fn resume_state(&self, state: &State) -> Option<Resume> {
+        if !matches!(self.mode, Mode::List | Mode::Detail(_)) {
+            return None;
+        }
+        let records = state.visible_records();
+        Some(Resume {
+            filter: self.filter.selected,
+            page: self.navigation.displayed,
+            detail: match self.mode {
+                Mode::Detail(i) => records.get(i).map(|a| a.id.clone()),
+                _ => None,
+            },
+            subset: self
+                .subset
+                .then(|| self.ids.iter().filter_map(|&i| records.get(i).map(|a| a.id.clone())).collect()),
+            direct: self.direct,
+        })
+    }
+    pub fn restore(&mut self, resume: &Resume, state: &State, numbering: PageNumbering<'_>) {
+        self.filter.selected = resume.filter;
+        self.subset = resume.subset.is_some();
+        self.direct = resume.direct;
+        let subset = resume
+            .subset
+            .as_ref()
+            .map(|ids| ids.iter().filter_map(|id| state.visible_records().iter().position(|a| &a.id == id)).collect());
+        self.refresh(state, numbering, subset);
+        self.rows.clear();
+        self.row_down = None;
+        self.navigation.displayed = resume.page;
+        self.navigation.requested = resume.page;
+        if let Some(i) = resume.detail.as_ref().and_then(|id| state.visible_records().iter().position(|a| &a.id == id))
+        {
+            self.detail(i);
         } else {
-            (None, Rect::new(t.margin, top, w, bottom - top))
+            self.mode = Mode::List;
+            if self.subset {
+                self.place_picker(&[]);
+            }
         }
     }
 }
