@@ -474,6 +474,8 @@ pub enum SearchStatus {
     Finished,
     /// Stopped at the engine's hit limit.
     Limited,
+    /// Stopped because a page could not be searched; earlier hits remain valid.
+    Incomplete,
 }
 
 /// The hits found by one bounded search step.

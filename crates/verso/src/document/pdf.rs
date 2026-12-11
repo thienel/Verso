@@ -1117,7 +1117,8 @@ impl Document for PdfDocument {
                 Ok(found) => found,
                 Err(e) => {
                     log::warn!("pdf search: page {}: {e:#}", page + 1);
-                    continue;
+                    s.status = SearchStatus::Incomplete;
+                    break;
                 }
             };
             if s.found + found.len() >= SEARCH_MAX_HITS {
@@ -1603,6 +1604,26 @@ mod tests {
         }
         assert!(search("").is_empty());
         assert!(search("no such words here").is_empty());
+    }
+
+    #[test]
+    fn search_page_failure_keeps_hits_and_never_reports_finished() {
+        let mut d = open("text.pdf", View::Page, (600, 800));
+        // Inject one unavailable page after the real pages. This exercises the
+        // actual MuPDF load failure, after earlier steps have collected hits.
+        d.pages += 1;
+        d.search_start("verso").unwrap();
+        let mut hits = Vec::new();
+        loop {
+            let batch = d.search_step(Duration::from_millis(5)).unwrap();
+            hits.extend(batch.hits);
+            if batch.status != SearchStatus::Searching {
+                assert_eq!(batch.status, SearchStatus::Incomplete);
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].matched, "Verso");
+                break;
+            }
+        }
     }
 
     fn search_all(d: &mut PdfDocument, query: &str) -> Vec<SearchHit> {
