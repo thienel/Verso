@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from zipfile import ZipFile
 import sim
 from PIL import Image, ImageDraw
@@ -76,98 +77,165 @@ def run(name,book,steps=(),wide=False,settings=None):
     return state,png
 
 chosen={'contents':[],'search':[],'footnote':[]}
-for wide in [False,True]:
-    suffix='landscape' if wide else 'portrait';height=360 if wide else 480
-    base,_=run('outline-origin-'+suffix,'outline.epub',wide=wide)
-    contents=[*menu(wide),*action(0,wide)]
-    state,png=run('contents-'+suffix,'outline.epub',contents,wide)
-    assert state['overlay']=='contents' and state['presented']==base['presented']
-    chosen['contents'].append((png,'Native · '+suffix))
-    first=state['contents']['visible'][0]
-    expanded,_=run('contents-fold-'+suffix,'outline.epub',[*contents,*center(first['rect'])],wide)
-    assert expanded['presented']==base['presented'] and all(not row['title'].startswith('1.') for row in expanded['contents']['visible'])
-    leaf=next(row for row in reversed(state['contents']['visible']) if row['title'].startswith('1.'))
-    jumped,_=run('contents-jump-'+suffix,'outline.epub',[*contents,*center(leaf['rect'])],wide)
-    assert jumped['overlay']=='none' and jumped['presented']['position']!=base['presented']['position']
-    closed,_=run('contents-dismiss-'+suffix,'outline.epub',[*contents,*tap(336 if not wide else 456,22)],wide)
-    assert closed['overlay']=='none' and closed['presented']==base['presented']
+if '--fidelity' in sys.argv:
+    # Focused additions exercise corrections through the same Reader and worker.
+    sim.epub(BOOKS/'capped.epub','Capped search',body=''.join(f'<p>Paragraph {i}. Limitword on the shore.</p>' for i in range(620)))
+    REPORT['fixtures']['capped.epub']=sha(BOOKS/'capped.epub')
+    for wide in [False,True]:
+        suffix='landscape' if wide else 'portrait';height=360 if wide else 480
+        contents=[*menu(wide),*action(0,wide)]
+        state,png=run('contents-'+suffix,'outline.epub',contents,wide)
+        chosen['contents'].append((png,'Native · '+suffix))
+        parent=state['contents']['visible'][0];x,y,w,h=parent['rect']
+        jumped,_=run('contents-group-jump-'+suffix,'outline.epub',[*contents,'--tap',f'{x+w-30},{y+h//2}'],wide)
+        assert jumped['overlay']=='none'
+        folded,_=run('contents-fold-'+suffix,'outline.epub',[*contents,*center(parent['rect'])],wide)
+        assert folded['presented']==state['presented']
+        search=[*menu(wide),*action(4,wide)]
+        result_steps=[*search,'--text','ada','--edit','submit']
+        result,_=run('search-results-'+suffix,'search.epub',result_steps,wide)
+        assert result['search']['hits']==200 and '200 results' in result['search']['summary']
+        hit=result['search']['results'][-1]
+        visit=[*result_steps,*center(hit['rect'])]
+        opened,_=run('search-open-'+suffix,'search.epub',visit,wide)
+        assert opened['search']['current']==hit['index'] and opened['search']['marks']>0
+        unfold=tap(330 if not wide else 450,height-6) if opened['search']['folded'] else []
+        reopened,png=run('search-selected-return-'+suffix,'search.epub',[*visit,*unfold,*tap(160,height-26)],wide)
+        assert reopened['overlay']=='search' and reopened['search']['current']==hit['index']
+        assert any(r['selected'] and r['index']==hit['index'] for r in reopened['search']['results'])
+        chosen['search'].append((png,'Selected result · '+suffix))
+        cleared,_=run('search-clear-'+suffix,'search.epub',[*result_steps,*center(result['search']['clear'])],wide)
+        assert cleared['search']['draft']=='' and cleared['search']['query']=='ada' and cleared['search']['hits']==200 and cleared['search']['keyboard']
+        cap_steps=[*search,'--text','limitword','--edit','submit']
+        capped,_=run('search-capped-'+suffix,'capped.epub',cap_steps,wide)
+        assert capped['search']['hits']==500 and '500+' in capped['search']['summary'] and 'Limited' in capped['search']['status']
+        first=capped['search']['results'][0]
+        cap_hit,_=run('search-capped-hit-'+suffix,'capped.epub',[*cap_steps,*center(first['rect'])],wide)
+        assert '500+' in cap_hit['search']['counter']
+        origin,_=run('note-origin-'+suffix,'footnotes.epub',wide=wide)
+        marker=origin['links'][1]['rect']
+        short,png=run('footnote-short-'+suffix,'footnotes.epub',center(marker),wide)
+        assert short['overlay']=='footnote' and short['presented']==origin['presented']
+        chosen['footnote'].append((png,'Short note · '+suffix))
+        for lower in [False,True]:
+            label='lower' if lower else 'upper';fixture='marker-'+suffix+'-'+label+'.epub'
+            count=(14 if not wide else 10) if lower else 1
+            with ZipFile(BOOKS/'long-notes.epub') as src, ZipFile(BOOKS/fixture,'w') as dst:
+                for item in src.infolist():
+                    data=src.read(item.filename)
+                    if item.filename=='text.xhtml':
+                        body='<p>Before the note.</p>'*count+'<p>A starred marker<a id="m4" href="star.xhtml">*</a> points at a whole file.</p>'
+                        data=('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Marker placement</title></head><body>'+body+'</body></html>').encode()
+                    dst.writestr(item,data)
+            REPORT['fixtures'][fixture]=sha(BOOKS/fixture)
+            base,_=run('marker-'+suffix+'-'+label,fixture,wide=wide)
+            mark=next(link for link in base['links'] if link['note']) if any('note' in link for link in base['links']) else base['links'][0]
+            note,png=run('footnote-'+label+'-'+suffix,fixture,center(mark['rect']),wide)
+            assert note['overlay']=='footnote' and note['presented']==base['presented']
+            x,y,w,h=note['footnote']['rect'];mx,my,mw,mh=note['footnote']['marker']
+            assert h<=note['viewport'][1]*.55+1 and (y+h<=my or y>=my+mh)
+            assert (my>note['viewport'][1]*.5)==lower,(label,my,note['viewport'])
+            assert (y==0)==lower,(label,y)
+            if (not wide and not lower) or (wide and lower):chosen['footnote'].append((png,label.capitalize()+' marker · '+suffix))
+            if lower:
+                outside=tap(10,height-10)
+                dismissed,_=run('footnote-dismiss-'+suffix,fixture,[*center(mark['rect']),*outside],wide)
+                assert dismissed['overlay']=='none' and dismissed['presented']==base['presented']
+                go,_=run('footnote-go-'+suffix,fixture,[*center(mark['rect']),*center(note['footnote']['go'])],wide)
+                assert go['overlay']=='none' and go['presented']['position']!=base['presented']['position']
+else:
+    for wide in [False,True]:
+        suffix='landscape' if wide else 'portrait';height=360 if wide else 480
+        base,_=run('outline-origin-'+suffix,'outline.epub',wide=wide)
+        contents=[*menu(wide),*action(0,wide)]
+        state,png=run('contents-'+suffix,'outline.epub',contents,wide)
+        assert state['overlay']=='contents' and state['presented']==base['presented']
+        chosen['contents'].append((png,'Native · '+suffix))
+        first=state['contents']['visible'][0]
+        expanded,_=run('contents-fold-'+suffix,'outline.epub',[*contents,*center(first['rect'])],wide)
+        assert expanded['presented']==base['presented'] and all(not row['title'].startswith('1.') for row in expanded['contents']['visible'])
+        leaf=next(row for row in reversed(state['contents']['visible']) if row['title'].startswith('1.'))
+        jumped,_=run('contents-jump-'+suffix,'outline.epub',[*contents,*center(leaf['rect'])],wide)
+        assert jumped['overlay']=='none' and jumped['presented']['position']!=base['presented']['position']
+        closed,_=run('contents-dismiss-'+suffix,'outline.epub',[*contents,*tap(336 if not wide else 456,22)],wide)
+        assert closed['overlay']=='none' and closed['presented']==base['presented']
 
-    search=[*menu(wide),*action(4,wide)]
-    draft,_=run('search-draft-'+suffix,'search.epub',[*search,'--text','ada'],wide)
-    assert draft['search']['keyboard'] and not draft['search']['query'] and draft['search']['hits']==0
-    result_steps=[*search,'--text','ada','--edit','submit']
-    result,png=run('search-results-'+suffix,'search.epub',result_steps,wide)
-    assert result['search']['hits']==200 and not result['search']['keyboard']
-    chosen['search'].append((png,'Native results · '+suffix))
-    if not wide:
-        counter=result['search']['pagination']['counter']
-        expanded,_=run('search-expanded','search.epub',[*result_steps,*center(counter)])
-        assert expanded['search']['pagination']['expanded']
-        field=expanded['search']['pagination']['field']
-        rotated,_=run('search-collection-draft-rotation','search.epub',[*result_steps,*center(counter),*center(field),'--edit','clear','--text','2','--turn','landscape'])
-        assert rotated['search']['pagination']['expanded'] and rotated['search']['pagination']['editing'] and rotated['search']['pagination']['draft']=='2'
-        assert rotated['presented']['position']==result['search']['origin']
+        search=[*menu(wide),*action(4,wide)]
+        draft,_=run('search-draft-'+suffix,'search.epub',[*search,'--text','ada'],wide)
+        assert draft['search']['keyboard'] and not draft['search']['query'] and draft['search']['hits']==0
+        result_steps=[*search,'--text','ada','--edit','submit']
+        result,png=run('search-results-'+suffix,'search.epub',result_steps,wide)
+        assert result['search']['hits']==200 and not result['search']['keyboard']
+        chosen['search'].append((png,'Native results · '+suffix))
+        if not wide:
+            counter=result['search']['pagination']['counter']
+            expanded,_=run('search-expanded','search.epub',[*result_steps,*center(counter)])
+            assert expanded['search']['pagination']['expanded']
+            field=expanded['search']['pagination']['field']
+            rotated,_=run('search-collection-draft-rotation','search.epub',[*result_steps,*center(counter),*center(field),'--edit','clear','--text','2','--turn','landscape'])
+            assert rotated['search']['pagination']['expanded'] and rotated['search']['pagination']['editing'] and rotated['search']['pagination']['draft']=='2'
+            assert rotated['presented']['position']==result['search']['origin']
 
-    hit=result['search']['results'][-1]
-    visit=[*result_steps,*center(hit['rect'])]
-    opened,_=run('search-hit-'+suffix,'search.epub',visit,wide)
-    assert opened['overlay']=='none' and opened['search']['current']==hit['index'] and opened['search']['marks']>0
-    assert opened['presented']['page']==hit['page']
-    # The session origin remains a document anchor across the production rotation rebuild.
-    rotated,_=run('search-rotation-'+suffix,'search.epub',[*visit,'--turn','portrait' if wide else 'landscape'],wide)
-    assert rotated['search']['origin']==opened['search']['origin'] and rotated['search']['current']==opened['search']['current']
-    unfold=tap(330 if not wide else 450,height-6) if opened['search']['folded'] else []
-    returned,_=run('search-return-'+suffix,'search.epub',[*visit,*unfold,*tap(25,height-26)],wide)
-    assert returned['search']['origin'] is None and returned['search']['folded'] is None
-    assert returned['presented']['position']==result['search']['origin']
-    zero,_=run('search-zero-'+suffix,'search.epub',[*search,'--text','absent phrase','--edit','submit'],wide)
-    assert zero['search']['hits']==0 and zero['search']['origin']==result['search']['origin']
-    whitespace,_=run('search-whitespace-'+suffix,'search.epub',[*search,'--text','   ','--edit','submit'],wide)
-    assert whitespace['search']['keyboard'] and whitespace['search']['hits']==0
+        hit=result['search']['results'][-1]
+        visit=[*result_steps,*center(hit['rect'])]
+        opened,_=run('search-hit-'+suffix,'search.epub',visit,wide)
+        assert opened['overlay']=='none' and opened['search']['current']==hit['index'] and opened['search']['marks']>0
+        assert opened['presented']['page']==hit['page']
+        # The session origin remains a document anchor across the production rotation rebuild.
+        rotated,_=run('search-rotation-'+suffix,'search.epub',[*visit,'--turn','portrait' if wide else 'landscape'],wide)
+        assert rotated['search']['origin']==opened['search']['origin'] and rotated['search']['current']==opened['search']['current']
+        unfold=tap(330 if not wide else 450,height-6) if opened['search']['folded'] else []
+        returned,_=run('search-return-'+suffix,'search.epub',[*visit,*unfold,*tap(25,height-26)],wide)
+        assert returned['search']['origin'] is None and returned['search']['folded'] is None
+        assert returned['presented']['position']==result['search']['origin']
+        zero,_=run('search-zero-'+suffix,'search.epub',[*search,'--text','absent phrase','--edit','submit'],wide)
+        assert zero['search']['hits']==0 and zero['search']['origin']==result['search']['origin']
+        whitespace,_=run('search-whitespace-'+suffix,'search.epub',[*search,'--text','   ','--edit','submit'],wide)
+        assert whitespace['search']['keyboard'] and whitespace['search']['hits']==0
 
-    notes,_=run('note-origin-'+suffix,'footnotes.epub',wide=wide)
-    links=notes['links'];assert len(links)>=3
-    marker=links[1]['rect']
-    note,png=run('footnote-short-'+suffix,'footnotes.epub',center(marker),wide)
-    assert note['overlay']=='footnote' and note['presented']==notes['presented']
-    chosen['footnote'].append((png,'Short note · '+suffix))
-    x,y,w,h=note['footnote']['rect'];assert h<=note['viewport'][1]*.55+1
-    outside=tap(10,height-10 if y==0 else 10)
-    dismissed,_=run('footnote-dismiss-'+suffix,'footnotes.epub',[*center(marker),*outside],wide)
-    assert dismissed['overlay']=='none' and dismissed['presented']==notes['presented']
-    goto,_=run('footnote-go-'+suffix,'footnotes.epub',[*center(marker),*center(note['footnote']['go'])],wide)
-    assert goto['overlay']=='none' and goto['presented']['position']!=notes['presented']['position']
-    long_origin,_=run('long-note-origin-'+suffix,'long-notes.epub',wide=wide)
-    star=next(link for link in long_origin['links'] if link['id']==4)
-    long,png=run('footnote-long-'+suffix,'long-notes.epub',center(star['rect']),wide)
-    assert long['overlay']=='footnote' and long['footnote']['pages']>1 and long['presented']==long_origin['presented']
-    x,y,w,h=long['footnote']['rect'];mx,my,mw,mh=star['rect']
-    assert y+h<=my or y>=my+mh
-    chosen['footnote'].append((png,'Long note · '+suffix))
+        notes,_=run('note-origin-'+suffix,'footnotes.epub',wide=wide)
+        links=notes['links'];assert len(links)>=3
+        marker=links[1]['rect']
+        note,png=run('footnote-short-'+suffix,'footnotes.epub',center(marker),wide)
+        assert note['overlay']=='footnote' and note['presented']==notes['presented']
+        chosen['footnote'].append((png,'Short note · '+suffix))
+        x,y,w,h=note['footnote']['rect'];assert h<=note['viewport'][1]*.55+1
+        outside=tap(10,height-10 if y==0 else 10)
+        dismissed,_=run('footnote-dismiss-'+suffix,'footnotes.epub',[*center(marker),*outside],wide)
+        assert dismissed['overlay']=='none' and dismissed['presented']==notes['presented']
+        goto,_=run('footnote-go-'+suffix,'footnotes.epub',[*center(marker),*center(note['footnote']['go'])],wide)
+        assert goto['overlay']=='none' and goto['presented']['position']!=notes['presented']['position']
+        long_origin,_=run('long-note-origin-'+suffix,'long-notes.epub',wide=wide)
+        star=next(link for link in long_origin['links'] if link['id']==4)
+        long,png=run('footnote-long-'+suffix,'long-notes.epub',center(star['rect']),wide)
+        assert long['overlay']=='footnote' and long['footnote']['pages']>1 and long['presented']==long_origin['presented']
+        x,y,w,h=long['footnote']['rect'];mx,my,mw,mh=star['rect']
+        assert y+h<=my or y>=my+mh
+        chosen['footnote'].append((png,'Long note · '+suffix))
 
-# Fixed-format capability and actual text/outline adapters.
-for fixture in ['text.pdf','image.pdf','comic.cbz','plain.epub']:
-    state,_=run('capability-'+fixture.replace('.','-'),fixture,menu())
-    assert state['overlay']=='menu'
-    if fixture in ['image.pdf','comic.cbz']:assert 'Search' not in state['actions']
-    if fixture in ['comic.cbz','image.pdf']:assert 'Contents' not in state['actions']
-    if fixture=='plain.epub':assert ('Contents' in state['actions'])==state['has_outline']
-for wide in [False,True]:
-    suffix='landscape' if wide else 'portrait'
-    pdf,png=run('pdf-contents-'+suffix,'text.pdf',[*menu(wide),*action(0,wide)],wide)
-    assert pdf['overlay']=='contents' and pdf['contents']['visible']
-    row=pdf['contents']['visible'][0];x,y,w,h=row['rect']
-    target=['--tap',f'{x+w-40},{y+h//2}']
-    opened,_=run('pdf-outline-jump-'+suffix,'text.pdf',[*menu(wide),*action(0,wide),*target],wide)
-    assert opened['overlay']=='none' and opened['presented']['page']==1
-    text,png_search=run('pdf-search-'+suffix,'text.pdf',[*menu(wide),*action(4,wide),'--text','page','--edit','submit'],wide)
-    assert text['overlay']=='search' and text['search']['hits']>0
-    hit=text['search']['results'][-1]
-    shown,_=run('pdf-search-hit-'+suffix,'text.pdf',[*menu(wide),*action(4,wide),'--text','page','--edit','submit',*center(hit['rect'])],wide)
-    assert shown['search']['current']==hit['index'] and shown['presented']['page']==hit['page'] and shown['search']['marks']>0
-    if not wide:
-        chosen['contents'].append((png,'Native PDF outline'))
-        chosen['search'].append((png_search,'Native PDF text search'))
+    # Fixed-format capability and actual text/outline adapters.
+    for fixture in ['text.pdf','image.pdf','comic.cbz','plain.epub']:
+        state,_=run('capability-'+fixture.replace('.','-'),fixture,menu())
+        assert state['overlay']=='menu'
+        if fixture in ['image.pdf','comic.cbz']:assert 'Search' not in state['actions']
+        if fixture in ['comic.cbz','image.pdf']:assert 'Contents' not in state['actions']
+        if fixture=='plain.epub':assert ('Contents' in state['actions'])==state['has_outline']
+    for wide in [False,True]:
+        suffix='landscape' if wide else 'portrait'
+        pdf,png=run('pdf-contents-'+suffix,'text.pdf',[*menu(wide),*action(0,wide)],wide)
+        assert pdf['overlay']=='contents' and pdf['contents']['visible']
+        row=pdf['contents']['visible'][0];x,y,w,h=row['rect']
+        target=['--tap',f'{x+w-40},{y+h//2}']
+        opened,_=run('pdf-outline-jump-'+suffix,'text.pdf',[*menu(wide),*action(0,wide),*target],wide)
+        assert opened['overlay']=='none' and opened['presented']['page']==1
+        text,png_search=run('pdf-search-'+suffix,'text.pdf',[*menu(wide),*action(4,wide),'--text','page','--edit','submit'],wide)
+        assert text['overlay']=='search' and text['search']['hits']>0
+        hit=text['search']['results'][-1]
+        shown,_=run('pdf-search-hit-'+suffix,'text.pdf',[*menu(wide),*action(4,wide),'--text','page','--edit','submit',*center(hit['rect'])],wide)
+        assert shown['search']['current']==hit['index'] and shown['presented']['page']==hit['page'] and shown['search']['marks']>0
+        if not wide:
+            chosen['contents'].append((png,'Native PDF outline'))
+            chosen['search'].append((png_search,'Native PDF text search'))
 
 # Exactly three native sheets; canonical references are retained source captures.
 DESIGN=sim.ROOT.parent/'Verso Reader Redesign'
@@ -191,7 +259,7 @@ for feature,items in chosen.items():
 REPORT['sheets']=[feature+'-comparison.png' for feature in chosen]
 changed=subprocess.check_output(['git','diff','--name-only','3e90f874'],cwd=sim.ROOT,text=True).splitlines()
 changed+=subprocess.check_output(['git','ls-files','--others','--exclude-standard'],cwd=sim.ROOT,text=True).splitlines()
-REPORT['source_hashes']={name:sha(sim.ROOT/name) for name in changed if (sim.ROOT/name).is_file() and Path(name).suffix in ['.rs','.py']}
+REPORT['source_hashes']={name:sha(sim.ROOT/name) for name in changed if (sim.ROOT/name).is_file() and Path(name).suffix in ['.rs','.py','.svg']}
 REPORT['verified']=True
 (OUT/'verification.json').write_text(json.dumps(REPORT,indent=2)+'\n')
 for path in OUT.glob('*.png'):

@@ -31,6 +31,9 @@ pub enum Icon {
     ReaderPreviousChapter,
     ReaderNextChapter,
     ReaderChevron,
+    TocCollapsed,
+    TocExpanded,
+    PanelArrowRight,
 
     ReaderNotes,
     ReaderLayout,
@@ -123,7 +126,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 89] = [
+    pub const ALL: [Icon; 92] = [
         Icon::PaginationPrevious,
         Icon::PaginationNext,
         Icon::PaginationFirst,
@@ -146,6 +149,9 @@ impl Icon {
         Icon::ReaderPreviousChapter,
         Icon::ReaderNextChapter,
         Icon::ReaderChevron,
+        Icon::TocCollapsed,
+        Icon::TocExpanded,
+        Icon::PanelArrowRight,
         Icon::ReaderNotes,
         Icon::ReaderLayout,
         Icon::ReaderContents,
@@ -238,6 +244,9 @@ impl Icon {
             Icon::ReaderView => include_str!("../../../../assets/icons/reader-view.svg"),
             Icon::ReaderPreviousChapter => include_str!("../../../../assets/icons/reader-previous-chapter.svg"),
             Icon::ReaderNextChapter => include_str!("../../../../assets/icons/reader-next-chapter.svg"),
+            Icon::TocCollapsed => include_str!("../../../../assets/icons/toc-collapsed.svg"),
+            Icon::TocExpanded => include_str!("../../../../assets/icons/toc-expanded.svg"),
+            Icon::PanelArrowRight => include_str!("../../../../assets/icons/panel-arrow-right.svg"),
             Icon::ReaderChevron => include_str!("../../../../assets/icons/reader-chevron.svg"),
             Icon::ReaderFormat => include_str!("../../../../assets/icons/reader-format.svg"),
             Icon::AlignLeft => include_str!("../../../../assets/icons/align-left.svg"),

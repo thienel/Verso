@@ -444,10 +444,10 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
         _ => panic!("Contents closed"),
     };
     let label = |s: &str| Some(s.to_owned());
-    assert_eq!(contents(&r), (vec![label("1"), label("[1]"), label("2")], "p. 3 / 4".into()));
+    assert_eq!(contents(&r), (vec![label("1"), label("[1]"), label("2")], "Reading p. 3 of 4".into()));
     // Counting the notes again renumbers the open Contents.
     r.set_hide_notes(false);
-    assert_eq!(contents(&r), (vec![label("1"), label("2"), label("4")], "p. 5 / 8".into()));
+    assert_eq!(contents(&r), (vec![label("1"), label("2"), label("4")], "Reading p. 5 of 8".into()));
     r.set_hide_notes(true);
     r.overlay = Overlay::None;
 

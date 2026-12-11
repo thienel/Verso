@@ -500,9 +500,12 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   where you opened navigation. Tap outside once to discard an unconfirmed number,
   then again to close navigation. Closing navigation keeps the latest list page.
 - **Search in book:** type a word or phrase, then use the keyboard’s **Search**
-  key. Editing the field keeps the previous results until you submit. Empty drafts
+  key. Editing the field keeps the previous results until you submit. The clear
+  button empties the draft and keeps the keyboard open. Empty drafts
   are ignored. Results arrive as they are found, with supplied chapter and page
   references above the matching text. Their footer has its own list pagination.
+  Search keeps at most 500 results. “500+ results · limit reached” means the count
+  is a lower bound; it is not the exact number of matches in the whole book.
   A search without Latin accents also finds accented words, so “cafe” finds “café”;
   including accents requires that spelling. Vowel signs in Thai and Indian scripts
   always count. Search retains the document engine’s matching rules; image-only

@@ -5,7 +5,7 @@ use crate::{
     gfx::{Family, HAlign, Icon, TextRenderer, Weight},
     ui::{
         gesture::Gesture,
-        theme::{INK, INK2, ROW, RULE, Theme, TypeRole},
+        theme::{DIVIDER, INK, INK2, ROW, RULE, Theme, TypeRole},
         widget::{DrawCx, Press, PressEvent},
         widgets::{ListEvent, Row, list::Lead},
     },
@@ -17,6 +17,7 @@ pub(super) struct Rows {
     pub page: usize,
     pub slot: i32,
     pub depths: Vec<usize>,
+    pub destinations: Vec<bool>,
     rect: Rect,
     pad: i32,
     heights: Vec<i32>,
@@ -51,6 +52,7 @@ impl Rows {
             page: 0,
             slot: 0,
             depths: vec![],
+            destinations: vec![],
             rect: Rect::default(),
             pad: 0,
             heights: vec![],
@@ -174,10 +176,10 @@ impl Rows {
             );
             if let Lead::Disclosure(on) = row.lead {
                 cx.icon(
-                    if on { Icon::ChevronDown } else { Icon::ChevronRight },
+                    if on { Icon::TocExpanded } else { Icon::TocCollapsed },
                     Rect::new(x, r.y, self.slot, t.px(44.)),
-                    t.px(12.),
-                    INK2,
+                    t.px(9.),
+                    if on { INK } else { INK2 },
                 );
             }
             let style = t
@@ -207,16 +209,37 @@ impl Rows {
                     HAlign::Left,
                 );
             }
-            if let Some(value) = &row.value {
+            let jump = matches!(row.lead, Lead::Disclosure(_)) && self.destinations.get(i) == Some(&true);
+            if row.value.is_some() || jump {
+                let value = row.value.as_deref().unwrap_or("");
                 let parent = matches!(row.lead, Lead::Disclosure(_));
-                let value_rect =
-                    Rect::new(r.right() - self.pad - t.px(64.), r.y, t.px(if parent { 40. } else { 64. }), r.h);
-                cx.line(value, t.text(TypeRole::Metadata), value_rect, HAlign::Right);
+                let trailing = Rect::new(r.right() - t.px(64.), r.y, t.px(64.), r.h);
+                let style = t.text(TypeRole::Metadata).size(t.px_f32(12.));
+                if parent && jump {
+                    let style = style.gray(INK).weight(Weight::Medium);
+                    let value_w = cx.text.width(value, style).ceil() as i32;
+                    let arrow =
+                        Rect::new(trailing.right() - self.pad - value_w - t.px(15.), body.y, t.px(11.), t.px(18.));
+                    cx.fill(Rect::new(trailing.x, body.y - t.px(2.), t.hairline, t.px(22.)), DIVIDER);
+                    cx.icon(Icon::PanelArrowRight, arrow, t.px(11.), INK);
+                    cx.line(
+                        value,
+                        style,
+                        Rect::new(arrow.right() + t.px(4.), body.y, value_w, t.px(18.)),
+                        HAlign::Right,
+                    );
+                } else {
+                    cx.line(
+                        value,
+                        style
+                            .weight(if row.mark && row.sub.is_none() { Weight::SemiBold } else { Weight::Regular })
+                            .gray(if row.mark && row.sub.is_none() { INK } else { INK2 }),
+                        Rect::new(trailing.x, body.y, trailing.w - self.pad, t.px(18.)),
+                        HAlign::Right,
+                    );
+                }
             }
-            if matches!(row.lead, Lead::Disclosure(_)) && row.value.is_some() {
-                cx.icon(Icon::ChevronRight, Rect::new(r.right() - t.px(24.), r.y, t.px(20.), r.h), t.px(12.), INK2);
-            }
-            cx.hline(r.bottom() - t.hairline, r.x + self.pad, r.right() - self.pad, t.hairline, RULE);
+            cx.hline(r.bottom() - t.hairline, r.x, r.right(), t.hairline, RULE);
         }
     }
 }

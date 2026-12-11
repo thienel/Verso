@@ -116,6 +116,20 @@ impl UniversalPagination {
     fn style(t: &Theme, size: f32, strong: bool) -> TextStyle {
         t.text(if strong { TypeRole::Value } else { TypeRole::Body }).size(t.px_f32(size)).leading(1.0)
     }
+    pub(super) fn indicator_width(t: &Theme, text: &mut TextRenderer, page: usize, total: Option<usize>) -> i32 {
+        let max = total.unwrap_or(page).max(page);
+        let width = if max >= 100 {
+            text.width(
+                &format!("{max} / {}", total.map_or_else(|| "…".into(), |n| n.to_string())),
+                Self::style(t, 12., true),
+            )
+            .ceil() as i32
+                + t.px(6.)
+        } else {
+            0
+        };
+        t.px(48.).max(width)
+    }
     pub fn draft(&self) -> Option<crate::ui::widgets::text_field::EditState> {
         self.editing.then(|| self.field.state())
     }
@@ -200,7 +214,7 @@ impl UniversalPagination {
         let center_w = if compact {
             if self.variant == Variant::Rail { t.px(46.0) } else { t.px(64.0).max(measured) }
         } else {
-            t.px(48.0).max(if max >= 100 { measured } else { 0 })
+            Self::indicator_width(t, text, c.requested, total)
         };
         let width = center_w + if compact { 0 } else { t.px(72.0) };
         let collapsed = if centered {
@@ -433,6 +447,24 @@ impl UniversalPagination {
             }
         }
     }
+    /// One collapsed indicator shared by collections and whole-line text sheets.
+    pub(super) fn draw_indicator(cx: &mut DrawCx, rect: Rect, page: usize, total: Option<usize>, dots: bool) {
+        let t = cx.theme;
+        if dots {
+            let count = total.unwrap_or(0);
+            let pitch = t.px(13.);
+            let start = rect.center().x - (count.saturating_sub(1) as i32 * pitch) / 2;
+            for i in 0..count {
+                let x = (start + i as i32 * pitch) as f32;
+                let y = rect.center().y as f32;
+                cx.canvas.fill_circle(x, y, t.px_f32(3.), if i + 1 == page { INK } else { PAPER });
+                cx.canvas.stroke_circle(x, y, t.px_f32(3.), t.px_f32(1.25), INK);
+            }
+        } else {
+            let label = format!("{page} / {}", total.map_or_else(|| "…".into(), |n| n.to_string()));
+            cx.line(&label, Self::style(t, 12., true), rect, HAlign::Center);
+        }
+    }
     pub fn draw(&mut self, cx: &mut DrawCx, c: &Collection) {
         let t = cx.theme;
         let geo = self.geometry;
@@ -514,21 +546,7 @@ impl UniversalPagination {
                 self.next.draw(cx);
             }
             if self.dots {
-                let count = c.bounds.available();
-                let pitch = t.px(13.0);
-                let diameter = t.px(6.0);
-                let start = geo.counter.center().x - ((count as i32 - 1) * pitch) / 2;
-                for i in 0..count {
-                    let x = start + i as i32 * pitch;
-                    let y = geo.counter.center().y;
-                    cx.canvas.fill_circle(
-                        x as f32,
-                        y as f32,
-                        diameter as f32 / 2.0,
-                        if i + 1 == c.displayed { INK } else { PAPER },
-                    );
-                    cx.canvas.stroke_circle(x as f32, y as f32, diameter as f32 / 2.0, t.px_f32(1.25), INK);
-                }
+                Self::draw_indicator(cx, geo.counter, c.displayed, c.bounds.total(), true);
             } else {
                 let label =
                     format!("{} / {}", c.requested, c.bounds.total().map_or_else(|| "…".into(), |n| n.to_string()));
@@ -546,7 +564,7 @@ impl UniversalPagination {
                         }
                     }
                 } else {
-                    cx.line(&label, Self::style(t, 12.0, true), geo.counter, HAlign::Center);
+                    Self::draw_indicator(cx, geo.counter, c.requested, c.bounds.total(), false);
                 }
             }
         }

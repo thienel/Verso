@@ -29,6 +29,8 @@ pub struct TextField {
     pub focused: bool,
     pub disabled: bool,
     reference: bool,
+    search: bool,
+    clear_press: Press,
     /// The most characters typing can reach.
     pub limit: Option<usize>,
     /// Shown while empty and unfocused.
@@ -36,6 +38,12 @@ pub struct TextField {
 }
 
 impl TextField {
+    pub fn search() -> Self {
+        Self { search: true, ..Self::contextual("Search in book") }
+    }
+    pub fn clear_rect(&self) -> Rect {
+        Rect::new(self.rect.right() - self.rect.h, self.rect.y, self.rect.h, self.rect.h)
+    }
     pub fn contextual(placeholder: &'static str) -> Self {
         Self { reference: true, ..Self::new(placeholder) }
     }
@@ -100,6 +108,15 @@ impl TextField {
             self.press = Press::default();
             return false;
         }
+        if self.search && !self.value.is_empty() {
+            if self.clear_press.on_gesture(g, self.clear_rect()) == Some(PressEvent::Tap) {
+                self.set_value("");
+                self.focused = true;
+                return true;
+            }
+        } else {
+            self.clear_press = Press::default();
+        }
         matches!(self.press.on_gesture(g, self.hit), Some(PressEvent::Tap | PressEvent::LongPressEnd))
     }
     /// Returns true only when the text changed (cursor movement is still drawn).
@@ -117,12 +134,52 @@ impl TextField {
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let fg = if self.disabled { DISABLED_TEXT } else { INK };
-        let style = if self.reference { t.text(TypeRole::Body).size(t.px_f32(15.0)) } else { t.body }.gray(fg);
-        cx.canvas.stroke_rounded_rect(self.rect, if self.reference { 0.0 } else { t.radius }, t.border as f32, fg);
-        let inner = self.rect.inset_xy(if self.reference { t.px(10.0) } else { t.mm(2.0) }, 0);
-        if self.value.is_empty() && !self.focused {
+        let style = if self.search {
+            t.text(TypeRole::Body).size(t.px_f32(14.))
+        } else if self.reference {
+            t.text(TypeRole::Body).size(t.px_f32(15.0))
+        } else {
+            t.body
+        }
+        .gray(fg);
+        cx.canvas.stroke_rounded_rect(
+            self.rect,
+            if self.search {
+                t.px_f32(3.)
+            } else if self.reference {
+                0.0
+            } else {
+                t.radius
+            },
+            if self.search { t.px_f32(if self.focused { 2. } else { 1.25 }) } else { t.border as f32 },
+            fg,
+        );
+        let inner = if self.search {
+            cx.icon(
+                crate::gfx::Icon::ReaderSearch,
+                Rect::new(self.rect.x + t.px(12.), self.rect.y, t.px(15.), self.rect.h),
+                t.px(15.),
+                INK2,
+            );
+            if !self.value.is_empty() {
+                let c = self.clear_rect().center();
+                cx.canvas.fill_circle(c.x as f32, c.y as f32, t.px_f32(9.), INK2);
+                cx.icon(crate::gfx::Icon::Close, self.clear_rect(), t.px(10.), crate::ui::theme::PAPER);
+            }
+            Rect::new(
+                self.rect.x + t.px(35.),
+                self.rect.y,
+                self.rect.w - t.px(35.) - if self.value.is_empty() { t.px(12.) } else { self.rect.h },
+                self.rect.h,
+            )
+        } else {
+            self.rect.inset_xy(if self.reference { t.px(10.0) } else { t.mm(2.0) }, 0)
+        };
+        if self.value.is_empty() && (!self.focused || self.search) {
             cx.line(self.placeholder, style.gray(INK2), inner, HAlign::Left);
-            return;
+            if !self.focused {
+                return;
+            }
         }
         let budget = (inner.w - t.mm(2.0)).max(1) as f32;
         let start = scroll_start(cx.text, &self.value, self.cursor, style, budget);

@@ -76,8 +76,10 @@ impl Pager {
         if self.reference {
             let w = theme.px(120.).min(rect.w);
             let x = rect.right() - w;
-            self.prev.size = Some(theme.px(12.));
-            self.next.size = Some(theme.px(12.));
+            self.prev.icon = Icon::PaginationPrevious;
+            self.next.icon = Icon::PaginationNext;
+            self.prev.size = Some(theme.px(15.));
+            self.next.size = Some(theme.px(15.));
             self.prev.place(Rect::new(x, cy - theme.px(22.), theme.px(36.), theme.px(44.)));
             self.next.place(Rect::new(rect.right() - theme.px(36.), cy - theme.px(22.), theme.px(36.), theme.px(44.)));
             self.counter = Rect::new(x + theme.px(36.), cy - theme.px(22.), w - theme.px(72.), theme.px(44.));
@@ -200,24 +202,22 @@ impl Pager {
         if !self.visible() {
             return;
         }
+        if self.reference {
+            let t = cx.theme;
+            let width = universal::UniversalPagination::indicator_width(t, cx.text, self.page + 1, Some(self.pages));
+            self.counter = Rect::new(self.rect.right() - t.px(36.) - width, self.rect.y, width, self.rect.h);
+            self.prev.place(Rect::new(self.counter.x - t.px(36.), self.rect.y, t.px(36.), self.rect.h));
+        }
         self.prev.draw(cx);
         self.next.draw(cx);
-        if self.reference && (2..=3).contains(&self.pages) {
-            let t = cx.theme;
-            let width = t.px(6.) * self.pages as i32 + t.px(7.) * (self.pages as i32 - 1);
-            for i in 0..self.pages {
-                let r = Rect::new(
-                    self.counter.center().x - width / 2 + i as i32 * t.px(13.),
-                    self.counter.center().y - t.px(3.),
-                    t.px(6.),
-                    t.px(6.),
-                );
-                cx.canvas.fill_rounded_rect(
-                    r,
-                    t.px_f32(3.),
-                    if i == self.page { INK } else { crate::ui::theme::DIVIDER },
-                );
-            }
+        if self.reference {
+            universal::UniversalPagination::draw_indicator(
+                cx,
+                self.counter,
+                self.page + 1,
+                Some(self.pages),
+                self.pages <= 3,
+            );
             return;
         }
         let label = match (self.compact, self.incomplete) {
