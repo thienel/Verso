@@ -97,15 +97,21 @@ pub fn tap_zone(screen: Rect, p: Point, zones: TapZones, corner: Option<i32>, rt
     }
 }
 /// The chapter around `page`: the last contents entry that starts on or before
-/// it. Contents run in page order, so a binary search finds where the page
-/// falls.
+/// it. Resolve in page order without rearranging the native outline hierarchy.
 pub fn chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
-    toc.partition_point(|c| c.page <= page).checked_sub(1)
+    toc.iter()
+        .enumerate()
+        .filter(|(_, c)| !c.position.0.is_empty() && c.page <= page)
+        .max_by_key(|(i, c)| (c.page, *i))
+        .map(|(i, _)| i)
 }
 /// The first contents entry that starts after `page`.
 pub fn next_chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
-    let after = toc.partition_point(|c| c.page <= page);
-    (after < toc.len()).then_some(after)
+    toc.iter()
+        .enumerate()
+        .filter(|(_, c)| !c.position.0.is_empty() && c.page > page)
+        .min_by_key(|(i, c)| (c.page, *i))
+        .map(|(i, _)| i)
 }
 /// Pages kept around the one on screen, keyed by (page, part): a PDF page
 /// shows in parts, a book page is its own part 0. A part asked for as
@@ -293,7 +299,7 @@ mod tests {
                 title: String::new(),
                 level,
                 page,
-                position: Position::default(),
+                position: Position(format!("chapter-{page}")),
                 y: None,
             })
             .collect();

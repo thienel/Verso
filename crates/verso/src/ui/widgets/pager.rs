@@ -34,6 +34,8 @@ pub struct Pager {
     pub jump: bool,
     /// Compact top-row styling (`"1 / 3"` label, compact chevrons and hit targets).
     pub compact: bool,
+    /// Frozen collapsed text-sheet pagination; incumbent callers retain their geometry.
+    pub reference: bool,
     rect: Rect,
     counter: Rect,
     counter_press: Press,
@@ -49,6 +51,7 @@ impl Pager {
             incomplete: false,
             jump: false,
             compact: false,
+            reference: false,
             rect: Rect::default(),
             counter: Rect::default(),
             counter_press: Press::default(),
@@ -70,7 +73,15 @@ impl Pager {
     pub fn place(&mut self, rect: Rect, theme: &Theme) {
         self.rect = rect;
         let cy = rect.center().y;
-        if self.compact {
+        if self.reference {
+            let w = theme.px(120.).min(rect.w);
+            let x = rect.right() - w;
+            self.prev.size = Some(theme.px(12.));
+            self.next.size = Some(theme.px(12.));
+            self.prev.place(Rect::new(x, cy - theme.px(22.), theme.px(36.), theme.px(44.)));
+            self.next.place(Rect::new(rect.right() - theme.px(36.), cy - theme.px(22.), theme.px(36.), theme.px(44.)));
+            self.counter = Rect::new(x + theme.px(36.), cy - theme.px(22.), w - theme.px(72.), theme.px(44.));
+        } else if self.compact {
             let icon = theme.mm(3.7);
             self.prev.size = Some(icon);
             self.next.size = Some(icon);
@@ -115,7 +126,7 @@ impl Pager {
     /// Reports a page change from the arrows, or a tap on the counter.
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<PagerEvent> {
         self.sync();
-        let wrap = !self.incomplete;
+        let wrap = !self.incomplete && !self.reference;
         if self.prev.on_gesture(g) {
             return self.go(-1, wrap).map(PagerEvent::Changed);
         }
@@ -161,7 +172,7 @@ impl Pager {
 
     fn sync(&mut self) {
         // While pages are still being counted, "the last page" isn't known yet.
-        let wrap = !self.incomplete && self.pages > 1;
+        let wrap = !self.incomplete && !self.reference && self.pages > 1;
         self.prev.enabled = wrap || self.page > 0;
         self.next.enabled = wrap || self.page + 1 < self.pages;
     }
@@ -191,6 +202,24 @@ impl Pager {
         }
         self.prev.draw(cx);
         self.next.draw(cx);
+        if self.reference && (2..=3).contains(&self.pages) {
+            let t = cx.theme;
+            let width = t.px(6.) * self.pages as i32 + t.px(7.) * (self.pages as i32 - 1);
+            for i in 0..self.pages {
+                let r = Rect::new(
+                    self.counter.center().x - width / 2 + i as i32 * t.px(13.),
+                    self.counter.center().y - t.px(3.),
+                    t.px(6.),
+                    t.px(6.),
+                );
+                cx.canvas.fill_rounded_rect(
+                    r,
+                    t.px_f32(3.),
+                    if i == self.page { INK } else { crate::ui::theme::DIVIDER },
+                );
+            }
+            return;
+        }
         let label = match (self.compact, self.incomplete) {
             (true, true) => format!("{} / …", self.page + 1),
             (true, false) => format!("{} / {}", self.page + 1, self.pages),
@@ -199,7 +228,14 @@ impl Pager {
         };
         let t = cx.theme;
         let (style, text_rect) = if self.compact {
-            (t.body.gray(INK), Rect::new(self.counter.x, self.rect.y, self.counter.w, self.rect.h))
+            (
+                if self.reference {
+                    t.text(crate::ui::theme::TypeRole::Secondary).size(t.px_f32(12.)).tabular_numbers()
+                } else {
+                    t.body.gray(INK)
+                },
+                Rect::new(self.counter.x, self.rect.y, self.counter.w, self.rect.h),
+            )
         } else {
             (t.small.gray(INK2), self.rect)
         };

@@ -1,5 +1,5 @@
 //! A sheet of styled text (bold, italic, paragraphs) with pages, laid out
-//! with the dictionary's renderer: a book's footnotes and synopses. A text that
+//! with the dictionary's renderer for book synopses. A text that
 //! fits on one page gets a bottom sheet just its height.
 use crate::{
     geom::Rect,
@@ -39,19 +39,6 @@ impl StyledSheet {
         let mut result = Self { sheet, screen, side: false, text: PagedText::new(blocks, what), button: None };
         result.place(t, None);
         result
-    }
-
-    /// The sheet is a side panel and keeps its full height.
-    pub fn at_side(mut self) -> Self {
-        self.side = true;
-        self
-    }
-
-    /// Adds an action button under the text.
-    pub fn with_button(mut self, button: Button, t: &Theme) -> Self {
-        self.button = Some(button);
-        self.place(t, None);
-        self
     }
 
     /// Lays the controls out on the sheet; `fit` is the body height a

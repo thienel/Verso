@@ -26,7 +26,7 @@ mod paging;
 mod recovery;
 mod replies;
 mod screen;
-mod search;
+pub mod search;
 mod selection;
 mod server_sync;
 mod sync_pill;
@@ -87,6 +87,7 @@ pub struct Reader {
     /// `toc` is empty while the book thread works out its pages after the
     /// first page (`Reply::Contents` brings it).
     contents_pending: bool,
+    contents_failed: bool,
     contents_resume: Option<crate::screens::contents::Resume>,
     /// The publisher's page numbers; empty when the book has none, and then
     /// book pages show as screen pages.
@@ -174,6 +175,7 @@ pub struct Reader {
     jump: u64,
     next_jump: u64,
     jump_destination: Option<Position>,
+    pending_tool_jump: Option<u64>,
     pending_position: Option<Position>,
     annotations: annotations::State,
     extension: Option<annotations::ExtendBar>,
@@ -458,6 +460,7 @@ impl Reader {
             open_back: crate::ui::widgets::Button::control("Go back", crate::ui::widgets::ButtonKind::Primary),
             toc: Vec::new(),
             contents_pending: false,
+            contents_failed: false,
             contents_resume: None,
             page_map: PageMap::default(),
             page_map_generation: 0,
@@ -509,6 +512,7 @@ impl Reader {
             jump: 0,
             next_jump: 0,
             jump_destination: None,
+            pending_tool_jump: None,
             pending_position: None,
             annotations: annotations::State::default(),
             extension: None,

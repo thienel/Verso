@@ -178,7 +178,7 @@ mod tests {
                 title: title.into(),
                 level: 1,
                 page,
-                position: Position::default(),
+                position: Position("sample-destination".into()),
                 y: None,
             })
             .collect();

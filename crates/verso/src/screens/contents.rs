@@ -1,13 +1,6 @@
-//! The table of contents: one row per entry, paged. Entries with entries
-//! under them fold: ▸ / ▾ in front opens or folds a section, and the title
-//! jumps there. A table longer than two pages opens folded to its top level,
-//! except along the path to the current entry (and through a lone root that
-//! wraps the whole book); a shorter one opens unfolded. Folding isn't saved.
-//! Each level indents one disclosure slot; top-level rows of a nested table
-//! are SemiBold, and the current entry (or its folded section) is marked.
-//! In crengine books a long press on an entry offers to leave it out of
-//! progress, or to count it in again; left-out entries are dimmed.
-
+//! Measured document outline. Contents owns disclosure and collection pages;
+//! Reader owns document destinations, Return and presented-position writes.
+mod rows;
 use crate::document::{PageNumbering, Position, TocEntry};
 use std::time::Instant;
 
@@ -21,7 +14,7 @@ use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::pager::collection::{Bounds, Collection, Navigation, Ticket};
 use crate::ui::widgets::pager::universal::{Intent, Placement, UniversalPagination};
-use crate::ui::widgets::{List, ListEvent, MenuEvent, PopupMenu, Row, ToggleCell, TopBar};
+use crate::ui::widgets::{IconButton, ListEvent, MenuEvent, PopupMenu, Row, ToggleCell};
 
 /// Nesting deeper than this draws at this depth: deep tables would push
 /// titles off the screen.
@@ -29,6 +22,7 @@ const MAX_INDENT_DEPTH: usize = 3;
 
 pub enum ContentsEvent {
     Close,
+    Retry,
     PaginationError(String),
     Position(Position),
     HideNotes(bool),
@@ -47,10 +41,15 @@ pub struct Resume {
 }
 pub struct Contents {
     screen: Rect,
-    top: TopBar,
     hide_notes: Option<ToggleCell>,
     divider: Rect,
-    list: List,
+    list: rows::Rows,
+    close: IconButton,
+    measured: bool,
+    reveal_current: bool,
+    references_pending: bool,
+    failed: bool,
+    retry: crate::ui::widgets::Button,
     pager: UniversalPagination,
     navigation: Collection,
     pagination_theme: Theme,
@@ -99,20 +98,22 @@ impl Contents {
         hide_notes: Option<bool>,
         left_out: Option<Vec<bool>>,
     ) -> Self {
-        let mut top = TopBar::new("Contents", true);
-        top.place(screen, t);
+        let reference = t.with_reference(ReferenceViewport::new(screen));
+        let t = &reference;
+        let mut close = IconButton::control(crate::gfx::Icon::Close);
+        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
         let pager = UniversalPagination::default();
         let pagination_theme = t.with_reference(ReferenceViewport::new(screen));
         // The position on the left, the pager on the right.
         // A little inside the screen margin, to leave the titles room.
-        let pad = t.mm(4.5);
+        let pad = t.px(16.);
         // Reserve the frozen collapsed allocation before measuring whole rows.
         // Expansion overlays these rows and never recomputes their capacity.
         let footer_h = pagination_theme.px(44.0);
         let bar = Rect::new(pad, screen.bottom() - footer_h, screen.w - 2 * pad, footer_h);
 
-        let mut list = List::new(Vec::new());
-        list.slot = t.mm(3.5);
+        let mut list = rows::Rows::new(Vec::new());
+        list.slot = t.px(18.);
         let (hide_cell, divider, list_top) = match hide_notes {
             Some(on) => {
                 let row = Rect::new(pad, t.top_bar + t.mm(1.0), screen.w - 2 * pad, t.row);
@@ -120,37 +121,39 @@ impl Contents {
                 let div = Rect::new(pad, row.bottom(), screen.w - 2 * pad, t.border);
                 (Some(cell), div, div.bottom() + t.mm(1.0))
             }
-            None => (None, Rect::default(), t.top_bar + t.mm(2.0)),
+            None => (None, Rect::default(), t.px(44.)),
         };
         let area = Rect::new(0, list_top, screen.w, bar.y - list_top);
         list.place(area, t.row, pad);
         let per = (area.h / t.row).max(1) as usize;
 
         let (parent, has_children) = tree(toc);
-        let mut open = vec![toc.len() <= 2 * per; toc.len()];
-        let current_entry = toc.iter().rposition(|e| e.page <= current);
+        let mut open = vec![false; toc.len()];
+        let current_entry = (!pages_stale && pages > 0)
+            .then(|| toc.iter().rposition(|e| !e.position.0.is_empty() && e.page <= current))
+            .flatten();
         let mut ancestor = current_entry.and_then(|i| parent[i]);
         while let Some(a) = ancestor {
             open[a] = true;
             ancestor = parent[a];
         }
-        // A lone root (the book's own title, say) would hide everything.
-        let mut level: Vec<usize> = (0..toc.len()).filter(|&i| parent[i].is_none()).collect();
-        while let [only] = level[..]
-            && has_children[only]
-        {
-            open[only] = true;
-            level = (only + 1..toc.len()).filter(|&i| parent[i] == Some(only)).collect();
-        }
 
-        let labels = toc.iter().map(|e| numbering.point_label(e.page)).collect();
+        let labels = toc
+            .iter()
+            .map(|e| (!pages_stale && !e.position.0.is_empty()).then(|| numbering.point_label(e.page)).flatten())
+            .collect();
         let position = format_position(numbering, current, pages, pages_stale);
         let mut contents = Self {
             screen,
-            top,
             hide_notes: hide_cell,
             divider,
             list,
+            close,
+            measured: false,
+            reveal_current: true,
+            references_pending: pages_stale,
+            failed: false,
+            retry: crate::ui::widgets::Button::control("Try again", crate::ui::widgets::ButtonKind::Secondary),
             pager,
             navigation: Collection::new(1, per, Bounds::Known(1), 1),
             pagination_theme,
@@ -171,13 +174,18 @@ impl Contents {
         };
         contents.rebuild();
         let marked = contents.marked().and_then(|m| contents.shown.iter().position(|&i| i == m));
-        contents.list.page = contents.list.paging().clamp(marked.unwrap_or(0) / per);
+        contents.list.page = contents.list.paging().page_of(marked.unwrap_or(0));
         contents.sync_pagination();
         contents
     }
 
     /// Shows "Loading contents…" while the table is empty and its pages are
     /// still being worked out.
+    pub fn set_failed(&mut self) {
+        self.failed = true;
+        self.pending = false;
+        self.loading = false;
+    }
     pub fn set_pending(&mut self, pending: bool) {
         self.pending = pending;
     }
@@ -185,9 +193,26 @@ impl Contents {
     /// Rebuilds the entry labels and position label for updated page-number
     /// settings, keeping the current fold state and list page.
     pub fn refresh_labels(&mut self, numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) {
-        self.labels = self.entries.iter().map(|e| numbering.point_label(e.page)).collect();
+        if !pages_stale && pages > 0 {
+            let unresolved = self.current.is_none();
+            self.current = self.entries.iter().rposition(|e| !e.position.0.is_empty() && e.page <= current);
+            if unresolved && self.folds == 0 {
+                let mut ancestor = self.current.and_then(|i| self.parent[i]);
+                while let Some(i) = ancestor {
+                    self.open[i] = true;
+                    ancestor = self.parent[i];
+                }
+                self.reveal_current = true;
+            }
+        }
+        self.labels = self
+            .entries
+            .iter()
+            .map(|e| (!pages_stale && !e.position.0.is_empty()).then(|| numbering.point_label(e.page)).flatten())
+            .collect();
         self.position = format_position(numbering, current, pages, pages_stale);
         self.loading = pages == 0;
+        self.references_pending = pages_stale;
         self.rebuild();
     }
 
@@ -305,13 +330,16 @@ impl Contents {
                     row.disclosure(self.open[i]).indent(indent)
                 } else {
                     // Leaves line up with their siblings' titles, past the triangles.
-                    row.indent(indent + if nested { step } else { 0 })
+                    row.indent(indent)
                 };
                 if nested && depth == 0 {
                     row = row.bold();
                 }
                 if Some(i) == marked {
                     row = row.mark();
+                    if self.current != Some(i) {
+                        row = row.sub(format!("Now reading {}", self.entries[self.current.unwrap()].title));
+                    }
                 }
                 if self.left_out.as_ref().is_some_and(|l| l[i]) {
                     row = row.dim();
@@ -319,7 +347,10 @@ impl Contents {
                 row
             })
             .collect();
+        self.list.depths = self.shown.iter().map(|&i| self.depth(i)).collect();
         self.list.rows = rows;
+        self.list.prepare(&self.pagination_theme);
+        self.measured = false;
         self.list.page = self.list.paging().clamp(self.list.page);
         // A fold changes membership; keep the visible page but reset Return.
         self.navigation.reconfigure(
@@ -332,8 +363,46 @@ impl Contents {
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
+        if !self.measured {
+            let anchor = if self.reveal_current {
+                self.marked().and_then(|m| self.shown.iter().position(|&i| i == m)).unwrap_or(0)
+            } else {
+                self.list.paging().range(self.list.page).start
+            };
+            self.list.measure(cx.text, &self.pagination_theme);
+            self.navigation.reconfigure(
+                1,
+                self.folds as u64,
+                self.list.paging().range(0).len(),
+                Bounds::Known(self.list.paging().pages()),
+            );
+            self.list.page = self.list.paging().page_of(anchor);
+            self.reveal_current = false;
+            self.measured = true;
+            self.sync_pagination();
+        }
+        let theme = self.pagination_theme.clone();
+        let mut hints = Vec::new();
+        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+        self.draw_content(&mut local);
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
+        }
+    }
+    fn draw_content(&mut self, cx: &mut DrawCx) {
         cx.canvas.fill(crate::ui::theme::PAPER);
-        self.top.draw(cx);
+        cx.line(
+            "Contents",
+            self.pagination_theme.text(crate::ui::theme::TypeRole::ScreenTitle),
+            Rect::new(
+                self.pagination_theme.px(16.),
+                0,
+                self.screen.w - self.pagination_theme.px(64.),
+                self.pagination_theme.px(44.),
+            ),
+            HAlign::Left,
+        );
+        self.close.draw(cx);
         if let Some(cell) = &self.hide_notes {
             cell.draw(cx);
             cx.fill(self.divider, LINE);
@@ -351,16 +420,50 @@ impl Contents {
             self.pager.cancel_edit();
             self.pager.place(placement, &self.navigation, &self.pagination_theme, cx.text);
         }
-        let trailing = self.pager.geometry.collapsed.x.max(bar.x);
-        cx.line(&self.position, t.small.gray(INK2), Rect::new(pad, bar.y, trailing - pad, bar.h), HAlign::Left);
-        if self.entries.is_empty() {
+        let trailing = if self.pager.geometry.collapsed.is_empty() {
+            bar.right()
+        } else {
+            self.pager.geometry.collapsed.x.max(bar.x)
+        };
+        cx.line(
+            if self.references_pending { "Updating page numbers…" } else { &self.position },
+            t.text(crate::ui::theme::TypeRole::Metadata).gray(INK2),
+            Rect::new(pad, bar.y, trailing - pad, bar.h),
+            HAlign::Left,
+        );
+        if self.failed || self.entries.is_empty() {
             let empty_y = if self.hide_notes.is_some() { self.divider.bottom() + t.mm(1.0) } else { t.top_bar };
             cx.line(
-                if self.loading || self.pending { "Loading contents…" } else { "This book has no table of contents" },
+                if self.failed {
+                    "Couldn’t load contents"
+                } else if self.loading || self.pending {
+                    "Loading contents…"
+                } else {
+                    "No contents in this book"
+                },
                 t.body,
                 Rect::new(t.margin, empty_y, cx.canvas.width() as i32 - 2 * t.margin, t.row),
                 HAlign::Left,
             );
+        }
+        if self.failed || self.entries.is_empty() && !self.loading && !self.pending {
+            let detail = if self.failed {
+                "The table of contents couldn’t be read. Your reading position is unchanged."
+            } else {
+                "The book doesn’t define a table of contents. Your reading position is unchanged."
+            };
+            cx.text.draw(
+                cx.canvas,
+                detail,
+                t.text(crate::ui::theme::TypeRole::Body),
+                Rect::new(t.margin, t.px(100.), self.screen.w - 2 * t.margin, t.px(72.)),
+                HAlign::Left,
+            );
+            if self.failed {
+                let r = Rect::new(t.margin, t.px(184.), t.px(110.), t.px(44.));
+                self.retry.place_with_hit(r, r);
+                self.retry.draw(cx);
+            }
         }
         let mut hints = Vec::new();
         let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &self.pagination_theme, &mut hints);
@@ -371,6 +474,10 @@ impl Contents {
         if let Some((_, menu)) = &self.popup {
             menu.draw(cx);
         }
+    }
+    #[cfg(feature = "desktop")]
+    pub fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"page":self.list.page,"pages":self.list.paging().pages(),"current":self.current,"visible":self.list.visible().iter().map(|(row,r)|serde_json::json!({"title":self.entries[self.shown[*row]].title,"position":self.entries[self.shown[*row]].position.0,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()})
     }
     #[cfg(test)]
     pub fn shows_loading(&self) -> bool {
@@ -388,7 +495,7 @@ impl Contents {
         Option<(usize, Option<usize>)>,
     ) {
         (
-            self.top.is_pressed(),
+            self.close.is_pressed(),
             self.hide_notes.as_ref().map(|c| c.toggle.on),
             (self.navigation.clone(), self.pager.visual_state()),
             self.list.visual_state(),
@@ -410,6 +517,7 @@ impl Contents {
         if self.entries.iter().map(|e| (&e.position.0, e.level)).ne(state.members.iter().map(|(p, l)| (p, *l))) {
             return;
         }
+        self.reveal_current = false;
         self.open.clone_from(&state.open);
         self.folds = state.folds;
         self.rebuild();
@@ -451,10 +559,14 @@ impl Contents {
             Intent::Open => self.navigation.open(),
             Intent::Collapse => self.navigation.collapse(),
             Intent::Navigate(action) => {
+                self.reveal_current = false;
                 let ticket = self.navigation.navigate(action);
                 self.complete_page(ticket);
             }
-            Intent::Slide(page) => self.navigation.slide(page, now),
+            Intent::Slide(page) => {
+                self.reveal_current = false;
+                self.navigation.slide(page, now);
+            }
             Intent::Invalid(message) => return Some(ContentsEvent::PaginationError(message)),
             Intent::Consumed => {}
         }
@@ -507,8 +619,13 @@ impl Contents {
         if let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.pagination_theme) {
             return self.pagination_intent(intent, Instant::now());
         }
-        if self.top.on_gesture(g) {
+        if self.close.on_gesture(g) {
             return Some(ContentsEvent::Close);
+        }
+        if self.failed && self.retry.on_gesture(g) {
+            self.failed = false;
+            self.pending = true;
+            return Some(ContentsEvent::Retry);
         }
         if let Some(cell) = &mut self.hide_notes
             && let Some(on) = cell.on_gesture(g)
@@ -529,7 +646,15 @@ impl Contents {
         }
         match self.list.on_gesture(g) {
             Some(ListEvent::Tapped(row)) => {
-                return Some(ContentsEvent::Position(self.entries[self.shown[row]].position.clone()));
+                let i = self.shown[row];
+                let trailing = matches!(g, Gesture::Tap(p) if p.x >= self.screen.right()-self.pagination_theme.px(64.));
+                if self.has_children[i] && (!trailing || self.entries[i].position.0.is_empty()) {
+                    self.open[i] = !self.open[i];
+                    self.folds += 1;
+                    self.rebuild();
+                } else if !self.entries[i].position.0.is_empty() {
+                    return Some(ContentsEvent::Position(self.entries[i].position.clone()));
+                }
             }
             Some(ListEvent::LongPressed(row)) => {
                 if let (Some(left_out), Gesture::LongPress(p)) = (&self.left_out, g) {
@@ -635,7 +760,7 @@ mod tests {
         assert_eq!(c.list.page, row / per, "opens on the current entry's page");
         assert!(c.list.rows[0].bold && !c.list.rows[1].bold, "only the top level is bold");
         let step = c.list.slot;
-        assert_eq!((c.list.rows[1].indent, c.list.rows[row].indent), (step, 3 * step), "one slot per level, past ▸");
+        assert_eq!((c.list.rows[1].indent, c.list.rows[row].indent), (step, 2 * step), "one slot per level, past ▸");
 
         // Folding Part 5 keeps it on this page and moves the mark onto it.
         let part5 = c.shown.iter().position(|&i| c.entries[i].title == "Part 5").unwrap();
@@ -654,12 +779,12 @@ mod tests {
         let y = c.list.row_rect(part6 % per).center().y;
         tap(&mut c, Point::new(5, y));
         assert_eq!(titles(&c)[part6 + 1], "Part 6 ch 0");
-        let jump = tap(&mut c, Point::new(600, y));
+        let jump = tap(&mut c, Point::new(screen.w - 30, y));
         assert!(matches!(jump, Some(ContentsEvent::Position(Position(p))) if p == "Part 6"));
 
-        // A table that fits on two pages opens unfolded.
+        // Every new session collapses sections outside the current ancestor path.
         let c = Contents::new(&theme, screen, &toc[..5], screen_num, 0, 200, false, None, None);
-        assert_eq!(c.shown.len(), 5);
+        assert_eq!(c.shown.len(), 2);
 
         // Book pages: entries use the first label on their screen page (blank before
         // the first marker); the header uses the bar's range + total form, and is
@@ -686,7 +811,7 @@ mod tests {
         // While pages are stale, the header is hidden in both modes; rows keep theirs.
         let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true, None, None);
         assert_eq!(stale_book.position(), "");
-        assert_eq!(stale_book.row_values(), vec![Some("Screen p. 1"), Some("iv"), Some("12–13")]);
+        assert_eq!(stale_book.row_values(), vec![None, None, None]);
         let stale_screen = Contents::new(
             &theme,
             screen,
@@ -699,7 +824,7 @@ mod tests {
             None,
         );
         assert_eq!(stale_screen.position(), "");
-        assert_eq!(stale_screen.row_values(), vec![Some("1"), Some("3"), Some("8")]);
+        assert_eq!(stale_screen.row_values(), vec![None, None, None]);
     }
 }
 
@@ -747,6 +872,19 @@ mod pagination_tests {
     fn tap(c: &mut Contents, point: Point) {
         c.on_gesture(&Gesture::Down(point), &Theme::for_dpi(300));
         c.on_gesture(&Gesture::Tap(point), &Theme::for_dpi(300));
+    }
+    #[test]
+    fn wrapped_outline_rows_publish_the_measured_collection_bounds() {
+        let mut c = contents(1236, 1648, 300);
+        for e in &mut c.entries {
+            e.title = "A long chapter title about the harbour and the ships beyond the distant horizon ".repeat(3);
+        }
+        c.rebuild();
+        draw(&mut c);
+        assert_eq!(c.navigation.bounds, Bounds::Known(c.list.paging().pages()));
+        assert!(c.list.paging().pages() > 20);
+        let last = c.list.visible().last().unwrap().1;
+        assert!(last.bottom() <= c.bar.y, "no partial outline row under the footer");
     }
     #[test]
     fn real_collection_arrows_entry_debounce_return_and_boundaries() {
@@ -818,6 +956,7 @@ mod pagination_tests {
             let row = c.entry_rect("Chapter 0").unwrap().center();
             tap(&mut c, row);
             assert!(!c.pager.editing() && c.navigation.expanded);
+            draw(&mut c);
             tap(&mut c, row);
             assert!(!c.navigation.expanded);
             assert_eq!((c.list.page, c.position.as_str()), (0, "p. 1 / 120"));

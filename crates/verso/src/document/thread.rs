@@ -102,6 +102,10 @@ struct Resolution {
     reuse: bool,
 }
 pub enum Command {
+    /// Retry document outline resolution on the existing book worker.
+    Contents {
+        generation: u64,
+    },
     /// Checks saved annotations against the current layout. A bookmark on a
     /// page without text holds only while the book's content `fingerprint`
     /// matches the one it was saved with.
@@ -207,6 +211,9 @@ pub enum Command {
     Shutdown,
 }
 pub enum Reply {
+    ContentsFailed {
+        generation: u64,
+    },
     Resolved {
         generation: u64,
         revision: u64,
@@ -617,7 +624,9 @@ impl EngineLoop {
             Ok(Some(toc)) => toc,
             Err(e) => {
                 log::warn!("contents: {e:#}");
-                Vec::new()
+                self.contents_task = None;
+                self.out.send(Reply::ContentsFailed { generation });
+                return true;
             }
         };
         let task = self.contents_task.take().expect("stepped above");
@@ -757,6 +766,11 @@ impl EngineLoop {
     }
     fn handle(&mut self, command: Command) -> Result<()> {
         match command {
+            Command::Contents { generation } => {
+                if generation == self.generation && self.doc.is_some() {
+                    self.contents_task = Some(ContentsTask { started: Instant::now(), generation, text_map: false });
+                }
+            }
             Command::Resolve { generation, revision, records, fingerprint, preview } => {
                 self.resolve(generation, revision, records, fingerprint, preview);
             }
@@ -1132,11 +1146,21 @@ impl EngineLoop {
         if opened || matches!(d, Book::Cre(_)) {
             // A huge book's contents pages take seconds on the Kindle: past
             // a short wait they follow the first page (`step_contents`).
-            if d.doc().resolve_toc(true, CONTENTS_BEFORE_PAGE)? {
-                self.contents = d.doc().toc()?;
-            } else {
-                self.contents.clear();
-                contents_pending = true;
+            match d
+                .doc()
+                .resolve_toc(true, CONTENTS_BEFORE_PAGE)
+                .and_then(|done| if done { d.doc().toc().map(Some) } else { Ok(None) })
+            {
+                Ok(Some(toc)) => self.contents = toc,
+                Ok(None) => {
+                    self.contents.clear();
+                    contents_pending = true;
+                }
+                Err(e) => {
+                    log::warn!("contents: {e:#}");
+                    self.contents.clear();
+                    self.out.send(Reply::ContentsFailed { generation });
+                }
             }
         }
         let toc = self.contents.clone();
@@ -1307,7 +1331,8 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
     let g = match c {
         Command::Resolve { generation, .. }
         | Command::Page { generation, .. }
-        | Command::Position { generation, .. } => *generation,
+        | Command::Position { generation, .. }
+        | Command::Contents { generation } => *generation,
         Command::Opening(r) => r.generation,
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,

@@ -44,7 +44,7 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     test_cx(&theme, |cx| r.menu(cx));
     assert!(r.shows_live_battery(), "the Reader Menu");
     let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
-    let layout = menu.button_rects()[3].center();
+    let layout = menu.button_rects().last().unwrap().center();
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(layout), cx);
         r.on_gesture(Gesture::Tap(layout), cx);
