@@ -14,11 +14,17 @@ pub struct Toast {
     pub text: String,
     pub icon: Option<Icon>,
     pub until: Instant,
+    image_viewport: bool,
 }
 
 impl Toast {
     pub fn new(text: impl Into<String>, icon: Option<Icon>, now: Instant) -> Self {
-        Self { text: text.into(), icon, until: now + TOAST_TIME }
+        Self { text: text.into(), icon, until: now + TOAST_TIME, image_viewport: false }
+    }
+
+    /// Reuses the application notice owner inside an overlay's image viewport.
+    pub fn in_image_viewport(&mut self) {
+        self.image_viewport = true;
     }
 
     /// Where the pill goes for this text, its bottom edge at `bottom`.
@@ -31,6 +37,22 @@ impl Toast {
 
     /// Draws the toast; returns where it is.
     pub fn draw(&self, cx: &mut DrawCx) -> Rect {
+        if self.image_viewport {
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));
+            let screen = cx.bounds();
+            let viewport = if screen.w > screen.h {
+                Rect { w: screen.w - t.px(76.), ..screen }
+            } else {
+                Rect { h: screen.h - t.px(56.), ..screen }
+            };
+            let style = t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(12.));
+            let w = cx.text.width(&self.text, style).ceil() as i32 + t.px(24.);
+            let r = Rect::new(viewport.center().x - w / 2, viewport.bottom() - t.px(48.), w, t.px(32.));
+            cx.canvas.fill_rounded_rect(r, t.px(3.) as f32, PAPER);
+            cx.canvas.stroke_rounded_rect(r, t.px(3.) as f32, t.hairline as f32, crate::ui::theme::INK);
+            cx.line(&self.text, style, r, HAlign::Center);
+            return r;
+        }
         let bottom = cx.bounds().bottom() - cx.theme.mm(22.0);
         self.draw_above(cx, bottom)
     }

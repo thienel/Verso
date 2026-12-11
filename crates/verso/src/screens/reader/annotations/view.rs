@@ -36,6 +36,8 @@ impl View {
         let t = &theme;
         let mut close = crate::ui::widgets::IconButton::control(Icon::Close);
         close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
+        let mut overflow = crate::ui::widgets::IconButton::control(Icon::Overflow);
+        overflow.place(Rect::new(screen.right() - t.px(90.), screen.y, t.px(44.), t.px(44.)));
         let mut pager = Pager::new(1);
         pager.place(Rect::new(t.px(16.), screen.bottom() - t.px(44.), screen.w - t.px(32.), t.px(44.)), t);
         let button = |label, kind| Button::control(label, kind);
@@ -49,6 +51,8 @@ impl View {
         let direct = ids.as_ref().is_some_and(|ids| ids.len() == 1);
         let mut v = Self {
             close,
+            overflow,
+            menu: None,
             list: List::new(vec![]),
             pager,
             detail_pagination: UniversalPagination::new(crate::ui::widgets::pager::universal::Variant::PassiveNumeric),
@@ -88,9 +92,15 @@ impl View {
             row_pages: vec![],
             row_press: Default::default(),
             row_down: None,
+            list_anchor: None,
             measured: false,
             revision: 0,
-            universal: UniversalPagination::default(),
+            universal: UniversalPagination::new(if subset {
+                crate::ui::widgets::pager::universal::Variant::Standard
+            } else {
+                crate::ui::widgets::pager::universal::Variant::Compact
+            })
+            .with_compact_wrap(),
             navigation: Collection::new(44, 1, Bounds::Known(1), 1),
             swipe: Default::default(),
             pagination_swipe: Default::default(),
@@ -139,9 +149,9 @@ impl View {
     fn place_list(&mut self, t: &Theme) {
         self.list_rect = Rect::new(
             self.screen.x,
-            self.screen.y + t.px(if self.subset { 44. } else { 88. }),
-            self.screen.w,
-            self.screen.h - t.px(if self.subset { 88. } else { 132. }),
+            self.screen.y + t.px(44.),
+            self.screen.w - if !self.subset && self.screen.w > self.screen.h { t.px(88.) } else { 0 },
+            self.screen.h - t.px(if !self.subset && self.screen.w > self.screen.h { 44. } else { 88. }),
         );
         self.body = self.list_rect;
         self.detail_body = Rect::new(t.px(16.), t.px(60.), self.screen.w - t.px(32.), self.screen.h - t.px(136.));
@@ -323,6 +333,11 @@ impl View {
         Some(Resume {
             filter: self.filter.selected,
             page: self.navigation.displayed,
+            list_anchor: self
+                .list_anchor
+                .clone()
+                .filter(|id| self.rows.iter().any(|(i, _)| records.get(*i).is_some_and(|a| &a.id == id)))
+                .or_else(|| self.rows.first().and_then(|(i, _)| records.get(*i)).map(|a| a.id.clone())),
             detail: match self.mode {
                 Mode::Detail(i) => records.get(i).map(|a| a.id.clone()),
                 _ => None,
@@ -336,6 +351,12 @@ impl View {
     pub fn restore(&mut self, resume: &Resume, state: &State, numbering: PageNumbering<'_>) {
         self.filter.selected = resume.filter;
         self.subset = resume.subset.is_some();
+        self.universal = UniversalPagination::new(if self.subset {
+            crate::ui::widgets::pager::universal::Variant::Standard
+        } else {
+            crate::ui::widgets::pager::universal::Variant::Compact
+        })
+        .with_compact_wrap();
         self.direct = resume.direct;
         let subset = resume
             .subset
@@ -344,6 +365,7 @@ impl View {
         self.refresh(state, numbering, subset);
         self.rows.clear();
         self.row_down = None;
+        self.list_anchor = resume.list_anchor.clone();
         self.navigation.displayed = resume.page;
         self.navigation.requested = resume.page;
         if let Some(i) = resume.detail.as_ref().and_then(|id| state.visible_records().iter().position(|a| &a.id == id))

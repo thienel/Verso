@@ -631,3 +631,138 @@ fn list_and_detail_rebuild_by_annotation_identity_after_orientation() {
     assert!(matches!(wide.mode, Mode::Detail(1)));
     assert_eq!(wide.ids, vec![1, 3, 4]);
 }
+
+#[test]
+fn finalized_notes_geometry_and_import_action_keep_independent_owners() {
+    use crate::ui::widgets::pager::collection::Bounds;
+    let t = Theme::for_dpi(300);
+    let state = ready(&["a"]);
+    let map = PageMap::default();
+    let numbering =
+        PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    for (w, h) in [(360, 480), (480, 360), (1236, 1648), (1648, 1236)] {
+        let mut v = View::new(&t, Rect::new(0, 0, w, h), &state, numbering, None, None, &[], false);
+        draw_view(&mut v, &state);
+        let tabs = v.tabs;
+        assert!(v.overflow.rect().intersect(&v.close.rect()).is_none());
+        assert_eq!(v.list_rect.y, v.theme.px(44.));
+        if w > h {
+            assert_eq!(v.list_rect.w, w - v.theme.px(88.));
+        }
+        for count in [0, 1, 2, 3, 24, 99, 999, 1200, 10000, 1000000] {
+            v.navigation =
+                crate::ui::widgets::pager::collection::Collection::new(44, 1, Bounds::Known(count), count.max(1));
+            let mut text = crate::gfx::TextRenderer::new();
+            let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
+            let mut icons = crate::gfx::IconRenderer::default();
+            let theme = v.theme.clone();
+            v.place_universal(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+            assert_eq!(v.tabs, tabs);
+            assert!(v.universal.fit_error.is_none(), "{}: {:?}", count, v.universal.fit_error);
+            assert!(v.universal.geometry.previous.is_empty() && v.universal.geometry.next.is_empty());
+            println!(
+                "NOTES_FIT {}",
+                serde_json::json!({"viewport":[w,h],"count":count,"tabs":tabs.map(|r|[r.x,r.y,r.w,r.h]),"counter":format!("{:?}",v.universal.geometry.counter),"fit_error":v.universal.fit_error})
+            );
+            if count >= 4 {
+                let body = v.list_rect;
+                v.navigation.open();
+                v.place_universal(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+                if v.universal.fit_error.is_some() {
+                    assert_eq!(count, 1_000_000, "unexpected fit conflict");
+                    assert!(w < h, "the landscape safe parent fits this count");
+                    assert!(!v.universal.geometry.collapsed.is_empty(), "retain exact collapsed navigation");
+                    println!(
+                        "NOTES_EXPANDED_FIT {}",
+                        serde_json::json!({"viewport":[w,h],"count":count,"fit_error":v.universal.fit_error})
+                    );
+                } else {
+                    assert!(!v.universal.geometry.bar.is_empty());
+                }
+                assert_eq!(v.list_rect, body);
+                assert_eq!(v.tabs, tabs);
+            }
+        }
+        v.mode = Mode::Import;
+        v.keyboard = Keyboard::reference(&[], None);
+        v.keyboard.place(v.screen, &v.theme);
+        v.field.focused = true;
+        v.keyboard.visible = true;
+        v.field.edit(&TextInput::Insert("/literal (draft)/metadata.epub.lua".into()));
+        let path = v.field.value().to_string();
+        assert!(matches!(v.input(&TextInput::Submit), (true, None)));
+        assert!(!v.preview_stage);
+        for keyboard in [true, false] {
+            v.keyboard.visible = keyboard;
+            draw_view(&mut v, &state);
+            assert_eq!(v.field.value(), path);
+            assert!(v.primary.rect().bottom() <= if keyboard { v.keyboard.rect().y } else { h });
+            let p = v.primary.rect().center();
+            v.gesture(&Gesture::Down(p), &state, numbering, &t);
+            assert!(matches!(v.gesture(&Gesture::Tap(p), &state, numbering, &t), Some(Event::Preview(_))));
+            v.preview_stage = false;
+        }
+    }
+}
+
+#[test]
+fn restored_picker_retains_standard_pagination_instead_of_notes_compact() {
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use crate::ui::widgets::pager::collection::Bounds;
+    let t = Theme::for_dpi(300);
+    let state = ready(&["a", "b"]);
+    let map = PageMap::default();
+    let numbering =
+        PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    for (w, h) in [(360, 480), (480, 360)] {
+        let screen = Rect::new(0, 0, w, h);
+        let picker = View::new(&t, screen, &state, numbering, Some(vec![0, 1]), None, &[], false);
+        let resume = picker.resume_state(&state).unwrap();
+        // Reader reconstruction starts with an ordinary full Notes constructor.
+        let mut restored = View::new(&t, screen, &state, numbering, None, None, &[], false);
+        restored.restore(&resume, &state, numbering);
+        restored.navigation = crate::ui::widgets::pager::collection::Collection::new(44, 1, Bounds::Known(2), 1);
+        let mut canvas = Canvas::new(w as u32, h as u32);
+        let mut text = TextRenderer::new();
+        let mut icons = IconRenderer::default();
+        let theme = restored.theme.clone();
+        restored.place_universal(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+        assert!(restored.subset);
+        assert!(!restored.universal.geometry.previous.is_empty());
+        assert!(!restored.universal.geometry.next.is_empty());
+    }
+}
+
+#[test]
+fn notes_reconstruction_keeps_the_visible_record_when_row_capacity_changes() {
+    let t = Theme::for_dpi(300);
+    let labels = (0..50).map(|i| format!("entry {i}")).collect::<Vec<_>>();
+    let state = ready(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+    let map = PageMap::default();
+    let numbering =
+        PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let mut portrait = View::new(&t, Rect::new(0, 0, 360, 480), &state, numbering, None, None, &[], false);
+    draw_view(&mut portrait, &state);
+    portrait.intent(crate::ui::widgets::pager::universal::Intent::Navigate(
+        crate::ui::widgets::pager::collection::Navigation::Page(4),
+    ));
+    draw_view(&mut portrait, &state);
+    let anchor = portrait.rows[0].0;
+    let resume = portrait.resume_state(&state).unwrap();
+    let mut landscape = View::new(&t, Rect::new(0, 0, 480, 360), &state, numbering, None, None, &[], false);
+    landscape.restore(&resume, &state, numbering);
+    draw_view(&mut landscape, &state);
+    assert!(
+        landscape.rows.iter().any(|(i, _)| *i == anchor),
+        "the former first record must remain visible after capacity changes"
+    );
+    let resume = landscape.resume_state(&state).unwrap();
+    let mut returned = View::new(&t, Rect::new(0, 0, 360, 480), &state, numbering, None, None, &[], false);
+    returned.restore(&resume, &state, numbering);
+    draw_view(&mut returned, &state);
+    assert!(returned.rows.iter().any(|(i, _)| *i == anchor), "round-trip rotation retains the same record anchor");
+    returned.intent(crate::ui::widgets::pager::universal::Intent::Navigate(
+        crate::ui::widgets::pager::collection::Navigation::Next,
+    ));
+    assert!(returned.list_anchor.is_none(), "explicit navigation replaces the retained layout anchor");
+}

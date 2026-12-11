@@ -86,6 +86,7 @@ pub struct UniversalPagination {
     editing: bool,
     dots: bool,
     can_expand: bool,
+    wrap_compact: bool,
 }
 impl Default for UniversalPagination {
     fn default() -> Self {
@@ -111,7 +112,14 @@ impl UniversalPagination {
             editing: false,
             dots: false,
             can_expand: false,
+            wrap_compact: false,
         }
+    }
+    /// Compact hosts with a fixed slot may reuse the rail's exact-number line wrapping.
+    /// This does not move the collapsed owner or invoke expanded UP01 fallback.
+    pub fn with_compact_wrap(mut self) -> Self {
+        self.wrap_compact = true;
+        self
     }
     fn style(t: &Theme, size: f32, strong: bool) -> TextStyle {
         t.text(if strong { TypeRole::Value } else { TypeRole::Body }).size(t.px_f32(size)).leading(1.0)
@@ -212,7 +220,11 @@ impl UniversalPagination {
         let label = format!("{max} / {}", total.map_or_else(|| "…".into(), |n| n.to_string()));
         let measured = text.width(&label, Self::style(t, 12.0, true)).ceil() as i32 + t.px(6.0);
         let center_w = if compact {
-            if self.variant == Variant::Rail { t.px(46.0) } else { t.px(64.0).max(measured) }
+            if self.variant == Variant::Rail {
+                t.px(46.0)
+            } else {
+                if self.wrap_compact { t.px(64.0).max(measured).min(owner.w) } else { t.px(64.0).max(measured) }
+            }
         } else {
             Self::indicator_width(t, text, c.requested, total)
         };
@@ -222,7 +234,8 @@ impl UniversalPagination {
         } else {
             Rect::new(owner.right() - width, owner.bottom() - t.px(44.0), width, t.px(44.0))
         };
-        let rail_fits = self.variant != Variant::Rail || Self::rail_lines(&label, center_w, t, text).is_some();
+        let rail_fits = !(self.variant == Variant::Rail || (self.variant == Variant::Compact && self.wrap_compact))
+            || Self::rail_lines(&label, center_w, t, text).is_some();
         if !rail_fits {
             self.fit_error = Some("Exact numbers cannot fit the fixed Library rail at the approved typography".into());
         } else if width > owner.w || owner.h < t.px(44.0) {
@@ -550,7 +563,7 @@ impl UniversalPagination {
             } else {
                 let label =
                     format!("{} / {}", c.requested, c.bounds.total().map_or_else(|| "…".into(), |n| n.to_string()));
-                if self.variant == Variant::Rail {
+                if self.variant == Variant::Rail || (self.variant == Variant::Compact && self.wrap_compact) {
                     if let Some(lines) = Self::rail_lines(&label, geo.counter.w, t, cx.text) {
                         let h = t.px(12.0);
                         let y = geo.counter.center().y - lines.len() as i32 * h / 2;

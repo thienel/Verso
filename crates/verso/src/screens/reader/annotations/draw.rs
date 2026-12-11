@@ -164,6 +164,15 @@ impl View {
                     self.preview_stage,
                 );
                 if !self.preview_stage {
+                    let compact = self.screen.w > self.screen.h && self.keyboard.visible;
+                    let y = t.px(if compact { 52. } else { 60. });
+                    cx.line(
+                        "KOReader sidecar path",
+                        self.style(13., false).weight(crate::gfx::Weight::SemiBold),
+                        Rect::new(t.px(16.), y, self.screen.w - t.px(32.), t.px(20.)),
+                        HAlign::Left,
+                    );
+                    self.field.place(Rect::new(t.px(16.), y + t.px(28.), self.screen.w - t.px(32.), t.px(44.)));
                     self.field.draw(cx);
                 }
                 let stale = self.preview_path.as_ref().is_none_or(|p| p != std::path::Path::new(self.field.value()));
@@ -177,14 +186,26 @@ impl View {
                     "Choose a KOReader metadata file, then Preview.".into()
                 };
                 let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+                let status_y = t.px(if self.preview_stage {
+                    60.
+                } else if self.screen.w > self.screen.h && self.keyboard.visible {
+                    132.
+                } else {
+                    140.
+                });
+                let action_h = t.px(if !self.preview_stage && self.screen.w > self.screen.h && self.keyboard.visible {
+                    48.
+                } else {
+                    52.
+                });
                 cx.paragraph(
                     &status,
-                    self.style(14., false).leading(1.4),
+                    self.style(if self.preview_stage { 14. } else { 13. }, false).leading(1.4),
                     Rect::new(
                         t.px(16.),
-                        t.px(if self.preview_stage { 60. } else { 120. }),
+                        status_y,
                         self.screen.w - t.px(32.),
-                        (bottom - t.px(if self.preview_stage { 120. } else { 180. })).max(0),
+                        (bottom - action_h - status_y - t.px(8.)).max(0),
                     ),
                     HAlign::Left,
                 );
@@ -201,7 +222,19 @@ impl View {
                         || (!stale
                             && state.preview.is_some()
                             && (counts.highlights + counts.bookmarks + counts.updates > 0)));
-                self.primary.place(Rect::new(t.px(16.), bottom - t.px(52.), self.screen.w - t.px(32.), t.px(40.)), &t);
+                if self.preview_stage {
+                    self.primary
+                        .place(Rect::new(t.px(16.), bottom - t.px(52.), self.screen.w - t.px(32.), t.px(40.)), &t);
+                } else {
+                    let h = t.px(if self.screen.w > self.screen.h && self.keyboard.visible { 48. } else { 52. });
+                    let hit = Rect::new(
+                        self.screen.right() - t.px(92.),
+                        bottom - h + (h - t.px(44.)) / 2,
+                        t.px(76.),
+                        t.px(44.),
+                    );
+                    self.primary.place_with_hit(hit.center_box(hit.w, t.px(36.)), hit);
+                }
                 self.primary.draw(cx);
                 self.keyboard.draw(cx);
             }
@@ -274,6 +307,6 @@ impl View {
         }
     }
     pub fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"dialog":self.recovery.as_ref().map(|v|v.buttons.iter().map(|b|{let r=b.rect();[r.x,r.y,r.w,r.h]}).collect::<Vec<_>>()),"edit":[self.edit_note.rect().x,self.edit_note.rect().y,self.edit_note.rect().w,self.edit_note.rect().h],"remove":[self.remove.rect().x,self.remove.rect().y,self.remove.rect().w,self.remove.rect().h],"delete_note":[self.delete_note.rect().x,self.delete_note.rect().y,self.delete_note.rect().w,self.delete_note.rect().h],"detail_page":self.pager.page,"detail_pages":self.detail_pages.len(),"mode":match self.mode {Mode::List=>"list",Mode::Detail(_)=>"detail",Mode::Note(_)=>"editor",Mode::Import=>"import",Mode::Export=>"export"},"ids":self.ids,"page":self.navigation.displayed,"pages":self.row_pages.len(),"filter":self.filter.selected,"rows":self.rows.iter().map(|(i,r)|serde_json::json!({"index":i,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),"keyboard":self.keyboard.visible,"draft":self.note.value(),"prompt":self.prompt.is_some(),"save":[self.save_note.rect().x,self.save_note.rect().y,self.save_note.rect().w,self.save_note.rect().h],"primary":[self.primary.rect().x,self.primary.rect().y,self.primary.rect().w,self.primary.rect().h]})
+        serde_json::json!({"pagination_fit_error":self.universal.fit_error,"pagination_geometry":format!("{:?}",self.universal.geometry),"tabs":self.tabs.map(|r|[r.x,r.y,r.w,r.h]),"overflow":[self.overflow.rect().x,self.overflow.rect().y,self.overflow.rect().w,self.overflow.rect().h],"menu":self.menu.as_ref().map(|m|m.item_rects(&self.theme).iter().map(|r|[r.x,r.y,r.w,r.h]).collect::<Vec<_>>()),"path":self.field.value(),"list_rect":[self.list_rect.x,self.list_rect.y,self.list_rect.w,self.list_rect.h],"dialog":self.recovery.as_ref().map(|v|v.buttons.iter().map(|b|{let r=b.rect();[r.x,r.y,r.w,r.h]}).collect::<Vec<_>>()),"edit":[self.edit_note.rect().x,self.edit_note.rect().y,self.edit_note.rect().w,self.edit_note.rect().h],"remove":[self.remove.rect().x,self.remove.rect().y,self.remove.rect().w,self.remove.rect().h],"delete_note":[self.delete_note.rect().x,self.delete_note.rect().y,self.delete_note.rect().w,self.delete_note.rect().h],"detail_page":self.pager.page,"detail_pages":self.detail_pages.len(),"mode":match self.mode {Mode::List=>"list",Mode::Detail(_)=>"detail",Mode::Note(_)=>"editor",Mode::Import=>"import",Mode::Export=>"export"},"ids":self.ids,"page":self.navigation.displayed,"pages":self.row_pages.len(),"filter":self.filter.selected,"rows":self.rows.iter().map(|(i,r)|serde_json::json!({"index":i,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),"keyboard":self.keyboard.visible,"draft":self.note.value(),"prompt":self.prompt.is_some(),"save":[self.save_note.rect().x,self.save_note.rect().y,self.save_note.rect().w,self.save_note.rect().h],"primary":[self.primary.rect().x,self.primary.rect().y,self.primary.rect().w,self.primary.rect().h]})
     }
 }

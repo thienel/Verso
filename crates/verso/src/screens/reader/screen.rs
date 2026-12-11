@@ -332,7 +332,7 @@ impl Screen for Reader {
                 "Updating layout…"
             });
             // Styled like the back pill, its top where the plain line's was.
-            let pill = Toast { text: message.to_owned(), icon: None, until: Instant::now() };
+            let pill = Toast::new(message, None, Instant::now());
             if !matches!(&self.overlay, Overlay::Text(sheet) if sheet.draw_status(cx,message)) {
                 pill.draw_above(cx, t.mm(26.0));
             }
