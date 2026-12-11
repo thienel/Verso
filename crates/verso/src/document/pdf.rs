@@ -1188,6 +1188,7 @@ impl Document for PdfDocument {
                         authors: meta.authors,
                         language: meta.language,
                         publisher_fonts: false,
+                        searchable: false,
                     };
                 }
                 Metadata {
@@ -1195,6 +1196,8 @@ impl Document for PdfDocument {
                     authors: self.pdf.metadata(c"info:Author").unwrap_or_default(),
                     language: String::new(),
                     publisher_fonts: false,
+                    searchable: (0..self.pages)
+                        .any(|page| self.pdf.page_text(page).is_ok_and(|s| !s.trim().is_empty())),
                 }
             })
             .clone()
@@ -1560,6 +1563,10 @@ mod tests {
         assert_eq!(toc[..2], [(1, "Chapter One", 1, "pdf:1"), (2, "The River", 2, "pdf:2")]);
         assert_eq!(toc.last(), Some(&(1, "Afterword", 7, "pdf:7")));
         let m = d.metadata();
+        assert!(m.searchable);
+        for fixture in ["image.pdf", "comic.cbz", "comic.cbt"] {
+            assert!(!open(fixture, View::Page, (600, 800)).metadata().searchable, "{fixture} has no searchable text");
+        }
         assert_eq!((m.title.as_str(), m.authors.as_str()), ("A Quiet Test Book", "Verso Fixtures"));
     }
 

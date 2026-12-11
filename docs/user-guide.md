@@ -288,7 +288,8 @@ Verso reads these formats:
 Books must be free of DRM. A DRM-protected EPUB shows a notice instead of
 opening. Amazon's AZW3, KFX and MOBI books aren't supported.
 
-- **PDFs** support **Contents**, **Search** and page **Bookmarks**. You can't
+- **PDFs** show **Contents** when they have an outline, and **Search** when
+  they contain searchable text. Page **Bookmarks** are available. You can't
   select text or look words up in a PDF yet. A PDF or comic that is
   password-protected or can't be read shows a notice instead of opening.
 - **Comics:** a comic is a `.cbz` (ZIP) or `.cbt` (TAR) file of page images.
@@ -518,8 +519,11 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   to `4×`. Drag to pan; the image moves when you lift your finger. Tap
   anywhere else to show or hide the bar.
 - **End of book:** turning to the last page marks the book **Finished**.
-  Tapping forward once more opens the **Finished** sheet, with **Undo**, **Next**
-  (the next book in the folder, if there is one) and **Home**.
+  Tapping forward once more opens the **Finished** sheet, with **Mark unfinished**, **Next**
+  (the next book in the folder, if there is one) and **Home**. Dismissing the
+  sheet keeps the finished status. Mark unfinished changes the status without
+  moving your place. Home and Next wait for required saves; a failure keeps
+  the book open with **Stay in book** and **Retry saving**.
 
 ### Leaving notes out of progress
 
@@ -596,6 +600,11 @@ books reopen instantly.
     chapter title, page / total and percent) each have three slots: left,
     centre and right. Tap any slot to choose what goes there (such as chapter
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
+    In Reader, open **Bar content**, select a slot, then use the content
+    selector. Its picker returns to Bar content after a choice; Back returns
+    to Page layout. The shared draft applies when you tap the Page layout X.
+    Rotation keeps that draft without applying it. The separate Settings
+    editor continues saving changes immediately.
     *Book page* shows the publisher's page numbers, which don't change with
     your font settings. Only some EPUBs have them. In a book without them,
     *Book page* shows screen pages instead. The bar items stay independent of **Page numbers**, so
@@ -603,12 +612,16 @@ books reopen instantly.
     left starts from a typical reading speed and is marked with *~* until
     Verso has timed a few pages of your reading. After that, it uses your own
     speed, and carries it over to the next books you open.
-  - **Progress line:** *Off*, *Top* or *Bottom* (default), with optional
-    **Chapter marks**. It runs in a thin strip between the text and that edge's
+  - **Progress line:** switch it on or off independently of bar content; choose
+    *Top* or *Bottom* (default), with optional
+    **Chapter marks**. Switching it off remembers its position and marks.
+    The Bar content master switch remembers the last visible bars and
+    restores the bottom bar when no visible set has been saved. It runs in a thin strip between the text and that edge's
     bar, or on its own when the bar is off. The bars sit close to the screen
     edge, so they take little room from the text.
   - **Margins:** Side (default 3 mm), Top (default 2 mm) and Bottom (default
-    2 mm), each from 2 to 20 mm. **Reset** brings back the defaults. The side
+    2 mm), each from 2 to 20 mm. Side is selected whenever you open the tool.
+    **Reset** brings back only these three defaults. The side
     margin is the same in portrait and landscape, so in landscape a wider side
     margin gives shorter lines. PDFs and comics ignore text margins,
     leaving space only for enabled bars and the progress line.

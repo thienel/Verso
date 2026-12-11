@@ -908,6 +908,7 @@ impl Document for CreDocument {
             authors: self.prop(c"authors"),
             language: self.prop(c"language"),
             publisher_fonts: unsafe { sys::verso_cre_embedded_fonts(self.raw) } > 0,
+            searchable: true,
         }
     }
 

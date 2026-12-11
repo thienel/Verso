@@ -163,3 +163,132 @@ impl Reader {
         Ok(())
     }
 }
+
+impl Reader {
+    pub(super) fn save_for_relayout(&mut self) -> anyhow::Result<()> {
+        let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
+        let result = self.save_all_and_dictionary();
+        self.overlay = overlay;
+        result
+    }
+}
+
+impl Reader {
+    pub fn opening_cover(&mut self, cover: Option<crate::library::covers::CoverImage>) {
+        self.lifecycle_cover = cover;
+    }
+    pub(super) fn draw_opening(&mut self, cx: &mut crate::ui::widget::DrawCx) {
+        use crate::gfx::{HAlign, Icon};
+        use crate::ui::layout::ReferenceViewport;
+        use crate::ui::theme::{INK, SECONDARY, TypeRole};
+        let v = ReferenceViewport::new(self.screen);
+        let t = cx.theme.with_reference(v);
+        let wide = self.screen.w > self.screen.h;
+        let mut hints = vec![];
+        let mut c = crate::ui::widget::DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        let title = if self.metadata.title.is_empty() {
+            self.book_path.as_deref().map(super::file_title).unwrap_or_default()
+        } else {
+            self.metadata.title.clone()
+        };
+        if let Some(error) = &self.error {
+            let locked = error.to_ascii_lowercase().contains("password");
+            let heading = if locked { "Password-protected PDF" } else { "Couldn't open book" };
+            let explanation = if locked {
+                "This PDF is protected by a password and cannot be opened in Verso."
+            } else {
+                "Verso couldn't read this file."
+            };
+            let w = v.logical_width as f32;
+            let h = v.logical_height as f32;
+            let body_w = (w - if wide { 128. } else { 64. }).min(300.);
+            let heading_style =
+                t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(22.)).leading(1.2);
+            let title_style =
+                t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(14.)).leading(1.25);
+            let body_style = t.text(TypeRole::Body).size(t.px_f32(13.)).leading(1.45);
+            let saved_style = t.text(TypeRole::Body).size(t.px_f32(12.)).leading(1.4).gray(SECONDARY);
+            let saved = "The book stays in your library. Reading progress is unchanged.";
+            let measure = |text: &mut crate::gfx::TextRenderer, s: &str, style| {
+                text.measure(s, style, Some(t.px_f32(body_w))).1.ceil() / v.scale
+            };
+            let hh = measure(c.text, heading, heading_style);
+            let th = measure(c.text, &title, title_style);
+            let bh = measure(c.text, explanation, body_style);
+            let sh = measure(c.text, saved, saved_style);
+            let total = 24. + 16. + hh + 16. + th + 6. + 11. + 16. + bh + 12. + sh;
+            let mut y = (h - 60. - total) / 2.;
+            c.icon(Icon::PanelAlert, v.rect(w / 2. - 12., y, 24., 24.), t.px(24.), INK);
+            y += 40.;
+            c.paragraph(heading, heading_style, v.rect((w - body_w) / 2., y, body_w, hh), HAlign::Center);
+            y += hh + 16.;
+            c.paragraph(&title, title_style, v.rect((w - body_w) / 2., y, body_w, th), HAlign::Center);
+            y += th + 6.;
+            let format = self
+                .book_path
+                .as_deref()
+                .and_then(crate::library::format::BookFormat::from_path)
+                .map(|f| f.extension().to_uppercase())
+                .unwrap_or_default();
+            c.line(
+                &format,
+                t.text(TypeRole::Body).size(t.px_f32(11.)).gray(SECONDARY),
+                v.rect((w - body_w) / 2., y, body_w, 11.),
+                HAlign::Center,
+            );
+            y += 27.;
+            c.paragraph(explanation, body_style, v.rect((w - body_w) / 2., y, body_w, bh), HAlign::Center);
+            y += bh + 12.;
+            c.paragraph(saved, saved_style, v.rect((w - body_w) / 2., y, body_w, sh), HAlign::Center);
+            c.canvas.fill_rect(v.rect(0., h - 60., w, 1.), crate::ui::theme::RULE);
+            let button = v.rect(w - 120., h - 50., 104., 40.);
+            self.open_back.place(button, &t);
+            self.open_back.draw(&mut c);
+        } else {
+            let mut x = 40.;
+            let mut y = if wide { 130. } else { 120. };
+            let mut w = if wide { 400. } else { 280. };
+            if let Some(image) = &self.lifecycle_cover {
+                let cw = if wide { 128. } else { 132. };
+                let ch = cw * image.height() as f32 / image.width() as f32;
+                let r = v.rect(
+                    if wide { 64. } else { (360. - cw) / 2. },
+                    if wide { (360. - ch) / 2. } else { 54. },
+                    cw,
+                    ch,
+                );
+                let scaled = crate::library::covers::resize(image, r.w as u32, r.h as u32);
+                scaled.blit(c.canvas, r);
+                if wide {
+                    x = 228.;
+                    w = 212.;
+                } else {
+                    y = 54. + ch + 24.;
+                }
+            }
+            c.paragraph(
+                &title,
+                t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(22.)),
+                v.rect(x, y, w, 58.),
+                if wide { HAlign::Left } else { HAlign::Center },
+            );
+            if !self.metadata.authors.is_empty() {
+                c.line(
+                    &self.metadata.authors,
+                    t.text(TypeRole::Body).size(t.px_f32(13.)).gray(SECONDARY),
+                    v.rect(x, y + 64., w, 22.),
+                    if wide { HAlign::Left } else { HAlign::Center },
+                );
+            }
+            self.opening_dots.draw_styled(
+                &mut c,
+                "Opening book",
+                t.text(TypeRole::Body).size(t.px_f32(12.)).gray(SECONDARY),
+                v.rect(x, y + 112., w, 24.),
+            );
+        }
+        for h in hints {
+            cx.hint(h.rect, h.mode);
+        }
+    }
+}

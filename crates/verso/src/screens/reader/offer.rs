@@ -14,12 +14,12 @@ use crate::clock::LocalDateTime;
 use crate::document::Position;
 use crate::document::thread::LocateRequest;
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Weight};
+use crate::gfx::HAlign;
 use crate::koreader::{OnOpen, Progress, Seen};
 use crate::store::BookState;
 use crate::sync::Remote;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK2, PAPER, Theme};
+use crate::ui::theme::{RULE, SECONDARY, Theme, TypeRole};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 
@@ -284,12 +284,15 @@ pub(super) struct Card {
     /// The page the card is shown over, as (generation, number).
     pub here: (u64, usize),
     pub title: String,
+    #[cfg_attr(not(test), allow(dead_code))] // Kept for source age diagnostics in consent tests.
     pub detail: String,
     stay: Button,
     go: Button,
     rect: Rect,
-    /// The current touch started on the card.
-    touch: bool,
+
+    theme: Theme,
+    sheet: crate::ui::widgets::Sheet,
+    here_label: String,
 }
 impl Card {
     /// `label` and `percent` are Verso's page number and percentage for
@@ -315,19 +318,33 @@ impl Card {
             Some(age) => format!("{age} · {side}"),
             None => format!("{}{}", side[..1].to_uppercase(), &side[1..]),
         };
-        let w = (area.w - 2 * t.margin).min(t.mm(110.0));
-        let pad = t.mm(4.0);
-        // The title's line has room above its text: a smaller top padding.
-        let h = t.mm(3.0) + t.mm(7.0) + t.mm(6.0) + t.mm(3.0) + t.button_h + pad;
-        let rect = Rect::new(area.center().x - w / 2, area.bottom() - h, w, h);
-        let button_w = ((w - 2 * pad - t.mm(3.0)) / 2).min(t.mm(36.0));
-        let y = rect.bottom() - pad - t.button_h;
-        let mut go = Button::new("Go there", ButtonKind::Primary);
-        go.place(Rect::new(rect.right() - pad - button_w, y, button_w, t.button_h), t);
-        let mut stay = Button::new("Stay here", ButtonKind::Secondary);
-        stay.place(Rect::new(go.rect().x - t.mm(3.0) - button_w, y, button_w, t.button_h), t);
+        let viewport = crate::ui::layout::ReferenceViewport::new(area);
+        let reference = t.with_reference(viewport);
+        let panel = crate::ui::widgets::Sheet::docked(reference.px(266.), area, viewport, true)
+            .expect("position confirmation fits");
+        let rect = panel.rect();
+        let w = reference.px(112.);
+        let h = reference.px(40.);
+        let y = rect.bottom() - reference.px(50.);
+        let mut go = Button::control("Go there", ButtonKind::Primary);
+        go.place(Rect::new(rect.right() - reference.px(16.) - w, y, w, h), &reference);
+        let mut stay = Button::control("Stay here", ButtonKind::Secondary);
+        stay.place(Rect::new(go.rect().x - reference.px(8.) - w, y, w, h), &reference);
         let jump = if by_progress { None } else { source.position().cloned() };
-        Self { source, page, jump, here, title, detail, stay, go, rect, touch: false }
+        Self {
+            source,
+            page,
+            jump,
+            here,
+            title,
+            detail,
+            stay,
+            go,
+            rect,
+            theme: reference,
+            sheet: panel,
+            here_label: format!("p. {}", here.1 + 1),
+        }
     }
     #[cfg(test)]
     pub fn rect(&self) -> Rect {
@@ -340,14 +357,11 @@ impl Card {
     /// A touch that starts on the card belongs to it (true), and a tap on a
     /// button answers it. Touches elsewhere are the reader's.
     pub fn on_gesture(&mut self, g: &Gesture) -> (bool, Option<Answer>) {
-        if let Gesture::Down(p) = *g {
-            self.touch = self.rect.contains(p);
-        }
-        if !self.touch {
-            return (false, None);
-        }
-        if g.ends_touch() {
-            self.touch = false;
+        use crate::ui::widgets::sheet::PanelGesture;
+        match self.sheet.route(g) {
+            PanelGesture::Dismiss => return (true, Some(Answer::Stay)),
+            PanelGesture::Consumed => return (true, None),
+            PanelGesture::Content => {}
         }
         let answer = if self.go.on_gesture(g) {
             Some(Answer::Go)
@@ -359,26 +373,43 @@ impl Card {
         (true, answer)
     }
     pub fn draw(&self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        let (r, radius) = (self.rect, t.mm(2.2) as f32);
-        cx.canvas.fill_rounded_rect(r.moved(t.mm(1.0), t.mm(1.0)), radius, cx.shadow_gray());
-        cx.canvas.fill_rounded_rect(r, radius, PAPER);
-        cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
-        let inner = Rect { y: r.y + t.mm(3.0), ..r.inset(t.mm(4.0)) };
-        cx.line(
-            &self.title,
-            t.body.weight(Weight::SemiBold),
-            Rect::new(inner.x, inner.y, inner.w, t.mm(7.0)),
+        let t = &self.theme;
+        let mut hints = vec![];
+        let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+        self.sheet.draw(&mut c);
+        let r = self.rect;
+        let at = |y, h| Rect::new(r.x + t.px(16.), r.y + t.px(y), r.w - t.px(32.), t.px(h));
+        c.line(
+            "Newer reading position",
+            t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(20.)),
+            at(12., 32.),
             HAlign::Left,
         );
-        cx.line(
-            &self.detail,
-            t.small.gray(INK2),
-            Rect::new(inner.x, inner.y + t.mm(7.0), inner.w, t.mm(6.0)),
+        c.paragraph(
+            &format!("{} has a more recent reading position for this book.", self.source.device()),
+            t.text(TypeRole::Body).size(t.px_f32(13.)).gray(SECONDARY),
+            at(50., 44.),
             HAlign::Left,
         );
-        self.stay.draw(cx);
-        self.go.draw(cx);
+        for (y, label, value) in
+            [(108., "Verso", self.here_label.as_str()), (148., self.source.device(), self.title.as_str())]
+        {
+            let row = at(y, 40.);
+            self.sheet.divider(&mut c, Rect { h: t.hairline, ..row }, RULE);
+            c.line(label, t.text(TypeRole::Label), Rect { w: t.px(82.), ..row }, HAlign::Left);
+            c.line(
+                value,
+                t.text(TypeRole::Body).size(t.px_f32(12.)).gray(SECONDARY),
+                Rect { x: row.x + t.px(86.), w: row.w - t.px(86.), ..row },
+                HAlign::Right,
+            );
+        }
+        self.stay.draw(&mut c);
+        self.go.draw(&mut c);
+        self.sheet.draw_border(&mut c);
+        for h in hints {
+            cx.hint(h.rect, h.mode);
+        }
     }
 }
 
@@ -457,12 +488,10 @@ impl Reader {
                     .duration_since(UNIX_EPOCH)
                     .ok()
                     .and_then(|d| crate::clock::LocalDateTime::at(d.as_secs()));
-                let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi);
-                // Above the bottom bar, or over the bottom margin.
-                let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
-                let area = Rect { h: bottom - self.screen.y, ..self.screen };
                 log::info!("{} position offered: p. {} of {}", source.kind(), page + 1, self.pages);
-                let card = offer::Card::new(source, page, &label, by_progress, percent, here, now, t, area);
+                let mut card = offer::Card::new(source, page, &label, by_progress, percent, here, now, t, self.screen);
+                card.here_label =
+                    format!("p. {} · {}%", self.target + 1, self.shown.as_ref().map_or(0, |p| p.progress / 100));
                 self.offer.show(card);
                 cx.redraw();
             }
@@ -524,7 +553,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
     };
     let card = Card::new(Source::Koreader(progress), 213, "214", false, 62, (1, 4), None, t, screen);
     let (stay, go) = card.buttons();
-    vec![crate::ui::fit::Parts::new("Card", card.rect(), [stay, go])]
+    vec![crate::ui::fit::Parts::new("Card", card.rect(), [stay, go]).reference(16., 16., 40.)]
 }
 
 #[cfg(test)]

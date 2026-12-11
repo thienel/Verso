@@ -147,6 +147,7 @@ impl LayoutView {
 
     /// The Page layout screen for a PDF or comic: hides text margins and
     /// sketches fixed-page bar geometry.
+    #[cfg(test)]
     pub fn for_fixed_page(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography) -> Self {
         Self::full_screen(t, screen, layout, typography, true)
     }
@@ -165,16 +166,6 @@ impl LayoutView {
             bar.show_battery = true;
         }
         self
-    }
-
-    /// Sketches the progress line right-to-left for RTL books.
-    pub fn with_rtl(mut self, rtl: bool) -> Self {
-        self.rtl = rtl;
-        self
-    }
-
-    pub fn set_rtl(&mut self, rtl: bool) {
-        self.rtl = rtl;
     }
 
     /// The editor inside `frame` (already clear of the screen's margins),
@@ -1004,7 +995,7 @@ mod tests {
             assert_eq!(picker.menu.items[0].1, "Nothing");
             assert_eq!(picker.menu.items[8].1, "Percent — 25%");
             assert!(picker.menu.items[2].1.ends_with("— The Desert Planet · 15 pages left"));
-            assert_eq!(picker.menu.items[12].1, "Clock (24 h)", "items without a value yet show just the name");
+            assert_eq!(picker.menu.items[12].1, "Clock (24h)", "items without a value yet show just the name");
             // Choose Page / total (item 9: after "Nothing").
             let item = item_center(&view, &t, 9);
             tap(&mut view, item, &t, &data);

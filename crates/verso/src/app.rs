@@ -439,7 +439,7 @@ impl App {
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.drop_drawer();
         for s in &mut self.stack {
-            if let Err(e) = s.on_quit() {
+            if let Err(e) = s.on_relayout() {
                 log::error!("before turning the screen: {e:#}");
                 self.toast = Some(Toast::new(e.to_string(), None, Instant::now()));
                 self.needs_redraw = true;
@@ -940,6 +940,10 @@ impl App {
         self.stack.last_mut().is_some_and(|s| s.take_page_turn())
     }
 
+    #[cfg(feature = "desktop")]
+    pub fn capture_state(&self) -> serde_json::Value {
+        self.stack.last().map_or(serde_json::Value::Null, |s| s.capture_state())
+    }
     pub fn after_present(&mut self) {
         let covered = self.drawer.is_some()
             || self.exit_prompt.is_some()

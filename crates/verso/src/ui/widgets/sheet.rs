@@ -169,6 +169,18 @@ impl Sheet {
         Some(sheet)
     }
 
+    /// Approved compact landscape header for fullscreen Page Layout children.
+    pub fn compact_header(mut self, theme: &Theme) -> Self {
+        if let Some(close) = &mut self.close {
+            close.place(Rect { h: theme.px(36.), ..close.rect() });
+        }
+        if let Some(back) = &mut self.back {
+            let r = Rect { h: theme.px(36.), ..back.rect() };
+            back.place_with_hit(r, r);
+        }
+        self
+    }
+
     fn header_style(theme: &Theme) -> crate::gfx::TextStyle {
         theme
             .text(TypeRole::Heading)
@@ -239,7 +251,7 @@ impl Sheet {
             self.rect.x + theme.margin,
             self.rect.y,
             nav.x - self.rect.x - theme.margin - if self.reference.is_some() { theme.px(12.0) } else { 0 },
-            if self.reference.is_some() { theme.px(44.0) } else { theme.mm(13.0) },
+            if self.reference.is_some() { nav.h } else { theme.mm(13.0) },
         ))
     }
 
@@ -297,7 +309,12 @@ impl Sheet {
                 cx.fill(Rect { w: t.hairline, ..self.rect }, INK);
             }
             if let Some(title) = self.title_rect(t) {
-                cx.line(&self.title, Self::header_style(t), title, HAlign::Left);
+                cx.line(
+                    &self.title,
+                    Self::header_style(t).size(t.px_f32(if title.h == t.px(36.) { 18. } else { 20. })),
+                    title,
+                    HAlign::Left,
+                );
                 if let Some(close) = &self.close {
                     close.draw(cx);
                 }

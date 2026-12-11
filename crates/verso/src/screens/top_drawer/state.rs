@@ -194,7 +194,7 @@ impl TopDrawer {
         self.layout = DrawerLayout::new(t, self.screen, sliders, kinds.len(), in_book, ssh_note);
         if in_book {
             let s = self.layout.status;
-            let mut back = IconButton::new(Icon::ArrowLeft);
+            let mut back = IconButton::new(Icon::Home);
             back.place_at(Point::new(self.screen.x + t.margin + t.target / 2 - t.mm(2.0), s.center().y), t);
             let bat_w = t.mm(13.0);
             let search_right = if self.book_narrow(t) {

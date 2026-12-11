@@ -118,10 +118,10 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
     // Page view: View → Page, the first segment.
     r.page_view(&theme);
     let Overlay::PageView(_) = &r.overlay else { panic!("the Page view sheet opens") };
-    let segment = crate::geom::Point::new(
-        theme.margin + theme.mm(32.0) + 4,
-        r.screen.bottom() - theme.mm(PageViewSheet::HEIGHT_MM) + theme.mm(13.0) + theme.mm(5.5),
-    );
+    let segment = match &r.overlay {
+        Overlay::PageView(s) => s.mode_rect(0).center(),
+        _ => unreachable!(),
+    };
     tap_at(&mut r, &theme, segment);
     let page_view = PdfView { view: pdf::View::Page, ..width };
     assert_eq!(r.pdf, Some(page_view.clone()));

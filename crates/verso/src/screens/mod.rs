@@ -103,6 +103,9 @@ pub struct RelayoutState {
     pub reader_menu: bool,
     pub reader_navigation: Option<reader_menu::Resume>,
     pub reader_text: Option<text_sheet::ReaderResume>,
+    pub reader_layout: Option<reader::page_layout::Resume>,
+    pub reader_view: bool,
+    pub reader_finished: bool,
     /// The open book's id.
     pub open_book: Option<String>,
     /// The open book's next-in-folder book, preserved across relayout.
@@ -279,6 +282,14 @@ pub trait Screen {
     /// The exit was refused (see `on_quit`): drop any pending exit intent, or
     /// the main loop would ask again before it reads another touch.
     fn exit_refused(&mut self) {}
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"screen":self.name()})
+    }
+    /// Save before an interface rebuild without applying feature-owned drafts.
+    fn on_relayout(&mut self) -> anyhow::Result<()> {
+        self.on_quit()
+    }
     /// Save before a normal shutdown.
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.on_sleep();

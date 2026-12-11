@@ -365,6 +365,21 @@ impl Thumbnails {
         }
     }
 
+    /// Only already decoded artwork may accompany delayed Reader opening.
+    pub(super) fn ready_cover(&self, book: &Book) -> Option<CoverImage> {
+        let Cover::Ready(key) = &book.cover else {
+            return None;
+        };
+        self.images.iter().find_map(|((candidate, _, _, fit), entry)| {
+            if candidate == key
+                && *fit != Fit::Behind(0)
+                && let CachedCover::Full(image) = &entry.cover
+            {
+                return Some(image.clone());
+            }
+            None
+        })
+    }
     pub(super) fn clear(&mut self) {
         if let Some(p) = &self.prefetcher {
             p.cancel();

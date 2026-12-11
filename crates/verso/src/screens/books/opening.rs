@@ -65,6 +65,7 @@ impl Books {
             reader.interface_changed();
             reader.restore_contents(state.contents.clone(), t);
             reader.restore_text(state.reader_text.as_ref(), t);
+            reader.restore_layout_tools(state, t);
             if state.reader_menu {
                 reader.open_menu(t);
             }
@@ -84,19 +85,22 @@ impl Books {
         match book {
             Some(book) => {
                 self.open_book(book, t);
-                if let Some(reader) = &mut self.reader {
-                    reader.restore_contents(state.contents.clone(), t);
-                    reader.restore_text(state.reader_text.as_ref(), t);
-                    if state.reader_menu {
-                        reader.open_menu(t);
-                    }
-                    reader.restore_navigation(state.reader_navigation.as_ref());
-                }
+                // Restore the existing next-book fallback before rebuilding the
+                // Finished actions; otherwise the sheet loses Next after rotation.
                 if self.complete_index().is_none()
                     && let Some(next) = &state.next_book
                     && let Some(reader) = &mut self.reader
                 {
                     reader.next_book(Some(next.clone()));
+                }
+                if let Some(reader) = &mut self.reader {
+                    reader.restore_contents(state.contents.clone(), t);
+                    reader.restore_text(state.reader_text.as_ref(), t);
+                    reader.restore_layout_tools(state, t);
+                    if state.reader_menu {
+                        reader.open_menu(t);
+                    }
+                    reader.restore_navigation(state.reader_navigation.as_ref());
                 }
             }
             None => log::warn!("book {id} to reopen is gone"),
@@ -139,6 +143,7 @@ impl Books {
         self.warm_touched.insert(id.clone());
         self.library.prepare_sleep_cover(book.clone());
         self.library.pause(true);
+        let ready_cover = self.thumbnails.ready_cover(&book);
         self.clear_thumbnails();
         let settings = self.store.settings();
         self.worker.set_dark(settings.dark_mode);
@@ -159,6 +164,7 @@ impl Books {
         ));
         self.reader_path = Some(path.clone());
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);
+        self.reader.as_mut().unwrap().opening_cover(ready_cover);
         self.reader.as_mut().unwrap().reading_speed(saved.reading_speed, self.store.reading_speed());
         let raw_progress = saved.raw_progress();
         self.reader.as_mut().unwrap().detected_language(saved.language);
@@ -414,16 +420,11 @@ impl Books {
         let (layout, typography, page) = self.open_settings(&self.store.settings(), cx.theme);
         self.worker.send(Command::Prelayout { layout, typography, page });
     }
-    /// A book thread reply for the open reader. A book that didn't open
-    /// closes it at once, its message shown over the screen it returns to.
+    /// Open failures stay on Reader until its semantic Go back action. The
+    /// owning Books screen retains the launch origin, search and navigation.
     pub(super) fn reader_reply(&mut self, reply: Reply, cx: &mut EventCx) {
         let Some(r) = &mut self.reader else { return };
         r.receive(reply, cx);
-        if let Some(message) = r.open_error() {
-            cx.toast(message.to_owned(), None);
-            self.worker.send(Command::Close);
-            self.returned(cx);
-        }
     }
     pub(super) fn returned(&mut self, cx: &mut EventCx) {
         let leave = self.reader.as_mut().map_or(Leave::Back, Reader::take_leave);

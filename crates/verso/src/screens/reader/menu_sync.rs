@@ -69,6 +69,28 @@ impl Reader {
             }
         }
     }
+    pub fn layout_resume(&self) -> Option<page_layout::Resume> {
+        if let Overlay::Layout(view) = &self.overlay { Some(view.resume()) } else { None }
+    }
+    pub fn view_open(&self) -> bool {
+        matches!(self.overlay, Overlay::PageView(_))
+    }
+    #[cfg(test)]
+    pub fn finished_next_visible(&self) -> bool {
+        matches!(&self.overlay,Overlay::End(sheet) if sheet.buttons().2.is_some())
+    }
+    pub fn finished_open(&self) -> bool {
+        matches!(self.overlay, Overlay::End(_))
+    }
+    pub fn restore_layout_tools(&mut self, state: &crate::screens::RelayoutState, t: &Theme) {
+        if let Some(draft) = &state.reader_layout {
+            self.overlay = Overlay::Layout(Box::new(LayoutView::restore(t, self.screen, draft.clone())));
+        } else if state.reader_view {
+            self.page_view(t);
+        } else if state.reader_finished {
+            self.restore_end(t);
+        }
+    }
     pub fn menu_open(&self) -> bool {
         matches!(self.overlay, Overlay::Menu(_))
     }
@@ -82,6 +104,11 @@ impl Reader {
             self.kind(),
             self.is_rtl(),
         )));
+        if self.pdf.is_some()
+            && let Overlay::Menu(menu) = &mut self.overlay
+        {
+            menu.set_capabilities(self.metadata.searchable, !self.toc.is_empty());
+        }
         self.sync_menu_navigation(Instant::now());
     }
     pub(super) fn sync_overlay_rtl(&mut self) {
@@ -117,7 +144,7 @@ impl Reader {
     }
     /// A PDF's Page view sheet, in place of the text sheet.
     pub(super) fn page_view(&mut self, t: &Theme) {
-        let view = self.pdf.clone().unwrap_or_default();
+        let view = self.pdf.clone().or_else(|| self.saved_pdf.clone()).unwrap_or_default();
         self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view)));
     }
     /// The view saved for this book, which it opens in.

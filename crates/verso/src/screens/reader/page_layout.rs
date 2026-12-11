@@ -1,0 +1,714 @@
+//! Frozen Reader Page Layout and its Bar content child share one draft. Only the
+//! root X applies explicit tool edits; sleep/close retain their existing save path.
+//! Controls sketch the draft without sending engine previews;
+//! rebuilding the interface restores the draft, child, selection and picker page.
+//! Settings/setup retain their existing editor in `layout`.
+use super::layout::LayoutEvent;
+mod preview;
+use crate::geom::Rect;
+use crate::gfx::{HAlign, Icon, TextRenderer, Weight};
+use crate::page_layout::{BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageLayout, ProgressLine};
+use crate::reader::bars::BarData;
+use crate::ui::gesture::Gesture;
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{DISABLED_TEXT, DIVIDER, INK, PAPER, ROW, RULE, SECONDARY, Theme, TypeRole};
+use crate::ui::widget::DrawCx;
+use crate::ui::widgets::pager::collection::{Bounds, Collection};
+use crate::ui::widgets::pager::universal::{Intent, Placement, UniversalPagination};
+use crate::ui::widgets::sheet::PanelGesture;
+use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Row, Sheet, Step, Stepper, ToggleCell};
+use preview::{draw_margin_diagram, draw_preview};
+use std::time::Instant;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Resume {
+    pub layout: PageLayout,
+    child: bool,
+    selected: Option<(usize, usize)>,
+    margin: usize,
+    visible: [bool; 2],
+    line: ProgressLine,
+    picker: Option<usize>,
+    fixed: bool,
+    rtl: bool,
+}
+
+pub(crate) struct ReaderLayout {
+    pub layout: PageLayout,
+    state: Resume,
+    screen: Rect,
+    theme: Theme,
+    shell: Sheet,
+    preview: Rect,
+    navigation: Button,
+    master: ToggleCell,
+    progress: ToggleCell,
+    positions: [Button; 2],
+    marks: ToggleCell,
+    reset: Button,
+    margins: [Button; 3],
+    stepper: Stepper,
+    bars: [ToggleCell; 2],
+    slots: [Button; 6],
+    selector: Button,
+    picker: Sheet,
+    rows: List,
+    collection: Collection,
+    pager: UniversalPagination,
+    revision: u64,
+}
+
+impl ReaderLayout {
+    pub fn new(t: &Theme, screen: Rect, layout: &PageLayout, _: &crate::document::Typography) -> Self {
+        Self::build(
+            t,
+            screen,
+            Resume {
+                layout: layout.clone(),
+                child: false,
+                selected: None,
+                margin: 2,
+                visible: layout.remembered_bars.unwrap_or([layout.top.on, layout.bottom.on]),
+                line: if layout.progress == ProgressLine::Off {
+                    layout.remembered_line.filter(|l| *l != ProgressLine::Off).unwrap_or(ProgressLine::Bottom)
+                } else {
+                    layout.progress
+                },
+                picker: None,
+                fixed: false,
+                rtl: false,
+            },
+        )
+    }
+    pub fn for_fixed_page(t: &Theme, screen: Rect, layout: &PageLayout, ty: &crate::document::Typography) -> Self {
+        let mut s = Self::new(t, screen, layout, ty);
+        s.state.fixed = true;
+        s
+    }
+    pub fn with_rtl(mut self, rtl: bool) -> Self {
+        self.state.rtl = rtl;
+        self
+    }
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.state.rtl = rtl;
+    }
+    pub fn resume(&self) -> Resume {
+        Resume {
+            layout: self.layout.clone(),
+            picker: self.state.picker.map(|_| self.collection.displayed),
+            ..self.state.clone()
+        }
+    }
+    pub fn restore(t: &Theme, screen: Rect, state: Resume) -> Self {
+        Self::build(t, screen, state)
+    }
+    fn build(base: &Theme, screen: Rect, state: Resume) -> Self {
+        let v = ReferenceViewport::new(screen);
+        let t = base.with_reference(v);
+        let wide = screen.w > screen.h;
+        let at = |x, y, w, h| v.rect(x, y, w, h);
+        let mut shell = Sheet::fullscreen(
+            if state.child { "Bar content" } else { "Page layout" },
+            state.child,
+            screen,
+            &t,
+            &mut TextRenderer::new(),
+        )
+        .expect("reference fullscreen fits");
+        if wide {
+            shell = shell.compact_header(&t);
+        }
+        let preview = if state.child {
+            if wide { at(8., 106., 168., 126.) } else { at(124., 47.5, 112., 149.) }
+        } else if wide {
+            at(8., 76., 208., 156.)
+        } else {
+            at(16., 56., 120., 160.)
+        };
+        let (x, y, w) = if wide { (240., 49., 224.) } else { (152., 66., 192.) };
+        let button = |label: &str, r: Rect| {
+            let mut b = Button::control(label, ButtonKind::Text);
+            b.place_with_hit(r, r);
+            b
+        };
+        let choice = |label: &str, r: Rect| {
+            let mut b = Button::choice(label, false);
+            b.place_with_hit(r, r);
+            b
+        };
+        let navigation = button("", at(x, y, w - 50., 44.));
+        let master = ToggleCell::control("", false, at(x + w - 42., y, 42., 44.), &t);
+        let progress = ToggleCell::control("Progress line", false, at(x, y + if wide { 52. } else { 46. }, w, 28.), &t);
+        let py = y + if wide { 80. } else { 74. };
+        let positions = std::array::from_fn(|i| {
+            let mut b = choice(
+                if i == 0 { "Top" } else { "Bottom" },
+                at(x + i as f32 * (w + 8.) / 2., py, (w - 8.) / 2., if wide { 32. } else { 36. }),
+            );
+            b.icon = Some(if i == 0 { Icon::ProgressTop } else { Icon::ProgressBottom });
+            b
+        });
+        let marks = ToggleCell::control(
+            "Chapter marks",
+            false,
+            at(x, py + if wide { 32. } else { 36. }, w, if wide { 28. } else { 32. }),
+            &t,
+        );
+        let mut reset = button("", if wide { at(404., 207., 60., 20.) } else { at(284., 254., 60., 20.) });
+        let reset_visual = reset.rect();
+        reset.place_with_hit(reset_visual, Rect { y: reset_visual.y - t.px(8.), h: t.px(36.), ..reset_visual });
+        let margins = std::array::from_fn(|i| {
+            choice(
+                "",
+                if wide {
+                    at(240. + i as f32 * 230. / 3., 235., 212. / 3., 48.)
+                } else {
+                    at(152., 288. + i as f32 * 36., 192., 32.)
+                },
+            )
+        });
+        let mut stepper = Stepper::control("3", &t);
+        let (sw, sh) = Stepper::control_size(&t);
+        stepper.place_control(
+            at(
+                if wide { 325. } else { 205. },
+                if wide { 307. } else { 427. },
+                sw as f32 / v.scale,
+                sh as f32 / v.scale,
+            ),
+            &t,
+        );
+        let (bx, bw, by) = if wide { (200., 264., 108.5) } else { (16., 328., 217.) };
+        let bars = std::array::from_fn(|i| {
+            ToggleCell::control(
+                if i == 0 { "Top bar" } else { "Bottom bar" },
+                false,
+                at(bx, by + i as f32 * if wide { 85. } else { 100. }, bw, 28.),
+                &t,
+            )
+        });
+        let slots = std::array::from_fn(|i| {
+            choice(
+                "",
+                at(
+                    bx + (i % 3) as f32 * (bw + 6.) / 3.,
+                    by + (i / 3) as f32 * if wide { 85. } else { 100. } + 28.,
+                    (bw - 12.) / 3.,
+                    48.,
+                ),
+            )
+        });
+        let selector = button("", if wide { at(304., 310., 160., 36.) } else { at(184., 430., 160., 36.) });
+        let region = if wide { at(184., 36., 296., 324.) } else { at(0., 201., 360., 279.) };
+        let picker = Sheet::contextual(region, screen, true).expect("reference picker fits");
+        let mut rows = List::new((0..15).map(|i| Row::new(content(i).map_or("Nothing", BarItem::label))).collect());
+        let row_height = if wide { 48. } else { 39. };
+        rows.place(
+            Rect::new(region.x, region.y + t.px(36.), region.w, t.px(row_height) * 5),
+            t.px(row_height),
+            t.px(16.),
+        );
+        let collection = Collection::new(2, 5, Bounds::Known(3), state.picker.unwrap_or(1));
+        rows.page = collection.displayed - 1;
+        let layout = state.layout.clone();
+        let mut s = Self {
+            layout,
+            state,
+            screen,
+            theme: t,
+            shell,
+            preview,
+            navigation,
+            master,
+            progress,
+            positions,
+            marks,
+            reset,
+            margins,
+            stepper,
+            bars,
+            slots,
+            selector,
+            picker,
+            rows,
+            collection,
+            pager: UniversalPagination::default(),
+            revision: 0,
+        };
+        s.sync();
+        s
+    }
+    fn bar(&self, k: usize) -> &crate::page_layout::Bar {
+        if k == 0 { &self.layout.top } else { &self.layout.bottom }
+    }
+    fn bar_mut(&mut self, k: usize) -> &mut crate::page_layout::Bar {
+        if k == 0 { &mut self.layout.top } else { &mut self.layout.bottom }
+    }
+    fn value(&self) -> u32 {
+        [self.layout.margins.top, self.layout.margins.bottom, self.layout.margins.sides][self.state.margin]
+    }
+    fn sync(&mut self) {
+        self.master.toggle.on = self.layout.top.on || self.layout.bottom.on;
+        self.progress.toggle.on = self.layout.progress != ProgressLine::Off;
+        self.marks.toggle.on = self.layout.chapter_marks;
+        self.marks.toggle.enabled = self.progress.toggle.on;
+        for (i, b) in self.positions.iter_mut().enumerate() {
+            b.enabled = self.progress.toggle.on;
+            b.selected = self.state.line == if i == 0 { ProgressLine::Top } else { ProgressLine::Bottom };
+        }
+        self.reset.enabled = self.layout.margins != Margins::default();
+        for (i, b) in self.margins.iter_mut().enumerate() {
+            b.selected = self.state.margin == i;
+        }
+        self.stepper.value = self.value().to_string();
+        self.stepper.can_less = self.value() > MIN_MARGIN_MM;
+        self.stepper.can_more = self.value() < MAX_MARGIN_MM;
+        for k in 0..2 {
+            self.bars[k].toggle.on = self.bar(k).on;
+        }
+        for i in 0..6 {
+            self.slots[i].enabled = self.bar(i / 3).on;
+            self.slots[i].selected = self.state.selected == Some((i / 3, i % 3));
+        }
+        self.selector.enabled = self.state.selected.is_some();
+    }
+    fn step(&mut self, s: Step) {
+        let v = if s == Step::More { self.value() + 1 } else { self.value().saturating_sub(1) }
+            .clamp(MIN_MARGIN_MM, MAX_MARGIN_MM);
+        match self.state.margin {
+            0 => self.layout.margins.top = v,
+            1 => self.layout.margins.bottom = v,
+            _ => self.layout.margins.sides = v,
+        };
+        self.sync();
+        self.revision += 1;
+    }
+    pub fn visual_state(&self) -> (u64, PageLayout) {
+        (self.revision, self.layout.clone())
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.stepper.deadline()
+    }
+    pub fn on_tick(&mut self, now: Instant) -> bool {
+        if let Some(s) = self.stepper.on_tick(now) {
+            self.step(s);
+            true
+        } else {
+            false
+        }
+    }
+    pub fn on_gesture(&mut self, g: &Gesture, _: &Theme, _: &BarData) -> Option<LayoutEvent> {
+        self.revision += 1;
+        if self.state.picker.is_some() {
+            if let Some(Intent::Navigate(n)) = self.pager.on_gesture(g, &self.collection, self.screen, &self.theme) {
+                if let Some(ticket) = self.collection.navigate(n) {
+                    self.collection.accept(ticket);
+                    self.rows.page = self.collection.displayed - 1;
+                }
+                return None;
+            }
+            if self.picker.route(g) == PanelGesture::Dismiss {
+                self.state.picker = None;
+                return None;
+            }
+            if let Some(ListEvent::Tapped(i)) = self.rows.on_gesture(g) {
+                if let Some((bar, slot)) = self.state.selected {
+                    self.bar_mut(bar).slots[slot] = content(i);
+                }
+                self.state.picker = None;
+            }
+            return None;
+        }
+        if self.shell.route(g) == PanelGesture::Dismiss {
+            if self.state.child {
+                self.state.child = false;
+                self.rebuild();
+                return None;
+            }
+            return Some(LayoutEvent::Close);
+        }
+        if self.state.child {
+            for k in 0..2 {
+                if let Some(on) = self.bars[k].on_gesture(g) {
+                    self.bar_mut(k).on = on;
+                    if !on && self.state.selected.is_some_and(|s| s.0 == k) {
+                        self.state.selected = None;
+                    }
+                    self.sync();
+                }
+            }
+            for i in 0..6 {
+                if self.slots[i].on_gesture(g) {
+                    self.state.selected = Some((i / 3, i % 3));
+                    self.sync();
+                }
+            }
+            if self.selector.on_gesture(g)
+                && let Some((bar, slot)) = self.state.selected
+            {
+                let i = self.bar(bar).slots[slot]
+                    .and_then(|item| BarItem::ALL.iter().position(|v| *v == item))
+                    .map_or(0, |i| i + 1);
+                self.state.picker = Some(i / 5 + 1);
+                self.collection = Collection::new(2, 5, Bounds::Known(3), i / 5 + 1);
+                self.rebuild();
+            }
+        } else {
+            if self.navigation.on_gesture(g) {
+                self.state.child = true;
+                self.state.selected = None;
+                self.rebuild();
+                return None;
+            }
+            if let Some(on) = self.master.on_gesture(g) {
+                if on {
+                    let vis = if self.state.visible.iter().any(|v| *v) { self.state.visible } else { [false, true] };
+                    self.layout.top.on = vis[0];
+                    self.layout.bottom.on = vis[1];
+                } else {
+                    self.state.visible = [self.layout.top.on, self.layout.bottom.on];
+                    self.layout.remembered_bars = Some(self.state.visible);
+                    self.layout.top.on = false;
+                    self.layout.bottom.on = false;
+                }
+            }
+            if let Some(on) = self.progress.on_gesture(g) {
+                self.layout.remembered_line = Some(self.state.line);
+                self.layout.progress = if on { self.state.line } else { ProgressLine::Off };
+            }
+            for i in 0..2 {
+                if self.positions[i].on_gesture(g) {
+                    self.state.line = if i == 0 { ProgressLine::Top } else { ProgressLine::Bottom };
+                    self.layout.progress = self.state.line;
+                }
+            }
+            if let Some(on) = self.marks.on_gesture(g) {
+                self.layout.chapter_marks = on;
+            }
+            if !self.state.fixed {
+                if self.reset.on_gesture(g) {
+                    self.layout.margins = Margins::default();
+                }
+                for i in 0..3 {
+                    if self.margins[i].on_gesture(g) {
+                        self.state.margin = i;
+                    }
+                }
+                if let Some(s) = self.stepper.on_gesture(g) {
+                    self.step(s);
+                }
+            }
+            self.sync();
+        }
+        None
+    }
+    fn rebuild(&mut self) {
+        let revision = self.revision;
+        *self = Self::restore(&self.theme, self.screen, self.resume());
+        self.revision = revision;
+    }
+    pub fn draw(&mut self, cx: &mut DrawCx, data: &BarData) {
+        let t = self.theme.clone();
+        let v = ReferenceViewport::new(self.screen);
+        let wide = self.screen.w > self.screen.h;
+        let mut hints = vec![];
+        let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        self.shell.draw(&mut c);
+        let at = |x, y, w, h| v.rect(x, y, w, h);
+
+        draw_preview(
+            &mut c,
+            self.preview,
+            &self.layout,
+            data,
+            if !self.state.child && wide { Some(self.state.margin) } else { None },
+            self.state.rtl,
+        );
+        if self.state.child {
+            if wide {
+                c.canvas.fill_rect(at(183., 36., 1., 324.), RULE);
+                label(&mut c, &summary(&self.layout), at(8., 240., 168., 20.), 12., SECONDARY);
+            } else {
+                c.canvas.fill_rect(at(0., 200., 360., 1.), RULE);
+            }
+            if self.state.picker.is_some() {
+                self.picker.draw(&mut c);
+                let r = self.picker.rect();
+                c.line(
+                    "Content",
+                    t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(16.)),
+                    Rect::new(r.x + t.px(16.), r.y, r.w - t.px(32.), t.px(36.)),
+                    HAlign::Left,
+                );
+                if let Some((bar, slot)) = self.state.selected {
+                    let name =
+                        format!("{} · {}", if bar == 0 { "Top" } else { "Bottom" }, ["Left", "Center", "Right"][slot]);
+                    c.line(
+                        &name,
+                        t.text(TypeRole::Body).size(t.px_f32(12.)).gray(SECONDARY),
+                        Rect::new(r.x + t.px(128.), r.y, r.w - t.px(144.), t.px(36.)),
+                        HAlign::Right,
+                    );
+                }
+                for i in 0..15 {
+                    self.rows.rows[i].mark =
+                        self.state.selected.is_some_and(|(b, s)| self.bar(b).slots[s] == content(i));
+                    self.rows.rows[i].value =
+                        content(i).and_then(|item| data.text(item)).map(|s| format!("{}{}", s.head, s.tail));
+                }
+                for (i, r) in self.rows.visible() {
+                    let row = &self.rows.rows[i];
+                    if row.mark {
+                        c.canvas.fill_rect(r, ROW);
+                        c.canvas.fill_rect(Rect { w: t.px(3.), ..r }, INK);
+                    }
+                    let inner = r.inset_xy(t.px(16.), 0);
+                    let sample = row.value.as_deref().unwrap_or("");
+                    let sample_style = t.text(TypeRole::Body).size(t.px_f32(12.)).gray(SECONDARY);
+                    let sample_w = c.text.width(sample, sample_style).ceil() as i32;
+                    c.line(
+                        &row.label,
+                        t.text(TypeRole::Body).size(t.px_f32(13.)).weight(if row.mark {
+                            Weight::SemiBold
+                        } else {
+                            Weight::Regular
+                        }),
+                        Rect { w: (inner.w - sample_w - t.px(12.)).max(t.px(100.)), ..inner },
+                        HAlign::Left,
+                    );
+                    c.line(
+                        sample,
+                        sample_style,
+                        Rect { x: inner.x + inner.w / 2, w: inner.w / 2, ..inner },
+                        HAlign::Right,
+                    );
+                    self.picker.divider(&mut c, Rect { y: r.bottom() - t.hairline, h: t.hairline, ..r }, RULE);
+                }
+                let owner = Rect::new(r.x + t.px(16.), r.bottom() - t.px(44.), r.w - t.px(32.), t.px(44.));
+                self.pager.place(
+                    Placement { owner, parent: r, screen: self.screen, centered: false },
+                    &self.collection,
+                    &t,
+                    c.text,
+                );
+                self.pager.draw(&mut c, &self.collection);
+                self.picker.draw_border(&mut c);
+            } else {
+                for k in 0..2 {
+                    draw_toggle_header(&mut c, &self.bars[k]);
+                    for s in 0..3 {
+                        let i = k * 3 + s;
+                        let b = &mut self.slots[i];
+                        let r = b.rect();
+                        b.draw(&mut c);
+                        let ink = if !b.enabled {
+                            DISABLED_TEXT
+                        } else if b.selected {
+                            PAPER
+                        } else {
+                            INK
+                        };
+                        label(
+                            &mut c,
+                            ["LEFT", "CENTER", "RIGHT"][s],
+                            Rect { y: r.y + t.px(4.), h: t.px(12.), ..r.inset_xy(t.px(8.), 0) },
+                            10.,
+                            ink,
+                        );
+                        let text = self.bar(k).slots[s].map_or("Nothing", BarItem::label);
+                        let area = Rect { x: r.x + t.px(8.), y: r.y + t.px(19.), w: r.w - t.px(16.), h: t.px(27.) };
+                        let style = t
+                            .text(TypeRole::Body)
+                            .size(t.px(12.) as f32)
+                            .weight(Weight::SemiBold)
+                            .leading(13. / 12.)
+                            .gray(ink);
+                        c.paragraph(text, style, area, HAlign::Left);
+                    }
+                }
+                let r = if wide { at(184., 298., 296., 62.) } else { at(0., 418., 360., 62.) };
+                c.canvas.fill_rect(Rect { h: t.hairline, ..r }, DIVIDER);
+                let name = self
+                    .state
+                    .selected
+                    .map(|(b, s)| {
+                        format!("{} · {}", if b == 0 { "Top" } else { "Bottom" }, ["Left", "Center", "Right"][s])
+                    })
+                    .unwrap_or_else(|| "Select a slot".into());
+                label(
+                    &mut c,
+                    "ADJUSTING",
+                    Rect::new(r.x + t.px(16.), r.y + t.px(9.), t.px(145.), t.px(16.)),
+                    11.,
+                    SECONDARY,
+                );
+                label(&mut c, &name, Rect::new(r.x + t.px(16.), r.y + t.px(25.), t.px(145.), t.px(24.)), 13., INK);
+                self.selector.label = self
+                    .state
+                    .selected
+                    .map(|(b, s)| self.bar(b).slots[s].map_or("Nothing", BarItem::label).to_string())
+                    .unwrap_or_else(|| "—".into());
+                self.selector.icon = Some(Icon::ChevronDown);
+                self.selector.kind = ButtonKind::Secondary;
+                self.selector.draw(&mut c);
+            }
+        } else {
+            self.navigation.draw(&mut c);
+            let r = self.navigation.rect();
+            label(&mut c, "Bar content", Rect { h: t.px(21.), ..r }, 14., INK);
+            label(&mut c, &summary(&self.layout), Rect { y: r.y + t.px(24.), h: t.px(16.), ..r }, 11., SECONDARY);
+            c.icon(
+                Icon::ChevronRight,
+                Rect::new(r.right() - t.px(16.), r.y + t.px(14.), t.px(14.), t.px(14.)),
+                t.px(14.),
+                SECONDARY,
+            );
+            c.canvas.fill_rect(Rect::new(r.x, r.bottom() - t.hairline, r.w + t.px(50.), t.hairline), RULE);
+            c.canvas.fill_rect(Rect::new(r.right() + t.px(7.), r.y + t.px(10.), t.hairline, t.px(24.)), DIVIDER);
+            self.master.draw(&mut c);
+            draw_toggle_header(&mut c, &self.progress);
+            for b in &self.positions {
+                b.draw(&mut c);
+            }
+            self.marks.draw(&mut c);
+            if wide {
+                c.canvas.fill_rect(at(240., 198., 224., 1.), DIVIDER);
+            }
+            if wide {
+                c.canvas.fill_rect(at(223., 36., 1., 262.), RULE);
+                let text = format!("{} margins · {} mm", ["Top", "Bottom", "Side"][self.state.margin], self.value());
+                label(&mut c, &text, at(8., 244., 208., 20.), 12., INK);
+            } else {
+                c.canvas.fill_rect(at(0., 228., 360., 1.), DIVIDER);
+            }
+            if !self.state.fixed {
+                label(
+                    &mut c,
+                    "Margins",
+                    if wide { at(240., 207., 160., 20.) } else { at(16., 254., 230., 20.) },
+                    14.,
+                    INK,
+                );
+                self.reset.draw(&mut c);
+                let reset = self.reset.rect();
+                c.icon(
+                    Icon::LayoutReset,
+                    Rect::new(reset.x + t.px(10.), reset.y + t.px(3.), t.px(13.), t.px(13.)),
+                    t.px(13.),
+                    SECONDARY,
+                );
+                c.line(
+                    "Reset",
+                    t.text(TypeRole::Body).size(t.px_f32(12.)).gray(SECONDARY),
+                    Rect::new(reset.x + t.px(27.), reset.y, reset.w - t.px(27.), reset.h),
+                    HAlign::Right,
+                );
+                for i in 0..3 {
+                    let b = &mut self.margins[i];
+                    b.draw(&mut c);
+                    let r = b.rect().inset_xy(t.px(10.), 0);
+                    let ink = if b.selected { PAPER } else { INK };
+                    let value = [self.layout.margins.top, self.layout.margins.bottom, self.layout.margins.sides][i];
+                    if wide {
+                        label(
+                            &mut c,
+                            ["TOP", "BOTTOM", "SIDE"][i],
+                            Rect { y: r.y + t.px(4.), h: t.px(16.), ..r },
+                            10.,
+                            ink,
+                        );
+                        label(&mut c, &format!("{value} mm"), Rect { y: r.y + t.px(23.), h: t.px(20.), ..r }, 14., ink);
+                    } else {
+                        label(&mut c, ["Top", "Bottom", "Side"][i], r, 13., ink);
+                        c.line(
+                            &format!("{value} mm"),
+                            t.text(TypeRole::Value).size(t.px_f32(14.)).weight(Weight::SemiBold).gray(ink),
+                            r,
+                            HAlign::Right,
+                        );
+                    }
+                }
+                if !wide {
+                    draw_margin_diagram(&mut c, at(18., 294., 116., 92.), self.state.margin);
+                }
+                let r = if wide { at(0., 298., 480., 62.) } else { at(0., 418., 360., 62.) };
+                c.canvas.fill_rect(Rect { h: t.hairline, ..r }, DIVIDER);
+                label(
+                    &mut c,
+                    "ADJUSTING",
+                    Rect::new(r.x + t.px(16.), r.y + t.px(10.), t.px(180.), t.px(14.)),
+                    11.,
+                    SECONDARY,
+                );
+                label(
+                    &mut c,
+                    &format!("{} margins (mm)", ["Top", "Bottom", "Side"][self.state.margin]),
+                    Rect::new(r.x + t.px(16.), r.y + t.px(26.), t.px(180.), t.px(24.)),
+                    13.,
+                    INK,
+                );
+                self.stepper.draw(&mut c);
+            }
+        }
+        self.shell.draw_border(&mut c);
+        for h in hints {
+            cx.hint(h.rect, h.mode);
+        }
+    }
+    #[cfg(test)]
+    pub fn close_rect(&self) -> Rect {
+        let t = &self.theme;
+        Rect::new(self.screen.right() - t.px(52.), self.screen.y, t.px(44.), t.px(44.))
+    }
+}
+fn content(i: usize) -> Option<BarItem> {
+    i.checked_sub(1).and_then(|i| BarItem::ALL.get(i).copied())
+}
+fn summary(l: &PageLayout) -> String {
+    format!("Top {} · Bottom {}", if l.top.on { "on" } else { "off" }, if l.bottom.on { "on" } else { "off" })
+}
+fn label(cx: &mut DrawCx, s: &str, r: Rect, size: f32, ink: u8) {
+    let style = cx.theme.text(TypeRole::Body).size(cx.theme.px_f32(size)).gray(ink).weight(
+        if matches!(s, "Margins" | "Bar content") || s.ends_with("(mm)") { Weight::SemiBold } else { Weight::Regular },
+    );
+    cx.line(s, style, r, HAlign::Left);
+}
+#[cfg(test)]
+mod tests;
+
+fn draw_toggle_header(cx: &mut DrawCx, cell: &ToggleCell) {
+    let t = cx.theme;
+    let r = cell.visual_rect();
+    cx.line(
+        cell.label,
+        t.text(TypeRole::Label).size(t.px_f32(14.)).weight(Weight::SemiBold),
+        Rect { w: r.w - t.px(42.), ..r },
+        HAlign::Left,
+    );
+    cell.toggle.draw(cx);
+}
+
+#[cfg(test)]
+pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+    let root = ReaderLayout::new(t, screen, &PageLayout::default(), &Default::default());
+    let mut controls = vec![
+        root.navigation.rect(),
+        root.master.cell,
+        root.progress.cell,
+        root.marks.cell,
+        root.reset.hit_rect(),
+        root.stepper.rect(),
+    ];
+    controls.extend(root.positions.iter().map(Button::hit_rect));
+    controls.extend(root.margins.iter().map(Button::hit_rect));
+    let mut state = root.resume();
+    state.child = true;
+    let child = ReaderLayout::restore(t, screen, state);
+    let mut slots = child.bars.iter().map(|b| b.cell).collect::<Vec<_>>();
+    slots.extend(child.slots.iter().map(Button::hit_rect));
+    slots.push(child.selector.hit_rect());
+    vec![
+        crate::ui::fit::Parts::new("Reader Page Layout", screen, controls).reference(16., 15., 28.),
+        crate::ui::fit::Parts::new("Reader Bar content", screen, slots).reference(16., 16., 28.),
+    ]
+}

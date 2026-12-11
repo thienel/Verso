@@ -213,6 +213,7 @@ impl ReaderMenu {
                 has_return,
                 book_mode,
             );
+            replacement.set_capabilities(self.capabilities[0], self.capabilities[1]);
             replacement.progress.value = progress;
             replacement.nav = nav;
             replacement.bookmark.icon = self.bookmark.icon;

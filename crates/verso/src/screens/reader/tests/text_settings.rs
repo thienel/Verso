@@ -73,11 +73,14 @@ fn edit_layout(r: &mut Reader, f: impl FnOnce(&mut PageLayout)) {
 
 /// Taps the back arrow, then lets any debounced layout start.
 fn leave_layout_screen(r: &mut Reader, theme: &Theme) {
-    let back = crate::geom::Point::new(theme.margin + theme.target / 2 - theme.mm(2.0), theme.top_bar / 2);
+    let back = match &r.overlay {
+        Overlay::Layout(view) => view.close_rect().center(),
+        _ => unreachable!(),
+    };
     test_cx(theme, |cx| {
         r.on_gesture(Gesture::Down(back), cx);
         r.on_gesture(Gesture::Tap(back), cx);
-        assert!(matches!(r.overlay, Overlay::None), "back returns to reading");
+        assert!(matches!(r.overlay, Overlay::None), "root X applies and returns to reading");
         cx.now += Duration::from_secs(1);
         r.on_tick(cx);
     });
@@ -446,4 +449,40 @@ fn rapid_production_adjustments_keep_requested_rendered_and_presented_generation
     assert_ne!(r.shown.as_ref().unwrap().number, 9);
     assert!(commands.try_iter().any(|c|matches!(c,Command::Layout{generation,position,preview:false,..} if generation==final_generation && position==anchor)));
     remove_store("text-rapid-production");
+}
+
+#[test]
+fn rotation_barrier_and_retry_keep_unapplied_layout_draft_and_reader_context() -> anyhow::Result<()> {
+    let (mut r, _commands) = test_reader("layout-rotation-barrier");
+    let theme = Theme::for_dpi(150);
+    r.layout = LayoutState::Idle { trying: false };
+    place(&mut r, 3);
+    let anchor = r.anchor.clone();
+    let active = r.settings.page_layout.clone();
+    open_layout(&mut r, &theme);
+    edit_layout(&mut r, |l| l.margins.sides = 12);
+    let draft = r.layout_resume().unwrap();
+    r.on_relayout()?;
+    assert_eq!(r.layout_resume(), Some(draft.clone()));
+    assert_eq!(r.settings.page_layout, active);
+    assert_eq!(r.anchor, anchor);
+    let path = settings_path(&r);
+    std::fs::remove_file(&path).ok();
+    std::fs::create_dir_all(&path)?;
+    r.settings_save_pending = true;
+    assert!(r.on_relayout().is_err());
+    assert_eq!(r.layout_resume(), Some(draft.clone()));
+    draw_reader(&mut r, &theme);
+    assert!(r.recovery.as_ref().is_some_and(|s| s.view.is_some()));
+    std::fs::remove_dir(&path)?;
+    let retry = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[1].rect().center();
+    tap_at(&mut r, &theme, retry);
+    assert!(r.recovery.is_none());
+    assert_eq!(r.settings.page_layout, active);
+    assert_eq!(r.layout_resume(), Some(draft));
+    assert_eq!(r.anchor, anchor);
+    r.close()?;
+    assert_eq!(r.store.settings().page_layout.margins.sides, 12);
+    std::fs::remove_dir_all(path.parent().unwrap())?;
+    Ok(())
 }

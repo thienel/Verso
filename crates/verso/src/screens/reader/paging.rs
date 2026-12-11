@@ -92,6 +92,10 @@ impl Reader {
     }
     fn open_end(&mut self, cx: &mut EventCx) {
         self.page_status = Some(PageStatus::End);
+        self.restore_end(cx.theme);
+        cx.redraw();
+    }
+    pub(super) fn restore_end(&mut self, theme: &Theme) {
         let next_title = self.next_book.as_ref().map(book_title);
         let title = if self.metadata.title.is_empty() {
             self.book_path.as_deref().map(file_title).unwrap_or_default()
@@ -102,8 +106,11 @@ impl Reader {
         self.stats.pause(Moment::now());
         let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()));
         self.overlay =
-            Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, read, next_title.as_deref())));
-        cx.redraw();
+            Overlay::End(Box::new(EndSheet::new(theme, self.screen, &title, read, next_title.as_deref()).details(
+                &self.metadata.authors,
+                self.next_book.as_ref().map_or("", |b| b.metadata.authors.as_str()),
+                self.lifecycle_cover.as_ref(),
+            )));
     }
     /// Closes the book for `leave`, unless saving fails.
     pub(super) fn leave_book(&mut self, leave: Leave, cx: &mut EventCx) -> Action {

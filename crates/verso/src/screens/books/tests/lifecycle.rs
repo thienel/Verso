@@ -294,9 +294,11 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
     with_cx(&t, screen, |cx| {
         // Open the oldest recent book, then fail before any page is shown.
         books.open("0".into(), cx);
-        let reader = books.reader.as_mut().unwrap();
-        reader.receive(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
-        assert!(reader.open_error().is_some());
+        books.reader_reply(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
+        assert!(books.reader.as_ref().unwrap().open_error().is_some(), "full failure surface stays until Go back");
+        assert_eq!(store.book("0").last_opened, 1);
+        // The production Go back action returns through this same owner.
+
         books.returned(cx);
         assert!(books.is_home() && books.reader.is_none());
         assert_eq!(books.home.resume().unwrap().book.id, "2", "a failed open never becomes the resume book");
@@ -985,6 +987,12 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
     });
     assert_eq!(books.reader.as_ref().unwrap().cached_next_book(), Some(&expected_next));
 
+    books
+        .reader
+        .as_mut()
+        .unwrap()
+        .restore_layout_tools(&RelayoutState { reader_finished: true, ..Default::default() }, &t);
+    assert!(books.reader.as_ref().unwrap().finished_next_visible());
     // Rotating the screen from Home (without browsing_ready) preserves next_book
     // on the reopened reader via RelayoutState.
     let mut state = RelayoutState::default();
@@ -997,6 +1005,10 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
     rebuilt.reopen_after_relayout(&state, &t, None);
     assert!(rebuilt.is_home() && !rebuilt.browsing_ready);
     assert_eq!(rebuilt.reader.as_ref().unwrap().cached_next_book(), Some(&expected_next));
+    assert!(
+        rebuilt.reader.as_ref().unwrap().finished_next_visible(),
+        "restore next context before rebuilding Finished"
+    );
 
     drop(rebuilt);
     std::fs::remove_dir_all(root)?;

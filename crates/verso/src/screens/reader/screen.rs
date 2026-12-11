@@ -22,17 +22,20 @@ impl Screen for Reader {
         }
     }
 
-    /// Plain reading only: no menu, sheet, selection or search bar. Not
-    /// while the book is laid out either, so turning back and forth doesn't
-    /// stack relayouts.
+    /// Reading and snapshotted I4.2 tools can follow a supported motion sensor.
+    /// Active gestures, recovery, selection and in-flight layout keep ownership.
     fn can_auto_turn(&self) -> bool {
         self.recovery.is_none()
             && !self.layout.running()
-            && matches!(self.overlay, Overlay::None)
+            && matches!(self.overlay, Overlay::None | Overlay::Layout(_) | Overlay::PageView(_) | Overlay::End(_))
+            && !matches!(&self.overlay,Overlay::Layout(v) if v.deadline().is_some())
             && self.selection.selected.is_none()
             && !self.selection.extending
             && self.extension.is_none()
             && self.search_bar.is_none()
+    }
+    fn can_relayout(&self) -> bool {
+        self.recovery.is_none()
     }
     fn waiting_for_dark(&self) -> bool {
         self.error.is_none()
@@ -73,12 +76,15 @@ impl Screen for Reader {
     }
 
     fn top_drawer_book(&self) -> Option<TopDrawerBook> {
-        Some(TopDrawerBook { title: self.metadata.title.clone(), searchable: self.kind() != BookKind::Comic })
+        Some(TopDrawerBook {
+            title: self.metadata.title.clone(),
+            searchable: self.pdf.is_none() || self.metadata.searchable,
+        })
     }
 
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
         match action {
-            TopDrawerBookAction::CloseBook => self.leave_book(Leave::Back, cx),
+            TopDrawerBookAction::CloseBook => self.leave_book(Leave::Home, cx),
             TopDrawerBookAction::Search => {
                 self.open_search(None, cx);
                 Action::None
@@ -115,7 +121,7 @@ impl Screen for Reader {
             viewer.draw(cx);
             return;
         }
-        if let Overlay::Layout(view) = &self.overlay {
+        if let Overlay::Layout(view) = &mut self.overlay {
             // Full screen: the page underneath isn't drawn.
             let data = bar_data(
                 &self.toc,
@@ -127,6 +133,7 @@ impl Screen for Reader {
                 &self.bars,
             );
             view.draw(cx, &data);
+            self.recovery_draw(cx);
             return;
         }
         // Once per draw: the bars, the bookmark mark and the folded search bar.
@@ -169,12 +176,8 @@ impl Screen for Reader {
                 self.unsaved_hit = bars::draw(cx, layout, &geometry, &data, self.is_rtl());
                 log::debug!("bars drawn in {} us", started.elapsed().as_micros());
             }
-        } else if let Some(error) = &self.error {
-            let width = self.screen.w - 2 * t.margin;
-            let r = Rect::new(t.margin, self.screen.h / 2 - t.mm(10.0), width, t.mm(20.0));
-            cx.paragraph(error, t.body, r, HAlign::Center);
         } else {
-            self.opening_dots.draw_notice(cx, "Opening book", self.screen.inset(t.margin));
+            self.draw_opening(cx);
         }
         let matching_page = self.shown.as_ref().is_some_and(|p| p.dark == self.dark);
         if let Some(page) = &self.shown
@@ -690,6 +693,35 @@ impl Screen for Reader {
     }
     fn on_wake(&mut self, _now: Instant) {
         self.sync_on_wake();
+    }
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        let overlay = match &self.overlay {
+            Overlay::Layout(_) => "layout",
+            Overlay::PageView(_) => "view",
+            Overlay::End(_) => "finished",
+            Overlay::Menu(_) => "menu",
+            Overlay::Text(_) => "text",
+            _ => "none",
+        };
+        let recovery = self.recovery.as_ref().map(|s| match &s.intent {
+            recovery::Intent::Reading => "reading",
+            recovery::Intent::Close(Leave::Home) => "home",
+            recovery::Intent::Close(Leave::Next(_)) => "next",
+            recovery::Intent::Close(_) => "close",
+            recovery::Intent::Barrier => "barrier",
+            recovery::Intent::Rebuild => "rebuild",
+        });
+        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
+    }
+    fn on_relayout(&mut self) -> anyhow::Result<()> {
+        // Rotation flushes applied state; the tool retains the unapplied draft.
+        self.stop_pending();
+        let result = self.save_for_relayout();
+        if result.is_err() {
+            self.show_save_recovery(recovery::Intent::Rebuild);
+        }
+        result
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.stop_pending();

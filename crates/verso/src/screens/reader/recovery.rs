@@ -8,10 +8,11 @@ pub(super) enum Intent {
     Reading,
     Close(Leave),
     Barrier,
+    Rebuild,
 }
 
 pub(super) struct SaveRecovery {
-    intent: Intent,
+    pub(super) intent: Intent,
     pub(super) view: Option<Recovery>,
 }
 
@@ -90,6 +91,12 @@ impl Reader {
                 let state = self.recovery.take().expect("recovery choice");
                 match state.intent {
                     Intent::Close(leave) => self.leave_book(leave, cx),
+                    Intent::Rebuild => {
+                        if self.save_for_relayout().is_err() {
+                            self.show_save_recovery(Intent::Rebuild);
+                        }
+                        Action::None
+                    }
                     intent => match self.save_all_and_dictionary() {
                         Ok(()) => Action::None,
                         Err(_) => {
