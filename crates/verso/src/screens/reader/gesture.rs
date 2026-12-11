@@ -205,6 +205,15 @@ impl Reader {
             self.selection_released(cx);
             return Action::None;
         }
+        let mode = self.store.settings().pagination_swipe;
+        match &mut self.overlay {
+            Overlay::Contents(v) => v.pagination_swipe = mode,
+            Overlay::Search(v) => v.pagination_swipe = mode,
+            Overlay::Footnote(v) => v.pagination_swipe = mode,
+            Overlay::Layout(v) => v.pagination_swipe = mode,
+            Overlay::Text(v) => v.set_pagination_swipe(mode),
+            _ => {}
+        }
         let rtl = self.is_rtl();
         match &mut self.overlay {
             Overlay::Lookup(lookup) => {

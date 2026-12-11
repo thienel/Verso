@@ -1,5 +1,7 @@
 //! A document-resolved footnote over its unchanged marker page. Whole-line
 //! pages dock above/below the marker; only Go to note requests navigation.
+use crate::store::PaginationSwipe;
+use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
 use crate::{
     document::{Note, Position},
     geom::Rect,
@@ -21,6 +23,8 @@ pub enum FootnoteEvent {
 pub struct Footnote {
     sheet: Sheet,
     text: PagedText,
+    swipe: PaginationGesture,
+    pub pagination_swipe: PaginationSwipe,
     target: Position,
     go: Button,
     title: String,
@@ -44,6 +48,8 @@ impl Footnote {
         let mut f = Self {
             sheet: Sheet::panel(Rect::default(), screen),
             text: PagedText::new(blocks, "note"),
+            swipe: PaginationGesture::default(),
+            pagination_swipe: PaginationSwipe::Both,
             target,
             go: Button::control("Go to note", ButtonKind::Text).with_icon(crate::gfx::Icon::PanelArrowRight),
             title: title(&note.label),
@@ -80,13 +86,40 @@ impl Footnote {
         (self.sheet.is_pressed(), self.go.is_pressed(), self.text.visual_state())
     }
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<FootnoteEvent> {
-        if self.sheet.on_gesture(g) {
-            return Some(FootnoteEvent::Close);
+        match self.sheet.route(g) {
+            crate::ui::widgets::sheet::PanelGesture::Dismiss => {
+                self.swipe.cancel();
+                return Some(FootnoteEvent::Close);
+            }
+            crate::ui::widgets::sheet::PanelGesture::Consumed => {
+                self.swipe.cancel();
+                return None;
+            }
+            crate::ui::widgets::sheet::PanelGesture::Content => {}
         }
         if self.go.on_gesture(g) {
             return Some(FootnoteEvent::GoTo(self.target.clone()));
         }
-        self.text.on_gesture(g);
+        if matches!(g, Gesture::Swipe { .. }) {
+            self.text.pager.on_gesture(&Gesture::Cancel(g.pos()));
+        }
+        let owner = crate::ui::widgets::pager::gesture::Owner { key: 1, revision: 0, body: self.text.body() };
+        match self.swipe.on_gesture(g, owner, self.pagination_swipe) {
+            Outcome::Navigate(n) => {
+                let key = if n == crate::ui::widgets::pager::gesture::Step::Next {
+                    crate::platform::KeyAction::PageNext
+                } else {
+                    crate::platform::KeyAction::PagePrev
+                };
+                self.text.on_key(key);
+            }
+            Outcome::Consumed => {}
+            Outcome::Ignored => {
+                if !matches!(g, Gesture::Swipe { .. }) {
+                    self.text.on_gesture(g);
+                }
+            }
+        }
         None
     }
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {

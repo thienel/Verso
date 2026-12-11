@@ -7,6 +7,7 @@
 
 // Adopted collection hosts use the opt-in frozen presentation and controller.
 pub mod collection;
+pub mod gesture;
 pub mod universal;
 
 use crate::geom::{Point, Rect};

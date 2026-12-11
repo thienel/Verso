@@ -2,6 +2,8 @@
 //! Reader owns document destinations, Return and presented-position writes.
 mod rows;
 use crate::document::{PageNumbering, Position, TocEntry};
+use crate::store::PaginationSwipe;
+use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
 use std::time::Instant;
 
 use crate::geom::Rect;
@@ -51,6 +53,8 @@ pub struct Contents {
     failed: bool,
     retry: crate::ui::widgets::Button,
     pager: UniversalPagination,
+    swipe: PaginationGesture,
+    pub pagination_swipe: PaginationSwipe,
     navigation: Collection,
     pagination_theme: Theme,
     bar: Rect,
@@ -155,6 +159,8 @@ impl Contents {
             failed: false,
             retry: crate::ui::widgets::Button::control("Try again", crate::ui::widgets::ButtonKind::Secondary),
             pager,
+            swipe: PaginationGesture::default(),
+            pagination_swipe: PaginationSwipe::Both,
             navigation: Collection::new(1, per, Bounds::Known(1), 1),
             pagination_theme,
             bar,
@@ -607,6 +613,7 @@ impl Contents {
 
     pub fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<ContentsEvent> {
         if let Some((i, menu)) = &mut self.popup {
+            self.swipe.cancel();
             let i = *i;
             // The long press that opened the menu ends on the row.
             if g.ends_touch() {
@@ -626,6 +633,7 @@ impl Contents {
             return None;
         }
         if let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.pagination_theme) {
+            self.swipe.cancel();
             return self.pagination_intent(intent, Instant::now());
         }
         if self.close.on_gesture(g) {
@@ -641,17 +649,22 @@ impl Contents {
         {
             return Some(ContentsEvent::HideNotes(on));
         }
-        if let Gesture::Swipe { dir, .. } = g {
-            use crate::ui::gesture::Direction;
-            let action = match dir {
-                Direction::Left => Some(Navigation::Next),
-                Direction::Right => Some(Navigation::Previous),
-                _ => None,
-            };
-            if let Some(action) = action {
-                let ticket = self.navigation.navigate(action);
+        match self.swipe.on_gesture(
+            g,
+            self.navigation.gesture_owner(if self.failed { Rect::default() } else { self.list.body_rect() }),
+            self.pagination_swipe,
+        ) {
+            Outcome::Navigate(n) => {
+                self.list.on_gesture(&Gesture::Cancel(g.pos()));
+                let ticket = self.navigation.navigate(n.into());
                 self.complete_page(ticket);
+                return None;
             }
+            Outcome::Consumed => {
+                self.list.on_gesture(&Gesture::Cancel(g.pos()));
+                return None;
+            }
+            Outcome::Ignored => {}
         }
         match self.list.on_gesture(g) {
             Some(ListEvent::Tapped(row)) => {

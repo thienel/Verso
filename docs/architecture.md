@@ -118,7 +118,11 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 Feature screens retain panel drafts/selection/pending work. Adopted Sheet routes return
 Content/Consumed/Dismiss intent; hosts latch one touch owner, route keyboard first where
 specified and return after dismissal. Recovery opts out of outside dismissal. In-memory
-field/area/keyboard snapshots exclude presses. An unsnapshotted editor can defer rebuild
+field/area/keyboard snapshots exclude presses.
+Opt-in `pager::gesture::PaginationGesture` latches collection identity/revision, body
+geometry and Store pagination mode at Down. Route child/keyboard/bar/control owners
+first and cancel the latch when they take over. Swipe outcomes are intents, including
+consumed disabled axes/boundaries; document navigation and legacy Pager stay separate. An unsnapshotted editor can defer rebuild
 with `Screen::can_relayout`; App checks it and active touches before on_quit side effects.
 
 ---

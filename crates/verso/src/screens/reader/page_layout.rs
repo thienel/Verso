@@ -4,6 +4,8 @@
 //! rebuilding the interface restores the draft, child, selection and picker page.
 //! Settings/setup retain their existing editor in `layout`.
 use super::layout::LayoutEvent;
+use crate::store::PaginationSwipe;
+use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
 mod preview;
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer, Weight};
@@ -55,6 +57,8 @@ pub(crate) struct ReaderLayout {
     rows: List,
     collection: Collection,
     pager: UniversalPagination,
+    swipe: PaginationGesture,
+    pub pagination_swipe: PaginationSwipe,
     revision: u64,
 }
 
@@ -233,6 +237,8 @@ impl ReaderLayout {
             rows,
             collection,
             pager: UniversalPagination::default(),
+            swipe: PaginationGesture::default(),
+            pagination_swipe: PaginationSwipe::Both,
             revision: 0,
         };
         s.sync();
@@ -300,16 +306,43 @@ impl ReaderLayout {
     pub fn on_gesture(&mut self, g: &Gesture, _: &Theme, _: &BarData) -> Option<LayoutEvent> {
         self.revision += 1;
         if self.state.picker.is_some() {
-            if let Some(Intent::Navigate(n)) = self.pager.on_gesture(g, &self.collection, self.screen, &self.theme) {
-                if let Some(ticket) = self.collection.navigate(n) {
+            if let Some(intent) = self.pager.on_gesture(g, &self.collection, self.screen, &self.theme) {
+                self.swipe.cancel();
+                if let Intent::Navigate(n) = intent
+                    && let Some(ticket) = self.collection.navigate(n)
+                {
                     self.collection.accept(ticket);
                     self.rows.page = self.collection.displayed - 1;
                 }
                 return None;
             }
-            if self.picker.route(g) == PanelGesture::Dismiss {
-                self.state.picker = None;
-                return None;
+            match self.picker.route(g) {
+                PanelGesture::Dismiss => {
+                    self.swipe.cancel();
+                    self.state.picker = None;
+                    return None;
+                }
+                PanelGesture::Consumed => {
+                    self.swipe.cancel();
+                    return None;
+                }
+                PanelGesture::Content => {}
+            }
+            match self.swipe.on_gesture(g, self.collection.gesture_owner(self.rows.body_rect()), self.pagination_swipe)
+            {
+                Outcome::Navigate(n) => {
+                    self.rows.on_gesture(&Gesture::Cancel(g.pos()));
+                    if let Some(ticket) = self.collection.navigate(n.into()) {
+                        self.collection.accept(ticket);
+                        self.rows.page = self.collection.displayed - 1;
+                    }
+                    return None;
+                }
+                Outcome::Consumed => {
+                    self.rows.on_gesture(&Gesture::Cancel(g.pos()));
+                    return None;
+                }
+                Outcome::Ignored => {}
             }
             if let Some(ListEvent::Tapped(i)) = self.rows.on_gesture(g) {
                 if let Some((bar, slot)) = self.state.selected {

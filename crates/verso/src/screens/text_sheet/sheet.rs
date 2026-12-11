@@ -120,6 +120,15 @@ impl TextSheet {
         )
     }
 
+    #[cfg(feature = "desktop")]
+    pub fn capture_pagination(&self) -> Option<serde_json::Value> {
+        self.reader.as_ref().map(|r| r.capture_pagination())
+    }
+    pub fn set_pagination_swipe(&mut self, mode: crate::store::PaginationSwipe) {
+        if let Some(reader) = &mut self.reader {
+            reader.pagination_swipe = mode;
+        }
+    }
     pub fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
         if let Some(r) = &mut self.reader {
             return r.on_gesture(g, t);

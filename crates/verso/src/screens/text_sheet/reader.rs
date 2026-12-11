@@ -4,9 +4,11 @@
 use super::*;
 use crate::gfx::{Family, Weight};
 use crate::platform::{KeyAction, TextInput};
+use crate::store::PaginationSwipe;
 use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{DIVIDER, ROW, RULE, SECONDARY, TypeRole};
 use crate::ui::widgets::pager::collection::{Bounds, Collection, Navigation, Ticket};
+use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
 use crate::ui::widgets::pager::universal::{Intent, Placement, UniversalPagination};
 use crate::ui::widgets::sheet::PanelGesture;
 use crate::ui::widgets::{Button, ButtonKind, Segment};
@@ -49,6 +51,8 @@ pub(super) struct ReaderText {
     more_button: Button,
     navigation: Collection,
     pager: UniversalPagination,
+    swipe: PaginationGesture,
+    pub pagination_swipe: PaginationSwipe,
     touch: Option<Rect>,
     revision: u64,
     fit_errors: Vec<String>,
@@ -221,6 +225,8 @@ impl ReaderText {
             more_button,
             navigation,
             pager: UniversalPagination::default(),
+            swipe: PaginationGesture::default(),
+            pagination_swipe: PaginationSwipe::Both,
             touch: None,
             revision: 0,
             fit_errors: Vec::new(),
@@ -424,14 +430,20 @@ impl ReaderText {
         self.sync(t);
         before != *t
     }
+    #[cfg(feature = "desktop")]
+    pub(super) fn capture_pagination(&self) -> serde_json::Value {
+        serde_json::json!({"picker":self.picker,"page":self.navigation.displayed,"pages":self.navigation.bounds.total(),"body":[self.font_rows.body_rect().x,self.font_rows.body_rect().y,self.font_rows.body_rect().w,self.font_rows.body_rect().h]})
+    }
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
         if self.picker
             && let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.theme)
         {
+            self.swipe.cancel();
             return self.intent(intent);
         }
         match self.shell.route(g) {
             PanelGesture::Dismiss => {
+                self.swipe.cancel();
                 if self.picker {
                     self.picker = false;
                     self.place_shell();
@@ -440,7 +452,10 @@ impl ReaderText {
                 }
                 return Some(TextEvent::Close);
             }
-            PanelGesture::Consumed => return None,
+            PanelGesture::Consumed => {
+                self.swipe.cancel();
+                return None;
+            }
             PanelGesture::Content => {}
         }
         if let Gesture::Down(p) = g {
@@ -490,13 +505,20 @@ impl ReaderText {
                 self.sync(t);
                 return Some(TextEvent::Changed);
             }
-            if let Gesture::Swipe { dir, .. } = g {
-                let ticket = self.navigation.navigate(match dir {
-                    Direction::Left => Navigation::Next,
-                    Direction::Right => Navigation::Previous,
-                    _ => return None,
-                });
-                self.complete(ticket);
+            match self.swipe.on_gesture(
+                g,
+                self.navigation.gesture_owner(self.font_rows.body_rect()),
+                self.pagination_swipe,
+            ) {
+                Outcome::Navigate(n) => {
+                    self.font_rows.on_gesture(&Gesture::Cancel(g.pos()));
+                    let ticket = self.navigation.navigate(n.into());
+                    self.complete(ticket);
+                }
+                Outcome::Consumed => {
+                    self.font_rows.on_gesture(&Gesture::Cancel(g.pos()));
+                }
+                Outcome::Ignored => {}
             }
             return None;
         }
@@ -855,6 +877,25 @@ mod tests {
             .map(|i| FontFace { name: if i == 20 { "Literata".into() } else { format!("Family {i:02}") }, file: None })
             .collect::<Vec<_>>();
         ReaderText::new(&Theme::for_dpi(300), screen, t, &fonts, false, "en", None)
+    }
+    #[test]
+    fn font_body_swipes_preserve_typography_and_block_header_and_outside() {
+        let mut t = Typography::default();
+        let mut r = host(Rect::new(0, 0, 1236, 1648), &t);
+        let at = r.font.hit_rect().center();
+        tap(&mut r, at, &mut t);
+        draw(&mut r, &t);
+        let before = t.clone();
+        let p = r.font_rows.body_rect().center();
+        r.on_gesture(&Gesture::Down(p), &mut t);
+        r.on_gesture(&Gesture::Swipe { dir: Direction::Down, from: p, to: Point::new(p.x, p.y + 150) }, &mut t);
+        assert_eq!(r.navigation.displayed, 7);
+        assert_eq!(t, before);
+        for at in [Point::new(5, 5), r.more_button.hit_rect().center()] {
+            r.on_gesture(&Gesture::Down(at), &mut t);
+            r.on_gesture(&Gesture::Swipe { dir: Direction::Down, from: at, to: p }, &mut t);
+            assert_eq!(r.navigation.displayed, 7);
+        }
     }
     #[test]
     fn frozen_geometry_density_stepper_and_default_type_fit_all_profiles() {

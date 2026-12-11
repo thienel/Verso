@@ -31,9 +31,21 @@ pub(super) fn merge_edit(raw: &mut serde_json::Value, before: &serde_json::Value
     }
 }
 
+/// Axes accepted by adopted UI collections, independent of Reader page turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaginationSwipe {
+    Horizontal,
+    Vertical,
+    #[default]
+    #[serde(other)]
+    Both,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub pagination_swipe: PaginationSwipe,
     pub typography: Typography,
     /// Margins and the reader's top and bottom bars.
     pub page_layout: PageLayout,
@@ -241,6 +253,7 @@ impl Default for Settings {
             orientation: Orientation::Portrait,
             auto_rotate: AutoRotate::Off,
             page_animation: false,
+            pagination_swipe: PaginationSwipe::Both,
             developer: false,
             hostname: verso_mdns::DEFAULT_LABEL.to_owned(),
             text_shaping: TextShaping::default(),
