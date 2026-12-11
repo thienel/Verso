@@ -467,7 +467,8 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 - **Reader Menu:** a headerless panel covers the bottom of the page in portrait
   and the right side in landscape. It shows the chapter, progress (using your
   **Page numbers** setting), bookmark ribbon, chapter arrows and slider. The tools
-  are **Notes**, **Layout**, **Search**, **Contents** and **Text**. Fixed-layout books
+  are **Contents**, **Notes**, **Text** and **Layout**. **Search** sits beside the
+  bookmark in the chapter header when the document supports it. Fixed-layout books
   offer **View** in place of Text; comics omit Search and Contents. Tap outside
   to resume reading at the same place. Use the Top Drawer to close the book.
   Tap the outlined number to enter a Screen page (a document page for PDF/comic).
