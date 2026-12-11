@@ -71,6 +71,7 @@ pub struct ReaderMenu {
     heading: Rect,
     meta: Rect,
     bookmark: IconButton,
+    search: IconButton,
     pub progress: Slider,
     prev: IconButton,
     next: IconButton,
@@ -113,25 +114,22 @@ impl ReaderMenu {
         let panel = if wide {
             screen.split_right(t.px(216.0)).0
         } else {
-            screen.split_bottom(t.px(148.75 + return_height + extra)).0
+            screen.split_bottom(t.px(160.0 + return_height + extra)).0
         };
         let shell = Sheet::contextual(panel, screen, true).expect("Reader Menu fits the reference viewport");
         let at = |x: f32, y: f32, w: f32, h: f32| Rect::new(panel.x + t.px(x), panel.y + t.px(y), t.px(w), t.px(h));
         let width = if wide { 216.0 } else { 360.0 };
-        let top = if wide { 20.0 } else { 13.0 };
         let heading_h = if wide { 17.5 } else { 18.75 };
-        let heading = at(16.0, top, width - 72.0, heading_h);
-        let meta = at(16.0, top + heading_h + 5.0, width - 72.0, 20.0 + extra);
+        let heading =
+            at(16.0, (44.0 - heading_h) / 2.0, width - if kind == BookKind::Comic { 56.0 } else { 88.0 }, heading_h);
+        let meta = at(16.0, if wide { 52.0 } else { 48.0 }, width - 32.0, 20.0 + extra);
         let mut bookmark = IconButton::control(Icon::ReaderBookmark);
         bookmark.size = Some(t.px(if wide { 17.0 } else { 18.0 }));
-        // Visual glyph, actual hit and header allocation remain distinct.
-        bookmark.place(at(
-            width - if wide { 40.0 } else { 44.0 },
-            top - 4.0,
-            if wide { 32.0 } else { 36.0 },
-            if wide { 32.0 } else { 36.0 },
-        ));
-        let scrub_top = (if wide { 70.5 } else { 60.75 }) + extra;
+        bookmark.place(at(width - 40.0, 0.0, 32.0, 44.0));
+        let mut search = IconButton::control(Icon::ReaderSearch);
+        search.size = bookmark.size;
+        search.place(at(width - 72.0, 0.0, 32.0, 44.0));
+        let scrub_top = (if wide { 76.0 } else { 72.0 }) + extra;
         let mut progress = Slider::control(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32).with_rtl(rtl);
         // Shared slider includes its thumb in the rect; extend by its radius
         // so the canonical track endpoints remain x=48 and width-48.
@@ -145,15 +143,14 @@ impl ReaderMenu {
         let return_row = at(0.0, scrub_top + 32.0, width, return_height);
         let actions_top = return_row.bottom().max(progress.bounds().bottom());
         let definitions = [
-            (MenuEvent::Notes, Some(Icon::ReaderNotes), "Notes"),
-            (MenuEvent::Layout, Some(Icon::ReaderLayout), "Layout"),
-            (MenuEvent::Search, Some(Icon::ReaderSearch), "Search"),
             (MenuEvent::Contents, Some(Icon::ReaderContents), "Contents"),
+            (MenuEvent::Notes, Some(Icon::ReaderNotes), "Notes"),
             (
                 MenuEvent::Text,
                 (kind != BookKind::Text).then_some(Icon::ReaderView),
                 if kind == BookKind::Text { "Text" } else { "View" },
             ),
+            (MenuEvent::Layout, Some(Icon::ReaderLayout), "Layout"),
         ];
         let visible: Vec<_> = definitions
             .into_iter()
@@ -179,6 +176,7 @@ impl ReaderMenu {
             heading,
             meta,
             bookmark,
+            search,
             progress,
             prev,
             next,
@@ -218,6 +216,7 @@ impl ReaderMenu {
         );
         self.tools = fresh.tools;
         self.capabilities = [search, contents];
+        self.heading.w = self.bookmark.rect().x - self.heading.x - if search { self.theme.px(32.) } else { 0 };
         self.tools.retain(|tool| match tool.event {
             MenuEvent::Search => search,
             MenuEvent::Contents => contents,
@@ -234,6 +233,11 @@ impl ReaderMenu {
         for (tool, rect) in self.tools.iter_mut().zip(slots) {
             tool.rect = rect;
         }
+    }
+    #[cfg(feature = "desktop")]
+    pub fn capture_header(&self) -> serde_json::Value {
+        let rect = |r: Rect| [r.x, r.y, r.w, r.h];
+        serde_json::json!({"search":self.capabilities[0].then(||rect(self.search.rect())),"bookmark":rect(self.bookmark.rect()),"title":rect(self.heading),"scale":self.theme.px_f32(1.)})
     }
     #[cfg(feature = "desktop")]
     pub fn capture_actions(&self) -> Vec<&'static str> {
@@ -298,6 +302,9 @@ impl ReaderMenu {
             cx.line(book.chapter, heading, self.heading, HAlign::Left);
             self.draw_navigation(cx, book);
             self.bookmark.draw(cx);
+            if self.capabilities[0] {
+                self.search.draw(cx);
+            }
             if book.pages_ready {
                 self.progress.draw(cx);
             } else {
@@ -365,7 +372,7 @@ impl ReaderMenu {
     pub fn visual_state(&self) -> (Vec<bool>, u32, navigation::VisualState) {
         (
             std::iter::once(self.bookmark.is_pressed())
-                .chain([self.prev.is_pressed(), self.next.is_pressed()])
+                .chain([self.search.is_pressed(), self.prev.is_pressed(), self.next.is_pressed()])
                 .chain(self.tools.iter().map(|t| t.press.is_down()))
                 .collect(),
             self.progress.value.to_bits(),
@@ -387,6 +394,7 @@ impl ReaderMenu {
                 .navigation_hits()
                 .into_iter()
                 .chain(std::iter::once(self.bookmark.rect()))
+                .chain(self.capabilities[0].then_some(self.search.rect()))
                 .chain([self.prev.rect(), self.next.rect(), self.progress.bounds()])
                 .chain(self.tools.iter().map(|t| t.rect))
                 .find(|r| r.contains(*p));
@@ -400,6 +408,9 @@ impl ReaderMenu {
         let g = cancelled.as_ref().unwrap_or(g);
         if let Some(event) = self.navigation_gesture(g, pages_ready) {
             return Some(event);
+        }
+        if self.capabilities[0] && self.search.on_gesture(g) {
+            return Some(MenuEvent::Search);
         }
         if self.bookmark.on_gesture(g) {
             return Some(MenuEvent::Bookmark);
@@ -474,13 +485,24 @@ mod tests {
                 let screen = Rect::new(0, 0, if wide { h } else { w }, if wide { w } else { h });
                 let t = Theme::for_dpi(dpi);
                 let mut menu = ReaderMenu::new(&t, screen, 10, 100, BookKind::Text, false);
-                let expected =
-                    [MenuEvent::Notes, MenuEvent::Layout, MenuEvent::Search, MenuEvent::Contents, MenuEvent::Text];
+                let expected = [MenuEvent::Contents, MenuEvent::Notes, MenuEvent::Text, MenuEvent::Layout];
                 assert_eq!(menu.tools.iter().map(|t| t.event).collect::<Vec<_>>(), expected);
                 assert_eq!(menu.return_row.h, 0);
+                assert_eq!(menu.search.rect().w, menu.theme.px(32.));
+                assert_eq!(menu.bookmark.rect().h, menu.theme.px(44.));
+                assert_eq!(menu.search.rect().right(), menu.bookmark.rect().x);
+                let search_center = menu.search.rect().center();
+                assert_eq!(tap(&mut menu, search_center), Some(MenuEvent::Search));
+                let bookmark = menu.bookmark.rect();
+                let width = menu.heading.w;
+                menu.set_capabilities(false, true);
+                assert_eq!(menu.bookmark.rect(), bookmark);
+                assert_eq!(menu.heading.w, width + menu.theme.px(32.));
+                menu.set_capabilities(true, true);
+
                 assert_eq!(
                     if wide { menu.panel().w } else { menu.panel().h },
-                    menu.theme.px(if wide { 216.0 } else { 148.75 })
+                    menu.theme.px(if wide { 216.0 } else { 160.0 })
                 );
                 let controls: Vec<_> = std::iter::once(menu.bookmark.rect())
                     .chain([menu.prev.rect(), menu.progress.bounds(), menu.next.rect()])
@@ -503,9 +525,9 @@ mod tests {
                 let mut comic = ReaderMenu::new(&t, screen, 0, 10, BookKind::Comic, false);
                 assert_eq!(
                     comic.tools.iter().map(|t| t.event).collect::<Vec<_>>(),
-                    [MenuEvent::Notes, MenuEvent::Layout, MenuEvent::Text]
+                    [MenuEvent::Notes, MenuEvent::Text, MenuEvent::Layout]
                 );
-                let view = comic.tools[2].rect.center();
+                let view = comic.tools[1].rect.center();
                 assert_eq!(tap(&mut comic, view), Some(MenuEvent::Text));
                 let mut text = crate::gfx::TextRenderer::new();
                 for parts in fit_samples(&t, screen, &mut text) {
@@ -519,7 +541,7 @@ mod tests {
         let t = Theme::for_dpi(300);
         let mut menu = ReaderMenu::new(&t, Rect::new(0, 0, 1236, 1648), 10, 100, BookKind::Text, false);
         let outside = Point::new(300, 300);
-        let inside = menu.tools[4].rect.center();
+        let inside = menu.tools[3].rect.center();
         for (from, to) in [(outside, inside), (inside, outside)] {
             assert_eq!(menu.on_gesture(&Gesture::Down(from), true), None);
             assert_eq!(menu.on_gesture(&Gesture::Tap(to), true), None);

@@ -256,22 +256,17 @@ impl SearchView {
             widgets::pager::collection::{Bounds, Collection},
         };
         let t = t.with_reference(ReferenceViewport::new(screen));
-        let wide = screen.w > screen.h;
         let mut close = IconButton::control(Icon::Close);
-        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
+        close.place(Rect::new(screen.right() - t.px(44.), screen.y + t.px(6.), t.px(44.), t.px(44.)));
         let mut field = TextField::search();
-        field.place(if wide {
-            Rect::new(t.px(116.), t.px(2.), screen.w - t.px(170.), t.px(40.))
-        } else {
-            Rect::new(t.px(16.), t.px(46.), screen.w - t.px(32.), t.px(40.))
-        });
+        field.place(Rect::new(screen.x + t.px(100.), screen.y, screen.w - t.px(144.), t.px(56.)));
         field.edit(&TextInput::Insert(session.query.clone()));
         field.focused = focus;
         let mut keyboard = Keyboard::reference(layouts, Some("Search"));
         keyboard.place(screen, &t);
         keyboard.visible = focus;
         let status = Rect::new(t.px(16.), screen.bottom() - t.px(44.), screen.w - t.px(32.), t.px(44.));
-        let top = if wide { t.px(44.) } else { t.px(88.) };
+        let top = t.px(56.);
         let list = Rect::new(0, top, screen.w, status.y - top);
         let mut retry = Button::control("Try again", ButtonKind::Secondary);
         let r = Rect::new(t.px(16.), list.y + t.px(100.), t.px(110.), t.px(44.));
@@ -571,15 +566,13 @@ impl SearchView {
         cx.line(
             "Search",
             t.text(crate::ui::theme::TypeRole::ScreenTitle),
-            Rect::new(t.px(16.), 0, t.px(96.), t.px(44.)),
+            Rect::new(t.px(16.), 0, t.px(84.), t.px(56.)),
             HAlign::Left,
         );
         self.close.draw(cx);
+        cx.hline(self.screen.y, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::SECONDARY);
+        cx.hline(self.list.y - t.hairline, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::SECONDARY);
         self.field.draw(cx);
-        cx.hline(t.px(44.) - t.hairline, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::RULE);
-        if self.screen.w <= self.screen.h {
-            cx.hline(self.list.y - t.hairline, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::RULE);
-        }
         cx.hline(self.status.y, self.screen.x, self.screen.right(), t.hairline, crate::ui::theme::DIVIDER);
         for (i, r) in self.rows(session) {
             let hit = &session.hits[i];

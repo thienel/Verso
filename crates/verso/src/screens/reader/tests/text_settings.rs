@@ -59,7 +59,9 @@ fn open_layout(r: &mut Reader, theme: &Theme) {
     test_cx(theme, |cx| {
         r.menu(cx);
         let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
-        let layout = menu.button_rects().last().unwrap().center();
+        let rect = *menu.button_rects().last().unwrap();
+        // Avoid the persistent Not saved affordance, which owns its visible pixels.
+        let layout = crate::geom::Point::new(rect.x + 4, rect.y + 4);
         r.on_gesture(Gesture::Down(layout), cx);
         r.on_gesture(Gesture::Tap(layout), cx);
     });

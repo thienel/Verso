@@ -42,7 +42,10 @@ impl TextField {
         Self { search: true, ..Self::contextual("Search in book") }
     }
     pub fn clear_rect(&self) -> Rect {
-        Rect::new(self.rect.right() - self.rect.h, self.rect.y, self.rect.h, self.rect.h)
+        {
+            let size = self.rect.h * 40 / 56;
+            Rect::new(self.rect.right() - size, self.rect.center().y - size / 2, size, size)
+        }
     }
     pub fn contextual(placeholder: &'static str) -> Self {
         Self { reference: true, ..Self::new(placeholder) }
@@ -144,15 +147,9 @@ impl TextField {
         .gray(fg);
         cx.canvas.stroke_rounded_rect(
             self.rect,
-            if self.search {
-                t.px_f32(3.)
-            } else if self.reference {
-                0.0
-            } else {
-                t.radius
-            },
-            if self.search { t.px_f32(if self.focused { 2. } else { 1.25 }) } else { t.border as f32 },
-            fg,
+            if self.search || self.reference { 0.0 } else { t.radius },
+            if self.search { t.px_f32(if self.focused { 2. } else { 1. }) } else { t.border as f32 },
+            if self.search && !self.focused { crate::ui::theme::SECONDARY } else { fg },
         );
         let inner = if self.search {
             cx.icon(
@@ -169,7 +166,7 @@ impl TextField {
             Rect::new(
                 self.rect.x + t.px(35.),
                 self.rect.y,
-                self.rect.w - t.px(35.) - if self.value.is_empty() { t.px(12.) } else { self.rect.h },
+                self.rect.w - t.px(35.) - if self.value.is_empty() { t.px(12.) } else { t.px(40.) },
                 self.rect.h,
             )
         } else {

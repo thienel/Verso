@@ -81,15 +81,17 @@ class Screen:
         """Frozen Reader Menu actions: 0=Contents, 1=Notes, 2=Text/View, 3=Layout.
         Search is 4. Keep callers semantic while 44A/B determines visual order.
         """
-        order = [3, 0, 4, 1, 2]
+        order = [0, 1, 2, 3]
         scale = min(self.w / (480 if self.w > self.h else 360),
                     self.h / (360 if self.w > self.h else 480))
+        if index == 4:
+            return self.tap((self.w / scale - 56) * scale, (22 if self.w > self.h else 480 - 160 - (44 if has_return else 0) - (23 if book_mode else 0) + 22) * scale)
         slot = order[index]
         if self.w > self.h:
-            top = 102.5 + (44 if has_return else 0) + (23 if book_mode else 0)
+            top = 108.0 + (44 if has_return else 0) + (23 if book_mode else 0)
             return self.tap(self.w - 108 * scale,
-                            (top + (360 - top) * (slot + .5) / 5) * scale)
-        return self.tap((8 + (360 - 16) * (slot + .5) / 5) * scale,
+                            (top + (360 - top) * (slot + .5) / 4) * scale)
+        return self.tap((8 + (360 - 16) * (slot + .5) / 4) * scale,
                         self.h - 28 * scale)
 
     def passage_highlight(self, top, bottom, hold=False):
