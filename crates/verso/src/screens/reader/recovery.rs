@@ -42,11 +42,11 @@ impl Reader {
     pub(super) fn recovery_draw(&mut self, cx: &mut DrawCx) {
         let Some(state) = &mut self.recovery else { return };
         let title = if matches!(state.intent, Intent::Reading) {
-            if self.save_error.is_some() {
-                "Couldn't save reading progress"
-            } else if self.settings_save_pending {
+            if self.save_error.is_none() && !self.required_save_failed && self.settings_save_pending {
                 "Couldn't save text settings"
             } else {
+                // The FIFO reports an untyped failure: position, status, view or
+                // another required book write may have failed.
                 "Couldn't finish saving"
             }
         } else {

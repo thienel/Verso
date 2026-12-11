@@ -285,8 +285,11 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
     r.receive(Reply::Page(page(6)), &mut cx);
     r.after_present();
     assert!(r.persistence.flush().is_err());
+    *cx.needs_redraw = false;
     r.on_background(&mut cx);
-    assert!(cx.toast.is_some());
+    assert!(cx.toast.is_none(), "recovery is the sole save-failure feedback surface");
+    assert!(matches!(r.recovery.as_ref().unwrap().intent, recovery::Intent::Reading));
+    assert!(*cx.needs_redraw, "recovery must present without relying on a toast to invalidate the frame");
     assert!(r.save_error.is_some());
     *cx.toast = None;
     r.on_background(&mut cx);
@@ -737,6 +740,9 @@ fn required_save_recovery_keeps_context_and_retries_the_close_once() -> anyhow::
     test_cx(&theme, |cx| {
         assert!(matches!(r.leave_book(Leave::Home, cx), Action::None));
         assert!(r.recovery.is_some());
+        r.on_background(cx);
+        assert!(cx.toast.is_none(), "background replies cannot add a competing save toast");
+        assert!(matches!(r.recovery.as_ref().unwrap().intent, recovery::Intent::Close(Leave::Home)));
         assert!(Arc::ptr_eq(r.shown.as_ref().unwrap(), &retained));
         assert_eq!(r.store.book("book").position, original.position);
         render(&mut r);
@@ -752,6 +758,20 @@ fn required_save_recovery_keeps_context_and_retries_the_close_once() -> anyhow::
         r.on_gesture(Gesture::Tap(stay), cx);
         assert!(r.recovery.is_none());
         assert!(r.unsaved());
+        let frame = |r: &mut Reader| {
+            let (mut canvas, mut text, mut icons) = (
+                crate::gfx::Canvas::new(600, 800),
+                crate::gfx::TextRenderer::new(),
+                crate::gfx::IconRenderer::default(),
+            );
+            r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+            canvas.gray_data().to_vec()
+        };
+        let with_failure = frame(&mut r);
+        let error = r.save_error.take().expect("failed book write");
+        assert!(r.unsaved(), "the required-save barrier still owns the unresolved failure");
+        assert_eq!(frame(&mut r), with_failure, "Not saved is the only reading-save feedback after Stay");
+        r.save_error = Some(error);
         draw_reader(&mut r, &theme);
         let indicator = r.unsaved_hit.expect("persistent recovery affordance").center();
         r.on_gesture(Gesture::Down(indicator), cx);

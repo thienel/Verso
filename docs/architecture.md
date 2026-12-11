@@ -424,7 +424,9 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    acknowledgement follows required atomic writes, including retries. File sync runs
    before/after rename; directory sync may be unsupported on FAT/FUSE. This does not
    prove power-loss safety. Failed normal close/quit retains Reader and I2.3 recovery;
-   Retry reuses the same barriers. Statistics and sync remain best effort.
+   Retry reuses the same barriers. A screen that owns actionable save recovery
+   reports `owns_save_recovery`; App exposes it instead of a duplicate exit toast
+   or confirmation. Statistics and sync remain best effort.
 5. **External cache coherence:** `StoreBackend` tags its cached `BookState` with
    `Store::book_saves` so routine page turns skip FUSE re-reads yet pick up
    external writes (`set_finished`, bulk import, etc.). Every writer of a book

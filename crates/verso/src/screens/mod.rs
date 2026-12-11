@@ -295,6 +295,11 @@ pub trait Screen {
         self.on_sleep();
         Ok(())
     }
+    /// A failed required save already has actionable feature-owned recovery.
+    /// App must expose that recovery instead of layering a generic exit error.
+    fn owns_save_recovery(&self) -> bool {
+        false
+    }
 
     /// The device is going to sleep.
     fn on_sleep(&mut self) {}

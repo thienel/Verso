@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn failed_exit_keeps_the_app_and_error_visible_for_retry() {
-    struct FailsOnce(bool);
+    struct FailsOnce(bool, bool);
     impl Screen for FailsOnce {
         fn draw(&mut self, _: &mut DrawCx) {}
         fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
@@ -14,17 +14,27 @@ fn failed_exit_keeps_the_app_and_error_visible_for_retry() {
             anyhow::ensure!(std::mem::replace(&mut self.0, true), "Couldn't save your place");
             Ok(())
         }
+        fn owns_save_recovery(&self) -> bool {
+            self.1
+        }
     }
     let info =
         DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-    let mut app = App::new(&info, Theme::for_dpi(150), Box::new(FailsOnce(false)));
-    app.frame();
-    app.exit = true;
-    assert!(!app.on_quit());
-    assert!(!app.wants_exit());
-    assert!(app.toast.is_some());
-    assert!(!app.frame().is_empty());
-    assert!(app.on_quit());
+    for recovery_owned in [false, true] {
+        let mut app = App::new(&info, Theme::for_dpi(150), Box::new(FailsOnce(false, recovery_owned)));
+        app.frame();
+        app.show_exit_prompt(true);
+        app.exit = true;
+        assert!(!app.on_quit());
+        assert!(!app.wants_exit());
+        assert_eq!(app.toast.is_none(), recovery_owned, "one feedback owner for the failed save");
+        assert_eq!(app.exit_prompt.is_none(), recovery_owned, "recovery outranks exit confirmation");
+        assert!(app.needs_redraw);
+        if !recovery_owned {
+            assert!(!app.frame().is_empty());
+        }
+        assert!(app.on_quit());
+    }
 }
 #[test]
 fn refused_exit_from_pending_work_does_not_loop_without_input() {
