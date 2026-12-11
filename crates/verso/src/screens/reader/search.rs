@@ -178,6 +178,9 @@ impl Session {
                 self.searched_pages = batch.searched_pages;
                 self.pages = batch.pages;
                 self.status = Some(batch.status);
+                if batch.status == SearchStatus::Incomplete {
+                    self.error = Some("A page could not be searched. Results found so far are kept.".into());
+                }
                 if batch.status != SearchStatus::Searching {
                     self.remapping = false;
                 }
@@ -214,6 +217,7 @@ impl Session {
             }
             Some(SearchStatus::Finished) => format!("{n} results for ‘{}’", self.query),
             Some(SearchStatus::Limited) => format!("{n}+ results · limit reached"),
+            Some(SearchStatus::Incomplete) => format!("{n} results · incomplete"),
         }
     }
 }
@@ -947,6 +951,7 @@ fn counter(session: &Session) -> String {
     match session.current {
         Some(current) if current < session.hits.len() => format!("{} / {total}", current + 1),
         _ if session.status == Some(SearchStatus::Limited) => format!("{}+ results", session.hits.len()),
+        _ if session.error.is_some() => format!("{} results · incomplete", session.hits.len()),
         _ => format!("{} results", session.hits.len()),
     }
 }
@@ -1757,6 +1762,23 @@ mod tests {
         // Match inside an RTL word keeps pieces unspaced in RTL order.
         let laid = snippet_lines(&hit("ב", "שלום", "ו"), 40, 2, mono);
         assert_eq!(text(&laid), ["ו[שלום]ב"]);
+    }
+
+    #[test]
+    fn incomplete_batch_keeps_results_and_exposes_recovery() {
+        let mut session = Session::default();
+        let request = SearchRequest { generation: 1, id: 1 };
+        session.request = Some(request);
+        assert!(session.receive(
+            request,
+            Ok(SearchBatch { hits: vec![hit("", "Ada", "")], status: SearchStatus::Incomplete, ..Default::default() })
+        ));
+        assert_eq!(session.hits.len(), 1);
+        assert!(session.error.is_some());
+        assert_eq!(session.summary(), "1 results · incomplete");
+        assert_eq!(counter(&session), "1 results · incomplete");
+        session.current = Some(0);
+        assert_eq!(counter(&session), "1 / 1…");
     }
 
     #[test]
