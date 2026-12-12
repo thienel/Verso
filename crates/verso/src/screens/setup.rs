@@ -421,6 +421,7 @@ impl SetupScreen {
             None => "Tap the page above to try it. Swiping left or right also turns pages.",
             Some(Zone::Back) => "Back: the previous page.",
             Some(Zone::Forward) => "Next: the next page.",
+            Some(Zone::TopDrawer) => "Top Drawer: quick settings and reading tools.",
             Some(Zone::Menu) => "Menu: contents, notes, text size and more.",
             Some(Zone::Bookmark) => "Bookmark: marks the page, or removes its mark.",
         };

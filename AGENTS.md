@@ -1,3 +1,18 @@
+## I4.8.A final combined refinement — local implementation, owner review pending
+
+A-R01 adds semantic Home progress aliases at the real Library & Home registry owner.
+A-R02 adopts root Close in canonical 68A/68B while preserving child Back/caller state.
+A-R03 implements frozen canonical `00c9d155`: centered x20–80% top y0–15% opens
+existing App Top Drawer directly, bottom y85–100% opens existing Reader Menu.
+Only the final eligible Reader tap fallback changes; physical bookmark, links,
+annotations, selection, gestures, overlays and hardware owners retain precedence.
+Saved Standard/Mirrored/Halves values, defaults and atomic changed-field writes
+remain unchanged. Picker presentation stays local. Two focused comparison sheets
+and structured verification live in the design workspace's refinement record.
+Exactly 166 IDs remain; A is not owner-accepted. B/C/D, I4.9/I4.10 and every I6
+gate remain deferred. Keep all three I5 investigations open even after passing runs.
+No push, deployment or packaging. Stop for final owner review.
+
 ## I4.8.A Settings Shell & Reading — local implementation, owner review pending
 
 The owner accepts I4.7 `a558b8e4` against canonical `43f8c5b`, recorded separately

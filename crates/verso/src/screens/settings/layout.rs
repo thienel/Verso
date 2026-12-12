@@ -268,7 +268,7 @@ pub(in crate::screens) fn switch_row(
     top + note_h + t.mm(SECTION_GAP_MM)
 }
 
-/// A miniature page: the back zone shaded, the menu box outlined, and the
+/// A miniature page: the back zone shaded, both menu regions outlined, and the
 /// bookmark corner (`corner` pixels a side, when on) outlined with a ribbon.
 /// `tried`, the zone last tapped on it (setup), is drawn black.
 pub(in crate::screens) fn draw_zones(
@@ -283,6 +283,7 @@ pub(in crate::screens) fn draw_zones(
     let inner = page.inset(t.border);
     let back = zones.back(inner, false);
     let menu = TapZones::menu(page);
+    let drawer = TapZones::drawer(page);
     let ink = |zone: Zone| if tried == Some(zone) { PAPER } else { INK };
     let page_fill = if tried == Some(Zone::Forward) { INK_FILL } else { PAPER };
     let back_fill = if tried == Some(Zone::Back) { INK_FILL } else { FILL_ZONE };
@@ -291,6 +292,9 @@ pub(in crate::screens) fn draw_zones(
     // Square off the shading's inner edge.
     let half = back.w / 2;
     cx.fill(if back.x == inner.x { back.split_right(half).0 } else { back.split_left(half).0 }, back_fill);
+    let drawer_fill = if tried == Some(Zone::TopDrawer) { INK_FILL } else { PAPER };
+    cx.canvas.fill_rounded_rect(drawer, t.radius, drawer_fill);
+    cx.canvas.stroke_rounded_rect(drawer, t.radius, t.hairline as f32, INK2);
     let menu_fill = if tried == Some(Zone::Menu) { INK_FILL } else { PAPER };
     cx.canvas.fill_rounded_rect(menu, t.radius, menu_fill);
     cx.canvas.stroke_rounded_rect(menu, t.radius, t.hairline as f32, INK2);
@@ -302,13 +306,14 @@ pub(in crate::screens) fn draw_zones(
         cx.icon(Icon::BookmarkFilled, square, size * 3 / 5, ink(Zone::Bookmark));
     }
     cx.canvas.stroke_rounded_rect(page, t.radius, t.border as f32, INK);
-    // Labels sit below the menu box so they never overlap it.
-    let band = Rect::new(page.x, menu.bottom(), page.w, page.bottom() - menu.bottom());
+    // Page-turn labels stay between the two centered menu regions.
+    let band = Rect::new(page.x, drawer.bottom(), page.w, menu.y - drawer.bottom());
     let forward = if back.x == inner.x { inner.split_left(back.w).1 } else { inner.split_right(back.w).1 };
     cx.line("Back", t.caption.gray(ink(Zone::Back)), Rect { x: back.x, w: back.w, ..band }, HAlign::Center);
     cx.line("Next", t.caption.gray(ink(Zone::Forward)), Rect { x: forward.x, w: forward.w, ..band }, HAlign::Center);
     let menu_ink = if tried == Some(Zone::Menu) { PAPER } else { INK2 };
     cx.line("Menu", t.caption.gray(menu_ink), menu, HAlign::Center);
+    cx.line("Drawer", t.caption.gray(ink(Zone::TopDrawer)), drawer, HAlign::Center);
 }
 /// The shaded back zone in the tap-zone preview (an exact panel gray).
 const FILL_ZONE: u8 = 0xdd;

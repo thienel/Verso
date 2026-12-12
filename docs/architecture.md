@@ -81,6 +81,9 @@ PageState/SearchState retain page/focus/query through rotation. App resumes the 
 drawer and gates Settings entry on the Reader's existing save owners. Settings Retry
 retains unapplied Reader drafts; advanced typography keeps its opening snapshot even
 when rotation reconstructs the Reader. `SettingsPage` rebuilds rows after saves/events.
+Reader's final tap fallback resolves centered top/bottom regions on its oriented screen:
+Top Drawer emits the existing App action/gate; Reading Menu keeps its Reader owner.
+Bookmark's physical square, links, annotations, selection and overlays retain precedence.
 
 ### Event loop (`crates/verso/src/main.rs`)
 

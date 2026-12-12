@@ -683,6 +683,15 @@ impl Reader {
                         ) {
                             // Taken before links and highlights, above.
                             Zone::Bookmark => return Action::None,
+                            Zone::TopDrawer => {
+                                if self.allows_top_drawer() {
+                                    if self.pending_turn {
+                                        self.commit_turn(cx);
+                                    }
+                                    return Action::OpenTopDrawer;
+                                }
+                                return Action::None;
+                            }
                             Zone::Menu => {
                                 if self.pending_turn {
                                     self.commit_turn(cx);
