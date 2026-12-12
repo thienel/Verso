@@ -282,25 +282,7 @@ impl Screen for Books {
                     self.is_home().then(|| self.home.books.iter().find(|e| e.book.id == book.id)).flatten();
                 let finished = state.map_or_else(|| home_entry.is_some_and(|e| e.status.finished), |s| s.done());
                 let did_not_finish = state.is_some_and(|s| s.did_not_finish);
-                if finished {
-                    draw_finished_badge(cx, cover);
-                }
-                if !self.is_home() && state.is_some_and(|s| s.rereading) {
-                    cx.icon(
-                        Icon::Refresh,
-                        Rect::new(cover.right() - t.px(16.), cover.bottom() - t.px(16.), t.px(14.), t.px(14.)),
-                        t.px(12.),
-                        INK,
-                    );
-                }
-                if !self.is_home() && did_not_finish {
-                    cx.line(
-                        "DNF",
-                        t.caption.weight(Weight::SemiBold),
-                        Rect::new(cover.x, cover.bottom() - t.px(14.), cover.w, t.px(14.)),
-                        HAlign::Right,
-                    );
-                }
+                cover_draw::draw_library_state(cx, cover, state);
                 if home_entry.is_some_and(|e| e.is_pinned()) {
                     draw_pinned_badge(cx, cover);
                 }

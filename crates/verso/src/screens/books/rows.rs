@@ -47,7 +47,13 @@ pub(super) fn library_grid(
                     112.
                 }),
                 t.px(8.),
-                t.px(if hybrid || landscape { 8. } else { 2. }),
+                t.px(if hybrid && !landscape {
+                    6.
+                } else if landscape {
+                    8.
+                } else {
+                    2.
+                }),
             )
         }
         LibraryView::List => {
@@ -164,7 +170,7 @@ impl Books {
         if one_line && parent_line && rest > t.mm(8.0) {
             let context = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
             let context = path_tail(cx.text, &context, t.caption, rest);
-            cx.line(&context, t.caption.gray(sub), Rect::new(end, r.y, rest, r.h), HAlign::Left);
+            cx.line(&context, t.caption.gray(sub), Rect::new(end, r.y + t.px(6.), rest, t.px(17.)), HAlign::Left);
         }
     }
 
@@ -182,6 +188,7 @@ impl Books {
         sub: u8,
     ) -> (i32, i32) {
         let t = cx.theme;
+        let r = if one_line { Rect { y: r.y + t.px(6.), h: t.px(17.), ..r } } else { r };
         let icon = t.px(17.);
         cx.icon(Icon::Folder, Rect::new(r.x, r.y, icon, r.h), icon, fg);
         let x = r.x + icon + t.px(7.);
@@ -208,10 +215,7 @@ impl Books {
         let t = cx.theme;
         let state = self.states.get(&book.id);
         let landscape = self.screen.w > self.screen.h;
-        let title_h = t.px(if landscape { 18. } else { 19. });
-        let y = r.y + t.px(5.);
-        let title = Rect::new(r.x, y, r.w, title_h);
-        let meta = Rect::new(r.x, y + title_h, r.w, t.px(13.));
+        let (title, meta, line) = book_lines(r, self.search.is_some(), landscape, t);
         let title_style = t
             .body
             .family(Family::SerifMedium)
@@ -220,7 +224,6 @@ impl Books {
             .gray(fg);
         cx.line(&book.metadata.title, title_style, title, HAlign::Left);
         cx.line(&byline(book), t.small.gray(sub), meta, HAlign::Left);
-        let line = Rect::new(r.x, meta.bottom(), r.w, t.px(12.));
         if let Some(fill) = Fill::of(state, self.progress) {
             let bar = Rect::new(line.x, line.center().y, t.px(82.).min((r.w - status - t.px(8.)).max(0)), t.px(2.));
             progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);
@@ -229,8 +232,8 @@ impl Books {
             "Finished".into()
         } else if state.is_some_and(|s| s.did_not_finish) {
             "DNF".into()
-        } else if state.is_some_and(|s| s.rereading) {
-            "Rereading".into()
+        } else if let Some(s) = state.filter(|s| s.rereading) {
+            if s.position.0.is_empty() { "Rereading".into() } else { format!("{}%", s.progress.min(10000) / 100) }
         } else if let Some(s) = state.filter(|s| !s.position.0.is_empty()) {
             format!("{}%", s.progress.min(10000) / 100)
         } else {
@@ -239,9 +242,29 @@ impl Books {
         if state.is_some_and(|s| s.done()) {
             cx.icon(Icon::Check, Rect::new(line.right() - t.px(12.), line.y, t.px(12.), line.h), t.px(12.), fg);
         } else {
-            cx.line(&label, t.small.gray(sub), line, HAlign::Right);
+            let style = t.small.gray(sub).tabular_numbers();
+            if state.is_some_and(|s| s.rereading) {
+                let width = cx.text.width(&label, style).ceil() as i32;
+                cx.icon(
+                    Icon::Refresh,
+                    Rect::new(line.right() - width - t.px(14.), line.y, t.px(10.), line.h),
+                    t.px(10.),
+                    sub,
+                );
+            }
+            cx.line(&label, style, line, HAlign::Right);
         }
     }
+}
+
+/// Editorial ink reservations fit the complete row, including compact Search.
+fn book_lines(r: Rect, search: bool, landscape: bool, t: &Theme) -> (Rect, Rect, Rect) {
+    let title_h = t.px(if landscape || search { 18. } else { 19. });
+    let y = r.y + t.px(if search { 5. } else { 6. });
+    let title = Rect::new(r.x, y, r.w, title_h);
+    let meta = Rect::new(r.x, title.bottom(), r.w, t.px(13.));
+    let line = Rect::new(r.x, meta.bottom(), r.w, t.px(10.));
+    (title, meta, line)
 }
 
 /// A two-line row's title and second line, centred together in `r`.
@@ -254,6 +277,21 @@ fn two_lines(r: Rect, t: &Theme) -> (Rect, Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editorial_content_fits_each_whole_row_reservation() {
+        for (screen, search, row) in [
+            (Rect::new(0, 0, 360, 480), false, 48.),
+            (Rect::new(0, 0, 360, 480), true, 46.),
+            (Rect::new(0, 0, 480, 360), false, 54.),
+            (Rect::new(0, 0, 480, 360), true, 46.),
+        ] {
+            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let r = Rect::new(0, 0, 200, t.px(row));
+            let (title, meta, line) = book_lines(r, search, screen.w > screen.h, &t);
+            assert!(r.contains_rect(&title) && r.contains_rect(&meta) && r.contains_rect(&line));
+        }
+    }
 
     #[test]
     fn bylines_join_author_series_and_number() {

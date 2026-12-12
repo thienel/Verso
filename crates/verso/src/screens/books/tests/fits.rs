@@ -327,7 +327,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     assert_eq!(px(c3.x + 10, c3.bottom() + 2), INK, "re-reading filled portion");
     assert_eq!(px(c3.right() - 10, c3.bottom() + 2), crate::ui::theme::INK3, "re-reading remaining track");
     let (bx, by) = badge(c3);
-    assert_eq!(px(bx, by), 0xcc, "rereading uses its own glyph rather than a Finished check");
+    assert_eq!(px(bx, by), INK_FILL, "rereading uses a contrast-backed state badge with its real partial progress");
     // Dotted by length: dots start below the outline's gap, and the
     // unread book (length unknown) shows its full-width track.
     books.progress = progress::Look { style: ProgressStyle::Dotted, by_length: true };

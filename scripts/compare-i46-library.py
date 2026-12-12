@@ -8,7 +8,7 @@ compare=importlib.util.module_from_spec(spec);spec.loader.exec_module(compare)
 ROOT=Path(__file__).resolve().parents[1];N=Path('/private/tmp/verso-i46-library');D=Path('/private/tmp/verso-i46c-design')
 compare.OUT=ROOT.parent/'Verso Reader Redesign/artifacts/i46c';compare.OUT.mkdir(parents=True,exist_ok=True)
 compare.sheet('A-hybrid-folders.png','A. Hybrid Folders and independent pane pagination',[
- ('58A portrait',D/'58A.png',N/'hybrid-portrait.png',360,480),
+ ('58A portrait / native mixed page two',D/'58A.png',N/'hybrid-main-page2.png',360,480),
  ('58B landscape',D/'58B.png',N/'hybrid-landscape.png',480,360)],
  ['Equivalent physical-folder/book structure; real native EPUB art and folder names differ.',
   'Structured receipts verify separate page owners, recursive counts and whole shelf targets.'])

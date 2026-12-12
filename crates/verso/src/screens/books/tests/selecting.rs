@@ -292,6 +292,19 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         books.pending = Some(Snapshot { index: stale, ..Default::default() });
         books.apply_pending(cx);
         assert!(books.index.books.is_empty(), "older snapshots cannot restore a batch delete");
+        // The next case injects a UI-only malformed entry to force a delete
+        // error. Drain the real startup scan before inserting that fixture;
+        // a valid late publication must not erase it during the assertion.
+        books.overlay = None;
+        for _ in 0..5000 {
+            books.on_background(cx);
+            if !books.scanning {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!books.scanning, "startup scan settled before the synthetic failure case");
+        books.apply_pending(cx);
         let blocked = library.join("blocked.epub");
         std::fs::create_dir(&blocked).unwrap();
         let mut survivor = book(2);

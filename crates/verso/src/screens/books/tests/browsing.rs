@@ -136,6 +136,19 @@ fn main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls() ->
     let ticket = b.browsing.empty.collection.navigate(Page::Return).unwrap();
     assert!(b.browsing.empty.collection.accept(ticket));
     assert_eq!(b.browsing.empty.collection.displayed, 1);
+    // Exact large page coordinates exercise dock fit, without inventing book records.
+    b.browsing.empty.collection.collapse();
+    b.browsing.main.collection = crate::ui::widgets::pager::collection::Collection::new(
+        20,
+        8,
+        crate::ui::widgets::pager::collection::Bounds::Known(1_000_000),
+        1_000_000,
+    );
+    draw(&mut b, &t, screen);
+    assert!(b.browsing.main.pagination.fit_error.is_none());
+    let counter = b.browsing.main.pagination.geometry.counter;
+    assert!(counter.x >= b.home_view.library_card.right());
+    assert!(counter.w >= b.library_theme(&t).px(64.));
     drop(b);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -175,10 +188,18 @@ fn search_draft_rotation_and_cross_collection_reveal_keep_saved_preference() -> 
         assert!(b.visible_book_ids().iter().any(|id| id == "hybrid-51"));
         b.open_home(cx);
         assert_eq!(b.navigation, saved);
+        assert!(b.reveal_book("hybrid-51", cx));
+        b.set_browse(Browse::Books, cx);
+        assert_eq!(
+            b.navigation.folder_pages, saved.folder_pages,
+            "explicit browse after reveal preserves saved parent memory"
+        );
+        assert_eq!(b.navigation.page(), 0);
+        let chosen = b.navigation.clone();
         b.roots = vec!["/unavailable-root".into()];
         b.rebuild_collections();
         assert!(!b.reveal_book("hybrid-51", cx));
-        assert_eq!(b.navigation, saved);
+        assert_eq!(b.navigation, chosen);
     });
     drop((b, rotated));
     std::fs::remove_dir_all(root)?;

@@ -13,7 +13,7 @@ LIB=OUT/'Library';LIB.mkdir()
 sources=sorted((sim.ROOT.parent/'epub').glob('*.epub'))
 assert len(sources)>=12
 for n,p in enumerate(sources[:20]):shutil.copy2(p,LIB/p.name)
-for n in range(10):
+for n in range(9):
     folder=LIB/f'Collection {n+1:02}';folder.mkdir()
     for p in sources[n:n+3]:shutil.copy2(p,folder/p.name)
 for n in range(16):
@@ -21,7 +21,7 @@ for n in range(16):
 STATE=sim.state(OUT/'state',settings={'setup_complete':True,'show_empty_folders':True})
 report={'batch':'I4.6.C','binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'cases':[]}
 S=1236/360
-KEEP={'hybrid-portrait','hybrid-landscape','browse-books','browse-genres','browse-picker','sort-view-landscape','list-portrait','search-keyboard','search-list-landscape','search-tiles-keyboard','home-dock'}
+KEEP={'hybrid-main-page2','hybrid-portrait','hybrid-landscape','browse-books','browse-genres','browse-picker','sort-view-landscape','list-portrait','search-keyboard','search-list-landscape','search-tiles-keyboard','home-dock'}
 
 def at(x,y):return f'{round(x*S)},{round(y*S)}'
 def tap(r):return sim.tap((r[0]+r[2]//2,r[1]+r[3]//2))
@@ -61,12 +61,15 @@ for mode,label in [('books','All books'),('authors','Authors'),('series','Series
     assert r['library']['browse']==label,r
     assert r['library']['empty']['count']==0
     if mode=='books':assert all(v['id'] for v in r['library']['visible'])
+    navigation(mode)
+    land_mode=run('browse-'+mode+'-landscape',['--settle','--tap',at(451,202)],wide=True)
+    assert land_mode['library']['browse']==label and land_mode['library']['empty']['count']==0
 navigation(folder=str(LIB))
 run('browse-picker',enter()+['--tap',at(70,69)])
 run('sort-view-landscape',['--settle','--tap',at(451,202),'--tap',at(357,69)],wide=True)
 settings=json.loads((STATE/'settings.json').read_text());settings['library_view']='list';(STATE/'settings.json').write_text(json.dumps(settings))
 navigation(folder=str(LIB))
-listing=run('list-portrait',enter());assert listing['library']['capacity']==5
+listing=run('list-portrait',enter()+swipe(base['library']['body']));assert listing['library']['capacity']==5
 search=run('search-keyboard',enter()+['--tap',at(200,23)])
 assert search['library']['search']['keyboard']
 keyboard=search['library']['search']['keyboard_rect'][1]
