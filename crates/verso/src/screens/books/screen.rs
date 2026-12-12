@@ -165,35 +165,12 @@ impl Screen for Books {
             } else {
                 self.draw_books_top(cx);
             }
-            if let Some(search) = &mut self.search {
-                search.field.draw(cx);
-                if search.here.is_some() {
-                    search.all.draw(cx);
-                    search.current.draw(cx);
-                }
-                let label = match &search.scope {
-                    Scope::All => counted(self.books.len(), "result"),
-                    Scope::Collection(folder) => {
-                        format!(
-                            "{} · {}",
-                            counted(self.books.len(), "result"),
-                            crate::gfx::isolate_bidi(&collections::name(folder))
-                        )
-                    }
-                    Scope::Group(name, _) => {
-                        format!("{} · {}", counted(self.books.len(), "result"), crate::gfx::isolate_bidi(name))
-                    }
-                };
-                cx.line(&label, t.caption.gray(crate::ui::theme::SECONDARY), self.header, HAlign::Left);
+            if self.search.is_some() {
+                self.draw_library_search(cx);
                 if self.show_sort() {
                     self.sort_button.draw(cx);
                 }
-                self.search_action.draw(cx);
-                if self.carrying() {
-                    self.new_folder.draw(cx);
-                } else {
-                    self.browsing.overflow.draw(cx);
-                }
+                self.browsing.overflow.draw(cx);
             }
             if !self.is_home() && self.search.is_none() {
                 if !self.is_top_level() {
@@ -406,7 +383,8 @@ impl Screen for Books {
                 | Overlay::Sort(menu)
                 | Overlay::Browse(menu)
                 | Overlay::HomeProgress(menu)
-                | Overlay::LibraryOptions(menu),
+                | Overlay::LibraryOptions(menu)
+                | Overlay::SearchScope(menu),
             ) => menu.draw_adaptive(cx),
             Some(Overlay::Details(details)) => details.draw_book(cx, &self.store, &mut self.thumbnails),
             Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
@@ -891,12 +869,15 @@ impl Screen for Books {
                 "body":rect(self.grid.rect()),"header":rect(self.path_rect),"sort_target":rect(self.sort_button.rect()),"overflow":rect(self.browsing.overflow.rect()),"pager":rect(self.browsing.main.pagination.geometry.counter),"expanded":rect(self.browsing.main.pagination.geometry.bar),"return":rect(self.browsing.main.pagination.geometry.return_hit),
                 "visible":self.grid.cells().iter().map(|(i,r)|serde_json::json!({"target":format!("{:?}",self.folders.get(*i).map(|p|Target::Folder(p.clone())).or_else(||self.tile(*i).map(|g|Target::Group(g.group.clone(),g.series.clone()))).or_else(||self.grid_book(*i).map(|b|Target::Book(b.id.clone())))),"id":self.grid_book(*i).map(|b|&b.id),"name":self.grid_book(*i).map(|b|b.metadata.title.clone()).or_else(||self.folders.get(*i).map(|p|collections::name(p))).or_else(||self.tile(*i).map(|g|g.name.clone())),"count":self.folders.get(*i).map(|p|self.collections.folders[p].count).or_else(||self.tile(*i).map(|g|g.books.len())),"cell":rect(*r),"cover":rect(self.cover_rect(*r,&self.library_theme(&t)))})).collect::<Vec<_>>(),
                 "empty":{"accessible_name":"Empty folders","page":self.browsing.empty.collection.displayed,"pages":self.browsing.empty.collection.bounds.total(),"count":self.browsing.empty_paths.len(),"body":rect(self.browsing.empty.body),"pager":rect(self.browsing.empty.pagination.geometry.counter),"visible":self.browsing.empty_grid.cells().iter().map(|(i,r)|serde_json::json!({"path":self.browsing.empty_paths[*i],"cell":rect(*r)})).collect::<Vec<_>>()},
-                "search":self.search.as_ref().map(|s|serde_json::json!({"query":s.field.value(),"applied":s.folded,"pending":s.debounce_at.is_some(),"scope":format!("{:?}",s.scope),"count":self.books.len(),"keyboard":s.keyboard.visible,"keyboard_rect":rect(s.keyboard.rect()),"field":rect(s.field.rect()),"all":rect(s.all.rect()),"current":rect(s.current.rect())})),
+                "search":self.search.as_ref().map(|s|serde_json::json!({"query":s.field.value(),"applied":s.folded,"pending":s.debounce_at.is_some(),"scope":format!("{:?}",s.scope),"count":self.books.len(),"complete":self.search_results_complete(),"keyboard":s.keyboard.visible,"keyboard_rect":rect(s.keyboard.rect()),"field":rect(s.field.rect()),"scope_selector":rect(s.scope_button.rect()),"scope_selector_label":s.scope_button.label,"scope_name":library_search::scope_name(&s.scope),"origin_scope":s.here.as_ref().map(library_search::scope_name),"clear":rect(s.field.clear_rect()),"footer":rect(self.header),"scope_fit_error":s.scope_fit_error})),
                 "temporary_reveal":self.browsing.saved_navigation.is_some(),"scanning":self.scanning,"fit_error":self.browsing.main.pagination.fit_error,
             });
         }
         if let Some(Overlay::Browse(menu)) = &self.overlay {
             state["browse_picker"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>()});
+        }
+        if let Some(Overlay::SearchScope(menu)) = &self.overlay {
+            state["scope_picker"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>()});
         }
         if let Some(Overlay::Sort(menu)) = &self.overlay {
             state["sort_view"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>(),"view":menu.choice_rect().map(rect)});

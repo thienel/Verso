@@ -45,6 +45,8 @@ pub struct PopupMenu {
     choice: Option<Choice>,
     reference: bool,
     library_sort: bool,
+    browse_picker: bool,
+    scope_name: Option<String>,
     adaptive: Option<book::BookLayout>,
 }
 
@@ -119,6 +121,8 @@ impl PopupMenu {
             choice,
             reference: false,
             library_sort: false,
+            browse_picker: false,
+            scope_name: None,
             adaptive: None,
         }
     }
@@ -143,6 +147,19 @@ impl PopupMenu {
         let mut menu = Self::reference(items, anchor, screen, t);
         menu.rect = Rect::new(screen.x + t.px(15.), anchor.bottom() + t.px(3.), t.px(176.), t.px(266.));
         menu.rows = menu.items.len();
+        menu.browse_picker = true;
+        menu
+    }
+    /// Transient local/global Search choice, preserving the originating identity.
+    pub fn search_scope(local: &str, name: &str, anchor: Rect, screen: Rect, t: &Theme) -> Self {
+        let items = vec![(None, local.into()), (None, "All books".into())];
+        let mut menu = Self::reference(items, anchor, screen, t);
+        let w = t.px(256.).min(screen.w - 2 * t.px(15.));
+        menu.rect = Rect::new((anchor.right() - w).max(screen.x + t.px(15.)), anchor.bottom(), w, t.px(134.));
+        menu.row_h = t.px(66.);
+        menu.rows = 2;
+        menu.browse_picker = true;
+        menu.scope_name = Some(name.into());
         menu
     }
     /// Adaptive Sort & view. Changes stay live while this panel is open.
@@ -155,9 +172,9 @@ impl PopupMenu {
         menu.rect = Rect::new(screen.right() - width, screen.bottom() - height, width, height);
         menu.rows = menu.items.len();
         let r = Rect::new(
-            menu.rect.x + t.px(12.),
+            menu.rect.x + t.px(16.),
             menu.rect.y + t.px(18. + 23. + 10. + 220. + 18.),
-            width - t.px(24.),
+            width - t.px(32.),
             t.px(44.),
         );
         let mut control = Segmented::control(&["Tiles", "List"], view);
@@ -218,9 +235,9 @@ impl PopupMenu {
         }
         if self.reference {
             return Rect::new(
-                self.rect.x + theme.hairline,
+                self.rect.x + if self.library_sort { theme.px(16.) } else { theme.hairline },
                 self.rect.y + theme.px(if self.library_sort { 51. } else { 1. }) + k as i32 * self.row_h,
-                self.rect.w - 2 * theme.hairline,
+                self.rect.w - 2 * if self.library_sort { theme.px(16.) } else { theme.hairline },
                 self.row_h,
             );
         }
@@ -290,19 +307,32 @@ impl PopupMenu {
         if self.reference {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));
             cx.fill(self.rect, PAPER);
-            cx.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, crate::ui::theme::DIVIDER);
+            cx.canvas.stroke_rounded_rect(
+                self.rect,
+                if self.browse_picker { t.px_f32(3.) } else { 0. },
+                t.hairline as f32,
+                if self.browse_picker { INK } else { crate::ui::theme::DIVIDER },
+            );
             if self.library_sort {
                 cx.line(
                     "Sort & view",
                     t.text(crate::ui::theme::TypeRole::ScreenTitle).size(t.px_f32(19.)),
-                    Rect::new(self.rect.x + t.px(12.), self.rect.y + t.px(18.), self.rect.w - t.px(24.), t.px(23.)),
+                    Rect::new(self.rect.x + t.px(16.), self.rect.y + t.px(18.), self.rect.w - t.px(32.), t.px(23.)),
                     HAlign::Left,
                 );
             }
             for (k, (_, label)) in self.items.iter().enumerate() {
                 let r = self.item_rect(k, &t);
                 if k > 0 {
-                    cx.fill(Rect::new(r.x + t.px(16.), r.y, r.w - t.px(32.), t.hairline), crate::ui::theme::RULE);
+                    cx.fill(
+                        Rect::new(
+                            r.x + if self.browse_picker || self.library_sort { 0 } else { t.px(16.) },
+                            r.y,
+                            r.w - if self.browse_picker || self.library_sort { 0 } else { t.px(32.) },
+                            t.hairline,
+                        ),
+                        crate::ui::theme::RULE,
+                    );
                 }
                 if self.checked == Some(k) || (self.pressed == Some(k) && self.press.is_down()) {
                     cx.fill(r, crate::ui::theme::ROW);
@@ -314,22 +344,42 @@ impl PopupMenu {
                         cx.icon(Icon::Check, Rect::new(r.right() - t.px(28.), r.y, t.px(16.), r.h), t.px(14.), INK);
                     }
                 }
+                if k == 0
+                    && let Some(name) = &self.scope_name
+                {
+                    let inner = r.inset_xy(t.px(12.), 0);
+                    cx.line(
+                        label,
+                        t.text(crate::ui::theme::TypeRole::Label),
+                        Rect { y: inner.y + t.px(6.), h: t.px(20.), ..inner },
+                        HAlign::Left,
+                    );
+                    cx.line(
+                        name,
+                        t.text(crate::ui::theme::TypeRole::Metadata)
+                            .size(t.px_f32(10.))
+                            .gray(crate::ui::theme::SECONDARY),
+                        Rect { y: inner.y + t.px(26.), h: t.px(28.), w: inner.w - t.px(24.), ..inner },
+                        HAlign::Left,
+                    );
+                    continue;
+                }
                 cx.line(
                     label,
                     t.text(crate::ui::theme::TypeRole::Label)
-                        .size(t.px_f32(12.))
+                        .size(t.px_f32(if self.library_sort { 13. } else { 12. }))
                         .weight(if self.checked == Some(k) {
                             crate::gfx::Weight::SemiBold
                         } else {
                             crate::gfx::Weight::Regular
                         })
                         .gray(if self.enabled[k] { INK } else { crate::ui::theme::DISABLED_TEXT }),
-                    r.inset_xy(t.px(16.), 0),
+                    r.inset_xy(t.px(if self.library_sort || self.browse_picker { 12. } else { 16. }), 0),
                     HAlign::Left,
                 );
             }
             if let Some(choice) = &self.choice {
-                choice.control.draw(cx);
+                choice.control.draw_joined(cx);
             }
             return;
         }

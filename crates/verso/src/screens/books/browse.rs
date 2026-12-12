@@ -7,7 +7,7 @@
 //! `groups::members` (available, beneath a library folder) in Sort order.
 //!
 //! Search opened inside a folder or group starts scoped to it, named by the
-//! place (*This folder*, *This author*, *This series*…); at the top of a view
+//! place (the compact Folder/Group selector opens its actual name); at the top of a view
 //! the place is the whole library, so it starts on All books.
 //!
 //! A location is `Navigation::browse` with its `group` and `series`

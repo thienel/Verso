@@ -251,16 +251,20 @@ place in it.
 ### Search and touch keyboard
 
 Tap **Search** (`🔍`) to find books by title, author, series, genre or file
-name. Search looks either through **All books** or through the folder or group
-you opened it from (**This folder**, **This author**, **This series** and so
-on), including everything inside it. It defaults to that folder or group, or to
-**All books** when opened from Home or the top level of a view. Accents don't
+name. Search looks through **All books**, the originating folder and its descendants,
+or the actual members of the originating author, series, genre or status group.
+It defaults to that folder or group, or to **All books** when opened from Home or
+the top level of a view. The compact **Folder** or **Group** selector beside the
+input lets you switch to All books and back without changing the query or saved
+Library location. Its picker shows the full originating name. Accents don't
 matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
-Results keep their last valid contents during the brief typing delay. Submitting
-hides the keyboard and keeps Search open. Close Search to restore the collection
-and page that opened it. In a short landscape Tiles view, dismiss the keyboard
-to see complete result tiles; interactive rows are never partly clipped.
+Results keep their last valid contents during the brief typing delay. The input's
+Clear action clears the query. The X in the top bar closes Search and restores
+the collection and page that opened it. Submitting hides the keyboard and keeps
+Search open. The scope, result count and pagination appear at the bottom only
+while the keyboard is hidden. In a short landscape Tiles view, dismiss the
+keyboard to see complete result tiles; interactive rows are never partly clipped.
 
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
 **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),

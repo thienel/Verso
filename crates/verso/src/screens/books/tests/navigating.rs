@@ -666,8 +666,7 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
         tap(&mut books, item, cx);
         assert_eq!(ids(&books), ["16"]);
         books.search.as_mut().unwrap().keyboard.visible = false;
-        let all = books.search.as_ref().unwrap().all.rect().center();
-        tap(&mut books, all, cx);
+        books.change_search_scope(true, cx);
         assert_eq!(books.books.len(), 17);
         let close = books.search_action.rect().center();
         tap(&mut books, close, cx);

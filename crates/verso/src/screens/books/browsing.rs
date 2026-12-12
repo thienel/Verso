@@ -165,73 +165,17 @@ impl Books {
         self.browsing.empty_grid.page = self.browsing.empty.collection.displayed - 1;
         self.browsing.empty.slot = if landscape { v.rect(23.25, 315., 64., 44.) } else { v.rect(281., 136., 64., 44.) };
         self.browsing.empty.pagination.variant = Variant::Compact;
-        let mut area = if landscape {
+        let area = if landscape {
             if shelf { v.rect(117., 92., 306., 267.) } else { v.rect(15., 92., 408., 267.) }
         } else {
             let y = if shelf { if shelf_pager { 180. } else { 136. } } else { 92. };
             v.rect(15., y, 330., 435. - y)
         };
-        if let Some(search) = &mut self.search {
-            let input_width = if landscape { 318. } else { 198. };
-            search.field.place(v.rect(15., 52., input_width, 44.));
-            self.search_action.place(v.rect(15. + input_width, 52., 44., 44.));
-            self.sort_button.place(v.rect(59. + input_width, 52., 44., 44.));
-            self.browsing.overflow.place(v.rect(103. + input_width, 52., 44., 44.));
-            let scoped = search.here.is_some();
-            // Reserve all controls before measuring whole rows. A known counter
-            // owns a full 44px metadata target; passive dots use only 19px ink.
-            let capacity = if self.view == LibraryView::List { if landscape { 8 } else { 6 } } else { 8 };
-            let numeric = self.books.len().div_ceil(if search.keyboard.visible {
-                if self.view == LibraryView::List { if landscape { 2 } else { 3 } } else { 4 }
-            } else {
-                capacity
-            }) >= 4;
-            let numeric = numeric || self.scanning;
-            let metadata_h = if scoped || (numeric && (!landscape || search.keyboard.visible)) { 44. } else { 19. };
-            let top = 97.
-                + metadata_h
-                + if metadata_h == 44. {
-                    4.
-                } else if landscape {
-                    0.
-                } else {
-                    16.
-                };
-            let bottom = if search.keyboard.visible {
-                search.keyboard.rect().y
-            } else {
-                v.rect(0., if landscape { 315. } else { 479. }, 0., 0.).y
-            };
-            let top = v.rect(0., top, 0., 0.).y;
-            area = Rect::new(
-                v.rect(15., 0., 0., 0.).x,
-                top,
-                t.px(if landscape { 450. } else { 330. }),
-                (bottom - top - if landscape && !search.keyboard.visible { 0 } else { t.px(5.) }).max(0),
-            );
-            if !search.keyboard.visible && !landscape {
-                area.h = area.h.min(t.px(if self.view == LibraryView::List { 276. } else { 294. }));
-            }
-            self.header = v.rect(15., 97., if scoped { 100. } else { 256. }, metadata_h);
-            search.all.place(if scoped { v.rect(115., 97., 72., 44.) } else { Rect::default() }, &t);
-            search.current.place(if scoped { v.rect(187., 97., 94., 44.) } else { Rect::default() }, &t);
-            search.all.kind = if search.scope == Scope::All { ButtonKind::Primary } else { ButtonKind::Secondary };
-            search.current.kind = if search.scope == Scope::All { ButtonKind::Secondary } else { ButtonKind::Primary };
-            self.path_rect = Rect::default();
-            self.browsing.main.slot = v.rect(
-                if landscape { 401. } else { 281. },
-                if landscape {
-                    if search.keyboard.visible { if numeric || scoped { 97. } else { 84. } } else { 315. }
-                } else if numeric || scoped {
-                    97.
-                } else {
-                    84.
-                },
-                64.,
-                44.,
-            );
-            // Search results have compact rows and their own cover sizes.
-            self.grid = search_grid(self.screen, area, self.books.len(), self.view, &t);
+        // One secondary-header action owner in normal Library and temporary Search.
+        self.sort_button.place(v.rect(if landscape { 335. } else { 257. }, 47., 44., 44.));
+        self.browsing.overflow.place(v.rect(if landscape { 379. } else { 301. }, 47., 44., 44.));
+        if self.search.is_some() {
+            self.grid = self.layout_library_search(&t);
         } else {
             self.sort_button.place(v.rect(if landscape { 335. } else { 257. }, 47., 44., 44.));
             self.browsing.overflow.place(v.rect(if landscape { 379. } else { 301. }, 47., 44., 44.));
@@ -283,10 +227,14 @@ impl Books {
             key,
             revision,
             self.grid.paging().per_page,
-            if self.scanning { Bounds::Unknown { available: pages } } else { Bounds::Known(pages) },
+            if self.scanning || (self.search.is_some() && !self.search_results_complete()) {
+                Bounds::Unknown { available: pages }
+            } else {
+                Bounds::Known(pages)
+            },
         );
         self.sync_main_page();
-        self.browsing.main.pagination.set_trailing_dots(self.search.is_none() && !landscape);
+        self.browsing.main.pagination.set_trailing_dots(self.search.is_some() || !landscape);
         self.browsing.main.pagination.variant =
             if landscape && self.search.is_none() { Variant::Rail } else { Variant::Compact };
         self.pager.place(self.browsing.main.slot, &t);
@@ -362,6 +310,10 @@ impl Books {
         let parent =
             Rect { y: self.browsing.main.body.y, h: self.screen.bottom() - self.browsing.main.body.y, ..self.screen };
         for pane in [&mut self.browsing.main, &mut self.browsing.empty] {
+            if self.search.as_ref().is_some_and(|s| s.keyboard.visible) {
+                pane.pagination.geometry = Default::default();
+                continue;
+            }
             pane.pagination.place(
                 Placement {
                     owner: pane.slot,
@@ -381,7 +333,9 @@ impl Books {
         let mut handled = false;
         for empty in [false, true] {
             let pane = if empty { &mut self.browsing.empty } else { &mut self.browsing.main };
-            if let Some(intent) = pane.pagination.on_gesture(g, &pane.collection, self.screen, &t) {
+            if !self.search.as_ref().is_some_and(|s| s.keyboard.visible)
+                && let Some(intent) = pane.pagination.on_gesture(g, &pane.collection, self.screen, &t)
+            {
                 handled = true;
                 match intent {
                     Intent::Open => pane.collection.open(),
@@ -517,7 +471,7 @@ impl Books {
         true
     }
 }
-fn search_grid(screen: Rect, area: Rect, count: usize, view: LibraryView, t: &Theme) -> Grid {
+pub(super) fn search_grid(screen: Rect, area: Rect, count: usize, view: LibraryView, t: &Theme) -> Grid {
     let landscape = screen.w > screen.h;
     let (cols, row, gap) = if view == LibraryView::List {
         (if landscape { 2 } else { 1 }, t.px(if landscape && area.h >= t.px(100.) { 49. } else { 46. }), 0)

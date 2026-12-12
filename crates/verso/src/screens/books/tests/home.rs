@@ -52,7 +52,7 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
         books.toggle_search(cx);
         assert!(books.browsing_ready);
         assert_eq!(books.search.as_ref().unwrap().scope, Scope::All);
-        assert!(!books.search.as_ref().unwrap().current.enabled);
+        assert!(books.search.as_ref().unwrap().here.is_none());
         books.toggle_search(cx);
         assert!(books.is_home());
     });

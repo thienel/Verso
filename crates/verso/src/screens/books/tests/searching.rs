@@ -55,7 +55,7 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
         // At multi-root top level, "This folder" is disabled.
         books.navigate(None, cx);
         books.toggle_search(cx);
-        assert!(!books.search.as_ref().unwrap().current.enabled);
+        assert!(books.search.as_ref().unwrap().here.is_none());
         books.toggle_search(cx);
         assert!(books.navigation.folder.is_none());
     });
@@ -221,8 +221,8 @@ fn typing_uses_local_updates_and_keyboard_dismissal_consumes_the_touch() -> anyh
         books.toggle_search(cx);
         let search_button = books.search_action.rect().center();
         tap(&mut books, search_button, cx);
-        assert!(books.search.is_some(), "outside tap only dismisses the keyboard");
-        assert!(!books.search.as_ref().unwrap().keyboard.visible);
+        assert!(books.search.is_none(), "top-bar Close ends Search even while the keyboard is visible");
+        books.toggle_search(cx);
         books.search.as_mut().unwrap().field.focused = true;
         books.search.as_mut().unwrap().keyboard.visible = true;
     });
@@ -295,7 +295,8 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
             go(&mut books, cx);
             books.toggle_search(cx);
             let search = books.search.as_ref().unwrap();
-            assert_eq!((search.current.label.as_str(), search.current.enabled), (label, enabled), "{place}");
+            assert_eq!(search.here.is_some(), enabled, "{place}: {label}");
+            assert_eq!(search.scope_button.rect().is_empty(), !enabled);
             assert_eq!(search.scope == Scope::All, !enabled, "{place}: starts in here when there is one");
             let mut shown: Vec<_> = books.books.iter().map(|b| b.id.clone()).collect();
             shown.sort_by_key(|id| id.parse::<usize>().unwrap());
