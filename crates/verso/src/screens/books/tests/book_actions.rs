@@ -186,11 +186,17 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         assert!(!parent.join("Lost").exists());
         books.overlay = None;
         books.start_name(NameOperation::Create(books.navigation.folder.clone().unwrap()), cx.theme);
-        assert!(books.name_sheet().is_some());
-        books.on_text_input(&TextInput::Insert(".hidden".into()), cx);
-        books.on_text_input(&TextInput::Submit, cx);
-        wait_deleting(&mut books, cx);
-        assert!(!books.name_sheet().unwrap().error.is_empty());
+        for invalid in ["", "   ", ".hidden", "a/b", "a:b", "data.SDR", &"a".repeat(256)] {
+            books.on_text_input(&TextInput::Clear, cx);
+            books.on_text_input(&TextInput::Insert(invalid.into()), cx);
+            assert!(!books.name_sheet().unwrap().submit.enabled, "{invalid}");
+            // Both the input route and direct action owner reject before enqueue.
+            books.on_text_input(&TextInput::Submit, cx);
+            books.submit_name(cx);
+            assert!(!books.name_sheet().unwrap().working);
+            assert!(!books.working);
+            assert_eq!(std::fs::read_dir(&library).unwrap().count(), 0);
+        }
         books.on_text_input(&TextInput::Clear, cx);
         books.on_text_input(&TextInput::Insert("Old".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
@@ -202,7 +208,12 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.navigate(Some(old.clone()), cx);
         books.start_name(NameOperation::Rename(old.clone()), &t);
         books.on_text_input(&TextInput::Clear, cx);
+        assert!(!books.name_sheet().unwrap().submit.enabled);
+        books.on_text_input(&TextInput::Submit, cx);
+        books.submit_name(cx);
+        assert!(old.exists() && !books.name_sheet().unwrap().working);
         books.on_text_input(&TextInput::Insert("New".into()), cx);
+        assert!(books.name_sheet().unwrap().submit.enabled);
         books.on_text_input(&TextInput::Submit, cx);
         wait_deleting(&mut books, cx);
         let new = library.join("New");

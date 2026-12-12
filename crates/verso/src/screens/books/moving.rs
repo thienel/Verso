@@ -1,4 +1,6 @@
 //! Frozen cut selection and an ordered paste, suspended only for name clashes.
+//! The scoped clash prompt measures its description; heading, toggle and footer
+//! retain their reference spacing and 44 px controls in either orientation.
 use super::*;
 use crate::ui::widgets::Toggle;
 use files::{ClashChoice, MoveItem, MoveOutcome};
@@ -73,6 +75,7 @@ pub(super) struct ClashSheet {
     sheet: Sheet,
     message: String,
     text: Rect,
+    footer: i32,
     all: Toggle,
     all_label: Rect,
     skip: Button,
@@ -82,14 +85,7 @@ impl ClashSheet {
     fn new(t: &Theme, screen: Rect, item: &MoveItem, destination: &Path) -> Self {
         let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         let landscape = screen.w > screen.h;
-        let rect = if landscape {
-            Rect::new(screen.right() - t.px(288.), screen.y, t.px(288.), screen.h)
-        } else {
-            Rect::new(screen.x, screen.bottom() - t.px(222.), screen.w, t.px(222.))
-        };
-        let sheet = Sheet::contextual(rect, screen, true).unwrap();
-        let c = rect.inset_xy(t.px(16.), 0);
-        let text = Rect::new(c.x, rect.y + t.px(48.), c.w, t.px(47.));
+        let width = if landscape { t.px(288.) } else { screen.w };
         let message = match item {
             MoveItem::Book(path) => format!("“{}” or its KOReader data already exists here.", collections::name(path)),
             MoveItem::Folder(path) if path.file_name().is_some_and(|n| !destination.join(n).is_dir()) => {
@@ -97,32 +93,65 @@ impl ClashSheet {
             }
             MoveItem::Folder(path) => format!("A folder named “{}” already exists here.", collections::name(path)),
         };
+        let style = t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(12.));
+        let text_h =
+            crate::gfx::TextRenderer::new().measure(&message, style, Some((width - 2 * t.px(16.)) as f32)).1.ceil()
+                as i32;
+        // Size from the actual wrapped description; no reserved blank body or
+        // full-height landscape allocation. The footer owns its divider/gaps.
+        let height = t.px(15.)
+            + t.px(24.)
+            + t.px(9.)
+            + text_h
+            + t.px(9.)
+            + t.px(44.)
+            + t.hairline
+            + t.px(9.)
+            + t.px(44.)
+            + t.px(10.);
+        let rect = Rect::new(screen.right() - width, screen.bottom() - height, width, height);
+        let sheet = Sheet::contextual(rect, screen, true).unwrap();
+        let c = rect.inset_xy(t.px(16.), 0);
+        let text = Rect::new(c.x, rect.y + t.px(48.), c.w, text_h);
         let all_label = Rect::new(c.x, text.bottom() + t.px(9.), c.w - t.px(52.), t.px(44.));
         let mut all = Toggle::new(false);
         all.place(c.right(), all_label.center().y, &t);
-        let y = all_label.bottom() + t.px(9.);
+        let footer = all_label.bottom();
+        let y = footer + t.hairline + t.px(9.);
         let w = t.px(84.);
         let mut keep = Button::control("Keep both", ButtonKind::Primary);
         keep.content_padding(t.px(8.));
         keep.place(Rect::new(c.right() - w, y, w, t.px(44.)), &t);
         let mut skip = Button::control("Skip", ButtonKind::Secondary);
         skip.place(Rect::new(keep.rect().x - t.px(8.) - t.px(54.), y, t.px(54.), t.px(44.)), &t);
-        Self { sheet, message, text, all, all_label, skip, keep }
+        Self { sheet, message, text, footer, all, all_label, skip, keep }
     }
     pub(super) fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
         let title = Rect { y: self.sheet.rect().y + cx.theme.px(15.), h: cx.theme.px(24.), ..self.text };
         cx.line("Name already exists", cx.theme.text(crate::ui::theme::TypeRole::ScreenTitle), title, HAlign::Left);
-        cx.paragraph(&self.message, cx.theme.body.size(cx.theme.px_f32(12.)), self.text, HAlign::Left);
+        cx.paragraph(
+            &self.message,
+            cx.theme.text(crate::ui::theme::TypeRole::Body).size(cx.theme.px_f32(12.)),
+            self.text,
+            HAlign::Left,
+        );
         cx.line("Apply to all conflicts", cx.theme.body, self.all_label, HAlign::Left);
         self.all.draw(cx);
+        cx.hline(
+            self.footer,
+            self.sheet.rect().x,
+            self.sheet.rect().right(),
+            cx.theme.hairline,
+            crate::ui::theme::DIVIDER,
+        );
         self.skip.draw(cx);
         self.keep.draw(cx);
     }
     #[cfg(feature = "desktop")]
     pub(super) fn capture(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"panel":rect(self.sheet.rect()),"message":self.message,"apply_all":self.all.on,"all":rect(self.all.rect()),"skip":rect(self.skip.rect()),"keep":rect(self.keep.rect())})
+        serde_json::json!({"panel":rect(self.sheet.rect()),"message":self.message,"text":rect(self.text),"footer":self.footer,"apply_all":self.all.on,"all":rect(self.all.rect()),"skip":rect(self.skip.rect()),"keep":rect(self.keep.rect())})
     }
     pub(super) fn visual_state(&self) -> [bool; 4] {
         [self.sheet.is_pressed(), self.all.on, self.skip.is_pressed(), self.keep.is_pressed()]
@@ -456,7 +485,13 @@ impl Books {
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     let book = MoveItem::Book("/books/A rather long book title, with its subtitle too.epub".into());
     let clash = ClashSheet::new(t, screen, &book, Path::new("/books/Destination"));
-    let needed = crate::ui::fit::text_h(text, &clash.message, t.body, clash.text.w);
+    let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+    let needed = crate::ui::fit::text_h(
+        text,
+        &clash.message,
+        t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(12.)),
+        clash.text.w,
+    );
     vec![
         crate::ui::fit::Parts::new(
             "ClashSheet",
@@ -473,6 +508,45 @@ mod tests {
     use super::super::tests::{tap, wait_deleting, with_cx};
     use super::*;
     use crate::library::selection_tests::book;
+
+    #[test]
+    fn clash_wraps_content_without_blank_regions_or_toggle_layout_shifts() {
+        let theme = Theme::for_dpi(300);
+        let mut text = crate::gfx::TextRenderer::new();
+        for (w, h) in [(360, 480), (480, 360), (1236, 1648), (1648, 1236)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = theme.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let short = ClashSheet::new(&theme, screen, &MoveItem::Book("A.epub".into()), Path::new("/missing"));
+            let long_name = format!("{}.epub", "Wide title words ".repeat(15));
+            let mut long = ClashSheet::new(&theme, screen, &MoveItem::Book(long_name.into()), Path::new("/missing"));
+            assert!(long.sheet.rect().h > short.sheet.rect().h);
+            for sheet in [&short, &long] {
+                assert!(screen.contains_rect(&sheet.sheet.rect()));
+                assert!(
+                    text.measure(
+                        &sheet.message,
+                        t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(12.)),
+                        Some(sheet.text.w as f32)
+                    )
+                    .1
+                    .ceil() as i32
+                        <= sheet.text.h
+                );
+                assert_eq!(sheet.all_label.y - sheet.text.bottom(), t.px(9.));
+                assert_eq!(sheet.footer, sheet.all_label.bottom());
+                assert_eq!(sheet.keep.rect().y - sheet.footer, t.hairline + t.px(9.));
+                assert_eq!(sheet.sheet.rect().bottom() - sheet.keep.rect().bottom(), t.px(10.));
+                assert_eq!(sheet.keep.rect().h, t.px(44.));
+            }
+            let before = (long.sheet.rect(), long.text, long.footer, long.keep.rect());
+            assert!(!long.all.on);
+            let point = long.all.rect().center();
+            long.on_gesture(&Gesture::Down(point));
+            long.on_gesture(&Gesture::Tap(point));
+            assert!(long.all.on);
+            assert_eq!(before, (long.sheet.rect(), long.text, long.footer, long.keep.rect()));
+        }
+    }
 
     fn fixture(label: &str) -> anyhow::Result<(Books, Store, PathBuf, Theme, Rect)> {
         let root = std::env::temp_dir().join(format!(

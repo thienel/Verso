@@ -5,7 +5,7 @@ use crate::gfx::{HAlign, Icon};
 use crate::screens::folders::FolderPicker;
 use crate::screens::{Action, RelayoutState};
 use crate::ui::layout::ReferenceViewport;
-use crate::ui::theme::{DIVIDER, INK2, TypeRole};
+use crate::ui::theme::{DIVIDER, INK, INK2, TypeRole};
 use crate::ui::widgets::pager::{
     collection::{Bounds, Collection},
     gesture::{Outcome, PaginationGesture},
@@ -226,6 +226,15 @@ impl Screen for LibraryManagement {
                     } else {
                         ["Page position", "Pages left", "Time left"][s.home_progress_mode.min(2)]
                     };
+                    let progress = matches!(control, Control::Progress);
+                    if progress {
+                        cx.icon(
+                            Icon::ChevronRight,
+                            Rect::new(r.right() - t.px(12.), r.y, t.px(12.), r.h),
+                            t.px(12.),
+                            INK,
+                        );
+                    }
                     cx.line(
                         value,
                         t.body.weight(if matches!(control, Control::Style) {
@@ -233,7 +242,7 @@ impl Screen for LibraryManagement {
                         } else {
                             crate::gfx::Weight::Regular
                         }),
-                        r,
+                        Rect { w: r.w - if progress { t.px(16.) } else { 0 }, ..r },
                         HAlign::Right,
                     );
                 }
@@ -257,7 +266,7 @@ impl Screen for LibraryManagement {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":self.name(),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls.iter().skip((self.collection.displayed-1)*self.capacity).take(self.capacity).map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":self.name(),"progress_picker":self.progress.as_ref().map(|m|serde_json::json!({"panel":rect(m.rect()),"actions":m.items.iter().zip(m.item_rects(&self.theme(&Theme::for_dpi(300)))).map(|((_,label),r)|serde_json::json!({"label":label,"rect":rect(r)})).collect::<Vec<_>>()})),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls.iter().skip((self.collection.displayed-1)*self.capacity).take(self.capacity).map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if !self.collection.expanded {
@@ -426,11 +435,22 @@ mod tests {
         assert!(a.join("sentinel.epub").exists());
         assert_eq!(store.book("kept").progress, 7800);
         assert!(!page.remove[0].1.enabled);
+        let disabled = page.remove[0].1.rect();
+        tap(&mut page, &t, screen, disabled);
+        assert_eq!(store.library_folders().as_slice(), std::slice::from_ref(&b));
+        assert!(a.join("sentinel.epub").exists());
         // The second page retains its page after a field-wise preference save.
         page.collection
             .navigate(crate::ui::widgets::pager::collection::Navigation::Page(2))
             .map(|ticket| page.collection.accept(ticket));
         page.reload(&t);
+        let progress = page.controls.iter().find(|(c, _)| matches!(c, Control::Progress)).unwrap().1.rect();
+        tap(&mut page, &t, screen, Rect { w: 1, ..progress });
+        assert!(page.progress.is_some(), "the complete value row opens the incumbent picker");
+        let choice = page.progress.as_ref().unwrap().item_rects(&page.theme(&t))[1];
+        tap(&mut page, &t, screen, choice);
+        assert!(page.progress.is_none());
+        assert_eq!(store.settings().home_progress_mode, 1);
         let before = page.collection.displayed;
         store.update_settings(|s| s.series_badges = !s.series_badges)?;
         page.reload(&t);

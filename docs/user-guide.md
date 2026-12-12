@@ -319,6 +319,7 @@ an empty physical folder. Changed entries or watched roots invalidate confirmati
 Partial results retain recoverable items and require a fresh confirmation to retry.
 
 New folder and Rename have one explicit panel action outside the shared keyboard.
+Create or Rename stays disabled until the name meets the naming rules.
 Names are trimmed, limited to 255 UTF-8 bytes, and checked for reserved names,
 invalid characters and real filesystem collisions. Only physical folders can be
 renamed. Recoverable errors keep the entered draft. A failed Library save offers

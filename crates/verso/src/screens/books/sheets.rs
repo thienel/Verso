@@ -1,6 +1,8 @@
 //! The Books sheets: `NameSheet` (naming a folder), `Details` (a book's
 //! details, paged by `detail_pages`, synopsis from `synopsis_html`),
 //! `ConfirmDelete` and `PageJump`, plus `refresh_sheet_page`.
+//! Naming eligibility reuses the file owner's pure syntax check; collisions and
+//! filesystem validation still execute on the existing mutation worker.
 use super::text::reading_stats;
 use super::*;
 
@@ -58,6 +60,7 @@ impl NameSheet {
             sheet.submit.label = "Retry saving".into();
             sheet.submit.content_padding(0);
         }
+        sheet.sync_submit();
         sheet
     }
     pub(super) fn new(t: &Theme, screen: Rect, operation: NameOperation, layouts: &[KeyboardLayout]) -> Self {
@@ -88,7 +91,7 @@ impl NameSheet {
             NameOperation::Create(p) | NameOperation::Rename(p) => p,
         };
         let identity = files::Identity::read(path).ok();
-        Self {
+        let mut result = Self {
             sheet,
             operation,
             field,
@@ -104,7 +107,12 @@ impl NameSheet {
             working: false,
             pending_save: false,
             screen,
-        }
+        };
+        result.sync_submit();
+        result
+    }
+    fn sync_submit(&mut self) {
+        self.submit.enabled = !self.working && (self.pending_save || files::folder_name(self.field.value()).is_ok());
     }
     fn layout_visibility(&mut self, t: &Theme) {
         let top =
@@ -128,6 +136,7 @@ impl NameSheet {
         self.submit.place(Rect { y: self.submit.rect().y + delta, ..self.submit.rect() }, t);
     }
     pub(super) fn draw(&mut self, cx: &mut DrawCx) {
+        self.sync_submit();
         self.layout_visibility(cx.theme);
         self.sheet.draw(cx);
         cx.line(
@@ -138,7 +147,7 @@ impl NameSheet {
         );
         cx.line(
             "Folder name",
-            cx.theme.small,
+            cx.theme.small.gray(crate::ui::theme::SECONDARY),
             Rect { y: self.field.rect().y - cx.theme.px(16.), h: cx.theme.px(16.), ..self.path_rect },
             HAlign::Left,
         );
@@ -158,7 +167,7 @@ impl NameSheet {
             return None;
         }
         match input {
-            TextInput::Submit => return Some(NameEvent::Submit),
+            TextInput::Submit => return files::folder_name(self.field.value()).is_ok().then_some(NameEvent::Submit),
             TextInput::Dismiss => {
                 self.keyboard.visible = false;
                 self.field.focused = false;
@@ -166,6 +175,7 @@ impl NameSheet {
             _ if self.field.focused && self.field.edit(input) => self.error.clear(),
             _ => {}
         }
+        self.sync_submit();
         None
     }
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<NameEvent> {
@@ -188,6 +198,7 @@ impl NameSheet {
             }
             return Some(NameEvent::Cancel);
         }
+        self.sync_submit();
         if self.submit.on_gesture(g) {
             return Some(NameEvent::Submit);
         }
