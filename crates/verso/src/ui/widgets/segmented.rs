@@ -283,6 +283,41 @@ impl Segmented {
         label.split_whitespace().all(|word| text.width(word, style) <= w) && wrapped_w <= w && h <= size.h as f32
     }
 
+    /// Unified outlined single-choice group, using the foundation input owner.
+    /// Internal segment edges stay square; only the shared outside has corners.
+    pub fn draw_joined(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let radius = t.px_f32(3.);
+        cx.canvas.fill_rounded_rect(self.rect, radius, PAPER);
+        for (i, (r, item)) in self.segments().zip(&self.items).enumerate() {
+            let active = i == self.selected || self.down_on == Some(i);
+            if active {
+                cx.canvas.fill_rounded_rect(r, radius, INK_FILL);
+                let edge = if i == 0 {
+                    Rect::new(r.right() - t.px(3.), r.y, t.px(3.), r.h)
+                } else {
+                    Rect::new(r.x, r.y, t.px(3.), r.h)
+                };
+                cx.fill(edge, INK_FILL);
+            }
+            if i > 0 {
+                cx.fill(Rect::new(r.x, r.y, t.hairline, r.h), INK);
+            }
+            if let Segment::Text(label) = item {
+                cx.line(
+                    label,
+                    t.text(crate::ui::theme::TypeRole::Label)
+                        .size(t.px_f32(12.))
+                        .weight(if active { crate::gfx::Weight::SemiBold } else { crate::gfx::Weight::Regular })
+                        .gray(if active { PAPER } else { INK }),
+                    r,
+                    HAlign::Center,
+                );
+            }
+        }
+        cx.canvas.stroke_rounded_rect(self.rect, radius, t.px_f32(1.), INK);
+    }
+
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         if self.foundation {
@@ -534,6 +569,19 @@ mod tests {
         assert_eq!(at(segs[1].x, rect.center().y), PAPER);
         assert_eq!(at(segs[2].x, rect.center().y), LINE);
         assert_eq!(at(segs[2].x, rect.y + rect.h / 4 - 2), PAPER);
+        s.draw_joined(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        let at = |x: i32, y: i32| canvas.gray_data()[y as usize * 700 + x as usize];
+        assert_eq!(
+            at(segs[0].center().x, rect.y + t.px(2.)),
+            INK_FILL,
+            "joined selected segment has no inset pill gap"
+        );
+        assert_eq!(
+            at(segs[1].center().x, rect.y + t.px(2.)),
+            PAPER,
+            "unselected segment keeps the normal white surface"
+        );
+        assert_eq!(at(segs[1].x, rect.center().y), INK, "one shared divider");
     }
 
     #[test]

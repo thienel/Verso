@@ -49,8 +49,7 @@ fn selection_across_pages_and_ending_rules() -> anyhow::Result<()> {
         books.edit_search(&TextInput::Insert("Title".into()), cx);
         assert!(books.selection.is_none(), "query changes end selection");
         books.start_selection(Target::Book("0".into()), cx);
-        let p = books.search.as_ref().unwrap().current.rect().center();
-        tap(&mut books, p, cx);
+        books.change_search_scope(false, cx);
         assert!(books.selection.is_none(), "scope changes end selection");
         books.start_selection(Target::Book("0".into()), cx);
         let all = books.selection.as_ref().unwrap().all.rect().center();

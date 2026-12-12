@@ -98,24 +98,13 @@ impl Books {
                 self.apply_pending(cx);
                 return Action::None;
             }
-            let scope = if search.all.on_gesture(g) {
-                Some(Scope::All)
-            } else if search.current.on_gesture(g) {
-                search.here.clone()
-            } else {
-                None
-            };
-            if let Some(scope) = scope {
-                self.selection = None;
-                search.scope = scope;
-                search.debounce_at = None;
-                search.folded = search::fold(search.field.value().trim());
-                self.pager.page = 0;
-                self.refresh(cx.theme);
-                self.apply_pending(cx);
+            if search.scope_button.on_gesture(g) {
+                self.open_search_scope(cx.theme);
+                cx.redraw();
                 return Action::None;
             }
         }
+
         if self.selection.is_none() && self.exit.on_gesture(g) {
             return Action::Pop;
         }
@@ -312,6 +301,7 @@ impl Books {
         if g.ends_touch() {
             self.touching = false;
         }
+        let search_header_touch = self.search_header_contact(&g);
         if self.overlay_open() {
             self.cancel_browsing_gestures();
         }
@@ -484,9 +474,21 @@ impl Books {
                 }
                 cx.redraw();
             }
+        } else if matches!(self.overlay, Some(Overlay::SearchScope(_))) {
+            let t = self.library_theme(cx.theme);
+            let event =
+                if let Some(Overlay::SearchScope(menu)) = &mut self.overlay { menu.on_gesture(&g, &t) } else { None };
+            if let Some(event) = event {
+                self.overlay = None;
+                if let MenuEvent::Chosen(i) = event {
+                    self.change_search_scope(i == 1, cx);
+                }
+            }
+            cx.redraw();
         } else if let Some(Overlay::Browse(menu)) = &mut self.overlay {
             let before = menu.is_pressed();
-            let event = menu.on_gesture(&g, cx.theme);
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+            let event = menu.on_gesture(&g, &t);
             if let Some(event) = event {
                 self.overlay = None;
                 if let MenuEvent::Chosen(i) = event {
@@ -632,7 +634,7 @@ impl Books {
             }
         } else if !self.is_home() && self.library_pager_active() {
             self.browsing_pagination_gesture(&g, cx);
-        } else if self.search.as_ref().is_some_and(|s| s.keyboard.visible) {
+        } else if self.search.as_ref().is_some_and(|s| s.keyboard.visible) && !search_header_touch {
             let before = self.search.as_ref().map(|s| (s.keyboard.rect(), s.keyboard.visual_state()));
             let theme = self.library_theme(cx.theme);
             let input = self.search.as_mut().and_then(|s| s.keyboard.on_gesture(&g, &theme));

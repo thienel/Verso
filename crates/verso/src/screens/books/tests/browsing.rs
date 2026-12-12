@@ -155,10 +155,15 @@ fn main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls() ->
         b.apply_search(cx);
     });
     draw(&mut b, &t, screen);
+    assert_eq!(b.browsing.main.pagination.geometry.counter, Rect::default(), "keyboard hides every pagination target");
+    with_cx(&t, screen, |cx| b.edit_search(&TextInput::Submit, cx));
+    draw(&mut b, &t, screen);
+    let pages = b.grid.paging().pages();
+    assert!((2..=3).contains(&pages));
     assert_eq!(
         b.browsing.main.pagination.geometry.counter.w,
-        b.library_theme(&t).px(64.),
-        "temporary Search keeps its original centered passive region"
+        b.library_theme(&t).px((6 * pages + 7 * (pages - 1)) as f32),
+        "Search footer uses shared trailing passive dots"
     );
     drop(b);
     std::fs::remove_dir_all(root)?;
@@ -214,5 +219,138 @@ fn search_draft_rotation_and_cross_collection_reveal_keep_saved_preference() -> 
     });
     drop((b, rotated));
     std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn refined_search_shares_header_targets_hides_footer_and_keeps_transient_scope() -> anyhow::Result<()> {
+    for (wide, small) in [(false, false), (true, false), (false, true), (true, true)] {
+        for view in LibraryView::ALL {
+            let (mut b, store, root, t, portrait) = hybrid(&format!("search-refinement-{wide}-{small}-{view:?}"))?;
+            let screen = if small {
+                if wide { Rect::new(0, 0, 800, 600) } else { Rect::new(0, 0, 600, 800) }
+            } else if wide {
+                Rect::new(0, 0, 1648, 1236)
+            } else {
+                portrait
+            };
+            b.screen = screen;
+            with_cx(&t, screen, |cx| {
+                b.set_view(view, cx);
+                b.navigate(Some("/books/Stack 40".into()), cx);
+                b.flush_navigation();
+                let original = b.navigation.clone();
+                let actions = (
+                    b.search_action.rect(),
+                    b.sort_button.rect(),
+                    b.browsing.overflow.rect(),
+                    b.home_view.stats_card,
+                    b.rescan_action.rect(),
+                    b.exit.rect(),
+                );
+                b.toggle_search(cx);
+                assert_eq!(
+                    actions,
+                    (
+                        b.search_action.rect(),
+                        b.sort_button.rect(),
+                        b.browsing.overflow.rect(),
+                        b.home_view.stats_card,
+                        b.rescan_action.rect(),
+                        b.exit.rect()
+                    )
+                );
+                assert_eq!(b.search_action.icon, Icon::Close);
+                assert!(b.search.as_ref().unwrap().keyboard.visible);
+                draw(&mut b, &t, screen);
+                assert_eq!(b.header, Rect::default());
+                assert_eq!(b.browsing.main.slot, Rect::default());
+                assert_eq!(b.browsing.main.pagination.geometry.counter, Rect::default());
+                assert!(b.search.as_ref().unwrap().scope_fit_error.is_none());
+                let s = b.search.as_ref().unwrap();
+                assert!(b.grid.cells().iter().all(|(_, r)| r.bottom() <= s.keyboard.rect().y));
+                let expected = match (wide, view) {
+                    (false, LibraryView::List) => 4,
+                    (true, LibraryView::List) => 4,
+                    (_, LibraryView::Tiles) => 4,
+                };
+                assert_eq!(b.grid.paging().per_page, expected);
+                if wide && view == LibraryView::Tiles {
+                    assert!(b.grid.cells().is_empty(), "no whole 139px tile row fits");
+                }
+                b.edit_search(&TextInput::Insert("Book".into()), cx);
+                let obsolete_deadline = b.search.as_ref().unwrap().debounce_at.unwrap();
+                let selector = b.search.as_ref().unwrap().scope_button.rect().center();
+                tap(&mut b, selector, cx);
+                let t2 = b.library_theme(&t);
+                let all = match b.overlay.as_ref().unwrap() {
+                    Overlay::SearchScope(menu) => menu.item_rects(&t2)[1].center(),
+                    _ => panic!("scope picker"),
+                };
+                assert!(b.search.as_ref().unwrap().keyboard.visible);
+                let editing = b.search.as_ref().unwrap().field.state();
+                tap(&mut b, all, cx);
+                let s = b.search.as_ref().unwrap();
+                assert_eq!(s.scope, Scope::All);
+                assert!(s.here.is_some() && s.keyboard.visible && s.field.focused);
+                assert_eq!(s.field.state(), editing);
+                assert!(s.debounce_at.is_none());
+                assert_eq!(b.books.len(), 52);
+                assert_eq!(b.pager.page, 0);
+                cx.now = obsolete_deadline;
+                b.on_tick(cx);
+                assert_eq!(b.search.as_ref().unwrap().scope, Scope::All);
+                b.edit_search(&TextInput::Submit, cx);
+                draw(&mut b, &t, screen);
+                assert!(!b.header.is_empty());
+                assert!(!b.browsing.main.pagination.geometry.counter.is_empty());
+                assert!(b.grid.cells().iter().all(|(_, r)| r.bottom() <= b.header.y));
+                assert_eq!(
+                    b.grid.paging().per_page,
+                    if view == LibraryView::List {
+                        if wide { 8 } else { 7 }
+                    } else if wide {
+                        4
+                    } else {
+                        8
+                    }
+                );
+                b.go_to_page(1, cx);
+                b.open_search_scope(&t);
+                let local = match b.overlay.as_ref().unwrap() {
+                    Overlay::SearchScope(menu) => menu.item_rects(&t2)[0].center(),
+                    _ => unreachable!(),
+                };
+                tap(&mut b, local, cx);
+                assert_eq!(b.books.len(), 1);
+                assert_eq!(b.pager.page, 0);
+                assert_eq!(b.search.as_ref().unwrap().field.value(), "Book");
+                draw(&mut b, &t, screen);
+                assert!(!b.header.is_empty(), "one-page results retain their scope/count footer");
+                assert_eq!(b.browsing.main.pagination.geometry.counter, Rect::default());
+                assert!(b.search_results_complete());
+                b.browsing.status.errors.push("unavailable root".into());
+                b.refresh(&t);
+                draw(&mut b, &t, screen);
+                assert!(b.browsing.main.pagination.fit_error.is_none());
+                assert!(!b.search_results_complete());
+                assert_eq!(
+                    b.browsing.main.collection.bounds.total(),
+                    None,
+                    "uncertain Search retains available-page semantics"
+                );
+                b.browsing.status.errors.clear();
+                let close = b.search_action.rect().center();
+                tap(&mut b, close, cx);
+                assert!(b.search.is_none());
+                assert_eq!(b.search_action.icon, Icon::Search);
+                assert_eq!(b.navigation, original);
+                b.flush_navigation();
+                assert_eq!(store.navigation(), original);
+            });
+            drop(b);
+            std::fs::remove_dir_all(root)?;
+        }
+    }
     Ok(())
 }

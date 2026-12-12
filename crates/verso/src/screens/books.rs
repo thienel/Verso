@@ -64,6 +64,7 @@ mod folder_tile;
 mod gesture;
 mod home;
 mod identity;
+mod library_search;
 mod moving;
 mod navigation;
 mod opening;
@@ -112,8 +113,9 @@ struct SearchSession {
     here: Option<Scope>,
     page: usize,
     cache: SearchCache,
-    all: Button,
-    current: Button,
+    scope_button: Button,
+    header_touch: bool,
+    scope_fit_error: Option<String>,
     keyboard: Keyboard,
 }
 
@@ -121,7 +123,7 @@ impl SearchSession {
     /// Focus, keyboard and scope buttons, for `NormalVisual`.
     fn visual_state(&self) -> (bool, bool, bool, bool, bool) {
         let all = matches!(self.scope, Scope::All);
-        (self.field.focused, self.keyboard.visible, self.all.is_pressed(), self.current.is_pressed(), all)
+        (self.field.focused, self.keyboard.visible, self.scope_button.is_pressed(), self.header_touch, all)
     }
 }
 
@@ -160,6 +162,7 @@ enum Overlay {
     Sort(PopupMenu),
     HomeProgress(PopupMenu),
     Browse(PopupMenu),
+    SearchScope(PopupMenu),
     LibraryOptions(PopupMenu),
     Details(Details),
     /// A book's synopsis, opened from its menu.
