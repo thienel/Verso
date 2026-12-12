@@ -409,6 +409,7 @@ fn extract_metadata(book_path: Option<&Path>, input: &str) -> Metadata {
     Metadata {
         identifier: String::new(),
         title,
+        subtitle: fm.scalar("subtitle").unwrap_or_default().to_owned(),
         title_sort: String::new(),
         authors,
         language,
@@ -1356,8 +1357,9 @@ Body
         let dir = tempfile::tempdir()?;
 
         let with_fm = dir.path().join("fm.md");
-        std::fs::write(&with_fm, "---\ntitle: From Frontmatter\n---\n# Heading Title\n")?;
+        std::fs::write(&with_fm, "---\ntitle: From Frontmatter\nsubtitle: Explicit Subtitle\n---\n# Heading Title\n")?;
         assert_eq!(read_metadata(&with_fm)?.title, "From Frontmatter");
+        assert_eq!(read_metadata(&with_fm)?.subtitle, "Explicit Subtitle");
         assert_eq!(read(&with_fm)?.title, "From Frontmatter");
 
         let with_h1 = dir.path().join("h1.md");

@@ -365,7 +365,7 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     drop(worker);
     // A corrupt, current cache file is reused by the unchanged pass without
     // decoding. The pass writes no library file and hands over the saved
-    // index only marked unchanged, with its hierarchy, so browsing needn't
+    // index with fresh scan provenance and its hierarchy, so browsing needn't
     // read it again. It still delivers completion and errors (here an
     // unreadable extra folder).
     std::fs::write(crate::library::covers::in_shard(store.cover_path(&key)), b"corrupt")?;
@@ -377,7 +377,10 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     let worker = Worker::new(store.clone(), roots.clone(), Waker::new(|| {}));
     let (content, status) = finished(&worker);
     let content = content.expect("the first pass hands over the saved index");
-    assert!(content.cached && !content.partial && content.index == store.library());
+    assert!(
+        !content.cached && !content.partial && content.index == store.library(),
+        "a completed scan publishes fresh provenance even when cover bytes are unchanged"
+    );
     let (built_for, tree) = content.collections.expect("with its hierarchy");
     assert_eq!(built_for, roots);
     assert_eq!(tree.folders[&books].count, 1);

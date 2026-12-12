@@ -23,6 +23,26 @@ pub struct Navigation {
     pub group_pages: BTreeMap<String, usize>,
 }
 impl Navigation {
+    /// A detached contextual entry for Finished V2. The receiver is the saved
+    /// browsing preference and is never mutated. The caller keeps this return
+    /// value transient; only explicit user browse choices go to the writer.
+    #[cfg_attr(not(test), allow(dead_code))] // I4.6.F contextual Library entry
+    pub fn contextual(&self, destination: LibraryDestination, root: Option<PathBuf>) -> Self {
+        let (browse, group) = match destination {
+            LibraryDestination::Root => (self.browse, None),
+            LibraryDestination::Author(key) => (Browse::Authors, Some(key)),
+            LibraryDestination::Series(key) => (Browse::Series, Some(key)),
+        };
+        Self { browse, group, folder: root, ..Self::default() }
+    }
+
+    /// A08 resets only the current collection on Home → Library entry. Parent
+    /// page memory remains independent; the Empty folders pane has its own
+    /// transient Collection owner in I4.6.C and resets at the same boundary.
+    pub fn reset_page(&mut self) {
+        self.set_page(0);
+    }
+
     pub fn move_path(&mut self, from: &Path, to: &Path) {
         if let Some(folder) = &mut self.folder {
             super::rewrite_path(folder, from, to);
@@ -69,6 +89,49 @@ impl Navigation {
             }
             None => self.home_page = page,
         }
+    }
+}
+
+/// Application collection context, never a document-level Return origin.
+#[cfg_attr(not(test), allow(dead_code))] // I4.6.F save-barrier destination
+pub enum LibraryDestination {
+    Root,
+    Author(String),
+    Series(String),
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    #[test]
+    fn contextual_entries_are_detached_and_a08_reset_keeps_parent_memory() {
+        let mut saved = Navigation { browse: Browse::Genres, group: Some("fiction".into()), ..Default::default() };
+        saved.set_page(4);
+        saved.series = Some("sequence".into());
+        saved.set_page(2);
+        let original = saved.clone();
+        for destination in [
+            LibraryDestination::Root,
+            LibraryDestination::Author("author".into()),
+            LibraryDestination::Series("series".into()),
+        ] {
+            let mut temporary = saved.contextual(destination, Some("/books".into()));
+            assert_eq!(temporary.page(), 0);
+            assert!(temporary.series.is_none());
+            temporary.set_page(3);
+            let child = temporary.group.is_some();
+            temporary.group = None;
+            if child {
+                assert_eq!(temporary.page(), 0, "Back reaches the collection overview");
+            }
+            assert_eq!(saved, original, "context cannot overwrite the saved preference");
+        }
+        saved.reset_page();
+        assert_eq!(saved.page(), 0);
+        saved.series = None;
+        assert_eq!(saved.page(), 4, "semantic parent restores its own page");
+        let encoded = serde_json::to_string(&saved).unwrap();
+        assert_eq!(serde_json::from_str::<Navigation>(&encoded).unwrap(), saved);
     }
 }
 

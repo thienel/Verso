@@ -8,6 +8,7 @@ impl Books {
         self.end_selection(cx);
         self.home_active = false;
         self.prepare_browsing();
+        self.navigation.reset_page();
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
         self.sync_scanning_dots(cx.now);

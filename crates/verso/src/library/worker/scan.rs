@@ -90,7 +90,7 @@ fn enumerate(
             return;
         }
     };
-    let mut empty = true;
+
     for item in read {
         if cancelled() {
             return;
@@ -98,7 +98,6 @@ fn enumerate(
         let item = match item {
             Ok(item) => item,
             Err(e) => {
-                empty = false;
                 uncertain.push(root.to_owned());
                 errors.push(format!("Couldn't enumerate {}: {e}", root.display()));
                 continue;
@@ -108,7 +107,6 @@ fn enumerate(
         if name.to_string_lossy().starts_with('.') {
             continue;
         }
-        empty = false;
         match item.file_type() {
             Ok(kind) if kind.is_dir() && !name.to_string_lossy().ends_with(".sdr") => {
                 if !(storage_root && discovery::is_app_folder(&name.to_string_lossy())) {
@@ -126,7 +124,10 @@ fn enumerate(
             }
         }
     }
-    if empty {
+    // Keep every observed physical directory, including unsupported-only
+    // folders. Collections derives recursive supported-book counts. An
+    // unreadable descendant prevents proving this ancestor empty.
+    if !uncertain.iter().any(|p| p.starts_with(root)) {
         empty_folders.push(root.to_owned());
     }
 }
@@ -166,7 +167,6 @@ pub fn scan_roots(
             continue;
         }
         let at_storage_root = storage_root == Some(root.as_path());
-        let before = (paths.len(), empty_folders.len());
         enumerate(
             root,
             at_storage_root,
@@ -177,12 +177,6 @@ pub fn scan_roots(
             &mut empty_folders,
             &mut errors,
         );
-        // A library folder with no books beneath it still shows, even when it
-        // holds other files (Kindle books, notes), so two library folders
-        // never look like one. Below it, such folders stay hidden.
-        if (paths.len(), empty_folders.len()) == before && !cancelled() {
-            empty_folders.push(root.to_owned());
-        }
     }
     paths.sort();
     paths.dedup();
@@ -321,7 +315,13 @@ pub fn scan_roots(
     );
     empty_folders.sort();
     empty_folders.dedup();
-    let mut index = LibraryIndex { books, empty_folders, ..LibraryIndex::default() };
+    let mut index = LibraryIndex {
+        books,
+        empty_folders,
+        uncertain_paths: uncertain,
+        scan_scope: Some(super::super::home::LibraryScope::new(roots, *text_files)),
+        ..LibraryIndex::default()
+    };
     // New books appear with filename titles before their metadata is read. An
     // unchanged, edit-only, or version-only scan has nothing to show early.
     if index.books.iter().any(|b| b.metadata_pending) {
@@ -350,6 +350,7 @@ pub fn scan_roots(
         index.books.iter().filter(|b| b.available).count(),
         working_time(started, paused.get())
     );
+    index.scan_complete = true;
     Some(Scan { index, errors, missing, metadata_reads: reads })
 }
 

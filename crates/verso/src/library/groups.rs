@@ -265,7 +265,7 @@ impl Groups {
             if name.is_empty() {
                 continue;
             }
-            let key = folded.entry(name).or_insert_with(|| squash(&fold(name))).clone();
+            let key = folded.entry(name).or_insert_with(|| explicit_series_key(&books[i]).unwrap_or_default()).clone();
             let number = parse_number(&m.series_index);
             let place = (number.is_none(), number.unwrap_or_default(), Natural::new(&m.title));
             let bucket = by_series.get(&key);
@@ -395,6 +395,12 @@ impl Groups {
     }
 }
 
+/// Same explicit identity as the Series collection. No title/filename inference.
+pub fn explicit_series_key(book: &Book) -> Option<String> {
+    let key = squash(&fold(book.metadata.series.trim()));
+    (!key.is_empty()).then_some(key)
+}
+
 fn sort_groups(groups: &mut [Group]) {
     groups.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.key.cmp(&b.key)));
 }
@@ -402,7 +408,7 @@ fn sort_groups(groups: &mut [Group]) {
 /// A book's authors as (name, sort name). A record from before `creators`
 /// counts its `authors` string as one creator. calibre writes `Unknown` for
 /// an author it doesn't have, and some tools end a name with `;`.
-fn creators(book: &Book) -> Vec<(&str, &str)> {
+pub fn creators(book: &Book) -> Vec<(&str, &str)> {
     let m = &book.metadata;
     let mut creators = if m.creators.is_empty() {
         vec![(m.authors.as_str(), m.author_sort.as_str())]
@@ -441,7 +447,7 @@ fn own_sort<'a>(name: &str, sort: &'a str, alone: bool) -> &'a str {
 
 /// The folded name in "First Last" order, without full stops, so
 /// `Le Guin, Ursula K.` and `Ursula K Le Guin` meet.
-fn author_key(name: &str) -> String {
+pub fn author_key(name: &str) -> String {
     let name = match name.split_once(',') {
         Some((last, first)) if !first.trim().is_empty() => format!("{first} {last}"),
         _ => name.to_owned(),

@@ -4,6 +4,78 @@
 use super::scan::{Cancelled, fingerprint, scan_roots};
 use super::*;
 use crate::library::{collections::Collections, files};
+
+#[test]
+fn shared_queries_keep_scope_provenance_and_recursive_physical_identity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let a = dir.path().join("A");
+    let b = dir.path().join("B");
+    for folder in [a.join("Nested/Deep"), a.join("Other/Child"), b.clone()] {
+        std::fs::create_dir_all(folder)?;
+    }
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub");
+    for path in [a.join("direct.epub"), a.join("Nested/Deep/copy.epub"), b.join("copy.epub")] {
+        std::fs::copy(&fixture, path)?;
+    }
+    std::fs::write(a.join("Other/notes.azw3"), b"unsupported")?;
+    let roots = vec![a.clone(), b.clone()];
+    let text = TextFiles::default();
+    let status = Status { scanning: false, working: false, ..Default::default() };
+    let mut checkpoint = None;
+    let result =
+        scan_roots(&roots, None, &text, &Default::default(), false, &|| false, |i| checkpoint = Some(i.clone()))
+            .unwrap();
+    let tree = Arc::new(Collections::from_index(&result.index, &roots));
+    let mut snapshot =
+        Snapshot { index: result.index, collections: Some((roots.clone(), tree.clone())), ..Default::default() };
+    assert_eq!(snapshot.knowledge(&roots, text, &status), Knowledge::Complete);
+    assert_eq!(
+        snapshot.knowledge(&roots, text, &Status { rescan: 1, ..status.clone() }),
+        Knowledge::Partial,
+        "a newer scan status cannot complete an older snapshot"
+    );
+    assert_eq!(
+        snapshot.knowledge(&roots, text, &Status { revision: 1, ..status.clone() }),
+        Knowledge::Partial,
+        "mutation revisions must also match"
+    );
+    assert_eq!(tree.folders[&a].indices.len(), 1, "direct books stay separate from children");
+    assert_eq!(tree.folders[&a].count, 2, "recursive supported count");
+    assert_eq!(snapshot.empty_children(Some(&a), &roots, text, &status), [a.join("Other")]);
+    let members = groups::members(&tree);
+    assert_eq!(members.len(), 3, "All books flattens both roots without stacks");
+    let ids: HashSet<_> = members.iter().map(|&i| &snapshot.index.books[i].id).collect();
+    assert_eq!(ids.len(), 3, "duplicate title/content at distinct paths retains distinct Book.id");
+    let partial = Snapshot { index: checkpoint.unwrap(), partial: true, ..snapshot.clone() };
+    assert_eq!(partial.knowledge(&roots, text, &status), Knowledge::Partial);
+    assert!(partial.empty_children(Some(&a), &roots, text, &status).is_empty());
+    assert_eq!(snapshot.knowledge(&roots[..1], text, &status), Knowledge::Cached);
+    assert_eq!(snapshot.knowledge(&roots, TextFiles { show: false, ..text }, &status), Knowledge::Cached);
+    snapshot.cached = true;
+    assert_eq!(snapshot.knowledge(&roots, text, &status), Knowledge::Cached);
+    snapshot.cached = false;
+    assert_eq!(snapshot.knowledge(&roots, text, &Status { scanning: true, ..status.clone() }), Knowledge::Partial);
+    // A vanished root preserves the old data but cannot prove any empty shelf
+    // or complete Library universe, even if its cached books stay available.
+    std::fs::remove_dir_all(&b)?;
+    let lost = scan_roots(&roots, None, &text, &snapshot.index, false, &|| false, |_| {}).unwrap();
+    assert_eq!(lost.missing, std::slice::from_ref(&b));
+    assert!(lost.index.uncertain_paths.contains(&b));
+    assert!(lost.index.books.iter().any(|book| book.path.starts_with(&b)));
+    let failed = Snapshot { index: lost.index, ..snapshot.clone() };
+    assert_eq!(failed.knowledge(&roots, text, &status), Knowledge::Unavailable);
+    assert!(failed.empty_children(None, &roots, text, &status).is_empty());
+    let mut cache = None;
+    let first = super::background::hierarchy(&mut cache, &snapshot.index, &roots);
+    let reused = super::background::hierarchy(&mut cache, &snapshot.index, &roots);
+    assert!(Arc::ptr_eq(&first, &reused));
+    snapshot.index.move_path(&a.join("Nested"), &a.join("Renamed"));
+    let changed = super::background::hierarchy(&mut cache, &snapshot.index, &roots);
+    assert!(!Arc::ptr_eq(&first, &changed));
+    assert!(changed.folders.contains_key(&a.join("Renamed/Deep")));
+    assert_eq!(groups::members(&changed).len(), 3);
+    Ok(())
+}
 #[test]
 fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
     let root = std::env::temp_dir().join(format!("verso-empty-rule-{}", std::process::id()));
@@ -32,22 +104,24 @@ fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
     assert_eq!(in_documents, 3);
     let scan = library(&root);
     assert!(scan.index.books.is_empty());
-    assert_eq!(scan.index.empty_folders, [root.join("Dotfiles"), root.join("nested/Empty")]);
+    assert_eq!(
+        scan.index.empty_folders,
+        [root.clone(), root.join("Dotfiles"), root.join("Text"), root.join("nested"), root.join("nested/Empty")]
+    );
     let tree = Collections::from_index(&scan.index, std::slice::from_ref(&root));
     assert!(tree.folders.contains_key(&root.join("nested")));
-    assert!(!tree.folders.contains_key(&root.join("Text")));
+    assert_eq!(tree.folders[&root.join("Text")].count, 0);
     assert!(files::is_empty(&root.join("Dotfiles")));
-    // A library folder holding only other files still shows; its folder of
-    // other files doesn't.
+    // Unsupported-only physical children also qualify for the separate shelf.
     let kindle = root.with_extension("kindle");
     std::fs::create_dir_all(kindle.join("Text"))?;
     std::fs::write(kindle.join("book.azw3"), b"kindle")?;
     std::fs::write(kindle.join("Text/notes.docx"), b"text")?;
     let other_files = library(&kindle).index;
     std::fs::remove_dir_all(&kindle)?;
-    assert_eq!(other_files.empty_folders, std::slice::from_ref(&kindle));
+    assert_eq!(other_files.empty_folders, [kindle.clone(), kindle.join("Text")]);
     let tree = Collections::from_index(&other_files, std::slice::from_ref(&kindle));
-    assert!(tree.roots.contains(&kindle) && !tree.folders.contains_key(&kindle.join("Text")));
+    assert!(tree.roots.contains(&kindle) && tree.folders.contains_key(&kindle.join("Text")));
     // An app-named folder inside a child library folder is still scanned even
     // when the library root is the storage root itself.
     std::fs::create_dir_all(root.join("documents/koreader"))?;
@@ -282,6 +356,27 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
     assert_eq!(snapshot.index.books.len(), 1);
     assert_eq!(snapshot.index.books[0].id, added.id);
     assert!(!snapshot.index.books.iter().any(|book| book.path == unscanned));
+    // An unchanged explicit scan still publishes fresh provenance, matching
+    // the independent status mailbox, rather than leaving a cached snapshot.
+    let rescan = a.rescan();
+    loop {
+        if let Some(status) = a.take_status()
+            && !status.working
+            && status.rescan == rescan
+        {
+            let fresh = a.take().expect("completed scan has a matching publication");
+            assert_eq!(fresh.rescan, rescan);
+            assert_eq!(fresh.revision, status.revision);
+            assert!(!fresh.cached);
+            assert_eq!(
+                fresh.knowledge(std::slice::from_ref(&library), TextFiles::default(), &status),
+                Knowledge::Complete
+            );
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
     Ok(())
 }
 

@@ -1046,6 +1046,12 @@ fn beside(root: &Path) -> (PathBuf, PathBuf) {
 /// `crates/verso/../..`; normalizing cached paths too means a spelling change
 /// in the scan roots can't be mistaken for a move or replacement.
 fn normalized(mut index: LibraryIndex) -> LibraryIndex {
+    for path in &mut index.uncertain_paths {
+        *path = normalize(path);
+    }
+    if let Some(scope) = &mut index.scan_scope {
+        scope.roots = scope.roots.iter().map(|p| normalize(p)).collect();
+    }
     for folder in &mut index.empty_folders {
         *folder = normalize(folder);
     }

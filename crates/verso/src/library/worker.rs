@@ -1,6 +1,7 @@
 //! One coalescing library worker. Progress/errors and index content are published
 //! separately: status is small and always delivered, while an index is cloned,
-//! published and saved only after its content actually changed.
+//! saved only after its content actually changed. A completed requested scan
+//! republishes even unchanged content so status and snapshots share provenance.
 //!
 //! `Worker` is the UI's handle, with `CoverPause` and the `WorkerInner` the
 //! store keeps weakly; `StopOnExit` marks the thread stopped. `Background` is
@@ -41,6 +42,16 @@ pub use types::{
     DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, MarkFinishedResult, Snapshot, Status,
     WarmRequest, WarmResult, WarmTile,
 };
+
+/// Result provenance, separate from item count (zero is not completeness).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // I4.6.B/C/F consumers
+pub enum Knowledge {
+    Cached,
+    Partial,
+    Unavailable,
+    Complete,
+}
 
 const REPAIR_LIMIT: usize = 32;
 /// A page of book covers plus a page of folder previews (8 tiles × 4) and
