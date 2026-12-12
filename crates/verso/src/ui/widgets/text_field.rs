@@ -41,6 +41,9 @@ impl TextField {
     pub fn search() -> Self {
         Self { search: true, ..Self::contextual("Search in book") }
     }
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
     pub fn clear_rect(&self) -> Rect {
         {
             let size = self.rect.h * 40 / 56;

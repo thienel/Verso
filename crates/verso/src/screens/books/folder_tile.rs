@@ -66,14 +66,14 @@ pub(super) fn layout(mode: FolderPreview, books: usize, r: Rect, t: &Theme) -> O
             // Same-size covers, each shifted up and right behind the one in front.
             // 1- and 2-book stacks pin their front cover to the bottom-left baseline
             // so every front cover and badge aligns across the row.
-            let d = t.mm(2.0);
+            let d = t.px(5.);
             let w = (r.w - 2 * d).min((r.h - 2 * d) * 2 / 3).max(1);
             let h = w * 3 / 2;
             let x = r.x;
             let front_y = r.bottom() - h;
             let bounds = Rect::new(x, front_y - 2 * d, w + 2 * d, h + 2 * d);
             let at = |k: usize| Rect::new(x + k as i32 * d, front_y - k as i32 * d, w, h);
-            let covers = (0..n).rev().map(|k| (k, at(k), if k == 0 { Fit::Cover } else { Fit::Behind(d) })).collect();
+            let covers = (0..n).rev().map(|k| (k, at(k), Fit::Contain)).collect();
             Layout { covers, front: at(0), tab: None, bounds }
         }
         FolderPreview::Latest => {
@@ -136,9 +136,9 @@ pub(super) fn draw_tile(cx: &mut DrawCx, tile: Tile, store: &Store, cache: &mut 
             r
         }
     };
-    let name_y = r.bottom() + t.mm(1.1);
+    let name_y = r.bottom() + t.px(3.);
     let cell = tile.cell;
-    cx.line(tile.name, t.small.weight(Weight::SemiBold), Rect::new(cell.x, name_y, cell.w, t.mm(3.5)), HAlign::Left);
+    cx.line(tile.name, t.small.weight(Weight::SemiBold), Rect::new(cell.x, name_y, cell.w, t.px(12.)), HAlign::Left);
     if tile.pressed {
         cx.canvas.stroke_rounded_rect(r, t.radius, (2 * t.border) as f32, INK);
         cx.hint(r, RefreshMode::Fast);
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(l.covers.iter().map(|c| c.0).collect::<Vec<_>>(), [2, 1, 0], "the first book is drawn last");
         let [back, middle, front] = [l.covers[0].1, l.covers[1].1, l.covers[2].1];
         assert!([back, middle].iter().all(|c| (c.w, c.h) == (front.w, front.h)));
-        let d = t.mm(2.0);
+        let d = t.px(5.);
         assert_eq!((middle.x - front.x, front.y - middle.y), (d, d));
         assert_eq!((back.x - middle.x, middle.y - back.y), (d, d));
         assert_eq!(l.front, front);
@@ -314,7 +314,7 @@ mod tests {
         // The front cover is larger than a small thumbnail and decodes the
         // full one; the hidden ones decode small files.
         assert!(front.w as u32 > covers::SMALL_WIDTH);
-        assert_eq!(l.covers.iter().map(|c| c.2).collect::<Vec<_>>(), [Fit::Behind(d), Fit::Behind(d), Fit::Cover]);
+        assert_eq!(l.covers.iter().map(|c| c.2).collect::<Vec<_>>(), [Fit::Contain, Fit::Contain, Fit::Contain]);
         // 1- and 2-book stacks keep their front cover pinned to the exact same bottom-left baseline.
         let two = layout(FolderPreview::Stack, 2, r, &t).unwrap();
         assert_eq!(two.covers.len(), 2);

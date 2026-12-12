@@ -115,6 +115,8 @@ impl Page for LibraryPage {
                     .opens(PageId::Home),
             ]),
             Section::new(vec![
+                Row::switch("show_empty_folders", "Show empty folders", store.settings().show_empty_folders)
+                    .note("Show folders with no supported books in a separate shelf."),
                 Row::link("covers", PageId::Covers.title())
                     .value(PageId::Covers.summary(store))
                     .keywords(&["thumbnails", "badges", "stretch", "aspect ratio", "margins"])
@@ -130,6 +132,9 @@ impl Page for LibraryPage {
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let store = &self.env.store;
         match (id, event) {
+            ("show_empty_folders", RowEvent::Switch(on)) => {
+                save(store, cx, "Library", |s| s.show_empty_folders = on);
+            }
             ("folders", RowEvent::Tap) => {
                 return Action::Push(PageId::LibraryFolders.open(cx.theme, cx.screen, &self.env));
             }

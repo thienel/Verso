@@ -180,7 +180,7 @@ fn multi_select_hides_new_folder_and_keeps_header_and_pager() -> anyhow::Result<
         // Entering multi-select hides New folder and expands the folder title slot.
         books.start_selection(Target::Book(books.books[0].id.clone()), cx);
         assert!(!books.show_new_folder());
-        assert!(books.path_rect.w > normal_path.w, "hiding New folder expands title width");
+        assert_eq!(books.path_rect.w, normal_path.w, "pager and selection do not shift browsing header");
         assert!(books.path_rect.right() <= books.pager.rect().x);
         assert_eq!(books.library_subtitle(), "20 books");
 
@@ -196,8 +196,7 @@ fn multi_select_hides_new_folder_and_keeps_header_and_pager() -> anyhow::Result<
         assert!(!books.is_home() && books.selection.is_some());
 
         // Compact pager stays active for cross-page selection.
-        let next = books.pager.rect().split_right(t.target).0.center();
-        tap(&mut books, next, cx);
+        next_page(&mut books, cx);
         assert_eq!(books.pager.page, 1);
         let p = books.grid.cells()[0].1.center();
         tap(&mut books, p, cx);

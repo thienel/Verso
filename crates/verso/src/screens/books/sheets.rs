@@ -322,50 +322,6 @@ impl ConfirmDelete<ConfirmRequest> {
     }
 }
 
-/// "Go to page": a slider over the browsing pages. Releasing it jumps there.
-pub(super) struct PageJump {
-    pub(super) sheet: Sheet,
-    pub(super) slider: Slider,
-    pub(super) label: Rect,
-    pub(super) start: Rect,
-}
-pub(super) enum JumpEvent {
-    Close,
-    Go(usize),
-}
-impl PageJump {
-    pub(super) fn new(t: &Theme, screen: Rect, page: usize, pages: usize) -> Self {
-        let sheet = Sheet::open("Go to page", t.mm(42.0), screen, t);
-        let c = sheet.content(t);
-        let label = Rect::new(c.x, c.y + t.mm(1.0), c.w, t.mm(8.0));
-        let start = Rect::new(c.x, label.bottom(), c.w, t.mm(6.0));
-        let mut slider = Slider::new(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32);
-        slider.place(Rect::new(c.x, start.bottom() + t.mm(5.0), c.w, t.mm(6.0)), t);
-        Self { sheet, slider, label, start }
-    }
-    pub(super) fn page(&self) -> usize {
-        self.slider.value as usize
-    }
-    pub(super) fn draw(&self, cx: &mut DrawCx, pages: usize, start: &str) {
-        let t = cx.theme;
-        self.sheet.draw(cx);
-        cx.line(&format!("Page {} of {pages}", self.page() + 1), t.title, self.label, HAlign::Left);
-        if !start.is_empty() {
-            cx.line(&format!("Starts with {start}"), t.body.gray(INK2), self.start, HAlign::Left);
-        }
-        self.slider.draw(cx);
-    }
-    pub(super) fn on_gesture(&mut self, g: &Gesture) -> Option<JumpEvent> {
-        if self.sheet.on_gesture(g) {
-            return Some(JumpEvent::Close);
-        }
-        match self.slider.on_gesture(g) {
-            Some(SliderEvent::Released(v)) => Some(JumpEvent::Go(v as usize)),
-            _ => None,
-        }
-    }
-}
-
 pub(super) fn detail_pages(
     renderer: &mut crate::gfx::TextRenderer,
     content: &str,
@@ -409,7 +365,6 @@ pub(in crate::screens) fn fit_samples(
     let details = Details::from_text(t, screen, "Book details", "A long line of details. ".repeat(200));
     let message = selection::selection_delete_message(&files::Contents { books: 12, folders: 2, other_files: 3 }, true);
     let confirm = ConfirmDelete::new(t, screen, (), "Delete 15 items?", message);
-    let jump = PageJump::new(t, screen, 3, 10);
     let mut samples = vec![
         Parts::new("NameSheet", name.sheet.rect(), [name.cancel.rect(), name.submit.rect()])
             .body(name.error_rect, error)
@@ -419,9 +374,6 @@ pub(in crate::screens) fn fit_samples(
         Parts::new("Details", details.sheet.rect(), [details.pager.rect()]).body(details.text, line(t.body)),
         Parts::new("ConfirmDelete", confirm.sheet.rect(), [confirm.cancel.rect(), confirm.delete.rect()])
             .body(confirm.text, text_h(text, &confirm.message, t.body, confirm.text.w)),
-        Parts::new("PageJump", jump.sheet.rect(), [jump.slider.bounds()])
-            .body(jump.label, line(t.title))
-            .body(jump.start, line(t.body)),
     ];
     samples.extend(moving::fit_samples(t, screen, text));
     samples

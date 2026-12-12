@@ -49,6 +49,33 @@ pub struct Snapshot {
 
 #[cfg_attr(not(test), allow(dead_code))] // I4.6.B/C/F consumers
 impl Snapshot {
+    /// Small UI provenance receipt. The shared hierarchy retains recursive counts;
+    /// only one pending/error book is needed for the conservative knowledge gate.
+    /// Do not duplicate the full metadata index just to classify empty folders.
+    pub fn collection_receipt(&self) -> Self {
+        Self {
+            index: LibraryIndex {
+                scan_scope: self.index.scan_scope.clone(),
+                scan_complete: self.index.scan_complete,
+                uncertain_paths: self.index.uncertain_paths.clone(),
+                books: self
+                    .index
+                    .books
+                    .iter()
+                    .find(|b| b.available && (b.metadata_pending || b.error.is_some()))
+                    .cloned()
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+            partial: self.partial,
+            revision: self.revision,
+            rescan: self.rescan,
+            collections: self.collections.clone(),
+            groups: None,
+            cached: self.cached,
+        }
+    }
     /// Evaluate with the consumer's current roots/rules and scan status.
     /// Cover failures remain available separately in Status::errors; callers
     /// making an all-finished claim must also verify every reading-state read.

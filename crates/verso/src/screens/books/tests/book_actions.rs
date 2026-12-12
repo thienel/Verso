@@ -178,8 +178,7 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.on_text_input(&TextInput::Submit, cx);
         assert!(!parent.join("Lost").exists());
         books.overlay = None;
-        let create = books.new_folder.rect().center();
-        tap(&mut books, create, cx);
+        books.start_name(NameOperation::Create(books.navigation.folder.clone().unwrap()), cx.theme);
         assert!(books.name_sheet().is_some());
         books.on_text_input(&TextInput::Insert(".hidden".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
@@ -189,7 +188,7 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.on_text_input(&TextInput::Submit, cx);
         assert!(books.name_sheet().is_none());
         let old = library.join("Old");
-        assert!(books.folders.contains(&old));
+        assert!(books.collections.folders.contains_key(&old), "new zero-book folder stays out of the main collection");
         let before = books.index.clone();
         books.navigate(Some(old.clone()), cx);
         books.start_name(NameOperation::Rename(old.clone()), &t);
@@ -246,7 +245,7 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         assert!(books.confirm().is_none());
         assert!(!new.exists());
         assert_eq!(books.navigation.folder, Some(library.clone()));
-        assert!(books.folders.contains(&old));
+        assert!(books.collections.folders.contains_key(&old), "new zero-book folder stays out of the main collection");
         // Once the index and a worker Home both carry the edits, drop them.
         let latest = books.changes.last().unwrap().0;
         books.worker_home_revision = latest - 1;

@@ -169,13 +169,15 @@ Home and Library say so and show **Choose folders**, so you can pick your
 library folders again. You can't make new folders inside the missing one. If
 the folder comes back, Verso looks for it again the next time the Kindle wakes.
 
-A library folder without any books in it still shows in Library, marked
-**No books**. This happens when it's empty or holds only files Verso doesn't
-read, such as Kindle books. Subfolders containing only such files also remain
-available in the folder browser. Their supported-book count does not mean they
-contain no files.
+Folders containing supported books share the main collection with books stored
+directly in the current folder. Folder badges count supported books throughout
+that folder's descendants. **Settings → Library → Show empty folders** adds a
+separate compact shelf for folders confirmed to contain no supported books.
+This is off until you turn it on. Such folders can still contain other files.
+An incomplete or unavailable scan cannot confirm that a folder has no books.
+The shelf and main collection have independent pages.
 
-- **Ordering:** subfolders come first, by name, including empty ones. Books
+- **Ordering:** non-empty subfolders come first, by name. Direct books
   follow. The **Sort** button, here and in Search, offers:
   - **Title** (default). When a book has a sort title in its metadata, Verso
     uses it, so *The Hobbit* is filed under H.
@@ -194,9 +196,12 @@ contain no files.
   looks right. To show series numbers on covers, turn on **Settings → Library →
   Covers → Series numbers on covers**.
 - **Navigation:** tap a folder to open it, and the back arrow to go up. Tap the
-  current path to see the folder's full location. Swipe, or tap the pager
-  arrows, to turn pages. They wrap around: ‹ on the first page goes to the
-  last. Tap the outlined page counter (`1 / N`) for a **Go to page** slider.
+  current title and choose a browse mode. Long-press a physical folder title,
+  or use **Library options → Folder path**, to see its full location. Swipe in
+  the collection to turn pages. Pages stop at either end. Two or three pages
+  use passive dots; larger collections use a counter that opens the shared
+  expanded controls, exact page entry and Return. Swipes keep the pane where
+  they began. Home and Library navigation stay centered.
 - **Covers** (**Settings → Library → Covers**):
   - **Folder previews**: **Stack** (default, three covers with the book you read
     last in front), **Latest** (the cover of the book you read last under a
@@ -222,7 +227,7 @@ contain no files.
 
 ### Browse by
 
-**Browse by**, the button beside Sort, shows your library in different ways:
+Tap the Library title and adjacent chevron to browse in different ways:
 
 - **Folders:** your folders, as they are on the Kindle.
 - **All books:** every book in one list, without folders.
@@ -251,6 +256,11 @@ you opened it from (**This folder**, **This author**, **This series** and so
 on), including everything inside it. It defaults to that folder or group, or to
 **All books** when opened from Home or the top level of a view. Accents don't
 matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
+
+Results keep their last valid contents during the brief typing delay. Submitting
+hides the keyboard and keeps Search open. Close Search to restore the collection
+and page that opened it. In a short landscape Tiles view, dismiss the keyboard
+to see complete result tiles; interactive rows are never partly clipped.
 
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
 **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),

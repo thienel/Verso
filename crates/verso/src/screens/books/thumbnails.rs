@@ -18,6 +18,8 @@ pub(super) enum Fit {
     /// The whole cover, filling the slot: the tile thumbnail of that size once
     /// the library worker has made it, until then a larger one scaled down.
     Cover,
+    /// Whole cached artwork letterboxed in a 2:3 slot; no original source decode.
+    Contain,
     /// Full-resolution cover for Home's Continue reading card when its slot
     /// exceeds the `288 × 432` library thumbnail: loads the cached hero PNG
     /// when present, otherwise scales the library thumbnail while the worker
@@ -532,7 +534,8 @@ fn fit_cover(store: &Store, key: &str, w: i32, h: i32, fit: Fit) -> anyhow::Resu
         let image = covers::load(&store.cover_path(key), store.color_mode())?;
         return Ok((CachedCover::Full(fill(&image, w, h)), false));
     }
-    if covers::tile_size((w, h))
+    if fit != Fit::Contain
+        && covers::tile_size((w, h))
         && let Some(tile) = covers::load_tile(store, key, w, h)?
     {
         return Ok((CachedCover::Full(tile), true));
@@ -544,7 +547,28 @@ fn fit_cover(store: &Store, key: &str, w: i32, h: i32, fit: Fit) -> anyhow::Resu
     } else {
         covers::load(&store.cover_path(key), store.color_mode())?
     };
-    Ok((CachedCover::Full(fill(&image, w, h)), true))
+    Ok((CachedCover::Full(if fit == Fit::Contain { contain(&image, w, h) } else { fill(&image, w, h) }), true))
+}
+
+/// Fit the complete cached image without cropping, preserving source aspect ratio.
+fn contain(source: &CoverImage, w: u32, h: u32) -> CoverImage {
+    let scale = (w as f64 / source.width().max(1) as f64).min(h as f64 / source.height().max(1) as f64);
+    let sw = (source.width() as f64 * scale).round().max(1.) as u32;
+    let sh = (source.height() as f64 * scale).round().max(1.) as u32;
+    let image = covers::resize(source, sw, sh);
+    let (x, y) = ((w.saturating_sub(sw) / 2) as i64, (h.saturating_sub(sh) / 2) as i64);
+    match image {
+        CoverImage::Gray(image) => {
+            let mut target = image::GrayImage::from_pixel(w, h, image::Luma([255]));
+            image::imageops::overlay(&mut target, &image, x, y);
+            CoverImage::Gray(target)
+        }
+        CoverImage::Rgb(image) => {
+            let mut target = image::RgbImage::from_pixel(w, h, image::Rgb([255, 255, 255]));
+            image::imageops::overlay(&mut target, &image, x, y);
+            CoverImage::Rgb(target)
+        }
+    }
 }
 
 /// Scales a cover with area averaging until it covers a `w` × `h` slot and

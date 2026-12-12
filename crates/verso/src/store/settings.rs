@@ -102,6 +102,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// How folder tiles in Collections look. Older files read as Covers.
     pub folder_preview: FolderPreview,
+    /// HL03: only an unset preference defaults Off; saved choices survive.
+    pub show_empty_folders: bool,
     /// The order of books in the library and search.
     pub library_sort: crate::library::sort::Sort,
     /// Series numbers on library covers. Settings → Library.
@@ -260,6 +262,7 @@ impl Default for Settings {
             hanging_punctuation: true,
             check_updates: true,
             folder_preview: FolderPreview::default(),
+            show_empty_folders: false,
             library_sort: Default::default(),
             series_badges: true,
             stretch_covers: false,

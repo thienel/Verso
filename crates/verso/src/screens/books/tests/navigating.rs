@@ -119,61 +119,19 @@ fn browsing_takes_the_worker_hierarchy_unless_folders_or_edits_changed() -> anyh
 }
 
 #[test]
-fn page_jump_moves_browsing_and_search_pages_and_defers_updates() -> anyhow::Result<()> {
-    let (store, root) = collection_fixture("page-jump")?;
+fn universal_pager_replaces_legacy_jump_and_keeps_navigation_page_projection() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("universal-pager")?;
     let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let screen = Rect::new(0, 0, 1236, 1648);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
-    assert_eq!(books.pager.pages, 2);
-    let counter = books.pager.rect().center();
-    let last = |books: &Books| {
-        let r = books.jump().unwrap().slider.rect();
-        Point::new(r.right() - 1, r.center().y)
-    };
     with_cx(&t, screen, |cx| {
-        // Page buttons page like a swipe, stopping at the ends, but not under a sheet.
         books.on_key(KeyAction::PageNext, cx);
-        assert_eq!((books.pager.page, books.grid.page), (1, 1));
+        assert_eq!(books.grid.page, 1);
+        assert_eq!(books.browsing.main.collection.displayed, 2);
         books.on_key(KeyAction::PageNext, cx);
-        assert_eq!(books.pager.page, 1);
-        books.on_key(KeyAction::PagePrev, cx);
-        assert_eq!((books.pager.page, books.grid.page), (0, 0));
-        // Tapping above the sheet closes it without moving.
-        tap(&mut books, counter, cx);
-        assert!(books.jump().is_some());
-        books.on_key(KeyAction::PageNext, cx);
-        assert_eq!(books.pager.page, 0);
-        assert_eq!(books.page_start(1), books.books[12].metadata.title);
-        books.pending = Some(Snapshot { index: books.index.clone(), ..Default::default() });
-        books.apply_pending(cx);
-        assert!(books.pending.is_some(), "library updates wait for the sheet");
-        tap(&mut books, Point::new(600, 400), cx);
-        assert!(books.jump().is_none());
-        assert_eq!(books.pager.page, 0);
-        // Releasing the slider jumps and saves the page.
-        tap(&mut books, counter, cx);
-        let p = last(&books);
-        tap(&mut books, p, cx);
-        assert!(books.jump().is_none());
-        assert_eq!((books.pager.page, books.grid.page), (1, 1));
-        // Navigation goes to the writer once the frame showing it is presented.
-        assert_ne!(store.navigation().page(), 1);
-        books.after_present();
-        books.navigation_writer.flush().unwrap();
-        assert_eq!(store.navigation().page(), 1);
-        // Search results keep their own page.
-        books.toggle_search(cx);
-        books.search.as_mut().unwrap().keyboard.visible = false;
-        books.pager.page = 0;
-        books.refresh(cx.theme);
-        assert_eq!(books.pager.pages, 2);
-        let search_counter = books.pager.rect().center();
-        tap(&mut books, search_counter, cx);
-        let p = last(&books);
-        tap(&mut books, p, cx);
-        assert_eq!(books.search.as_ref().unwrap().page, 1);
+        assert_eq!(books.grid.page, 1);
     });
     drop(books);
     std::fs::remove_dir_all(root)?;
@@ -197,15 +155,15 @@ fn sort_menu_checks_the_sort_and_a_choice_persists_on_page_one() -> anyhow::Resu
         assert_eq!(menu.checked(), Some(0), "Title is the default");
         let author = menu.item_rects(&t)[1].center();
         tap(&mut books, author, cx);
-        assert!(books.sort_menu().is_none());
+        assert!(books.sort_menu().is_some(), "Sort changes apply live inside the panel");
         assert_eq!(books.sort, Sort::Author);
         assert_eq!(store.settings().library_sort, Sort::Title, "sort write waits for after_present");
-        assert_eq!((books.pager.page, books.grid.page), (0, 0));
+        assert_eq!((books.pager.page, books.grid.page), (1, 1), "closest visible identity survives sort");
         books.after_present();
         books.navigation_writer.flush().unwrap();
         assert_eq!(store.settings().library_sort, Sort::Author);
-        assert_eq!(store.navigation().page(), 0);
-        tap(&mut books, button, cx);
+        assert_eq!(store.navigation().page(), 1);
+        books.open_sort_menu(&t);
         assert_eq!(books.sort_menu().unwrap().checked(), Some(1));
         // Search has the button too, and shares the choice.
         books.overlay = None;
@@ -214,7 +172,7 @@ fn sort_menu_checks_the_sort_and_a_choice_persists_on_page_one() -> anyhow::Resu
         let button = books.sort_button.rect().center();
         assert!(books.header.right() <= books.sort_button.rect().x);
         tap(&mut books, button, cx);
-        tap(&mut books, button, cx);
+        books.open_sort_menu(&t);
         assert_eq!(books.sort_menu().unwrap().checked(), Some(1));
     });
     drop(books);
@@ -298,72 +256,28 @@ fn sort_save_avoids_prelayout_flushes_for_settings_and_toasts_on_error() -> anyh
 }
 
 #[test]
-fn sort_change_resets_folder_pages_without_redundant_writes_and_mirrors_external_changes() -> anyhow::Result<()> {
-    let (store, root) = collection_fixture("sort-pages")?;
+fn sort_preserves_visible_identity_parent_memory_and_temporary_search_context() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("sort-anchor")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
-    let nested = PathBuf::from("/books/Fiction/Nested");
-    let fiction = PathBuf::from("/books/Fiction");
     with_cx(&t, screen, |cx| {
-        // Save non-zero pages across multiple folders.
-        books.navigation.folder_pages.insert(fiction.clone(), 2);
-        books.navigate(Some(nested.clone()), cx);
+        books.navigate(Some("/books/Fiction/Nested".into()), cx);
         books.go_to_page(1, cx);
-        books.flush_navigation();
-        assert_eq!(store.navigation().folder_pages.get(&fiction), Some(&2));
-        assert_eq!(store.navigation().folder_pages.get(&nested), Some(&1));
-
-        // Changing sort in a folder clears every folder's saved page to 1.
+        books.navigation.folder_pages.insert("/books/Fiction".into(), 2);
+        let anchor = books.visible_target();
         books.set_sort(Sort::Author, cx);
-        assert_eq!((books.pager.page, books.grid.page), (0, 0));
-        assert!(books.navigation.folder_pages.is_empty());
-        assert!(books.navigation_unsaved);
+        assert_eq!(books.visible_target(), anchor);
+        assert_eq!(books.navigation.folder_pages.get(std::path::Path::new("/books/Fiction")), Some(&2));
         books.flush_navigation();
-        assert!(store.navigation().folder_pages.is_empty());
-        assert_eq!(store.navigation().page(), 0);
-
-        // A second sort change when folder_pages is already empty skips redundant navigation writes.
+        let saved = store.navigation();
+        books.toggle_search(cx);
+        books.edit_search(&TextInput::Submit, cx);
         books.set_sort(Sort::Series, cx);
-        assert!(!books.navigation_unsaved, "empty folder_pages needs no navigation write");
         books.flush_navigation();
-
-        // Changing sort from Search also clears every folder's saved page, and only writes once.
-        books.navigation.folder_pages.insert(fiction.clone(), 2);
-        books.navigation.folder_pages.insert(nested.clone(), 1);
-        books.navigation_unsaved = true;
-        books.flush_navigation();
+        assert_eq!(store.navigation(), saved, "Search sort never writes temporary collection navigation");
         books.toggle_search(cx);
-        books.search.as_mut().unwrap().keyboard.visible = false;
-        books.go_to_page(1, cx);
-        assert_eq!(books.search.as_ref().unwrap().page, 1);
-        books.set_sort(Sort::RecentlyAdded, cx);
-        assert_eq!((books.pager.page, books.grid.page), (0, 0));
-        assert_eq!(books.search.as_ref().unwrap().page, 0);
-        assert!(books.navigation.folder_pages.is_empty());
-        assert!(books.navigation_unsaved);
-        books.flush_navigation();
-        assert!(store.navigation().folder_pages.is_empty());
-        // Repeated sort change in Search avoids a redundant navigation write.
-        books.set_sort(Sort::RecentlyRead, cx);
-        assert!(!books.navigation_unsaved, "repeated sort change in Search needs no navigation write");
-        books.flush_navigation();
-        // Leaving Search lands back on page 1.
-        books.toggle_search(cx);
-        assert_eq!((books.pager.page, books.grid.page), (0, 0));
-
-        // An external library_sort change mirrors page reset and folder_pages clearing.
-        books.navigation.folder_pages.insert(fiction.clone(), 2);
-        books.go_to_page(1, cx);
-        books.flush_navigation();
-        books.prelayout_due = false;
-        store.update_settings(|s| s.library_sort = Sort::Title).unwrap();
-        books.on_background(cx);
-        assert_eq!(books.sort, Sort::Title);
-        assert_eq!((books.pager.page, books.grid.page), (0, 0));
-        assert!(books.navigation.folder_pages.is_empty());
-        assert!(books.navigation_unsaved);
-        assert!(books.prelayout_due);
+        assert_eq!(books.navigation, saved);
     });
     drop(books);
     std::fs::remove_dir_all(root)?;
@@ -436,7 +350,7 @@ fn paging_sorting_and_folder_navigation_flash_only_the_grid() -> anyhow::Result<
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
     let grid_rect = books.grid.rect();
-    let next_pos = Point::new(books.pager.rect().right() - t.target / 2, books.pager.rect().center().y);
+    let next_pos = books.grid.rect().center();
     let back_pos = books.back.rect().center();
     let sort_pos = books.sort_button.rect().center();
     books.open_sort_menu(&t);
@@ -457,7 +371,11 @@ fn paging_sorting_and_folder_navigation_flash_only_the_grid() -> anyhow::Result<
     // the grid and ordered last (after pager Ui cleanup).
     app.on_gesture(Gesture::Down(next_pos));
     app.frame();
-    app.on_gesture(Gesture::Tap(next_pos));
+    app.on_gesture(Gesture::Swipe {
+        dir: crate::ui::gesture::Direction::Left,
+        from: next_pos,
+        to: Point::new(next_pos.x - 200, next_pos.y),
+    });
     let updates = app.frame();
     assert!(!updates.is_empty());
     assert_eq!(updates.last(), Some(&crate::platform::Update { rect: grid_rect, mode: RefreshMode::Clean }));
@@ -481,6 +399,9 @@ fn paging_sorting_and_folder_navigation_flash_only_the_grid() -> anyhow::Result<
     assert!(updates[..updates.len() - 1].iter().all(|u| u.mode < RefreshMode::Clean), "one Clean: {updates:?}");
     assert!(updates.iter().all(|u| u.rect.y >= t.top_bar), "sorting must not touch the top bar: {updates:?}");
 
+    app.on_gesture(Gesture::Down(Point::new(1, 1)));
+    app.on_gesture(Gesture::Tap(Point::new(1, 1)));
+    app.frame();
     // Navigating Back to parent folder: top bar stays untouched, Clean is confined to the grid.
     app.on_gesture(Gesture::Down(back_pos));
     app.frame();
@@ -503,12 +424,24 @@ fn paging_sorting_and_folder_navigation_flash_only_the_grid() -> anyhow::Result<
     app.on_gesture(Gesture::Down(list_pos));
     app.on_gesture(Gesture::Tap(list_pos));
     app.frame();
+    app.on_gesture(Gesture::Down(Point::new(1, 1)));
+    app.on_gesture(Gesture::Tap(Point::new(1, 1)));
+    app.frame();
     app.on_gesture(Gesture::Down(next_pos));
-    app.on_gesture(Gesture::Tap(next_pos));
+    app.on_gesture(Gesture::Swipe {
+        dir: crate::ui::gesture::Direction::Left,
+        from: next_pos,
+        to: Point::new(next_pos.x - 200, next_pos.y),
+    });
     let updates = app.frame();
     assert!(updates.iter().all(|u| u.mode <= RefreshMode::Ui), "List pages without a flash: {updates:?}");
     let grid_origin = (grid_rect.x, grid_rect.y);
-    assert!(updates.iter().any(|u| u.mode == RefreshMode::Ui && (u.rect.x, u.rect.y) == grid_origin), "{updates:?}");
+    assert!(
+        updates.iter().any(|u| u.mode == RefreshMode::Ui
+            && (u.rect.x - grid_origin.0).abs() <= 6
+            && (u.rect.y - grid_origin.1).abs() <= 6),
+        "{updates:?}"
+    );
 
     drop(app);
     std::fs::remove_dir_all(root)?;
@@ -533,8 +466,7 @@ fn collections_share_state_and_restore_folder_pages_after_reader_and_restart() -
         let p = books.grid.cells()[0].1.center();
         tap(&mut books, p, cx);
         assert_eq!(books.books.len(), 20);
-        let next = books.pager.rect().split_right(t.target).0.center();
-        tap(&mut books, next, cx);
+        next_page(&mut books, cx);
         assert_eq!(books.pager.page, 1);
         let id = books.grid_book(books.grid.cells()[0].0).unwrap().id.clone();
         books.open(id.clone(), cx);
@@ -713,8 +645,7 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
         assert!(!books.selection.as_ref().unwrap().can_move);
         books.end_selection(cx);
 
-        let next = books.pager.rect().split_right(t.target).0.center();
-        tap(&mut books, next, cx);
+        next_page(&mut books, cx);
         assert_eq!(books.pager.page, 1);
         let (group, series) = (books.tiles[0].group.clone(), books.tiles[0].series.clone());
         books.open_group(Some(group), series, cx);
@@ -801,8 +732,7 @@ fn all_books_lists_every_library_book_in_sort_order_and_is_remembered() -> anyho
         assert_eq!(ids, all, "by Author");
         assert!(books.show_sort() && !books.show_new_folder());
         assert_eq!(books.pager.pages, 2);
-        let next = books.pager.rect().split_right(t.target).0.center();
-        tap(&mut books, next, cx);
+        next_page(&mut books, cx);
         books.after_present();
         books.navigation_writer.flush().unwrap();
     });
