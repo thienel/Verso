@@ -321,6 +321,12 @@ impl BooksTab {
         let metric_area = Rect::new(content.x, self.identity_rect.bottom(), identity_w, t.px(50.));
         let available = self.available(&b.id);
         let state = if !available { "Removed from library" } else { status(b) };
+        cx.line(
+            state,
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect::new(area.x + t.px(72.), area.y + t.px(22.), area.w - t.px(72.), t.px(18.)),
+            HAlign::Right,
+        );
         if b.totals.secs == 0 && !partial {
             let note = format!(
                 "{}\nNo reading time was recorded in Verso. Imported or finished before recording began.",
@@ -403,12 +409,6 @@ impl BooksTab {
         }
 
         self.detail_pages.draw(screen, cx);
-        cx.line(
-            state,
-            sans(t, 10., Weight::Regular).gray(INK2),
-            Rect::new(area.x + t.px(72.), area.y + t.px(22.), area.w - t.px(72.), t.px(18.)),
-            HAlign::Right,
-        );
     }
     #[cfg(feature = "desktop")]
     pub fn capture(&self, h: &History) -> serde_json::Value {

@@ -350,9 +350,9 @@ impl Screen for StatsScreen {
             }
             let status = self.status();
             let mut area = self.body;
-            if let Some(message) =
-                status.filter(|_| !(self.usable() && self.tab == Tab::Calendar && !self.calendar.detail))
-            {
+            if let Some(message) = status.filter(|_| {
+                !(self.usable() && (self.tab == Tab::Overview || self.tab == Tab::Calendar && !self.calendar.detail))
+            }) {
                 let h = if self.usable() { t.px(18.) } else { t.px(44.) };
                 cx.line(
                     message,
@@ -375,7 +375,7 @@ impl Screen for StatsScreen {
             match self.tab {
                 Tab::Overview => {
                     self.overview.place(&t, area, self.screen);
-                    self.overview.draw(&mut cx, &self.history, self.failed_goal);
+                    self.overview.draw(&mut cx, &self.history, self.failed_goal, status);
                 }
                 Tab::Calendar => {
                     self.calendar.draw(&mut cx, area, self.screen, &self.history, self.overview.goal, status)

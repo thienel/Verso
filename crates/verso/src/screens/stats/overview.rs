@@ -101,9 +101,12 @@ impl Overview {
         }
         self.change_rect = Rect::new(self.daily.right() - t.px(88.), self.daily.y, t.px(88.), t.px(44.));
         self.done_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y, t.px(44.), t.px(44.));
-        self.retry_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y + t.px(44.), t.px(44.), t.px(44.));
+        self.retry_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y - t.px(44.), t.px(44.), t.px(44.));
         self.stepper = Stepper::control("", t);
-        self.stepper.place_control(Rect::new(self.daily.x, self.daily.y + t.px(27.), t.px(140.), t.px(44.)), t);
+        self.stepper.place_control(
+            Rect::new(self.daily.right() - t.px(140.), self.daily.y + t.px(44.), t.px(140.), t.px(44.)),
+            t,
+        );
     }
     fn controls(&mut self, cx: &mut DrawCx, h: &History) {
         let t = cx.theme;
@@ -194,7 +197,7 @@ impl Overview {
             false
         }
     }
-    pub fn draw(&mut self, cx: &mut DrawCx, h: &History, failed: Option<u32>) {
+    pub fn draw(&mut self, cx: &mut DrawCx, h: &History, failed: Option<u32>, status: Option<&str>) {
         self.controls(cx, h);
         let t = cx.theme;
         let summary = h.summary(self.period);
@@ -255,7 +258,7 @@ impl Overview {
                 HAlign::Left,
             );
         }
-        chart(cx, self.chart, h, self.period, self.wide, partial);
+        chart(cx, self.chart, h, self.period, self.wide, partial, status);
         self.daily(cx, Some(h), failed);
         if self.span_picker {
             cx.fill(self.choices_rect, PAPER);
@@ -284,34 +287,48 @@ impl Overview {
         let known = h.is_some_and(|h| h.provenance.health == Health::Complete);
         let secs = h.map(|h| h.totals_on(h.today()).secs);
         if self.picker {
-            cx.line("Daily reading goal", sans(t, 12., Weight::SemiBold), Rect { h: t.px(27.), ..r }, HAlign::Left);
+            cx.line("Daily reading goal", serif(t, 17., Weight::Medium), Rect { h: t.px(44.), ..r }, HAlign::Left);
             cx.line("Done", sans(t, 12., Weight::SemiBold), self.done_rect, HAlign::Center);
             self.stepper.can_less = self.goal > 0;
             self.stepper.can_more = self.goal < MAX_GOAL;
             self.stepper.draw(cx);
             let (_, slot, _) = self.stepper.parts();
-            let label = goal_label(self.goal);
-            let parts: Vec<_> = label.split(" h ").collect();
-            if parts.len() == 2 {
+            cx.line(
+                "Goal",
+                sans(t, 13., Weight::Regular),
+                Rect::new(r.x, r.y + t.px(44.), r.w - t.px(140.), t.px(44.)),
+                HAlign::Left,
+            );
+            let (main, sub) = if self.goal == 0 {
+                ("Off".to_string(), None)
+            } else if self.goal < 60 {
+                (self.goal.to_string(), Some("min".to_string()))
+            } else {
+                (
+                    format!("{} h", self.goal / 60),
+                    (!self.goal.is_multiple_of(60)).then(|| format!("{} min", self.goal % 60)),
+                )
+            };
+            if let Some(sub) = sub {
                 cx.line(
-                    &format!("{} h", parts[0]),
-                    sans(t, 14., Weight::SemiBold),
-                    Rect { h: slot.h / 2, ..slot },
+                    &main,
+                    sans(t, 16., Weight::SemiBold),
+                    Rect { y: slot.y + t.px(4.), h: t.px(18.), ..slot },
                     HAlign::Center,
                 );
                 cx.line(
-                    parts[1],
-                    sans(t, 12., Weight::Medium),
-                    Rect { y: slot.y + slot.h / 2, h: slot.h / 2, ..slot },
+                    &sub,
+                    sans(t, 11., Weight::Medium),
+                    Rect { y: slot.y + t.px(23.), h: t.px(14.), ..slot },
                     HAlign::Center,
                 );
             } else {
-                cx.line(&label, sans(t, 16., Weight::SemiBold), slot, HAlign::Center);
+                cx.line(&main, sans(t, 16., Weight::SemiBold), slot, HAlign::Center);
             }
             cx.line(
                 "Your current goal applies to past days and streaks.",
                 sans(t, 10., Weight::Regular).gray(INK2),
-                Rect::new(r.x, r.y + t.px(72.), r.w, t.px(18.)),
+                Rect::new(r.x, r.y + t.px(88.), r.w, t.px(12.)),
                 HAlign::Left,
             );
         } else {
@@ -365,9 +382,15 @@ impl Overview {
             cx.line(&longest, sans(t, 11., Weight::Regular).gray(INK2), row, HAlign::Right);
         }
         if failed.is_some() {
-            let notice = Rect::new(r.x + t.px(148.), r.y + t.px(30.), (r.w - t.px(192.)).max(0), t.px(42.));
+            let notice = Rect::new(r.x, r.y - t.px(44.), r.w, t.px(44.));
             cx.fill(notice, PAPER);
-            cx.paragraph("Couldn’t save the goal.", sans(t, 10., Weight::Regular), notice, HAlign::Left);
+            cx.canvas.stroke_rounded_rect(notice, 0., t.hairline as f32, INK);
+            cx.line(
+                "Couldn’t save the goal.",
+                sans(t, 11., Weight::Regular),
+                Rect::new(notice.x + t.px(12.), notice.y, notice.w - t.px(68.), notice.h),
+                HAlign::Left,
+            );
             cx.line("Retry", sans(t, 11., Weight::SemiBold), self.retry_rect, HAlign::Center);
         }
     }
@@ -400,12 +423,20 @@ pub fn period_label(p: Period) -> String {
         Span::AllTime => format!("{y1} – {y2}"),
     }
 }
-fn chart(cx: &mut DrawCx, r: Rect, h: &History, p: Period, wide: bool, partial: bool) {
+fn chart(cx: &mut DrawCx, r: Rect, h: &History, p: Period, wide: bool, partial: bool, status: Option<&str>) {
     let t = cx.theme;
     let bars = h.bars(p);
     if bars.is_empty() {
         return;
     }
+    let status_h = if let Some(message) = status {
+        let style = sans(t, 10., Weight::Regular).leading(1.2);
+        let height = cx.text.measure(message, style, Some(r.w as f32)).1.ceil() as i32;
+        cx.paragraph(message, style, Rect { h: height, ..r }, HAlign::Left);
+        height + t.px(4.)
+    } else {
+        0
+    };
     let has_current =
         bars.iter().any(|b| b.secs > 0 && p.contains(h.today()) && (b.first..=b.last).contains(&h.today()));
     let caption = match p.span {
@@ -415,14 +446,20 @@ fn chart(cx: &mut DrawCx, r: Rect, h: &History, p: Period, wide: bool, partial: 
         Span::AllTime => "Outline: this year so far",
     };
     if has_current {
-        cx.line(caption, sans(t, 10., Weight::Regular).gray(INK2), Rect { h: t.px(16.), ..r }, HAlign::Right);
+        cx.line(
+            caption,
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect { y: r.y + status_h, h: t.px(16.), ..r },
+            HAlign::Right,
+        );
     }
     let max = bars.iter().map(|b| mins(b.secs)).max().unwrap_or(0).max(1);
     let top = max.div_ceil(10) * 10;
     let style = sans(t, 11., Weight::Regular).gray(INK2);
     let gutter = (cx.text.width(&top.to_string(), style).ceil() as i32 + t.px(6.)).max(t.px(24.));
-    let plot = Rect::new(r.x + gutter, r.y + t.px(22.), r.w - gutter, (r.h - t.px(46.)).max(t.px(20.)));
-    cx.line("min", style, Rect::new(r.x, r.y, gutter, t.px(15.)), HAlign::Left);
+    let plot =
+        Rect::new(r.x + gutter, r.y + t.px(22.) + status_h, r.w - gutter, (r.h - t.px(46.) - status_h).max(t.px(20.)));
+    cx.line("min", style, Rect::new(r.x, r.y + status_h, gutter, t.px(15.)), HAlign::Left);
     for n in [0, top / 2, top] {
         let y = plot.bottom() - (u128::from(n) * plot.h as u128 / u128::from(top)) as i32;
         cx.fill(Rect::new(plot.x, y, plot.w, t.hairline), LINE);
