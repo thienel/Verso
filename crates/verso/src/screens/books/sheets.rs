@@ -82,7 +82,7 @@ impl NameSheet {
         let width = t.px(84.);
         let mut submit = Button::control(label, ButtonKind::Primary);
         submit.place(Rect::new(title_rect.right() - width, y, width, t.px(44.)), &t);
-        let mut cancel = Button::control("Cancel", ButtonKind::Text);
+        let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         cancel.place(Rect::new(submit.rect().x - t.px(8.) - width, y, width, t.px(44.)), &t);
         let path = match &operation {
             NameOperation::Create(p) | NameOperation::Rename(p) => p,
@@ -347,6 +347,7 @@ pub(crate) struct ConfirmDelete<T> {
     pub(super) working: bool,
     pub(super) receipt: Option<files::DeleteReceipt>,
     management_title: Option<String>,
+    pub(super) management_intro: Option<String>,
     pub(super) impact: Option<(usize, usize, usize, bool)>,
 }
 impl<T> ConfirmDelete<T> {
@@ -382,6 +383,7 @@ impl<T> ConfirmDelete<T> {
             working: false,
             receipt: None,
             management_title: None,
+            management_intro: None,
             impact: None,
         }
     }
@@ -401,7 +403,7 @@ impl<T> ConfirmDelete<T> {
         let y = rect.bottom() - t.px(54.);
         confirm.delete = Button::control("Delete", ButtonKind::Primary);
         confirm.delete.place(Rect::new(rect.right() - t.px(16.) - width, y, width, t.px(44.)), &t);
-        confirm.cancel = Button::control("Cancel", ButtonKind::Text);
+        confirm.cancel = Button::control("Cancel", ButtonKind::Secondary);
         confirm.cancel.place(Rect::new(confirm.delete.rect().x - t.px(8.) - t.px(72.), y, t.px(72.), t.px(44.)), &t);
         confirm
     }
@@ -418,7 +420,7 @@ impl<T> ConfirmDelete<T> {
             );
             if let Some((books, folders, other, has_folders)) = self.impact.filter(|_| !self.working) {
                 cx.line(
-                    "The confirmed items will be permanently deleted.",
+                    self.management_intro.as_deref().unwrap_or("The selected items will be permanently deleted."),
                     t.body.size(t.px_f32(12.)),
                     Rect { h: t.px(30.), ..self.text },
                     HAlign::Left,

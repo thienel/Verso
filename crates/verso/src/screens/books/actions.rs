@@ -693,6 +693,17 @@ impl Books {
             }
             _ => unreachable!("only folders and selections have their contents counted"),
         };
+        let one = match &request {
+            ConfirmRequest::Item(target) => Some(target),
+            ConfirmRequest::Selection(targets) if targets.len() == 1 => targets.first(),
+            _ => None,
+        };
+        let name = match one {
+            Some(Target::Folder(path)) => Some(collections::name(path)),
+            Some(Target::Book(id)) => self.book(id).map(|b| b.metadata.title.clone()),
+            _ => None,
+        };
+        let intro = name.map(|name| format!("“{name}” will be permanently deleted."));
         let Some(Overlay::Confirm(confirm)) = &mut self.overlay else { return };
         let message = format!(
             "{message}\n\nHidden folder contents and applicable KOReader sidecars are removed. Verso annotations are kept."
@@ -703,6 +714,7 @@ impl Books {
             _ => false,
         };
         let folders = contents.folders + usize::from(matches!(&request, ConfirmRequest::Item(Target::Folder(_))));
+        confirm.management_intro = intro;
         confirm.impact = Some((contents.books, folders, contents.other_files, has_folders));
         confirm.receipt = Some(receipt);
         confirm.finish_counting(request, message);
