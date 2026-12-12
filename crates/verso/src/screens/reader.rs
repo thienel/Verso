@@ -14,6 +14,7 @@ mod book_language;
 mod draw;
 pub(crate) use draw::HomeReading;
 mod end;
+mod finished;
 mod gesture;
 mod image_viewer;
 pub(crate) mod layout;
@@ -218,10 +219,10 @@ pub struct Reader {
     /// What the page or sheet on its way to the screen does to the book's
     /// status, sent from `after_present` once it is there.
     page_status: Option<paging::PageStatus>,
-    /// The next book in the folder, for the end-of-book sheet; filled by
-    /// `Books` from an in-memory library index when opened or when a complete
-    /// snapshot arrives.
+    /// Existing folder/prelayout context, retained across rotation. Finished
+    /// V2 cards come exclusively from the checked worker query.
     next_book: Option<crate::library::Book>,
+    finished_session: finished::FinishedSession,
     /// What to show once the book closes (`take_leave`).
     /// Presented Home context retained only after a successful close barrier.
     closed_home: Option<HomeReading>,
@@ -246,6 +247,7 @@ pub enum Leave {
     Home,
     /// The next book in the folder, from the end-of-book sheet.
     Next(Box<crate::library::Book>),
+    Library(crate::library::collections::LibraryDestination),
 }
 /// What the bars show beyond the page itself: chapter offsets, reading
 /// speed, and the clock and battery as of the last reader redraw.
@@ -545,6 +547,7 @@ impl Reader {
             turned_forward: false,
             page_status: None,
             next_book: None,
+            finished_session: Default::default(),
             leave: Leave::Back,
             closed_home: None,
             stats: ReadingTracker::default(),
@@ -682,6 +685,7 @@ impl Reader {
         self.page_progression = book.metadata.page_progression;
         self.language.title = book.metadata.title.clone();
         self.book_path = Some(book.path.clone());
+        self.finished_session.current = Some(book.clone());
         if book.annotation_id.is_empty() {
             book.annotation_id = book.id.clone();
         }
@@ -700,11 +704,12 @@ impl Reader {
         self.annotations.service =
             Some(crate::annotations::worker::Worker::new(self.store.clone(), book, self.worker.waker(), check));
     }
-    /// The book after this one in its folder, for the end-of-book sheet.
+    /// Folder/prelayout context retained across rotation. Finished V2 requires
+    /// its own checked Library eligibility; this cache never supplies a card.
     pub fn next_book(&mut self, next: Option<crate::library::Book>) {
         self.next_book = next;
     }
-    /// The next book currently known for the end-of-book sheet, if any.
+    /// Retained folder/prelayout context, independent of Finished eligibility.
     pub fn cached_next_book(&self) -> Option<&crate::library::Book> {
         self.next_book.as_ref()
     }

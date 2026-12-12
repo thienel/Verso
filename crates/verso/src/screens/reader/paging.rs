@@ -108,30 +108,39 @@ impl Reader {
     }
     fn open_end(&mut self, cx: &mut EventCx) {
         self.page_status = Some(PageStatus::End);
+        self.begin_finished();
         self.restore_end(cx.theme);
         cx.redraw();
     }
     pub(super) fn restore_end(&mut self, theme: &Theme) {
-        let next_title = self.next_book.as_ref().map(book_title);
-        let title = if self.metadata.title.is_empty() {
-            self.book_path.as_deref().map(file_title).unwrap_or_default()
-        } else {
-            self.metadata.title.clone()
-        };
+        if self.finished_session.attempts() == 0 {
+            self.begin_finished();
+        }
         // The sheet covers the page: its dwell ends now and counts.
         self.stats.pause(Moment::now());
         let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()));
-        self.overlay =
-            Overlay::End(Box::new(EndSheet::new(theme, self.screen, &title, read, next_title.as_deref()).details(
-                &self.metadata.authors,
-                self.next_book.as_ref().map_or("", |b| b.metadata.authors.as_str()),
-                self.lifecycle_cover.as_ref(),
-            )));
+        let current = self.finished_current();
+        self.overlay = Overlay::End(Box::new(EndSheet::new(
+            theme,
+            self.screen,
+            &current,
+            read,
+            self.finished_session.reply.as_ref(),
+            self.lifecycle_cover.as_ref(),
+            self.finished_session.seq.is_some(),
+        )));
     }
     /// Closes the book for `leave`, unless saving fails.
     pub(super) fn leave_book(&mut self, leave: Leave, cx: &mut EventCx) -> Action {
+        if let Leave::Next(book) = leave {
+            return self.validate_finished_open(*book, cx);
+        }
+        self.close_for_destination(leave, cx)
+    }
+    pub(super) fn close_for_destination(&mut self, leave: Leave, cx: &mut EventCx) -> Action {
         match self.close() {
             Ok(()) => {
+                self.cancel_finished();
                 self.leave = leave;
                 Action::Pop
             }

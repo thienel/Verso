@@ -41,6 +41,7 @@ pub(super) struct Browsing {
     pub overflow: IconButton,
     /// Detached reveal navigation is never sent to the preference writer.
     pub saved_navigation: Option<Navigation>,
+    pub contextual_choices: Option<Choices>,
 }
 impl Browsing {
     pub fn new() -> Self {
@@ -57,6 +58,7 @@ impl Browsing {
             show_empty: false,
             overflow: IconButton::new(Icon::Overflow),
             saved_navigation: None,
+            contextual_choices: None,
         }
     }
 }
@@ -548,6 +550,8 @@ pub struct Resume {
     name: Option<super::sheets::NameResume>,
     navigation: Navigation,
     saved: Option<Navigation>,
+    contextual_choices: Option<Choices>,
+    active_choices: Choices,
     anchor: Option<Target>,
     empty_pages: Vec<(Option<PathBuf>, usize)>,
     search: Option<SearchResume>,
@@ -581,6 +585,8 @@ impl Books {
             },
             navigation: self.navigation.clone(),
             saved: self.browsing.saved_navigation.clone(),
+            contextual_choices: self.browsing.contextual_choices,
+            active_choices: Choices { sort: self.sort, view: self.view },
             anchor: self.visible_target(),
             empty_pages: self.browsing.empty_pages.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             main: self.browsing.main.collection.clone(),
@@ -600,6 +606,11 @@ impl Books {
     pub(super) fn restore_browsing(&mut self, resume: &Resume, t: &Theme) {
         self.navigation = resume.navigation.clone();
         self.browsing.saved_navigation = resume.saved.clone();
+        self.browsing.contextual_choices = resume.contextual_choices;
+        if resume.contextual_choices.is_some() {
+            self.sort = resume.active_choices.sort;
+            self.view = resume.active_choices.view;
+        }
         self.browsing.empty_pages = resume.empty_pages.iter().cloned().collect();
         self.prepare_browsing();
         if let Some(proof) = &resume.empty_proof

@@ -592,6 +592,7 @@ impl Reader {
                 if let Gesture::Swipe { dir, .. } = g
                     && dir == back_dir
                 {
+                    self.cancel_finished();
                     self.overlay = Overlay::None;
                     cx.redraw();
                     self.step(-1, cx);
@@ -603,8 +604,12 @@ impl Reader {
                     cx.redraw();
                 }
                 match event {
-                    Some(EndEvent::Close) => self.overlay = Overlay::None,
+                    Some(EndEvent::Close) => {
+                        self.cancel_finished();
+                        self.overlay = Overlay::None;
+                    }
                     Some(EndEvent::Undo) => {
+                        self.cancel_finished();
                         self.overlay = Overlay::None;
                         self.page_status = None;
                         self.finished = false;
@@ -613,10 +618,14 @@ impl Reader {
                         self.persistence.status(Status::Unfinished(crate::update::unix_now()));
                     }
                     Some(EndEvent::Home) => return self.leave_book(Leave::Home, cx),
-                    Some(EndEvent::Next) => {
-                        let leave = self.next_book.clone().map_or(Leave::Home, |b| Leave::Next(Box::new(b)));
-                        return self.leave_book(leave, cx);
+                    Some(EndEvent::Next(i)) => {
+                        if let Some(book) =
+                            self.finished_session.reply.as_ref().and_then(|r| r.selection.books.get(i)).cloned()
+                        {
+                            return self.leave_book(Leave::Next(Box::new(book)), cx);
+                        }
                     }
+                    Some(EndEvent::Library(destination)) => return self.leave_book(Leave::Library(destination), cx),
                     None => {}
                 }
             }

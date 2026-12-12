@@ -357,3 +357,58 @@ fn refined_search_shares_header_targets_hides_footer_and_keeps_transient_scope()
     }
     Ok(())
 }
+
+#[test]
+fn finished_context_preserves_preferences_pages_and_restores_through_home_and_normal_library() -> anyhow::Result<()> {
+    use crate::library::collections::LibraryDestination;
+    let (mut books, store, root, t, screen) = hybrid("finished-context")?;
+    books.home_active = false;
+    books.navigation.browse = Browse::Genres;
+    books.navigation.group = Some("saved-genre".into());
+    books.navigation.set_page(3);
+    books.navigation.group = None;
+    books.navigation.set_page(2);
+    books.sort = Sort::Title;
+    let saved = books.navigation.clone();
+    let choices = Choices { sort: books.sort, view: books.view };
+    books.navigation_unsaved = true;
+    books.persist_navigation();
+    books.flush_navigation();
+    let disk_nav = std::fs::read(store.root().join("library-navigation.json"))?;
+    let disk_settings = std::fs::read(store.root().join("settings.json"))?;
+    for destination in [
+        LibraryDestination::Series("saga".into()),
+        LibraryDestination::Author("author".into()),
+        LibraryDestination::Root,
+    ] {
+        with_cx(&t, screen, |cx| books.enter_contextual_library(destination.clone(), cx));
+        assert_eq!(books.pager.page, 0);
+        assert_eq!(books.browsing.saved_navigation.as_ref(), Some(&saved));
+        books.navigation.set_page(4);
+        with_cx(&t, screen, |cx| {
+            books.set_sort(Sort::Series, cx);
+            books.set_view(LibraryView::List, cx);
+        });
+        books.persist_navigation();
+        books.flush_navigation();
+        assert_eq!(std::fs::read(store.root().join("library-navigation.json"))?, disk_nav);
+        assert_eq!(std::fs::read(store.root().join("settings.json"))?, disk_settings);
+        // Rotation preserves the active transient context and saved preference independently.
+        let resume = books.browsing_resume().unwrap();
+        books.restore_browsing(&resume, &t);
+        assert_eq!(books.browsing.contextual_choices, Some(choices));
+        if !matches!(destination, LibraryDestination::Root) {
+            books.navigation.group = None;
+            assert_eq!(books.navigation.page(), 0, "Back's semantic overview starts independently");
+        }
+        with_cx(&t, screen, |cx| books.open_home(cx));
+        assert_eq!(books.navigation, saved);
+        assert_eq!((books.sort, books.view), (choices.sort, choices.view));
+        with_cx(&t, screen, |cx| books.open_library(cx));
+        assert_eq!(books.navigation.page(), 0, "normal entry still applies A08");
+        books.navigation = saved.clone();
+    }
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

@@ -29,6 +29,10 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 mod background;
 mod cover_work;
+mod finished;
+#[cfg(test)]
+pub(crate) use finished::fixture_reply;
+pub use finished::{FinishedReply, FinishedRequest};
 mod scan;
 mod types;
 mod warm;

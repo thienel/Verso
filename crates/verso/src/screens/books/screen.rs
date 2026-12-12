@@ -591,7 +591,16 @@ impl Screen for Books {
             cx.toast(error, None);
         }
         if let Some(reader) = &mut self.reader {
-            return reader.on_tick(cx);
+            // Finished's checked direct-open reply completes asynchronously.
+            // Reader is embedded in Books, so Pop returns through this owner,
+            // exactly like a synchronous Reader gesture, before opening Next.
+            return match reader.on_tick(cx) {
+                Action::Pop => {
+                    self.returned(cx);
+                    Action::None
+                }
+                action => action,
+            };
         }
         for pane in [&mut self.browsing.main, &mut self.browsing.empty] {
             if let Some(ticket) = pane.collection.on_tick(cx.now) {

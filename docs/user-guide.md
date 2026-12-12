@@ -605,11 +605,20 @@ a Footnote does not page the note or the book.
   right rail. Orientation changes retain the image state. Close returns to the
   same reading context without creating a Return origin.
 - **End of book:** turning to the last page marks the book **Finished**.
-  Tapping forward once more opens the **Finished** sheet, with **Mark unfinished**, **Next**
-  (the next book in the folder, if there is one) and **Home**. Dismissing the
-  sheet keeps the finished status. Mark unfinished changes the status without
-  moving your place. Home and Next wait for required saves; a failure keeps
-  the book open with **Stay in book** and **Retry saving**.
+  Tapping forward once more opens the **Finished** sheet. Read next offers up to
+  two books, preferring later explicitly numbered books in the same series,
+  then the same authors, physical folder and Library. Unread, Reading and
+  rereading books can qualify, including books removed from Home. Finished,
+  DNF, unavailable and unverifiable books are excluded. Tap a card to open it.
+  Series and Author appear when their collections contain another eligible book;
+  Library opens the root. These visits preserve your ordinary Library preferences.
+  Checking a large or incomplete Library can produce partial results. An empty
+  list normally says “No books to recommend right now.” The all-finished message
+  requires a complete, verified Library with every book Finished.
+  **Mark unfinished** keeps your place. Dismissing the sheet keeps Finished status.
+  Home, cards and Library shortcuts wait for required saves. A failure retains
+  the book and exact destination with **Stay in book** and **Retry saving**.
+
 
 ### Leaving notes out of progress
 

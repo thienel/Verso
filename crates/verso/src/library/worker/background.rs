@@ -34,6 +34,11 @@ impl Background {
         }
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
+            let query = self.channel.lock().finished_request.take();
+            if let Some(request) = query {
+                self.finished_query(request);
+                continue;
+            }
             // State writes are useful even while scanning is paused behind an
             // open book, and must not wait behind an idle worker.
             if let Some(request) = self.channel.take_mark_finished_request() {
@@ -70,6 +75,7 @@ impl Background {
                 while !state.stop
                     && state.mark_finished_requests.is_empty()
                     && state.delete_requests.is_empty()
+                    && state.finished_request.is_none()
                     && state.sleep_cover_request.is_none()
                     && !state.requested
                     && !state.home_requested
@@ -88,6 +94,10 @@ impl Background {
                 }
                 if state.stop {
                     break;
+                }
+                if state.finished_request.is_some() {
+                    drop(state);
+                    continue;
                 }
                 let changes = std::mem::take(&mut state.changes);
                 // With the folders: a request made once the lock is released

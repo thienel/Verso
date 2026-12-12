@@ -94,6 +94,7 @@ impl Navigation {
 
 /// Application collection context, never a document-level Return origin.
 #[cfg_attr(not(test), allow(dead_code))] // I4.6.F save-barrier destination
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryDestination {
     Root,
     Author(String),

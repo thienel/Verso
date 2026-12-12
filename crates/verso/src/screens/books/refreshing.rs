@@ -369,6 +369,7 @@ impl Books {
             self.navigation_failed(anyhow::anyhow!("Couldn't save library navigation: {e:#}"));
         }
         if std::mem::take(&mut self.choices_unsaved)
+            && self.browsing.contextual_choices.is_none()
             && let Err(e) = self.navigation_writer.save_choices(Choices { sort: self.sort, view: self.view })
         {
             self.navigation_failed(anyhow::anyhow!("Couldn't save the sort and view: {e:#}"));

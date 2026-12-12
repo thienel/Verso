@@ -214,7 +214,7 @@ impl Books {
     }
     /// Goes to the top of `browse` on page one; nested parent pages stay independent.
     pub(super) fn set_browse(&mut self, browse: Browse, cx: &mut EventCx) {
-        if browse == self.navigation.browse && self.is_top_level() {
+        if self.browsing.contextual_choices.is_none() && browse == self.navigation.browse && self.is_top_level() {
             return;
         }
         log::info!("browse by: {browse:?}");
@@ -224,6 +224,7 @@ impl Books {
         if let Some(saved) = self.browsing.saved_navigation.take() {
             self.navigation = saved;
         }
+        self.restore_contextual_library(cx.theme);
         self.navigation.browse = browse;
         (self.navigation.group, self.navigation.series) = (None, None);
         if browse == Browse::Folders {

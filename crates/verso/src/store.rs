@@ -214,6 +214,9 @@ pub struct Store {
     /// Counts external book-state writes through this store and its clones, so
     /// the position writer knows when to re-read its cached `BookState`.
     book_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Query seqlock for authoritative writes, including the position FIFO.
+    /// Odd means a write is in flight; even identifies a completed read generation.
+    book_reads_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Each removed book record and the `book_saves` count its removal made,
     /// so a position writer opened before it knows not to bring it back.
     removed_books: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
@@ -294,6 +297,7 @@ impl Store {
             settings_cache: Default::default(),
             settings_write: Default::default(),
             book_saves: Default::default(),
+            book_reads_revision: Default::default(),
             removed_books: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
@@ -549,6 +553,25 @@ impl Store {
     pub(crate) fn book_checked(&self, id: &str) -> Result<BookState> {
         Ok(read_checked(&self.book_path(id))?.unwrap_or_default())
     }
+    /// Bounded, non-mutating checked state read. None means genuinely absent;
+    /// corrupt, unreadable, oversized or redirected records remain errors.
+    pub(crate) fn recommendation_state(&self, id: &str) -> Result<Option<BookState>> {
+        use std::io::Read;
+        let path = self.book_path(id);
+        anyhow::ensure!(verso_update::identity::writable(&path), "redirected state record");
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let mut bytes = Vec::new();
+        file.take(256 * 1024 + 1).read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() <= 256 * 1024, "state exceeds query budget");
+        Ok(Some(serde_json::from_slice(&bytes)?))
+    }
+    pub(crate) fn reading_revision(&self) -> u64 {
+        self.book_reads_revision.load(std::sync::atomic::Ordering::Acquire)
+    }
     /// A book's state to change and save again (see `read_to_edit`).
     pub(crate) fn book_to_edit(&self, id: &str) -> Result<BookState> {
         #[cfg(test)]
@@ -585,7 +608,10 @@ impl Store {
     /// Writes authoritative `books/<id>.json` under `lock_books`. Derived
     /// Home caches are the caller's (`sync_home`, after letting go).
     pub(crate) fn write_book(&self, _lock: &BookWrite, id: &str, s: &BookState) -> Result<()> {
-        atomic(&self.book_path(id), s)
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let result = atomic(&self.book_path(id), s);
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+        result
     }
     /// Updates derived `home.json` and `opened.json` for a book whose state is
     /// already durable. Failures only log: a rebuildable display cache must
@@ -742,14 +768,17 @@ impl Store {
             return Ok(());
         }
         let _lock = self.lock_books();
-        match std::fs::remove_file(self.book_path(id)) {
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let result = match std::fs::remove_file(self.book_path(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
                 let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
                 self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
                 Ok(())
             }
-        }
+        };
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+        result
     }
     /// Whether `id`'s record was removed after `book_saves` read `since`.
     pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
@@ -1024,6 +1053,7 @@ impl Store {
             settings_cache: Default::default(),
             settings_write: Default::default(),
             book_saves: Default::default(),
+            book_reads_revision: Default::default(),
             removed_books: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
