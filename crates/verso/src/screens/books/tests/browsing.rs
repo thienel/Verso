@@ -401,6 +401,13 @@ fn finished_context_preserves_preferences_pages_and_restores_through_home_and_no
             books.navigation.group = None;
             assert_eq!(books.navigation.page(), 0, "Back's semantic overview starts independently");
         }
+        with_cx(&t, screen, |cx| books.set_browse(Browse::Books, cx));
+        assert!(books.browsing.contextual_choices.is_some());
+        assert_eq!(books.browsing.saved_navigation.as_ref(), Some(&saved));
+        books.persist_navigation();
+        books.flush_navigation();
+        assert_eq!(std::fs::read(store.root().join("library-navigation.json"))?, disk_nav);
+        assert_eq!(std::fs::read(store.root().join("settings.json"))?, disk_settings);
         with_cx(&t, screen, |cx| books.open_home(cx));
         assert_eq!(books.navigation, saved);
         assert_eq!((books.sort, books.view), (choices.sort, choices.view));
