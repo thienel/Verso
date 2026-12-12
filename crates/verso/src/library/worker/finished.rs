@@ -1,6 +1,9 @@
 //! Bounded, read-only Finished queries on the existing Library thread, including
 //! while Reader pauses scan/cover/warm work. One coalescing request/result. No
 //! index clone, directory enumeration, source metadata parse or derived Home read.
+//! Published Series/Author/physical-folder membership precedes Library fallback;
+//! only visited members are ranked. Oversized pools or missing published groups
+//! cannot establish global ranking or complete Library knowledge.
 //! Limits: 1024 index records, 64 roots, 8 MiB inspected metadata, 16 state reads
 //! per batch, 256 KiB/state, 64 KiB/metadata record (64 creators/subjects),
 //! two bounded cached PNGs and a 1.5 s cooperative deadline. Blocking filesystem
@@ -122,9 +125,62 @@ fn available(book: &Book) -> bool {
         && std::fs::File::open(&book.path).is_ok()
         && std::fs::metadata(&book.path).is_ok_and(|m| m.is_file() && stamp(&m).is_ok_and(|s| s == book.stamp))
 }
+fn query_exhausted(started: Instant, reads: usize, bytes: usize) -> bool {
+    started.elapsed() >= Duration::from_millis(1500) || reads >= BOOK_LIMIT || bytes > METADATA_LIMIT
+}
+
+/// Existing publication-owned membership is visited before Library enumeration.
+/// Both membership visits and retained distinct positions are capped at 1024.
+fn discovery_order(state: &Shared, index: Option<&LibraryIndex>, current: &Book) -> Vec<usize> {
+    let Some(index) = index else { return Vec::new() };
+    let mut order = Vec::new();
+    let mut seen = HashSet::new();
+    let mut visits = 0;
+    let mut add = |items: &mut dyn Iterator<Item = usize>| {
+        for i in items.take(BOOK_LIMIT - visits) {
+            visits += 1;
+            if seen.insert(i) {
+                order.push(i);
+            }
+        }
+    };
+    if let Some(groups) = &state.finished_groups {
+        if let Some(group) = groups::explicit_series_key(current)
+            .and_then(|key| state.finished_series.get(&key))
+            .and_then(|i| groups.series.get(*i))
+        {
+            let start = super::super::finished::index(current).map_or(0, |n| {
+                group.books.partition_point(|i| {
+                    index
+                        .books
+                        .get(*i)
+                        .filter(|b| b.metadata.series_index.len() <= 64 * 1024)
+                        .and_then(|b| sort::parse_number(&b.metadata.series_index))
+                        .is_some_and(|v| v <= (n, 0))
+                })
+            });
+            add(&mut group.books[start..].iter().copied());
+        }
+        for (name, _) in groups::creators(current).into_iter().take(64) {
+            if let Some(group) =
+                state.finished_authors.get(&groups::author_key(name)).and_then(|i| groups.authors.get(*i))
+            {
+                add(&mut group.all_books());
+            }
+        }
+    }
+    if let Some(folder) = current.path.parent().and_then(|p| state.finished_collections.as_ref()?.folders.get(p)) {
+        add(&mut folder.indices.iter().copied());
+    }
+    add(&mut (0..index.books.len()));
+    order
+}
+
 impl Background {
     pub(super) fn finished_query(&self, request: FinishedRequest) {
         let started = Instant::now();
+        #[cfg(test)]
+        let started = self.channel.lock().finished_started_override.take().unwrap_or(started);
         let (token, index, complete) = {
             let state = self.channel.lock();
             let status = &state.query_status;
@@ -173,9 +229,12 @@ impl Background {
             })
             .cloned();
         let current = completed.clone().unwrap_or(request.current);
+
         let current_ok = current.metadata.creators.len() <= 64 && current.metadata.subjects.len() <= 64;
         let mut bytes = if current_ok { metadata_bytes(&current) } else { METADATA_LIMIT + 1 };
         let current_ok = current_ok && bytes <= 64 * 1024;
+        let order =
+            if current_ok { discovery_order(&self.channel.lock(), index.as_deref(), &current) } else { Vec::new() };
         let mut selector = if current_ok { Selector::new(current) } else { Selector::unverified(current) };
         let mut proof =
             complete && completed.is_some() && bytes <= 64 * 1024 && token.roots.len() <= 64 && !token.roots.is_empty();
@@ -195,7 +254,8 @@ impl Background {
                     incomplete = true;
                 }
             }
-            for book in index.books.iter().take(BOOK_LIMIT) {
+            for position in order {
+                let Some(book) = index.books.get(position) else { continue };
                 let state = self.channel.lock();
                 if state.stop || state.finished_seq != request.seq {
                     return;
@@ -211,7 +271,7 @@ impl Background {
                 if stale
                     || bytes > METADATA_LIMIT
                     || metadata_bytes(book) > 64 * 1024
-                    || started.elapsed() >= Duration::from_millis(1500)
+                    || query_exhausted(started, reads, bytes)
                     || token.roots.len() > 64
                 {
                     incomplete = true;
@@ -508,6 +568,8 @@ mod tests {
                 ..Default::default()
             };
             index.books = (0..BOOK_LIMIT + 1).map(|i| sample_book(&format!("outside-{i}"))).collect();
+            s.finished_groups = None;
+            s.finished_collections = None;
             s.current = Some(Arc::new(index));
             s.publication += 1;
         }
@@ -515,5 +577,78 @@ mod tests {
         assert_eq!(r.inspected, BOOK_LIMIT);
         assert!(r.selection.incomplete && !r.selection.all_finished);
         assert!(r.reads <= BOOK_LIMIT);
+    }
+    #[test]
+    fn late_priority_members_precede_library_prefix_and_exhaustion_stays_partial() {
+        let mut f = Fixture::new();
+        f.books[0].metadata.series = "Saga".into();
+        f.books[0].metadata.series_index = "1".into();
+        f.books[0].metadata.authors = "Ann".into();
+        let mut index = LibraryIndex { books: vec![f.books[0].clone()], ..Default::default() };
+        for i in 0..1100 {
+            let mut b = f.books[1].clone();
+            b.id = format!("prefix-{i}");
+            b.path = b.path.parent().unwrap().join("Other").join(format!("{i}.md"));
+            index.books.push(b);
+        }
+        let mut series = f.books[1].clone();
+        series.metadata.series = "Saga".into();
+        series.metadata.series_index = "2".into();
+        let mut author = f.books[2].clone();
+        author.metadata.authors = "Ann".into();
+        index.books.extend([series.clone(), author.clone(), f.books[3].clone()]);
+        let tree = Arc::new(Collections::from_index(&index, &f.worker.state().wanted));
+        let groups = Arc::new(Groups::build(&index, &tree));
+        {
+            let mut state = f.worker.state();
+            state.finished_series = groups.series.iter().enumerate().map(|(i, g)| (g.key.clone(), i)).collect();
+            state.finished_authors = groups.authors.iter().enumerate().map(|(i, g)| (g.key.clone(), i)).collect();
+            state.finished_groups = Some(groups);
+            state.finished_collections = Some(tree);
+            state.current = Some(Arc::new(index));
+            state.publication += 1;
+        }
+        let r = f.query(None);
+        assert_eq!(r.selection.books.iter().map(|b| &b.id).collect::<Vec<_>>(), [&series.id, &author.id]);
+        assert!(r.selection.incomplete && !r.selection.all_finished);
+        assert!(r.selection.series.is_some() && r.selection.author.is_some());
+        // An unreadable high-priority member cannot create a shortcut.
+        std::fs::create_dir_all(f.store.root().join("books")).unwrap();
+        std::fs::write(f.store.root().join("books").join(format!("{}.json", series.id)), b"bad").unwrap();
+        let r = f.query(None);
+        assert!(r.selection.series.is_none());
+        assert!(r.selection.books.iter().any(|b| b.id == f.books[3].id), "late physical-folder fallback is reachable");
+        {
+            let mut s = f.worker.state();
+            let index = LibraryIndex {
+                books: (0..1100)
+                    .map(|i| {
+                        let mut b = f.books[1].clone();
+                        b.id = format!("read-budget-{i}");
+                        b
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            s.finished_groups = None;
+            s.finished_collections = None;
+            s.current = Some(Arc::new(index));
+            s.publication += 1;
+        }
+        let exhausted = f.query(None);
+        assert_eq!(exhausted.reads, BOOK_LIMIT);
+        assert!(exhausted.selection.incomplete && !exhausted.selection.all_finished);
+        f.worker.state().finished_started_override = Some(Instant::now() - Duration::from_millis(1501));
+        let timed_out = f.query(None);
+        assert_eq!(timed_out.reads, 0);
+        assert!(timed_out.selection.incomplete && !timed_out.selection.all_finished);
+        assert!(
+            timed_out.selection.books.is_empty()
+                && timed_out.selection.series.is_none()
+                && timed_out.selection.author.is_none()
+        );
+        assert!(query_exhausted(Instant::now() - Duration::from_millis(1501), 0, 0));
+        assert!(query_exhausted(Instant::now(), BOOK_LIMIT, 0));
+        assert!(query_exhausted(Instant::now(), 0, METADATA_LIMIT + 1));
     }
 }
