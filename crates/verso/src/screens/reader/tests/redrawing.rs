@@ -109,9 +109,9 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
         app.refresh_all(RefreshMode::Page);
         assert_eq!(app.frame(), vec![Update { rect: screen, mode: RefreshMode::Page }]);
         let first = app.canvas().gray_data().to_vec();
-        for _ in 0..2 {
-            app.on_gesture(Gesture::Down(Point::new(300, 400)));
-            app.on_gesture(Gesture::Tap(Point::new(300, 400)));
+        for p in [Point::new(300, 750), Point::new(300, 400)] {
+            app.on_gesture(Gesture::Down(p));
+            app.on_gesture(Gesture::Tap(p));
             assert!(!app.frame().is_empty());
         }
         assert_eq!(app.canvas().gray_data(), first);
@@ -285,7 +285,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     assert_eq!(r.shown.as_ref().unwrap().number, 1);
     assert_eq!(cx.forced.len(), 1);
     *cx.needs_redraw = false;
-    r.on_gesture(Gesture::Tap(Point::new(636, 848)), &mut cx);
+    r.on_gesture(Gesture::Tap(Point::new(636, 1600)), &mut cx);
     assert!(*cx.needs_redraw);
     let slider = match &r.overlay {
         Overlay::Menu(menu) => menu.progress.rect(),

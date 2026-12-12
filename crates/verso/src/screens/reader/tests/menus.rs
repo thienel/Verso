@@ -86,7 +86,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     test_cx(&theme, |cx| {
         r.begin_batch();
         r.on_gesture(Gesture::Tap(forward), cx);
-        r.on_gesture(Gesture::Tap(crate::geom::Point::new(300, 400)), cx);
+        r.on_gesture(Gesture::Tap(crate::geom::Point::new(300, 750)), cx);
         r.finish_batch(cx);
         assert_eq!(r.shown.as_ref().unwrap().number, 10);
         assert!(matches!(r.overlay, Overlay::Menu(_)));

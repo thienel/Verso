@@ -415,11 +415,11 @@ open until saving succeeds; memory retention does not protect against power loss
 
 ### Turning pages and menus
 
-- **Tap zones** (**Settings → Reading → Tap zones**): in every layout, the box
-  in the centre opens the **Reader Menu**, and the rest of the screen turns
-  pages:
-  - **Standard** (default): the left 30% of the screen goes back, and the right,
-    top and bottom go forward.
+- **Tap zones** (**Settings → Reading → Reading controls**): tap top center for
+  the **Top Drawer**, or bottom center for the **Reader Menu**. Both regions cover
+  the middle 60% of the screen width and the top or bottom 15% of its height.
+  The rest of the screen, including its center and side strips, turns pages:
+  - **Standard** (default): the left 30% goes back; the remaining 70% goes forward.
   - **Left-handed**: the right 30% goes back, and the rest goes forward.
   - **Halves**: the left half goes back, and the right half goes forward.
 - **Swipes:** swipe left for the next page and right for the previous one.
@@ -1174,8 +1174,9 @@ are accessed in the Reader and do not appear in Settings search.
 
 **Reading controls** has Standard, Left-handed and Halves tap zones, a preview,
 and the bookmark gesture. Page-button swapping appears only on devices with
-page buttons. The central Menu zone takes precedence over page turning. Turning
-off the corner gesture keeps saved bookmarks and their Notes access.
+page buttons. The centered top and bottom regions open their menus; other
+eligible taps follow the preset. Turning off the corner gesture keeps saved
+bookmarks and their Notes access.
 
 **Highlight defaults** chooses Highlight, Underline or Strikethrough for future
 highlights. Existing annotations keep their style. Color choices appear only on

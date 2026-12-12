@@ -49,7 +49,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     tap(&mut r, 550, 30);
     assert_eq!(r.bars.speed.samples, 6);
     test_cx(&theme, |cx| {
-        r.on_gesture(Gesture::Tap(Point::new(300, 400)), cx);
+        r.on_gesture(Gesture::Tap(Point::new(300, 750)), cx);
     });
     assert!(matches!(r.overlay, Overlay::Menu(_)));
     r.overlay = Overlay::None;
@@ -118,7 +118,7 @@ fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Resul
     r.track_reading(moment(0));
     // The menu, then the Top Drawer (or a prompt) over the page.
     test_cx(&theme, |cx| {
-        r.on_gesture(Gesture::Tap(Point::new(300, 400)), cx);
+        r.on_gesture(Gesture::Tap(Point::new(300, 750)), cx);
     });
     assert!(matches!(r.overlay, Overlay::Menu(_)));
     r.track_reading(moment(20));

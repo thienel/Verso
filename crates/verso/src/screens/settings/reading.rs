@@ -181,29 +181,40 @@ impl Page for PagesPage {
 fn diagram(cx: &mut DrawCx, rect: Rect, zones: TapZones, bookmark: bool) {
     let t = cx.theme;
     let previous = zones.back(rect, false);
-    let menu = TapZones::menu(rect);
+    let next = if previous.x == rect.x { rect.split_left(previous.w).1 } else { rect.split_right(previous.w).1 };
     cx.fill(rect, PAPER);
     cx.fill(previous, crate::ui::theme::ROW);
-    cx.fill(menu, PAPER);
+    cx.fill(
+        Rect::new(if previous.x == rect.x { previous.right() } else { previous.x }, rect.y, t.px(1.), rect.h),
+        RULE,
+    );
+    let style = t.text(TypeRole::Body).size(t.px_f32(9.));
+    cx.line("Prev", style, previous, HAlign::Center);
+    cx.line("Next", style, next, HAlign::Center);
+    for (region, words) in [(TapZones::drawer(rect), ["Top", "Drawer"]), (TapZones::menu(rect), ["Reading", "Menu"])] {
+        cx.fill(region, RULE);
+        cx.canvas.stroke_rounded_rect(region, 0., t.px_f32(1.), crate::ui::theme::DIVIDER);
+        if rect.w > rect.h {
+            cx.line(&words.join(" "), style, region, HAlign::Center);
+        } else {
+            let (top, bottom) = region.split_top(region.h / 2);
+            // Two unchanged 9px lines share the narrow portrait region.
+            let center = region.center().y;
+            cx.line(words[0], style, Rect { y: center - t.px(9.), h: t.px(9.), ..top }, HAlign::Center);
+            cx.line(words[1], style, Rect { y: center, h: t.px(9.), ..bottom }, HAlign::Center);
+        }
+    }
     cx.canvas.stroke_rounded_rect(rect, t.px_f32(2.), t.px_f32(1.), INK);
-    cx.canvas.stroke_rounded_rect(menu, t.px_f32(2.), t.px_f32(1.), INK);
-    let picker = rect.w <= t.px(112.);
-    let size = if picker { if rect.w > rect.h { 8. } else { 7. } } else { 9. };
-    let style = t.text(TypeRole::Body).size(t.px_f32(size));
-    let label_band = Rect::new(rect.x, rect.y + rect.h * 7 / 10, rect.w, rect.h * 2 / 10);
-    let next = if previous.x == rect.x { rect.split_left(previous.w).1 } else { rect.split_right(previous.w).1 };
-    cx.line("Previous", style, Rect { x: previous.x, w: previous.w, ..label_band }, HAlign::Center);
-    cx.line("Next", style, Rect { x: next.x, w: next.w, ..label_band }, HAlign::Center);
-    cx.line("Menu", style, menu, HAlign::Center);
     if bookmark {
         let size = rect.w * 12 / 100;
         let corner = Rect::new(rect.right() - size, rect.y, size, size);
         cx.fill(corner, PAPER);
-        cx.canvas.stroke_rounded_rect(corner, 0., t.px_f32(1.), INK);
+        cx.canvas.stroke_rounded_rect(corner, 0., t.px_f32(1.), crate::ui::theme::DIVIDER);
         cx.icon(Icon::Bookmark, corner, size * 4 / 5, INK);
     }
 }
 
+/// Picker-local presentation; the shared Sheet retains touch/dismissal ownership.
 struct ZonesPicker {
     sheet: Sheet,
     rows: [Rect; 3],
@@ -212,19 +223,32 @@ struct ZonesPicker {
 impl ZonesPicker {
     fn new(screen: Rect, t: &Theme) -> Self {
         let landscape = screen.w > screen.h;
-        let sheet =
-            Sheet::docked(t.px(if landscape { 344. } else { 458. }), screen, ReferenceViewport::new(screen), true)
-                .expect("approved Tap zones picker fits reference viewport");
+        let sheet = Sheet::docked(t.px(227.), screen, ReferenceViewport::new(screen), true)
+            .expect("approved Tap zones picker fits reference viewport");
         let rect = sheet.rect();
+        let left = rect.x + t.px(16.);
+        let right = rect.right() - t.px(16.);
+        let top = rect.y + t.px(32.);
+        let bottom = rect.bottom() - t.px(6.);
         let rows = std::array::from_fn(|i| {
-            Rect::new(
-                rect.x + t.px(16.),
-                rect.y + t.px(46. + i as f32 * if landscape { 92. } else { 128. }),
-                rect.w - t.px(32.),
-                t.px(if landscape { 92. } else { 128. }),
-            )
+            if landscape {
+                let y = top + (bottom - top) * i as i32 / 3;
+                let end = top + (bottom - top) * (i + 1) as i32 / 3;
+                Rect::new(left, y, right - left, end - y)
+            } else {
+                let x = left + (right - left) * i as i32 / 3;
+                let end = left + (right - left) * (i + 1) as i32 / 3;
+                Rect::new(x, top, end - x, bottom - top)
+            }
         });
         Self { sheet, rows, pressed: std::array::from_fn(|_| Press::default()) }
+    }
+    fn picture(row: Rect, landscape: bool, t: &Theme) -> Rect {
+        if landscape {
+            Rect::new(row.right() - t.px(12. + 112.), row.center().y - t.px(84.) / 2, t.px(112.), t.px(84.))
+        } else {
+            Rect::new(row.center().x - t.px(104.) / 2, row.y + t.px(8.), t.px(104.), t.px(104. * 4. / 3.))
+        }
     }
 }
 
@@ -296,9 +320,9 @@ impl Page for TapZonesPage {
         let note = Rect::new(picture.right() + t.px(16.), rect.y, rect.right() - picture.right() - t.px(16.), rect.h);
         cx.paragraph(
             if s.bookmark_corner {
-                "Swipe to turn pages.\n\nTap the top-right corner to bookmark."
+                "Tap top center for Top Drawer; bottom center for Reading Menu.\n\nSwipe to turn pages.\n\nTap the top-right corner to bookmark."
             } else {
-                "Swipe to turn pages.\n\nBookmark gesture is off."
+                "Tap top center for Top Drawer; bottom center for Reading Menu.\n\nSwipe to turn pages.\n\nBookmark off: that corner turns pages."
             },
             t.text(TypeRole::Secondary).leading(1.5),
             note,
@@ -315,43 +339,39 @@ impl Page for TapZonesPage {
         let rect = picker.sheet.rect();
         cx.line(
             "Tap zones",
-            t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(20.)),
-            Rect::new(rect.x + t.px(16.), rect.y + t.px(12.), rect.w - t.px(32.), t.px(28.)),
+            t.text(TypeRole::Body).weight(Weight::SemiBold).size(t.px_f32(13.)),
+            Rect::new(rect.x + t.px(16.), rect.y + t.px(6.), rect.w - t.px(32.), t.px(22.)),
             HAlign::Left,
         );
         let landscape = self.screen.w > self.screen.h;
-        let bookmark = self.store.settings().bookmark_corner;
+        let settings = self.store.settings();
         for (i, &row) in picker.rows.iter().enumerate() {
-            let selected = self.store.settings().tap_zones == TapZones::ALL[i];
-            if selected {
-                cx.fill(row, crate::ui::theme::ROW);
-            }
-            cx.line(
-                ZONE_NAMES[i],
-                t.text(TypeRole::Body).weight(if selected { Weight::SemiBold } else { Weight::Regular }),
-                Rect { w: row.w - t.px(if landscape { 124. } else { 102. }), ..row },
-                HAlign::Left,
-            );
-            let picture = Rect::new(
-                row.right() - t.px(if landscape { 112. } else { 90. }),
-                row.y + t.px(4.),
-                t.px(if landscape { 112. } else { 90. }),
-                t.px(if landscape { 84. } else { 120. }),
-            );
-            diagram(cx, picture, TapZones::ALL[i], bookmark);
-            cx.hline(row.bottom(), row.x, row.right(), t.px(1.), RULE);
-        }
-        let bottom = picker.rows[2].bottom() + t.px(6.);
-        cx.line(
-            if bookmark {
-                "Corner bookmark on · Swipe to turn pages."
+            let selected = settings.tap_zones == TapZones::ALL[i];
+            let picture = ZonesPicker::picture(row, landscape, t);
+            let style = t.text(TypeRole::Body).size(t.px_f32(13.)).weight(if selected {
+                Weight::SemiBold
             } else {
-                "Corner bookmark off · Swipe to turn pages."
-            },
-            t.text(TypeRole::Secondary).size(t.px_f32(11.)),
-            Rect::new(rect.x + t.px(16.), bottom, rect.w - t.px(32.), t.px(20.)),
-            HAlign::Left,
-        );
+                Weight::Regular
+            });
+            let label = if landscape {
+                Rect::new(row.x + t.px(12.), row.y, picture.x - row.x - t.px(28.), row.h)
+            } else {
+                Rect::new(row.x, picture.bottom() + t.px(10.), row.w, t.px(18.))
+            };
+            cx.line(ZONE_NAMES[i], style, label, if landscape { HAlign::Left } else { HAlign::Center });
+            diagram(cx, picture, TapZones::ALL[i], settings.bookmark_corner);
+            if landscape {
+                if selected {
+                    cx.fill(Rect::new(row.x, row.y + t.px(12.), t.px(3.), row.h - t.px(24.)), INK);
+                }
+                if i < 2 {
+                    cx.hline(row.bottom(), row.x, row.right(), t.px(1.), RULE);
+                }
+            } else if selected {
+                let width = cx.text.width(ZONE_NAMES[i], style).ceil() as i32;
+                cx.fill(Rect::new(label.center().x - width / 2, label.bottom() + t.px(4.), width, t.px(2.)), INK);
+            }
+        }
         picker.sheet.draw_border(cx);
     }
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {

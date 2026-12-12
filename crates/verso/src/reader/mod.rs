@@ -33,6 +33,7 @@ pub enum Zone {
     Back,
     Forward,
     Menu,
+    TopDrawer,
     /// The top-right corner, when tapping it bookmarks the page.
     Bookmark,
 }
@@ -52,7 +53,7 @@ pub fn bookmark_mark(screen: Rect, side: i32, mm: impl Fn(f32) -> i32) -> Rect {
     let x = if side >= mm(5.0) { screen.right() - side / 2 - w / 2 } else { screen.right() - mm(1.5) - w };
     Rect::new(x, screen.y, w, h)
 }
-/// Where taps turn pages. Every layout keeps the centre box for the menu.
+/// Where taps turn pages outside the centered top/bottom menu regions.
 /// The sides below are for left-to-right books; `back` mirrors them for
 /// right-to-left ones.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,11 +69,20 @@ pub enum TapZones {
 }
 impl TapZones {
     pub const ALL: [TapZones; 3] = [TapZones::Standard, TapZones::Mirrored, TapZones::Halves];
-    /// The menu box in the middle of `screen`.
-    pub fn menu(screen: Rect) -> Rect {
-        Rect::new(screen.x + screen.w * 3 / 10, screen.y + screen.h * 3 / 10, screen.w * 4 / 10, screen.h * 4 / 10)
+    /// Centered top 15% opens the existing Top Drawer. Shared half-open
+    /// boundaries are quantized once from the actual oriented interaction surface.
+    pub fn drawer(screen: Rect) -> Rect {
+        let left = screen.x + screen.w * 20 / 100;
+        let right = screen.x + screen.w * 80 / 100;
+        Rect::new(left, screen.y, right - left, screen.h * 15 / 100)
     }
-    /// The area that goes back (forward is everything else outside the menu).
+    /// Centered bottom 15% opens the existing Reading Menu.
+    pub fn menu(screen: Rect) -> Rect {
+        let top = screen.y + screen.h * 85 / 100;
+        let drawer = Self::drawer(screen);
+        Rect::new(drawer.x, top, drawer.w, screen.bottom() - top)
+    }
+    /// The area that goes back (forward is everything else outside both menus).
     /// When `rtl` is true, horizontal zones mirror so forward is on the left.
     pub fn back(self, screen: Rect, rtl: bool) -> Rect {
         match (self, rtl) {
@@ -88,6 +98,8 @@ impl TapZones {
 pub fn tap_zone(screen: Rect, p: Point, zones: TapZones, corner: Option<i32>, rtl: bool) -> Zone {
     if corner.is_some_and(|size| bookmark_corner(screen, size).contains(p)) {
         Zone::Bookmark
+    } else if TapZones::drawer(screen).contains(p) {
+        Zone::TopDrawer
     } else if TapZones::menu(screen).contains(p) {
         Zone::Menu
     } else if zones.back(screen, rtl).contains(p) {
@@ -368,61 +380,81 @@ mod tests {
         assert_eq!([r.turn(false, true, true, at(10_000)), r.turn(false, false, true, at(11_000))], [full, page]);
     }
     #[test]
-    fn zones_prioritise_menu_and_leave_forward_accessible_on_both_edges() {
-        let s = Rect::new(0, 0, 1000, 1400);
-        let z = TapZones::Standard;
-        assert_eq!(tap_zone(s, Point::new(500, 700), z, None, false), Zone::Menu);
-        assert_eq!(tap_zone(s, Point::new(200, 700), z, None, false), Zone::Back);
-        assert_eq!(tap_zone(s, Point::new(500, 50), z, None, false), Zone::Forward);
-        assert_eq!(tap_zone(s, Point::new(990, 700), z, None, false), Zone::Forward);
-    }
-    #[test]
-    fn mirrored_and_halves_keep_the_menu_in_the_middle() {
-        let s = Rect::new(0, 0, 1000, 1400);
-        for z in TapZones::ALL {
-            assert_eq!(tap_zone(s, Point::new(500, 700), z, None, false), Zone::Menu, "{z:?}");
+    fn presets_keep_explicit_page_directions_and_center_is_no_longer_menu() {
+        let screen = Rect::new(0, 0, 1000, 1400);
+        for (zones, left, center, right) in [
+            (TapZones::Standard, Zone::Back, Zone::Forward, Zone::Forward),
+            (TapZones::Mirrored, Zone::Forward, Zone::Forward, Zone::Back),
+            (TapZones::Halves, Zone::Back, Zone::Forward, Zone::Forward),
+        ] {
+            for (x, expected) in [(100, left), (500, center), (900, right)] {
+                assert_eq!(tap_zone(screen, Point::new(x, 700), zones, None, false), expected);
+            }
+            assert_eq!(tap_zone(screen, Point::new(100, 700), zones, None, true), right);
+            assert_eq!(tap_zone(screen, Point::new(900, 700), zones, None, true), left);
+            assert_eq!(tap_zone(screen, Point::new(500, 50), zones, None, true), Zone::TopDrawer);
+            assert_eq!(tap_zone(screen, Point::new(500, 1350), zones, None, true), Zone::Menu);
         }
-        let m = TapZones::Mirrored;
-        assert_eq!(tap_zone(s, Point::new(200, 700), m, None, false), Zone::Forward);
-        assert_eq!(tap_zone(s, Point::new(800, 700), m, None, false), Zone::Back);
-        assert_eq!(tap_zone(s, Point::new(500, 50), m, None, false), Zone::Forward);
-        let h = TapZones::Halves;
-        assert_eq!(tap_zone(s, Point::new(450, 50), h, None, false), Zone::Back);
-        assert_eq!(tap_zone(s, Point::new(550, 50), h, None, false), Zone::Forward);
-        assert_eq!(tap_zone(s, Point::new(200, 1300), h, None, false), Zone::Back);
     }
     #[test]
-    fn rtl_mirrors_tap_zones_while_keeping_menu_and_bookmark_corner() {
-        let s = Rect::new(0, 0, 1000, 1400);
-        for z in TapZones::ALL {
-            assert_eq!(tap_zone(s, Point::new(500, 700), z, None, true), Zone::Menu, "{z:?}");
-            assert_eq!(tap_zone(s, Point::new(950, 50), z, Some(140), true), Zone::Bookmark, "{z:?}");
-        }
-        assert_eq!(tap_zone(s, Point::new(200, 700), TapZones::Standard, None, true), Zone::Forward);
-        assert_eq!(tap_zone(s, Point::new(800, 700), TapZones::Standard, None, true), Zone::Back);
-        assert_eq!(tap_zone(s, Point::new(500, 50), TapZones::Standard, None, true), Zone::Forward);
-
-        assert_eq!(tap_zone(s, Point::new(200, 700), TapZones::Mirrored, None, true), Zone::Back);
-        assert_eq!(tap_zone(s, Point::new(800, 700), TapZones::Mirrored, None, true), Zone::Forward);
-        assert_eq!(tap_zone(s, Point::new(500, 50), TapZones::Mirrored, None, true), Zone::Forward);
-
-        assert_eq!(tap_zone(s, Point::new(450, 50), TapZones::Halves, None, true), Zone::Forward);
-        assert_eq!(tap_zone(s, Point::new(550, 50), TapZones::Halves, None, true), Zone::Back);
-        assert_eq!(tap_zone(s, Point::new(800, 1300), TapZones::Halves, None, true), Zone::Back);
-    }
-    #[test]
-    fn the_bookmark_corner_takes_the_top_right_square_of_either_page_turn_zone() {
-        let s = Rect::new(0, 0, 1000, 1400);
-        for z in TapZones::ALL {
-            assert_eq!(tap_zone(s, Point::new(950, 50), z, Some(140), false), Zone::Bookmark, "{z:?}");
-            assert_eq!(
-                tap_zone(s, Point::new(950, 50), z, None, false),
-                tap_zone(s, Point::new(950, 700), z, None, false)
-            );
-            // Just outside the square, the page-turn zone is as before.
-            assert_ne!(tap_zone(s, Point::new(850, 50), z, Some(140), false), Zone::Bookmark);
-            assert_ne!(tap_zone(s, Point::new(950, 150), z, Some(140), false), Zone::Bookmark);
-            assert_eq!(tap_zone(s, Point::new(500, 700), z, Some(140), false), Zone::Menu);
+    fn centered_regions_and_bookmark_have_half_open_boundaries_in_both_orientations() {
+        for screen in [Rect::new(13, 27, 1236, 1648), Rect::new(13, 27, 1648, 1236)] {
+            let drawer = TapZones::drawer(screen);
+            let menu = TapZones::menu(screen);
+            for zones in TapZones::ALL {
+                for corner in [None, Some(142)] {
+                    for rtl in [false, true] {
+                        let page = |p| if zones.back(screen, rtl).contains(p) { Zone::Back } else { Zone::Forward };
+                        for (region, owner) in [(drawer, Zone::TopDrawer), (menu, Zone::Menu)] {
+                            for p in [
+                                region.center(),
+                                Point::new(region.x, region.y),
+                                Point::new(region.right() - 1, region.bottom() - 1),
+                            ] {
+                                assert_eq!(tap_zone(screen, p, zones, corner, rtl), owner);
+                            }
+                            for p in [
+                                Point::new(region.x - 1, region.center().y),
+                                Point::new(region.right(), region.center().y),
+                            ] {
+                                assert_eq!(tap_zone(screen, p, zones, corner, rtl), page(p));
+                            }
+                        }
+                        for p in [
+                            screen.center(),
+                            Point::new(drawer.center().x, drawer.bottom()),
+                            Point::new(menu.center().x, menu.y - 1),
+                            Point::new(screen.x, screen.y),
+                            Point::new(screen.x, screen.bottom() - 1),
+                        ] {
+                            assert_eq!(tap_zone(screen, p, zones, corner, rtl), page(p));
+                        }
+                        let square = bookmark_corner(screen, 142);
+                        assert!(square.intersect(&drawer).is_none());
+                        assert!(square.intersect(&menu).is_none());
+                        for p in [
+                            square.center(),
+                            Point::new(square.x, square.y),
+                            Point::new(square.right() - 1, square.bottom() - 1),
+                        ] {
+                            assert_eq!(
+                                tap_zone(screen, p, zones, corner, rtl),
+                                if corner.is_some() { Zone::Bookmark } else { page(p) }
+                            );
+                        }
+                        for p in [Point::new(square.x - 1, square.y), Point::new(square.center().x, square.bottom())] {
+                            assert_eq!(tap_zone(screen, p, zones, corner, rtl), page(p));
+                        }
+                        let back = zones.back(screen, rtl);
+                        for x in [back.x, back.right() - 1, back.right()] {
+                            let p = Point::new(x, screen.center().y);
+                            if screen.contains(p) {
+                                assert_eq!(tap_zone(screen, p, zones, corner, rtl), page(p));
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     #[test]
