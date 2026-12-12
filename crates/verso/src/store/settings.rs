@@ -349,8 +349,8 @@ impl Settings {
         // R07: exact legacy/off-grid goals survive reads and unrelated writes.
     }
 }
-/// The longest daily reading goal, in minutes: 8 hours. A longer saved one
-/// reads as this.
+/// The largest newly selectable daily goal, in minutes: 8 hours. Exact
+/// larger legacy values remain visible until an explicit directional step.
 pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
