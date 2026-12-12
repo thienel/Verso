@@ -149,6 +149,17 @@ fn main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls() ->
     let counter = b.browsing.main.pagination.geometry.counter;
     assert!(counter.x >= b.home_view.library_card.right());
     assert!(counter.w >= b.library_theme(&t).px(64.));
+    with_cx(&t, screen, |cx| {
+        b.toggle_search(cx);
+        b.edit_search(&TextInput::Insert("Book 1".into()), cx);
+        b.apply_search(cx);
+    });
+    draw(&mut b, &t, screen);
+    assert_eq!(
+        b.browsing.main.pagination.geometry.counter.w,
+        b.library_theme(&t).px(64.),
+        "temporary Search keeps its original centered passive region"
+    );
     drop(b);
     std::fs::remove_dir_all(root)?;
     Ok(())

@@ -360,12 +360,12 @@ impl Screen for Books {
                     } else if self.in_groups() {
                         self.groups_empty_message()
                     } else if !self.is_top_level() {
-                        "This folder is empty".into()
+                        "No supported books in this folder.".into()
                     } else if self.missing_shown() {
                         missing_message(&self.missing_roots)
                     } else {
                         format!(
-                            "No books found in {}.\nAdd books, then tap Refresh.",
+                            "No supported books found in {}.\nAdd books, then choose Library options → Rescan library.",
                             self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
                         )
                     };
