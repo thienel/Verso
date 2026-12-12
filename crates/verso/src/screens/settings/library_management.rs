@@ -90,7 +90,8 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
                     if s.library_progress_style == crate::store::ProgressStyle::Solid { "Solid" } else { "Dotted" },
                 ),
                 Control::Progress => model::Row::link(c.id(), label)
-                    .value(["Page position", "Pages left", "Time left"][s.home_progress_mode.min(2)]),
+                    .value(["Page position", "Pages left", "Time left"][s.home_progress_mode.min(2)])
+                    .keywords(&["page position", "pages left", "time left", "remaining"]),
                 _ => model::Row::link(c.id(), label),
             }
         })
