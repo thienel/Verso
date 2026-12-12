@@ -45,7 +45,7 @@ pub(super) struct Browsing {
 impl Browsing {
     pub fn new() -> Self {
         let mut main = Pane::new(20);
-        main.pagination = UniversalPagination::new(Variant::Compact).with_trailing_dots();
+        main.pagination = UniversalPagination::new(Variant::Compact).with_trailing_dots().with_compact_wrap();
         Self {
             main,
             empty: Pane::new(21),
@@ -243,14 +243,31 @@ impl Books {
             self.header = Rect::default();
             self.grid = library_grid(self.screen, area, self.lead() + self.books.len(), self.view, false, &t);
             if self.view == LibraryView::Tiles && !self.tiles.is_empty() {
-                let dense = self.tiles.len() > 8;
+                let opened = self.navigation.group.is_some();
+                let dense = opened || self.tiles.len() > 8;
                 let inset = t.px(if dense { 8. } else { 12. });
-                let rows = if dense { 3 } else { 2 };
-                let row_h = t.px(if dense { 105. } else { 117. });
+                let row_h = t.px(if opened {
+                    118.
+                } else if dense {
+                    106.
+                } else {
+                    117.
+                });
                 let gap = t.px(if dense { 3. } else { 24. });
-                let h = rows * row_h + (rows - 1) * gap;
-                self.grid = Grid::new(self.lead() + self.books.len(), 4, rows as usize);
-                self.grid.place(Rect { y: area.y + inset, h: h.min(area.h - inset), ..area }, t.px(8.), gap);
+                let rows = crate::ui::layout::whole_capacity((area.h - inset).max(0), row_h, gap).min(if dense {
+                    3
+                } else {
+                    2
+                });
+                let cols =
+                    crate::ui::layout::whole_capacity(area.w, t.px(if landscape { 70. } else { 76. }), t.px(8.)).max(1);
+                self.grid = Grid::new(self.lead() + self.books.len(), cols, rows.max(1));
+                let h = rows as i32 * row_h + (rows.saturating_sub(1)) as i32 * gap;
+                self.grid.place(
+                    if rows == 0 { Rect::default() } else { Rect { y: area.y + inset, h, ..area } },
+                    t.px(8.),
+                    gap,
+                );
             }
             self.browsing.main.slot =
                 dock_slot(self.screen, if self.scanning { None } else { Some(self.grid.paging().pages()) }, &t);

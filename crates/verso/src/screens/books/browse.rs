@@ -220,7 +220,9 @@ impl Books {
         self.end_selection(cx);
         let old_grid = self.grid.rect();
         self.navigation.set_page(self.pager.page);
-        self.browsing.saved_navigation = None;
+        if let Some(saved) = self.browsing.saved_navigation.take() {
+            self.navigation = saved;
+        }
         self.navigation.browse = browse;
         (self.navigation.group, self.navigation.series) = (None, None);
         if browse == Browse::Folders {

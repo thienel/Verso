@@ -279,13 +279,26 @@ impl Books {
         } else if self.search.is_some() {
             Rect::new(cell.x, cell.y, library_theme.px(64.), library_theme.px(96.))
         } else {
-            grid_cover_rect(&self.grid, cell, &library_theme)
+            let mut cover = grid_cover_rect(&self.grid, cell, &library_theme);
+            if self.in_groups() && self.navigation.group.is_some() && !self.tiles.is_empty() {
+                cover.w = library_theme.px(54.);
+                cover.h = library_theme.px(81.);
+            }
+            if self.lead() > 0 {
+                cover.y += library_theme.px(10.);
+            }
+            cover
         }
     }
     /// A folder tile's preview or icon area in `cell`, above its labels; the
     /// same size in every cell, like covers.
     pub(super) fn folder_rect(&self, cell: Rect, parent_line: bool, t: &Theme) -> Rect {
-        grid_folder_rect(&self.grid, cell, parent_line, &self.library_theme(t))
+        let theme = self.library_theme(t);
+        if self.in_groups() {
+            let width = theme.px(if self.navigation.group.is_some() || self.tiles.len() > 8 { 54. } else { 60. });
+            return Rect::new(cell.x, cell.y, width + theme.px(10.), width * 3 / 2 + theme.px(10.));
+        }
+        grid_folder_rect(&self.grid, cell, parent_line, &theme)
     }
     /// The covers on the pages either side of the current one, next page
     /// first, for the prefetcher to decode while this one is on screen.

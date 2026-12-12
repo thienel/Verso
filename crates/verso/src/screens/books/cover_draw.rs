@@ -20,6 +20,36 @@ pub(super) fn draw_finished_badge(cx: &mut DrawCx, cover: Rect) {
     cx.icon(Icon::Check, badge, t.mm(2.4), PAPER);
 }
 
+/// Canonical contrast-backed Library status, using authoritative state only.
+/// Home keeps its separately accepted original badge presentation.
+pub(super) fn draw_library_state(cx: &mut DrawCx, cover: Rect, state: Option<&BookState>) {
+    let Some(state) = state else {
+        return;
+    };
+    let icon = if state.done() {
+        Some(Icon::Check)
+    } else if state.rereading {
+        Some(Icon::Refresh)
+    } else {
+        None
+    };
+    if icon.is_none() && !state.did_not_finish {
+        return;
+    }
+    let t = cx.theme;
+    let h = t.px(17.);
+    let w = if icon.is_some() { h } else { t.px(22.) };
+    let r = Rect::new(cover.right() - t.px(3.) - w, cover.bottom() - t.px(6.) - h, w, h);
+    let radius = if icon.is_some() { h as f32 / 2. } else { t.px_f32(2.) };
+    cx.canvas.fill_rounded_rect(r, radius, INK_FILL);
+    cx.canvas.stroke_rounded_rect(r, radius, t.px_f32(1.), PAPER);
+    if let Some(icon) = icon {
+        cx.icon(icon, r, t.px(if state.done() { 11. } else { 10. }), PAPER);
+    } else {
+        cx.line("DNF", t.caption.size(t.px_f32(7.)).weight(Weight::SemiBold).gray(PAPER), r, HAlign::Center);
+    }
+}
+
 /// A solid pin circle in the top-right corner of a pinned book's cover on Home,
 /// with a paper ring so it shows on dark covers.
 pub(super) fn draw_pinned_badge(cx: &mut DrawCx, cover: Rect) {
@@ -65,7 +95,7 @@ pub(super) fn grid_cover_rect(grid: &Grid, cell: Rect, t: &Theme) -> Rect {
     let (w, h) = grid.base_cell_size();
     let width = (w - t.px(10.)).min((h - t.px(31.)).max(1) * 2 / 3).max(1);
     let height = width * 3 / 2;
-    Rect::new(cell.x, cell.y + t.px(10.), width, height)
+    Rect::new(cell.x, cell.y, width, height)
 }
 
 pub(super) fn grid_folder_rect(grid: &Grid, cell: Rect, _parent_line: bool, t: &Theme) -> Rect {
