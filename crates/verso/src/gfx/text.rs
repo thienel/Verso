@@ -101,6 +101,7 @@ pub enum Weight {
     Regular,
     Medium,
     SemiBold,
+    Navigation,
 }
 
 impl Weight {
@@ -109,6 +110,7 @@ impl Weight {
             Self::Regular => fontdb::Weight::NORMAL,
             Self::Medium => fontdb::Weight::MEDIUM,
             Self::SemiBold => fontdb::Weight::SEMIBOLD,
+            Self::Navigation => fontdb::Weight(650),
         }
     }
 }
