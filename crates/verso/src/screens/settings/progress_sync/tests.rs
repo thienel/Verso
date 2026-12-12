@@ -321,7 +321,8 @@ fn sync_options_disabled_states_and_search() {
     let sync = store.settings().progress_sync;
     assert!(sync.check_on_open && sync.check_on_wake && sync.send_every == 5 && sync.wifi == WifiRule::Battery20);
 
-    // Settings search reaches Sync options and its rows even while sync is Off.
+    // Search follows the actual visible service configuration; hidden Off children
+    // are not reintroduced through a second registry.
     let idx = crate::screens::settings::search::index(&t, screen, &env(&store));
     let pages = |q: &str| {
         crate::screens::settings::search::find(&idx, q)
@@ -329,7 +330,18 @@ fn sync_options_disabled_states_and_search() {
             .map(|i| (idx[i].page, idx[i].row))
             .collect::<Vec<_>>()
     };
-    assert!(pages("sync options").contains(&(PageId::ProgressSyncOptions, None)));
-    assert!(pages("turn wifi on to sync").contains(&(PageId::ProgressSyncOptions, Some("wifi"))));
-    assert!(pages("send while reading").contains(&(PageId::ProgressSyncOptions, Some("send_every"))));
+    assert!(pages("sync options").is_empty());
+    assert!(pages("turn wifi on to sync").is_empty());
+    assert!(pages("send while reading").is_empty());
+    store.update_settings(|s| s.progress_sync.on = true).unwrap();
+    let idx = crate::screens::settings::search::index(&t, screen, &env(&store));
+    let rows = |q: &str| {
+        crate::screens::settings::search::find(&idx, q)
+            .into_iter()
+            .map(|i| (idx[i].page, idx[i].row))
+            .collect::<Vec<_>>()
+    };
+    assert!(rows("sync options").contains(&(PageId::ProgressSync, Some("options"))));
+    assert!(rows("turn wifi on to sync").contains(&(PageId::ProgressSyncOptions, Some("wifi"))));
+    assert!(rows("send while reading").contains(&(PageId::ProgressSyncOptions, Some("send_every"))));
 }

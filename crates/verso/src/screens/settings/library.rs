@@ -73,11 +73,14 @@ pub(super) fn summary(s: &Settings, store: &Store) -> String {
     ])
 }
 
+// Retained legacy import owner for I4.8.B; the accepted 62A screen owns this slice.
+#[allow(dead_code)]
 pub(super) struct LibraryPage {
     env: Env,
     import: Option<ImportSheet>,
 }
 
+#[allow(dead_code)]
 impl LibraryPage {
     pub(super) fn new(env: Env) -> Self {
         Self { env, import: None }

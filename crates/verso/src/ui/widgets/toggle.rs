@@ -50,6 +50,12 @@ impl Toggle {
         self.hit = if self.foundation { self.rect } else { self.rect.at_least(target, target) };
     }
 
+    /// Place a shared control with a caller-reserved, disjoint interaction target.
+    pub fn place_with_hit(&mut self, right: i32, cy: i32, theme: &Theme, hit: Rect) {
+        self.place(right, cy, theme);
+        self.hit = hit;
+    }
+
     pub fn rect(&self) -> Rect {
         self.rect
     }

@@ -120,7 +120,7 @@ impl Books {
             .or_else(|| find(&self.store.library()));
         match book {
             Some(book) => {
-                self.open_book(book, t);
+                self.open_book_with_advanced(book, t, state.reader_advanced_typography);
                 // Restore the existing next-book fallback before rebuilding the
                 // Finished actions; otherwise the sheet loses Next after rotation.
                 if self.complete_index().is_none()
@@ -174,6 +174,17 @@ impl Books {
         Ok(())
     }
     pub(super) fn open_book(&mut self, book: Book, t: &Theme) {
+        self.open_book_with_advanced(book, t, None);
+    }
+
+    /// Rebuilding an already open book preserves its next-open typography
+    /// snapshot before creating the Reader and issuing the engine Open.
+    fn open_book_with_advanced(
+        &mut self,
+        book: Book,
+        t: &Theme,
+        advanced: Option<(crate::document::TextShaping, bool)>,
+    ) {
         let id = book.id.clone();
         let path = book.path.clone();
         let annotation_book = book.clone();
@@ -185,7 +196,11 @@ impl Books {
         self.library.pause(true);
         let ready_cover = self.thumbnails.ready_cover(&book);
         self.clear_thumbnails();
-        let settings = self.store.settings();
+        let mut settings = self.store.settings();
+        if let Some((shaping, hanging)) = advanced {
+            settings.text_shaping = shaping;
+            settings.hanging_punctuation = hanging;
+        }
         self.worker.set_dark(settings.dark_mode);
         let (mut layout, typography, page) = self.open_settings(&settings, t);
         let saved = self.store.book(&id);

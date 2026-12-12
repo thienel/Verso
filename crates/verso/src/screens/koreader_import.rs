@@ -51,6 +51,7 @@ impl Flow {
     }
 
     /// Finished: a preview, the import's result or an error.
+    #[allow(dead_code)] // Retained legacy sheet; discovery/import integration is I4.8.B.
     fn settled(&self) -> bool {
         matches!(self.stage, Stage::Preview(_) | Stage::Done(_) | Stage::Failed(_))
     }
@@ -73,6 +74,7 @@ impl Flow {
     }
 
     /// Stops a scan; nothing was written.
+    #[allow(dead_code)] // Retained legacy sheet; discovery/import integration is I4.8.B.
     fn cancel(&mut self) {
         self.job = None;
     }
@@ -168,6 +170,7 @@ impl Flow {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Retained legacy sheet; discovery/import integration is I4.8.B.
 enum Act {
     /// Cancel the scan, or leave the preview without importing.
     Cancel,
@@ -177,6 +180,7 @@ enum Act {
 
 /// What Settings does after a touch or a job event.
 #[derive(Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Outcome {
     /// Close the sheet.
     Close,
@@ -184,6 +188,7 @@ pub enum Outcome {
     Imported(String),
 }
 
+#[allow(dead_code)]
 pub struct ImportSheet {
     sheet: Sheet,
     flow: Flow,
@@ -192,6 +197,7 @@ pub struct ImportSheet {
     buttons: Vec<(Button, Act)>,
 }
 
+#[allow(dead_code)]
 impl ImportSheet {
     /// Opens the sheet and starts the scan. `open` is the book open in the
     /// reader under Settings: it's left out.

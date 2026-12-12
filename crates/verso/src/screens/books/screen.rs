@@ -112,6 +112,7 @@ impl Screen for Books {
         Some(KeptReader { reader, path })
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
+        state.reader_advanced_typography = self.reader.as_ref().map(Reader::advanced_typography);
         state.open_book = self.open_book_id().map(str::to_owned);
         state.reader_search = self.reader.as_ref().and_then(Reader::search_resume);
         state.reader_lookup = self.reader.as_ref().and_then(Reader::lookup_resume);
@@ -971,6 +972,13 @@ impl Screen for Books {
             state["synopsis"] = serde_json::json!({"page": synopsis.text.pager.page + 1, "pages": synopsis.text.pager.pages, "body": rect(synopsis.text.body())});
         }
         state
+    }
+    fn before_settings(&mut self) -> anyhow::Result<()> {
+        if let Some(r) = &mut self.reader {
+            r.before_settings()?;
+        }
+        self.flush_navigation();
+        Ok(())
     }
     fn on_relayout(&mut self) -> anyhow::Result<()> {
         self.persist_paste();

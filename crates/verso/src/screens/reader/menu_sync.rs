@@ -6,6 +6,12 @@
 use super::*;
 
 impl Reader {
+    /// Advanced typography is fixed for this book-open session, including
+    /// orientation rebuilds. New book opens read the latest Store values.
+    pub fn advanced_typography(&self) -> (crate::document::TextShaping, bool) {
+        (self.settings.text_shaping, self.settings.hanging_punctuation)
+    }
+
     /// Page numbers as the reader shows them: main pages when notes are
     /// left out of progress.
     pub(super) fn page_numbering(&self) -> PageNumbering<'_> {
@@ -357,13 +363,9 @@ impl Reader {
                     }
                 }
             }
-            if saved.text_shaping != self.settings.text_shaping {
-                let before = self.effective_shaping();
-                self.settings.text_shaping = saved.text_shaping;
-                if self.pdf.is_none() && self.effective_shaping() != before {
-                    needs_relayout = true;
-                }
-            }
+            // Advanced typography belongs to the next book open. Keep this
+            // Reader's shaping/hanging snapshot even when another setting
+            // (or a later rotation/relayout) rebuilds its current layout.
             if needs_relayout {
                 self.relayout();
             } else if contrast_only {

@@ -223,6 +223,7 @@ fn place_row(
                 }
             }
         }
+        Kind::Picker { .. } => p.control = Rect::new(x, y, w, t.row),
         Kind::Link { sub, .. } => p.control = Rect::new(x, y, w, if sub.is_some() { t.row2 } else { t.row }),
         Kind::Note => p.note = Rect::new(x, y, w, note_h(text, w)),
         Kind::Custom => {
@@ -311,6 +312,94 @@ pub(in crate::screens) fn draw_zones(
 }
 /// The shaded back zone in the tap-zone preview (an exact panel gray).
 const FILL_ZONE: u8 = 0xdd;
+
+/// Single-column editorial pages. Whole groups stay together when they fit;
+/// oversized groups repeat their passive heading on each complete-row page.
+pub(super) fn editorial(
+    t: &Theme,
+    text: &mut TextRenderer,
+    sections: &[Section],
+    area: Rect,
+    custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
+) -> Vec<(Vec<usize>, PageLayout)> {
+    let mut measured = Vec::new();
+    for (si, section) in sections.iter().enumerate() {
+        for row in &section.rows {
+            let mut p = Placed::default();
+            let mut h = match row.kind {
+                Kind::Custom => custom(row.id, area.w, text),
+                Kind::Note => row.note.as_ref().map_or(0, |n| measure_note(t, text, n, area.w)) + t.px(8.),
+                _ => t.px(44.),
+            };
+            if !matches!(row.kind, Kind::Custom | Kind::Note) {
+                let label_w = area.w
+                    - match &row.kind {
+                        Kind::Switch { .. } => Toggle::size(t).0 + t.px(12.),
+                        Kind::Link { value, .. } => {
+                            value.as_ref().map_or(t.px(22.), |v| text.width(v, t.body).ceil() as i32 + t.px(32.))
+                        }
+                        Kind::Picker { options, selected } => selected
+                            .and_then(|i| options.get(i))
+                            .map_or(t.px(22.), |o| text.width(o.name, t.body).ceil() as i32 + t.px(32.)),
+                        _ => 0,
+                    };
+                let label_h = text.measure(&row.label, t.body, Some(label_w.max(t.px(64.)) as f32)).1.ceil() as i32;
+                h = h.max(label_h + t.px(12.));
+                p.label = Rect::new(0, 0, label_w.max(t.px(64.)), h);
+            }
+            p.rect = Rect::new(0, 0, area.w, h);
+            p.control = p.rect;
+            if matches!(row.kind, Kind::Note) {
+                p.note = Rect::new(0, t.px(4.), area.w, h - t.px(8.));
+            }
+            measured.push((si, p));
+        }
+    }
+    let total: i32 = measured.iter().map(|(_, p)| p.rect.h).sum::<i32>()
+        + sections.iter().map(|s| if s.label.is_some() { t.px(32.) } else { 0 }).sum::<i32>()
+        + (sections.len().saturating_sub(1) as i32 * t.px(12.));
+    let budget = area.h - if total > area.h { t.px(44.) } else { 0 };
+    let blank = || PageLayout { labels: vec![], rows: vec![Placed::default(); measured.len()] };
+    let mut pages = Vec::new();
+    let mut layout = blank();
+    let mut visible = Vec::new();
+    let mut y = area.y;
+    let mut previous = None;
+    for (i, (si, p)) in measured.iter().enumerate() {
+        let section = &sections[*si];
+        let first = previous != Some(*si);
+        let heading = if section.label.is_some() { t.px(32.) } else { 0 };
+        let group: i32 =
+            measured.iter().skip(i).take_while(|(s, _)| s == si).map(|(_, p)| p.rect.h).sum::<i32>() + heading;
+        let gap = if first && !visible.is_empty() { t.px(12.) } else { 0 };
+        if !visible.is_empty()
+            && ((first && group <= budget && y - area.y + gap + group > budget)
+                || y - area.y + gap + if first { heading } else { 0 } + p.rect.h > budget)
+        {
+            pages.push((visible, layout));
+            visible = Vec::new();
+            layout = blank();
+            y = area.y;
+            previous = None;
+        }
+        if previous != Some(*si) {
+            if !visible.is_empty() {
+                y += t.px(12.);
+            }
+            if let Some(label) = section.label {
+                layout.labels.push((label, Rect::new(area.x, y, area.w, heading)));
+                y += heading;
+            }
+        }
+        let moved = p.moved(area.x, y);
+        layout.rows[i] = moved;
+        visible.push(i);
+        y += p.rect.h;
+        previous = Some(*si);
+    }
+    pages.push((visible, layout));
+    pages
+}
 
 #[cfg(test)]
 mod tests {

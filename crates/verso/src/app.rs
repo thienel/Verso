@@ -130,6 +130,9 @@ pub struct App {
     /// The quick-settings drawer while it's open, over the top screen and
     /// under the prompts and toasts.
     drawer: Option<TopDrawer>,
+    /// Existing drawer session to resume when its Settings root closes.
+    /// The stack depth survives rotation; geometry is rebuilt by open_drawer.
+    settings_drawer_caller_depth: Option<usize>,
     /// Switches Wi-Fi, Bluetooth and SSH for the Top Drawer and Settings →
     /// Wi-Fi & transfer; made on first use and kept, so a switch finishes
     /// (and its result is kept) after either screen closes.
@@ -190,6 +193,7 @@ impl App {
             relayout_blocked: false,
             services: None,
             drawer: None,
+            settings_drawer_caller_depth: None,
             net: None,
             net_seen: 0,
             sleep_request: false,
@@ -945,6 +949,11 @@ impl App {
         let mut state = self.stack.last().map_or(serde_json::Value::Null, |s| s.capture_state());
         if let Some(object) = state.as_object_mut() {
             object.insert("transient_notice".into(), serde_json::json!(self.toast.as_ref().map(|t| &t.text)));
+            object.insert("drawer".into(), serde_json::json!(self.drawer.as_ref().map(TopDrawer::capture_state)));
+            object.insert(
+                "settings_drawer_origin".into(),
+                serde_json::json!(self.settings_drawer_caller_depth.is_some()),
+            );
         }
         state
     }
@@ -1272,11 +1281,6 @@ impl App {
                 self.stack.push(screen);
                 self.needs_redraw = true;
             }
-            Action::PushAll(screens) => {
-                self.cover_top();
-                self.stack.extend(screens);
-                self.needs_redraw = true;
-            }
             Action::Pop => {
                 self.needs_redraw = true;
                 if self.stack.len() == 1 {
@@ -1287,6 +1291,10 @@ impl App {
                         screen.on_return(cx);
                         Action::None
                     });
+                    if self.settings_drawer_caller_depth == Some(self.stack.len()) {
+                        self.settings_drawer_caller_depth = None;
+                        self.open_drawer();
+                    }
                     self.on_background();
                 }
             }

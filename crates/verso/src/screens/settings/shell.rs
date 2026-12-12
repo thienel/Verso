@@ -1,0 +1,160 @@
+//! Frozen Settings composition, scoped to the Settings shell and Reading pages.
+use crate::geom::Rect;
+use crate::gfx::{HAlign, Icon, Weight};
+use crate::ui::gesture::Gesture;
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{Theme, TypeRole};
+use crate::ui::widget::DrawCx;
+use crate::ui::widgets::{IconButton, TopBar};
+
+pub(super) fn theme(base: &Theme, screen: Rect) -> Theme {
+    let mut t = base.with_reference(ReferenceViewport::new(screen));
+    t.top_bar = t.px(44.);
+    t.row = t.px(44.);
+    t.row2 = t.px(44.);
+    t.body = t.text(TypeRole::Body).size(t.px_f32(13.));
+    t.button = t.body;
+    t.small = t.text(TypeRole::Secondary).size(t.px_f32(12.));
+    t.caption = t.small;
+    t.title = t.text(TypeRole::ScreenTitle).size(t.px_f32(20.));
+    t.section = t.body.weight(Weight::SemiBold);
+    t
+}
+
+pub(super) struct Header {
+    top: TopBar,
+    navigation: IconButton,
+}
+impl Header {
+    pub fn new(title: &str, root: bool, screen: Rect, t: &Theme) -> Self {
+        let mut top = TopBar::new(title, false);
+        top.border = false;
+        top.trailing = t.px(44.);
+        top.place(screen, t);
+        let mut navigation = IconButton::new(if root { Icon::Close } else { Icon::ArrowLeft });
+        navigation.place(Rect::new(screen.right() - t.px(50.), screen.y, t.px(44.), t.px(44.)));
+        Self { top, navigation }
+    }
+    pub fn draw(&self, cx: &mut DrawCx) {
+        self.top.draw(cx);
+        let r = self.top.rect();
+        cx.hline(r.bottom(), r.x, r.right(), cx.theme.hairline, crate::ui::theme::DIVIDER);
+        self.navigation.draw(cx);
+    }
+    pub fn on_gesture(&mut self, g: &Gesture) -> bool {
+        self.navigation.on_gesture(g)
+    }
+    pub fn is_pressed(&self) -> bool {
+        self.navigation.is_pressed()
+    }
+}
+
+pub(super) fn heading(label: &str, r: Rect, cx: &mut DrawCx) {
+    let t = cx.theme;
+    cx.line(label, t.section.gray(0x1f), Rect { y: r.bottom() - t.px(20.), h: t.px(16.), ..r }, HAlign::Left);
+}
+
+pub(super) fn mark(r: Rect, cx: &mut DrawCx) {
+    cx.fill(r, crate::ui::theme::FILL);
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn rect_json(r: Rect) -> serde_json::Value {
+    serde_json::json!({"x":r.x,"y":r.y,"w":r.w,"h":r.h})
+}
+
+pub(super) struct Picker {
+    pub id: super::model::RowId,
+    pub title: String,
+    sheet: crate::ui::widgets::Sheet,
+    rows: Vec<crate::ui::widgets::Button>,
+    selected: Option<usize>,
+    note: Option<String>,
+    variants: Vec<String>,
+    screen: Rect,
+}
+impl Picker {
+    pub fn new(row: &super::model::Row, screen: Rect, t: &Theme) -> Self {
+        let super::model::Kind::Picker { options, selected } = &row.kind else { unreachable!("picker row") };
+        let names: Vec<_> = options.iter().map(|o| o.name).collect();
+        let selected = *selected;
+        let id = row.id;
+        let title = row.label.clone();
+        let note = row.note.clone();
+        let variants = row.variants.clone();
+        let height = t.px(51. + names.len() as f32 * 44. + 12.);
+        let sheet = crate::ui::widgets::Sheet::docked(height, screen, ReferenceViewport::new(screen), true)
+            .expect("simple Settings picker fits");
+        let r = sheet.rect();
+        let rows = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut b = crate::ui::widgets::Button::control(*name, crate::ui::widgets::ButtonKind::Text);
+                b.place(
+                    Rect::new(r.x + t.px(16.), r.y + t.px(51.) + i as i32 * t.px(44.), r.w - t.px(32.), t.px(44.)),
+                    t,
+                );
+                b
+            })
+            .collect();
+        Self { id, title, sheet, rows, selected, note, variants, screen }
+    }
+    pub fn draw(&mut self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let note = self.selected.and_then(|i| self.variants.get(i)).or(self.note.as_ref());
+        let width = if self.screen.w > self.screen.h { t.px(288.) } else { self.screen.w };
+        let help = note
+            .map_or(0, |n| cx.text.measure(n, t.small, Some((width - t.px(32.)) as f32)).1.ceil() as i32 + t.px(12.));
+        let height = t.px(51. + self.rows.len() as f32 * 44. + 12.) + help;
+        if let Some(sheet) =
+            crate::ui::widgets::Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), true)
+            && sheet.rect() != self.sheet.rect()
+        {
+            self.sheet = sheet;
+        }
+        let r = self.sheet.rect();
+        for (i, b) in self.rows.iter_mut().enumerate() {
+            b.place(Rect::new(r.x + t.px(16.), r.y + t.px(51.) + i as i32 * t.px(44.), r.w - t.px(32.), t.px(44.)), t);
+        }
+        self.sheet.draw(cx);
+        cx.line(
+            &self.title,
+            t.body.weight(Weight::SemiBold),
+            Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(23.)),
+            HAlign::Left,
+        );
+        for (i, b) in self.rows.iter().enumerate() {
+            if self.selected == Some(i) {
+                cx.fill(b.rect(), crate::ui::theme::FILL);
+            }
+            b.draw(cx);
+        }
+        if let Some(note) = note {
+            cx.paragraph(
+                note,
+                t.small.gray(crate::ui::theme::INK2),
+                Rect::new(r.x + t.px(16.), r.y + t.px(51. + self.rows.len() as f32 * 44. + 6.), r.w - t.px(32.), help),
+                HAlign::Left,
+            );
+        }
+    }
+    pub fn gesture(&mut self, g: &Gesture) -> Option<Option<usize>> {
+        use crate::ui::widgets::sheet::PanelGesture;
+        match self.sheet.route(g) {
+            PanelGesture::Dismiss => return Some(None),
+            PanelGesture::Consumed => return None,
+            PanelGesture::Content => {}
+        }
+        for (i, b) in self.rows.iter_mut().enumerate() {
+            if b.on_gesture(g) {
+                return Some(Some(i));
+            }
+        }
+        None
+    }
+    #[cfg(feature = "desktop")]
+    pub fn capture(&self) -> serde_json::Value {
+        serde_json::json!({"title":self.title,"panel":rect_json(self.sheet.rect()),"options":self.rows.iter().map(|b|serde_json::json!({"label":b.label,"rect":rect_json(b.rect())})).collect::<Vec<_>>()})
+    }
+}

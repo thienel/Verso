@@ -295,7 +295,7 @@ impl List {
     }
 
     /// Where the visible row `i` is.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "desktop"))]
     pub fn row_rect(&self, i: usize) -> Rect {
         Rect::new(self.rect.x, self.rect.y + i as i32 * self.row_h, self.rect.w, self.row_h)
     }
@@ -538,6 +538,11 @@ impl List {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
+        self.draw_with_rule(cx, LINE);
+    }
+
+    /// Reuse row layout/touch ownership with a host-approved separator token.
+    pub fn draw_with_rule(&self, cx: &mut DrawCx, rule: u8) {
         let t = cx.theme;
         for (i, r) in self.visible() {
             let row = &self.rows[i];
@@ -652,7 +657,7 @@ impl List {
                 cx.line(&row.label, body.gray(fg), label, HAlign::Left);
             }
             if pressed != Some(Part::Row) {
-                cx.hline(r.bottom() - t.hairline / 2 - 1, inner.x, inner.right(), t.hairline, LINE);
+                cx.hline(r.bottom() - t.hairline / 2 - 1, inner.x, inner.right(), t.hairline, rule);
             }
         }
     }

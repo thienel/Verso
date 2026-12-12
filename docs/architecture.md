@@ -73,11 +73,14 @@ Accept a current ticket before atomically replacing items. Contents resolves its
 rows synchronously and snapshots its collection/editor context through RelayoutState;
 collection Return and numeric coordinates never enter document navigation or position writes.
 
-Settings pages are data (`screens/settings/`): sections of rows built from the
-stored settings and the page's state, which search also indexes, so a new
-setting is one row rather than drawing and touch code. `SettingsPage` builds
-them again only after a save or a call into the page (a touch on a row, a
-key, a worker's news, a tick), not on every draw.
+Settings pages remain data (`screens/settings/`): the six-root registry indexes actual
+visible native rows with their capability gates. Reader-only/removed editors have no
+Search aliases. Reference categories use measured whole rows/groups and shared
+Collection/UniversalPagination/I4.P; later detail pages keep incumbent owners.
+PageState/SearchState retain page/focus/query through rotation. App resumes the invoking
+drawer and gates Settings entry on the Reader's existing save owners. Settings Retry
+retains unapplied Reader drafts; advanced typography keeps its opening snapshot even
+when rotation reconstructs the Reader. `SettingsPage` rebuilds rows after saves/events.
 
 ### Event loop (`crates/verso/src/main.rs`)
 

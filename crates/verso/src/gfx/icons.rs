@@ -60,6 +60,11 @@ pub enum Icon {
     Check,
     Finished,
     LibraryShelf,
+    SettingsReading,
+    SettingsMonitor,
+    SettingsLanguages,
+    SettingsConnections,
+    SettingsWrench,
     BookOpen,
     Info,
     Menu,
@@ -140,7 +145,12 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 106] = [
+    pub const ALL: [Icon; 111] = [
+        Icon::SettingsReading,
+        Icon::SettingsMonitor,
+        Icon::SettingsLanguages,
+        Icon::SettingsConnections,
+        Icon::SettingsWrench,
         Icon::PaginationPrevious,
         Icon::PaginationNext,
         Icon::PaginationFirst,
@@ -357,6 +367,11 @@ impl Icon {
             Icon::Layout => include_str!("../../../../assets/icons/layout.svg"),
             Icon::Pin => include_str!("../../../../assets/icons/pin.svg"),
             Icon::PinOff => include_str!("../../../../assets/icons/pin-off.svg"),
+            Icon::SettingsReading => include_str!("../../../../assets/icons/settings-reading.svg"),
+            Icon::SettingsMonitor => include_str!("../../../../assets/icons/settings-monitor.svg"),
+            Icon::SettingsLanguages => include_str!("../../../../assets/icons/settings-languages.svg"),
+            Icon::SettingsConnections => include_str!("../../../../assets/icons/settings-connections.svg"),
+            Icon::SettingsWrench => include_str!("../../../../assets/icons/settings-wrench.svg"),
             Icon::Sync => include_str!("../../../../assets/icons/refresh-cw.svg"),
         }
     }

@@ -289,7 +289,7 @@ The touch keyboard types in **English** by default. Verso also has **Deutsch**,
 **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
 **Русский**, **Українська**, **العربية** (Arabic) and **עברית** (Hebrew)
 layouts. Turn the ones you want on in
-**Settings → Display → Interface → Keyboard layouts**. The globe key then
+**Settings → Display & interface → Interface → Keyboard layouts**. The globe key then
 switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
 cursor arrows (`←` and `→`) and a submit key.
@@ -499,7 +499,7 @@ from the top edge while the Reader Menu is open.
     screen you are on: the device details, memory, storage and processor
     use. Back returns you to that screen.
 
-Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
+Choose and order the tiles in **Settings → Display & interface → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add
 it. **Settings** always stays last. **Reset to default** brings back the tiles
 a new install has.
@@ -523,7 +523,7 @@ keyboard is open. Tapping an arrow turns Auto-rotate off. The tile reads
 **Locked** when Auto-rotate is off, and **Auto**, **Portrait** or
 **Landscape** when it is on.
 
-**Automatic Wi-Fi** (on by default, in **Settings → Wi-Fi & transfer**) keeps
+**Automatic Wi-Fi** (on by default, in **Settings → Connections**) keeps
 Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
 downloads and a running SSH server turn it on when they need it. It goes off
 again 3 minutes after the last of them is done, and whenever the Kindle
@@ -664,7 +664,7 @@ books reopen instantly.
   current font's page and stays open when you choose a font. Tap the exposed
   reading page to return to Text; tap outside Text again to return to reading.
   Expanded font pagination and its keyboard dismiss one level at a time.
-  Settings and setup retain their existing text editor.
+  Text, Format and Page layout are accessed from the Reader; setup retains its text editor.
   - **Text tab:**
     - **Font:** the bundled **Literata** (default), the Kindle's reading fonts,
       font packs from [Downloads](#downloads), and `.ttf` or `.otf` files you
@@ -707,8 +707,7 @@ books reopen instantly.
     half.
   - **Crop margins** trims blank margins automatically.
   - **Contrast**, from `-3` to `+5`.
-- **Layout:** open it with **Layout** in the Reader Menu, or from **Settings →
-  Reading → Page layout**. It's a full-screen editor.
+- **Layout:** open it with **Layout** in the Reader Menu. It's a full-screen editor.
   - **Top bar** (off by default) and **Bottom bar** (on by default, showing the
     chapter title, page / total and percent) each have three slots: left,
     centre and right. Tap any slot to choose what goes there (such as chapter
@@ -716,8 +715,7 @@ books reopen instantly.
     In Reader, open **Bar content**, select a slot, then use the content
     selector. Its picker returns to Bar content after a choice; Back returns
     to Page layout. The shared draft applies when you tap the Page layout X.
-    Rotation keeps that draft without applying it. The separate Settings
-    editor continues saving changes immediately.
+    Rotation keeps that draft without applying it.
     *Book page* shows the publisher's page numbers, which don't change with
     your font settings. Only some EPUBs have them. In a book without them,
     *Book page* shows screen pages instead. The bar items stay independent of **Page numbers**, so
@@ -746,21 +744,21 @@ books reopen instantly.
   Percent follows text before the presented page's start, so it can change slightly
   after reflow even when the same passage remains on screen. PDF/comic numeric
   navigation uses original document pages, independently of crop parts or columns.
-- **Full page refresh** (**Settings → Display → Full page refresh**) sets how
+- **Full page refresh** (**Settings → Display & interface → Full page refresh**) sets how
   often the whole screen flashes as you turn pages, which clears ghosting:
   *Every page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and
   images always flash, and when you flip pages quickly, the regular flashes
   wait until you stop. Dark mode has its own refresh settings, described under
   **Display** in section 11.
-- **Text shaping** (**Settings → Advanced**) takes effect the next time you
+- **Text shaping** (**Settings → Reading**) takes effect the next time you
   open a book:
   - *Light* (default): even letter spacing, without ligatures. Books in
     Arabic, Hebrew, Indic, Thai and similar scripts are shaped with *Full*
     anyway, because they can't be read without it.
   - *Full*: ligatures (such as “fi”) and scripts such as Arabic and Indic, with
-    slightly slower layout.
-  - *FreeType*: the fastest layout, with simpler spacing and hyphenation.
-- **Hanging punctuation** (**Settings → Advanced**, on by default) lets
+    full complex-script shaping.
+  - *FreeType*: simpler shaping; spacing may be rougher.
+- **Hanging punctuation** (**Settings → Reading**, on by default) lets
   punctuation at the end of a line sit in the margin. It also takes effect the
   next time you open a book.
 
@@ -936,7 +934,7 @@ when Wi-Fi is already on.
 ## 7. Wi-Fi transfer web app
 
 Start it from the **Transfer** (`⇄`) icon on Home or Library, from **Top
-Drawer → Wi-Fi transfer**, or from **Settings → Wi-Fi & transfer → Wi-Fi
+Drawer → Wi-Fi transfer**, or from **Settings → Connections → Wi-Fi
 transfer**.
 
 On a phone or computer on the same Wi-Fi network, scan the **QR code** on the
@@ -1093,7 +1091,7 @@ a server stays encrypted.
 Verso checks for updates at `updates.verso-reader.app`, a mirror of the
 GitHub Releases, over HTTPS. It checks when it starts and when the Kindle
 wakes, at most every 6 hours, and only over Wi-Fi that is already on. You can
-turn this off with **Settings → Updates & downloads → Check automatically**,
+turn this off with **Settings → System & support → Updates → Check automatically**,
 and check at any time with **Check for updates**.
 
 With Automatic Wi-Fi, Verso also checks whenever Wi-Fi comes on for something
@@ -1120,9 +1118,9 @@ day, and not below 20% battery unless the Kindle is charging.
 - **Release notes:** an update offer shows the release notes, split into pages
   when they're long (swipe, or use ‹ and ›). The first time Verso opens after
   an update, **What’s new** shows the notes for up to five versions since the
-  one you had. **Settings → Updates & downloads → What’s new** shows the
+  one you had. **Settings → System & support → Updates → What’s new** shows the
   current version's notes again.
-- **Go back:** **Settings → Updates & downloads → Go back** undoes the last
+- **Go back:** **Settings → System & support → Updates → Go back** undoes the last
   update. After you install or remove a download, Go back is hidden until the
   next update.
 - **Highlight styles after going back:** if you go back to a version from
@@ -1133,7 +1131,7 @@ day, and not below 20% battery unless the Kindle is charging.
 
 ### Downloads
 
-**Settings → Updates & downloads → Downloads** links to **Get dictionaries**,
+**Settings → System & support → Updates → Downloads** links to **Get dictionaries**,
 and lists optional extras that updates then keep up to date:
 
 - Russian word forms
@@ -1163,23 +1161,34 @@ and others the next time you open them.
 
 ## 11. Settings, sleep screen and problem reports
 
-**Settings** (the gear on Home and Library, or in the Top Drawer) groups
-everything into eight pages, each showing a summary of its current settings:
-**Reading**, **Display**, **Library**, **Dictionaries & translation**, **Wi-Fi
-& transfer**, **Updates & downloads** (marked with a dot when an update is
-available), **Help** and **Advanced**.
+**Settings** opens from Home, Library or the Top Drawer. Its six categories are
+**Reading**, **Library & Home**, **Display & interface**, **Dictionaries &
+translation**, **Connections**, and **System & support**. Close returns to the
+caller, including the invoking Top Drawer. Back on a child page returns one level.
+Lists use whole rows and shared pagination in either orientation.
 
-Help has [About this Kindle](#about-this-kindle).
+**Search** finds setting names and related words, using the same available
+controls as their pages. A result opens its owning page with the row marked;
+Back keeps the query and result page. Reader Text, Format and Page layout editors
+are accessed in the Reader and do not appear in Settings search.
 
-**Search** (`🔍`, top right) finds a setting by its name or by a related word:
-*night* finds Dark mode. Tap a result to open its page with the row marked, and
-tap Back to return to the results.
+**Reading controls** has Standard, Left-handed and Halves tap zones, a preview,
+and the bookmark gesture. Page-button swapping appears only on devices with
+page buttons. The central Menu zone takes precedence over page turning. Turning
+off the corner gesture keeps saved bookmarks and their Notes access.
 
-Two pages are worth a note:
+**Highlight defaults** chooses Highlight, Underline or Strikethrough for future
+highlights. Existing annotations keep their style. Color choices appear only on
+color screens; choosing a style on grayscale preserves the stored color.
 
-- **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen)
-  and **Interface**. Interface has the interface font, **Dark mode**, the
-  [Top Drawer](#top-drawer) tiles and the keyboard layouts. Text sheets never
+Text shaping and Hanging punctuation apply when you next open a book. Rotation
+of the current book keeps its original typography snapshot. Page numbers changes
+displayed references without moving the reading position or changing numeric jumps.
+
+The existing detail pages retain their native controls:
+
+- **Display & interface** links to orientation, screen refresh, [Sleep screen](#sleep-screen),
+  the interface font, **Dark mode**, [Top Drawer](#top-drawer) and keyboard layouts. Text sheets never
   flash in dark mode, which has its own page, with an on/off switch and these settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less
     ghosting* gives cleaner page updates, with more flicker, on screens that
@@ -1190,7 +1199,7 @@ Two pages are worth a note:
   - **Flash chapter starts** (off by default).
   - **Pictures and covers:** *No flash*, *Changed area* (default) or *Full
     flash*.
-- **Interface font** (in Display → Interface) replaces Inter, the font of
+- **Interface font** (in Display & interface) replaces Inter, the font of
   buttons, labels, rows and the keyboard, with any font you can pick for
   reading, including the Kindle's reading fonts. Titles and the dictionary stay in
   Literata. The whole interface redraws at once, with one full refresh, and
@@ -1199,7 +1208,7 @@ Two pages are worth a note:
   Inter. If the font's file is gone, for example after you remove a font
   pack, Verso uses Inter and the row says so. It uses your font again when the
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
-- **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
+- **Connections** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
   server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
   accepts only key logins, with the keys in
   `/mnt/us/verso/ssh/authorized_keys`, and announces itself as `verso.local`.
@@ -1208,14 +1217,14 @@ Two pages are worth a note:
 
 **Developer mode:** tap the version line on **Updates & downloads** five times
 to turn it on or off. It lets you edit Verso's live data in Wi-Fi transfer's
-Files tab, and adds a **Developer** page to Advanced with **Keep awake**. Keep
+Files tab, and adds a **Developer** destination under System & support with **Keep awake**. Keep
 awake stops idle sleep, the power button and the sleep cover from putting the
 Kindle to sleep, until the Kindle restarts or you turn Keep awake or developer
 mode off.
 
 ### About this Kindle
 
-**Settings → Help → About this Kindle** shows what the Kindle is and what it
+**Top Drawer → About this Kindle** shows what the Kindle is and what it
 is using now, so a problem report can carry real numbers. On a Kobo or a
 Tolino, the page is called **About this Kobo** or **About this Tolino**. It
 shows no firmware version there yet.
@@ -1249,7 +1258,7 @@ over the screen you are on, such as an open book.
 When the Kindle sleeps, it shows the cover of the book you're reading (or read
 last), or the book's title. To use your own pictures, put PNG or JPEG files in
 `/mnt/us/verso/sleep/`, without subfolders, over USB or through Wi-Fi
-transfer's **Files → Sleep pictures**. Then open **Settings → Display → Sleep
+transfer's **Files → Sleep pictures**. Then open **Settings → Display & interface → Sleep
 screen**:
 
 - **Show:** *Book cover* (default), *Pictures*, or *Cover while reading*, which
@@ -1279,7 +1288,7 @@ a second.
 
 ### Problem reports
 
-To save a problem report, use **Settings → Help → Create problem report**, or
+To save a problem report, use **Settings → System & support → Create problem report**, or
 **KUAL → Verso → Create problem report** if Verso can't start. It writes
 `report-<date>-<time>.txt` to `/mnt/us/verso/reports/`. When Verso exits
 unexpectedly, it saves a `crash-*.txt` there too, keeping the newest five.

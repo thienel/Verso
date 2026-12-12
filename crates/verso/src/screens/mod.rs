@@ -59,8 +59,6 @@ pub enum Action {
     None,
     /// Open another screen on top of this one.
     Push(Box<dyn Screen>),
-    /// Open several, the last on top: a page with the pages it's under.
-    PushAll(Vec<Box<dyn Screen>>),
     /// Close this screen and go back to the one below.
     Pop,
     /// Leave Verso.
@@ -106,6 +104,8 @@ pub struct RelayoutState {
     pub reader_menu: bool,
     pub reader_navigation: Option<reader_menu::Resume>,
     pub reader_text: Option<text_sheet::ReaderResume>,
+    /// Open-book snapshot: rotation is not a new book open for next-book preferences.
+    pub reader_advanced_typography: Option<(crate::document::TextShaping, bool)>,
     pub reader_layout: Option<reader::page_layout::Resume>,
     pub reader_view: bool,
     pub reader_finished: bool,
@@ -297,6 +297,11 @@ pub trait Screen {
     /// Save before an interface rebuild without applying feature-owned drafts.
     fn on_relayout(&mut self) -> anyhow::Result<()> {
         self.on_quit()
+    }
+    /// Complete required saves before Settings covers the caller, retaining its
+    /// document position and any feature-owned editor state.
+    fn before_settings(&mut self) -> anyhow::Result<()> {
+        Ok(())
     }
     /// Save before a normal shutdown.
     fn on_quit(&mut self) -> anyhow::Result<()> {

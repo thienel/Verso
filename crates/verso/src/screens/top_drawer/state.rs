@@ -117,6 +117,13 @@ impl TopDrawer {
         self.layout.panel
     }
 
+    #[cfg(feature = "desktop")]
+    pub fn capture_state(&self) -> serde_json::Value {
+        let rect = |r: Rect| [r.x, r.y, r.w, r.h];
+        serde_json::json!({"rect":rect(self.rect()),"tiles":self.tile_kinds().iter().zip(&self.layout.tiles)
+            .map(|(tile,r)|serde_json::json!({"id":tile,"rect":rect(*r)})).collect::<Vec<_>>()})
+    }
+
     pub fn net(&self) -> &NetState {
         &self.net
     }

@@ -632,3 +632,44 @@ fn repeated_menu_dismissal_and_cancelled_scrubbing_keep_the_presented_context() 
     assert_eq!(std::fs::read(settings_path(&r).parent().unwrap().join("books/book.json")).unwrap(), saved);
     remove_store("menu-context");
 }
+
+#[test]
+fn reading_preferences_keep_advanced_typography_for_the_next_book() -> anyhow::Result<()> {
+    let (mut r, commands) = test_reader("settings-next-book-typography");
+    let t = Theme::for_dpi(150);
+    r.layout = LayoutState::Idle { trying: false };
+    let original_shaping = r.settings.text_shaping;
+    let original_hanging = r.settings.hanging_punctuation;
+    // Save the same live layout/typography so this change isolates the two
+    // next-book preferences from Reader-owned Text/Format changes.
+    let mut saved = r.settings.clone();
+    saved.text_shaping = crate::document::TextShaping::FreeType;
+    saved.hanging_punctuation = !original_hanging;
+    saved.tap_zones = crate::reader::TapZones::Mirrored;
+    saved.bookmark_corner = false;
+    r.store.save_settings(&saved)?;
+    test_cx(&t, |cx| r.on_return(cx));
+    assert_eq!(r.settings.text_shaping, original_shaping);
+    assert_eq!(r.settings.hanging_punctuation, original_hanging);
+    assert_eq!(r.settings.tap_zones, crate::reader::TapZones::Mirrored);
+    assert!(!r.settings.bookmark_corner);
+    assert!(r.layout.due().is_none(), "next-book settings cannot relayout the current book");
+    assert!(commands.try_iter().next().is_none());
+    // A subsequent external preference refresh must retain the opened snapshot.
+    r.sync_settings(&saved);
+    assert_eq!(r.settings.text_shaping, original_shaping);
+    let reopened = Reader::new(
+        r.screen,
+        r.worker.clone(),
+        r.store.clone(),
+        "next".into(),
+        2,
+        r.store.settings(),
+        vec![],
+        Position::default(),
+    );
+    assert_eq!(reopened.settings.text_shaping, crate::document::TextShaping::FreeType);
+    assert_eq!(reopened.settings.hanging_punctuation, !original_hanging);
+    std::fs::remove_dir_all(settings_path(&r).parent().unwrap())?;
+    Ok(())
+}

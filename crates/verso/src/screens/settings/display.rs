@@ -77,7 +77,7 @@ impl DisplayPage {
 
 impl Page for DisplayPage {
     fn id(&self) -> PageId {
-        PageId::Display
+        PageId::ScreenControls
     }
 
     fn sections(&self) -> Vec<Section> {
@@ -116,16 +116,7 @@ impl Page for DisplayPage {
                     .keywords(&["animation", "swipe", "page turn"]),
             );
         }
-        vec![
-            Section::new(orientation),
-            Section::new(refresh),
-            Section::new(vec![
-                super::interface::link(store, "interface", PageId::Interface),
-                Row::link("sleep", PageId::SleepScreen.title())
-                    .value(PageId::SleepScreen.summary(store))
-                    .opens(PageId::SleepScreen),
-            ]),
-        ]
+        vec![Section::new(orientation), Section::new(refresh)]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {

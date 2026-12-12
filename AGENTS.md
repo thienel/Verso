@@ -1,3 +1,20 @@
+## I4.8.A Settings Shell & Reading — local implementation, owner review pending
+
+The owner accepts I4.7 `a558b8e4` against canonical `43f8c5b`, recorded separately
+at native `da19db1b` / specifications `5e19874`. Slice A adopts six-root Settings,
+actual capability-filtered Search, Reading controls/defaults and the accepted
+Library & Home 62A/62B route. Existing PageId/app stack, Store/atomic changed-field
+writes, annotation defaults and R04 owners remain authoritative. Settings entry
+and Retry preserve required saves, Reader drafts, position and Return; rotation
+retains collection focus and the open-book advanced-typography snapshot.
+Exactly **166 canonical IDs** remain. A is **not owner-accepted**. B (display,
+interface, discovery/import), C (adaptive drawer/widgets), D (dictionary/system)
+and I4.9/I4.10 service lifecycles remain deferred. Existing safe native detail
+routes are retained without claiming later canonical adoption. All three I5
+investigations and I4.9/I6 gates stay open. No push, deployment or packaging.
+Stop for owner review. Fresh source/binary receipts and exactly three review
+sheets are recorded in the design workspace's I4.8.A execution record.
+
 ## I4.7 local owner acceptance — 13 December 2026
 
 Owner “Implement I4.8.A — Settings Shell & Reading” accepts native I4.7

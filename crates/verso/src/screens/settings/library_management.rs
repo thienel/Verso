@@ -26,6 +26,77 @@ enum Control {
     Progress,
     Rescan,
 }
+
+impl Control {
+    fn id(&self) -> RowId {
+        match self {
+            Self::Root(_) => "roots",
+            Self::Add => "add",
+            Self::Empty => "empty",
+            Self::Series => "series",
+            Self::Style => "style",
+            Self::Length => "length",
+            Self::Recent => "recent",
+            Self::Progress => "progress",
+            Self::Rescan => "rescan",
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Root(p) => p.display().to_string(),
+            Self::Add => "Add Library folder".into(),
+            Self::Empty => "Show empty folders".into(),
+            Self::Series => "Series badges".into(),
+            Self::Style => "Progress style".into(),
+            Self::Length => "Progress by book length".into(),
+            Self::Recent => "Show recent books on Home".into(),
+            Self::Progress => "Home progress".into(),
+            Self::Rescan => "Rescan Library".into(),
+        }
+    }
+}
+
+fn controls(store: &Store) -> Vec<Control> {
+    let mut controls: Vec<_> = store.library_folders().into_iter().map(Control::Root).collect();
+    controls.extend([
+        Control::Add,
+        Control::Empty,
+        Control::Series,
+        Control::Style,
+        Control::Length,
+        Control::Recent,
+        Control::Progress,
+        Control::Rescan,
+    ]);
+    controls
+}
+
+/// Search describes the accepted 62A owner, using its exact control IDs and labels.
+/// Discovery/import and removed legacy Home/Covers editors are intentionally absent.
+pub(super) fn sections(store: &Store) -> Vec<Section> {
+    let s = store.settings();
+    let rows = controls(store)
+        .into_iter()
+        .filter(|c| !matches!(c, Control::Root(_)))
+        .map(|c| {
+            let label = c.label();
+            match c {
+                Control::Empty => model::Row::switch(c.id(), &label, s.show_empty_folders),
+                Control::Series => model::Row::switch(c.id(), &label, s.series_badges),
+                Control::Length => model::Row::switch(c.id(), &label, s.library_progress_by_length),
+                Control::Recent => model::Row::switch(c.id(), &label, s.home_recent_books),
+                Control::Style => model::Row::link(c.id(), label).value(
+                    if s.library_progress_style == crate::store::ProgressStyle::Solid { "Solid" } else { "Dotted" },
+                ),
+                Control::Progress => model::Row::link(c.id(), label)
+                    .value(["Page position", "Pages left", "Time left"][s.home_progress_mode.min(2)]),
+                _ => model::Row::link(c.id(), label),
+            }
+        })
+        .collect();
+    vec![Section::new(rows)]
+}
 pub(super) struct LibraryManagement {
     env: Env,
     worker: crate::library::worker::Worker,
@@ -42,9 +113,15 @@ pub(super) struct LibraryManagement {
     slot: Rect,
     remove: Vec<(std::path::PathBuf, IconButton)>,
     progress: Option<crate::ui::widgets::PopupMenu>,
+    focus: Option<RowId>,
 }
 impl LibraryManagement {
+    #[cfg(test)]
     pub fn new(t: &Theme, screen: Rect, env: Env) -> Self {
+        Self::restore(t, screen, env, 1, None)
+    }
+
+    pub(super) fn restore(t: &Theme, screen: Rect, env: Env, page: usize, focus: Option<RowId>) -> Self {
         let mut top = TopBar::new("Library & Home", false);
         let mut reference = t.with_reference(ReferenceViewport::new(screen));
         reference.top_bar = reference.px(44.);
@@ -70,8 +147,19 @@ impl LibraryManagement {
             slot: Rect::default(),
             remove: Vec::new(),
             progress: None,
+            focus,
         };
         this.reload(t);
+        let destination = focus
+            .and_then(|id| this.controls.iter().position(|(c, _)| c.id() == id))
+            .map(|index| index / this.capacity + 1)
+            .unwrap_or(page);
+        if let Some(ticket) = this.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(
+            destination.min(this.collection.bounds.available()).max(1),
+        )) {
+            this.collection.accept(ticket);
+            this.reload(t);
+        }
         this
     }
     fn theme(&self, t: &Theme) -> Theme {
@@ -85,17 +173,7 @@ impl LibraryManagement {
     fn reload(&mut self, base: &Theme) {
         let t = self.theme(base);
         self.roots = self.env.store.library_folders();
-        let mut controls: Vec<_> = self.roots.iter().cloned().map(Control::Root).collect();
-        controls.extend([
-            Control::Add,
-            Control::Empty,
-            Control::Series,
-            Control::Style,
-            Control::Length,
-            Control::Recent,
-            Control::Progress,
-            Control::Rescan,
-        ]);
+        let controls = controls(&self.env.store);
         let top = self.screen.y + t.px(70.);
         let available = self.screen.bottom() - top;
         let pages = controls.len() as i32 * t.px(44.) > available;
@@ -119,17 +197,7 @@ impl LibraryManagement {
         self.controls = controls
             .into_iter()
             .map(|control| {
-                let label = match &control {
-                    Control::Root(p) => p.display().to_string(),
-                    Control::Add => "Add Library folder".into(),
-                    Control::Empty => "Show empty folders".into(),
-                    Control::Series => "Series badges".into(),
-                    Control::Style => "Progress style".into(),
-                    Control::Length => "Progress by book length".into(),
-                    Control::Recent => "Show recent books on Home".into(),
-                    Control::Progress => "Home progress".into(),
-                    Control::Rescan => "Rescan Library".into(),
-                };
+                let label = control.label();
                 (control, Button::control(label, ButtonKind::Text))
             })
             .collect();
@@ -161,7 +229,11 @@ impl Screen for LibraryManagement {
         self.progress.is_none()
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
-        state.settings.push(SettingsScreen::Page(PageId::Library));
+        state.settings.push(SettingsScreen::PageState {
+            id: PageId::Library,
+            page: self.collection.displayed,
+            focus: self.focus,
+        });
     }
     fn on_return(&mut self, cx: &mut EventCx) {
         self.reload(cx.theme);
@@ -185,6 +257,9 @@ impl Screen for LibraryManagement {
         let start = (self.collection.displayed - 1) * capacity;
         for (control, button) in self.controls.iter().skip(start).take(capacity) {
             let r = button.rect();
+            if self.focus == Some(control.id()) {
+                cx.fill(Rect::new(r.x - t.px(6.), r.y + t.px(8.), t.px(2.), r.h - t.px(16.)), INK);
+            }
             if !matches!(control, Control::Rescan) {
                 cx.hline(r.bottom(), r.x, r.right(), t.hairline, DIVIDER);
             }
@@ -290,6 +365,7 @@ impl Screen for LibraryManagement {
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
+        self.focus = None;
         if let Some(menu) = &mut self.progress {
             if let Some(event) = menu.on_gesture(&g, cx.theme) {
                 if let crate::ui::widgets::MenuEvent::Chosen(i) = event
@@ -413,6 +489,37 @@ impl Screen for LibraryManagement {
 mod tests {
     use super::*;
     use crate::screens::settings::screen::tests::{env, tap};
+
+    #[test]
+    fn search_and_rotation_restore_the_accepted_preference_owner() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path().join("state"));
+        store.update_settings(|s| s.library_folders = Some(["/a", "/b", "/c", "/d"].map(Into::into).to_vec())).unwrap();
+        let t = Theme::for_dpi(300);
+        let portrait = Rect::new(0, 0, 1236, 1648);
+        let landscape = Rect::new(0, 0, 1648, 1236);
+        let mut page = LibraryManagement::restore(&t, portrait, env(&store), 1, Some("progress"));
+        assert_eq!(page.collection.displayed, 2);
+        let mut state = RelayoutState::default();
+        page.relayout_state(&mut state);
+        assert_eq!(
+            state.settings,
+            [SettingsScreen::PageState { id: PageId::Library, page: 2, focus: Some("progress") }]
+        );
+        let wide = LibraryManagement::restore(&t, landscape, env(&store), 2, Some("progress"));
+        let index = wide.controls.iter().position(|(c, _)| c.id() == "progress").unwrap();
+        assert_eq!(wide.collection.displayed, index / wide.capacity + 1);
+        let registry = sections(&store);
+        let registered: Vec<_> = registry.iter().flat_map(|s| &s.rows).map(|r| r.id).collect();
+        let actual: Vec<_> =
+            page.controls.iter().filter(|(c, _)| !matches!(c, Control::Root(_))).map(|(c, _)| c.id()).collect();
+        assert_eq!(registered, actual);
+        let button = page.controls.iter().find(|(c, _)| c.id() == "progress").unwrap().1.rect();
+        tap(&mut page, &t, portrait, button);
+        assert!(page.progress.is_some());
+        assert!(page.focus.is_none());
+    }
+
     #[test]
     fn preference_slice_removes_watch_coverage_only_and_preserves_last_valid_root() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;

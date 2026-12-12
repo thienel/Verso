@@ -138,9 +138,20 @@ impl TextField {
         edit(&mut self.value, &mut self.cursor, input)
     }
     pub fn draw(&self, cx: &mut DrawCx) {
+        self.draw_style(cx, false);
+    }
+
+    /// Text/caret rendering for hosts that own an underlined search allocation.
+    pub fn draw_plain(&self, cx: &mut DrawCx) {
+        self.draw_style(cx, true);
+    }
+
+    fn draw_style(&self, cx: &mut DrawCx, plain: bool) {
         let t = cx.theme;
         let fg = if self.disabled { DISABLED_TEXT } else { INK };
-        let style = if self.search {
+        let style = if plain {
+            t.body
+        } else if self.search {
             t.text(TypeRole::Body).size(t.px_f32(14.))
         } else if self.reference {
             t.text(TypeRole::Body).size(t.px_f32(15.0))
@@ -148,13 +159,17 @@ impl TextField {
             t.body
         }
         .gray(fg);
-        cx.canvas.stroke_rounded_rect(
-            self.rect,
-            if self.search || self.reference { 0.0 } else { t.radius },
-            if self.search { t.px_f32(if self.focused { 2. } else { 1. }) } else { t.border as f32 },
-            if self.search && !self.focused { crate::ui::theme::SECONDARY } else { fg },
-        );
-        let inner = if self.search {
+        if !plain {
+            cx.canvas.stroke_rounded_rect(
+                self.rect,
+                if self.search || self.reference { 0.0 } else { t.radius },
+                if self.search { t.px_f32(if self.focused { 2. } else { 1. }) } else { t.border as f32 },
+                if self.search && !self.focused { crate::ui::theme::SECONDARY } else { fg },
+            );
+        }
+        let inner = if plain {
+            self.rect
+        } else if self.search {
             cx.icon(
                 crate::gfx::Icon::ReaderSearch,
                 Rect::new(self.rect.x + t.px(12.), self.rect.y, t.px(15.), self.rect.h),
