@@ -1,548 +1,434 @@
-//! Reading Stats' Books tab: every book read or finished (`All`, most time
-//! first) or only those finished (`Finished`, latest finish first), a page
-//! at a time. A book deleted in Verso keeps its name from `stats/books.json`
-//! and a `Removed` tag (its reading state went with it); a book finished
-//! without time recorded here (before statistics, or imported from KOReader)
-//! shows its finish date rather than `0 min · 0 pages`.
-//!
-//! Tapping a book opens its Book Stats sheet: a bottom sheet in portrait, a
-//! side sheet in landscape, with its totals and its sessions, newest first,
-//! paged.
-
-use super::overview::{Sizes, draw_kpis};
-use super::{compact, days, duration, grouped, line_h, long_date, pages, session_h, short_date, short_duration};
-use crate::geom::Rect;
-use crate::gfx::{HAlign, Icon, Weight};
-use crate::platform::RefreshMode;
-use crate::stats::Day;
-use crate::stats::aggregate::{BookLine, Filter, History};
-use crate::store::BookStateIds;
-use crate::ui::gesture::{Direction, Gesture};
-use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
-use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Pager, PagerEvent, Segmented, Sheet};
-
-const FILTERS: [Filter; 2] = [Filter::All, Filter::Finished];
-
-/// Where everything goes; see `BooksTab::place`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Layout {
-    count: Rect,
-    pub(super) list: Rect,
+//! Frozen 65A–C. Eligibility/order/lifetime totals remain aggregate-owned.
+//! Cached Library metadata enriches stable IDs only; retained journal names win.
+use super::*;
+use crate::library::{self, covers};
+use crate::stats::aggregate::{BookLine, Filter};
+use pagination::Pages;
+use std::collections::HashMap;
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Metadata {
+    pub books: HashMap<String, library::Book>,
+    covers: HashMap<String, covers::CoverImage>,
 }
-
-pub struct BooksTab {
+impl Metadata {
+    pub fn load(store: &Store) -> Self {
+        let mut result = Self::default();
+        // Enrichment is optional and bounded; never classify history from it.
+        if std::fs::metadata(store.root().join("library.json")).is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
+            for book in store.library().books.into_iter().take(10_000) {
+                if result.covers.len() < 128
+                    && let library::Cover::Ready(key) = &book.cover
+                    && let Ok(image) = covers::load_small(store, key)
+                {
+                    result.covers.insert(book.id.clone(), image);
+                }
+                result.books.insert(book.id.clone(), book);
+            }
+        }
+        result
+    }
+}
+pub(super) struct BooksTab {
     pub filter: Filter,
-    pub(super) filters: Segmented,
-    pub(super) pager: Pager,
-    pub(super) sheet: Option<BookSheet>,
-    /// The ids with a reading state, read with the history: a book deleted
-    /// in Verso has none.
-    kept: BookStateIds,
-    /// The listed book a touch started on.
-    pressed: Option<usize>,
-    press: Press,
-    pub(super) l: Layout,
-    pub(super) row_h: i32,
-    screen: Rect,
+    pub selected: Option<String>,
+    pub metadata: std::sync::Arc<Metadata>,
+    pub pages: Pages,
+    pub detail_pages: Pages,
+    pub anchor: Option<usize>,
+    pub detail_anchor: Option<usize>,
+    filters: [Press; 2],
+    filter_rects: [Rect; 2],
+    back: Press,
+    back_rect: Rect,
+    row_press: Press,
+    down: Option<String>,
+    identity_scroll: i32,
+    identity_rect: Rect,
+    identity_height: i32,
 }
-
 impl BooksTab {
-    pub fn new(kept: BookStateIds) -> Self {
+    pub fn new() -> Self {
         Self {
             filter: Filter::All,
-            filters: Segmented::texts(&["All", "Finished"], 0),
-            pager: Pager::new(1),
-            sheet: None,
-            kept,
-            pressed: None,
-            press: Press::default(),
-            l: Layout::default(),
-            row_h: 1,
-            screen: Rect::default(),
+            selected: None,
+            metadata: Default::default(),
+            pages: Pages::new(0x6500),
+            detail_pages: Pages::new(0x6501),
+            anchor: None,
+            detail_anchor: None,
+            filters: Default::default(),
+            filter_rects: [Rect::default(); 2],
+            back: Press::default(),
+            back_rect: Rect::default(),
+            row_press: Press::default(),
+            down: None,
+            identity_scroll: 0,
+            identity_rect: Rect::default(),
+            identity_height: 0,
         }
     }
-
-    pub fn place(&mut self, t: &Theme, area: Rect, screen: Rect) {
-        self.screen = screen;
-        let compact = compact(t, screen);
-        let short = screen.h < t.mm(100.0);
-        let z = Sizes::new(t, compact);
-        let top = Rect { h: z.seg_h, ..area };
-        let filters = Rect { w: t.mm(40.0).min(area.w / 2), ..top };
-        self.filters.place(filters);
-        let pager_h = t.mm(if short { 9.5 } else { 10.5 });
-        let list_y = top.bottom() + t.mm(1.6);
-        let pager = Rect::new(area.x, area.bottom() - pager_h, area.w, pager_h);
-        self.pager.place(pager, t);
-        self.row_h = t.mm(if short {
-            12.2
-        } else if compact {
-            13.6
-        } else {
-            14.5
-        });
-        self.l = Layout {
-            count: Rect { x: filters.right() + t.mm(3.0), w: top.right() - filters.right() - t.mm(3.0), ..top },
-            list: Rect::new(area.x, list_y, area.w, pager.y - list_y),
-        };
+    pub fn reconcile(&mut self, h: &History) {
+        if self.selected.as_ref().is_some_and(|id| h.book(id).is_none()) {
+            self.selected = None;
+        }
+        self.down = None;
+        self.row_press = Press::default();
     }
-
-    pub fn per_page(&self) -> usize {
-        (self.l.list.h / self.row_h).max(1) as usize
+    fn available(&self, id: &str) -> bool {
+        self.metadata.books.get(id).is_some_and(|b| b.available)
     }
-
-    /// Lists `filter`'s books from the first page.
-    pub fn set_filter(&mut self, filter: Filter, history: &History) {
-        self.filter = filter;
-        self.filters.selected = FILTERS.iter().position(|&f| f == filter).unwrap_or(0);
-        self.pager.set(0, history.books(filter).len().div_ceil(self.per_page()));
-    }
-
-    /// The page holding the `first`th book.
-    pub fn show_first(&mut self, first: usize, history: &History) {
-        let pages = history.books(self.filter).len().div_ceil(self.per_page());
-        self.pager.set(first / self.per_page(), pages);
-    }
-
-    pub fn first_shown(&self) -> usize {
-        self.pager.page * self.per_page()
-    }
-
-    pub fn open_book(&mut self, t: &Theme, id: &str, history: &History) {
-        let Some(book) = history.book(id) else { return };
-        let removed = !self.is_kept(id);
-        let sessions = history.sessions_of(id).len();
-        self.sheet = Some(BookSheet::new(t, self.screen, book, sessions, removed));
-    }
-
-    /// After the files were read again: books may have been deleted or
-    /// imported meanwhile. Keeps the page and the sheet open, but drops a
-    /// held row: another book may sit at its index now.
-    pub fn reload(&mut self, history: &History, kept: BookStateIds) {
-        self.kept = kept;
-        self.pressed = None;
-        self.press = Press::default();
-        self.show_first(self.first_shown(), history);
-        if let Some(id) = self.sheet.as_ref().map(|s| s.id.clone()) {
-            match history.book(&id) {
-                Some(_) => {
-                    let removed = !self.is_kept(&id);
-                    self.sheet.as_mut().unwrap().removed = removed;
+    pub fn gesture(
+        &mut self,
+        g: &Gesture,
+        screen: Rect,
+        h: &History,
+        mode: crate::store::PaginationSwipe,
+        cx: &mut EventCx,
+    ) {
+        if self.selected.is_some() {
+            // The bounded identity scroll owns gestures starting in its pane.
+            if let Gesture::Swipe { dir, from, .. } = g
+                && self.identity_rect.contains(*from)
+            {
+                use crate::ui::gesture::Direction;
+                let delta = match dir {
+                    Direction::Up => cx.theme.px(44.),
+                    Direction::Down => -cx.theme.px(44.),
+                    _ => 0,
+                };
+                self.identity_scroll =
+                    (self.identity_scroll + delta).clamp(0, (self.identity_height - self.identity_rect.h).max(0));
+                return;
+            }
+            if self.detail_pages.gesture(g, screen, mode, cx) {
+                return;
+            }
+            if self.back.on_gesture(g, self.back_rect) == Some(PressEvent::Tap) {
+                self.selected = None;
+            }
+            return;
+        }
+        for (i, filter) in [Filter::All, Filter::Finished].iter().enumerate() {
+            if self.filters[i].on_gesture(g, self.filter_rects[i]) == Some(PressEvent::Tap) {
+                if self.filter != *filter {
+                    self.filter = *filter;
+                    self.anchor = Some(0);
                 }
-                None => self.sheet = None,
+                return;
             }
         }
-    }
-
-    pub(super) fn is_kept(&self, id: &str) -> bool {
-        self.kept.contains(id)
-    }
-
-    /// The rows of the page shown, by index in the list.
-    fn rows(&self, count: usize) -> Vec<(usize, Rect)> {
-        let first = self.first_shown();
-        let row = |k: usize| Rect { y: self.l.list.y + k as i32 * self.row_h, h: self.row_h, ..self.l.list };
-        (first..(first + self.per_page()).min(count)).enumerate().map(|(k, i)| (i, row(k))).collect()
-    }
-
-    /// A page button pages the open sheet's sessions, or else the list.
-    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
-        match &mut self.sheet {
-            Some(sheet) => sheet.pager.on_key(key).is_some(),
-            None => self.pager.on_key(key).is_some(),
+        if self.pages.gesture(g, screen, mode, cx) {
+            self.down = None;
+            self.row_press = Press::default();
+            return;
+        }
+        let books = h.books(self.filter);
+        if let Gesture::Down(p) = g {
+            self.down = self
+                .pages
+                .rows()
+                .iter()
+                .find(|(_, r)| r.contains(*p))
+                .and_then(|(i, _)| books.get(*i))
+                .map(|b| b.id.clone());
+        }
+        if let Some(id) = self.down.clone()
+            && let Some((_, r)) = self.pages.rows().iter().find(|(i, _)| books[*i].id == id)
+            && self.row_press.on_gesture(g, *r) == Some(PressEvent::Tap)
+        {
+            self.selected = Some(id);
+            self.detail_anchor = Some(0);
+            self.identity_scroll = 0;
         }
     }
-
-    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) {
-        if let Some(sheet) = &mut self.sheet {
-            if sheet.on_gesture(g) {
-                self.sheet = None;
+    pub fn draw(&mut self, cx: &mut DrawCx, area: Rect, screen: Rect, h: &History) {
+        if let Some(id) = self.selected.clone() {
+            if let Some(book) = h.book(&id) {
+                self.draw_detail(cx, area, screen, h, book);
+                return;
             }
-            return;
+            self.selected = None;
         }
-        if let Some(i) = self.filters.on_gesture(g) {
-            self.set_filter(FILTERS[i], history);
-            return;
-        }
-        if let Gesture::Swipe { dir, from, .. } = *g
-            && self.l.list.contains(from)
-            && matches!(dir, Direction::Left | Direction::Right)
-        {
-            self.pressed = None;
-            self.press = Press::default();
-            self.pager.on_swipe(dir);
-            return;
-        }
-        if matches!(self.pager.on_gesture(g), Some(PagerEvent::Changed(_))) {
-            return;
-        }
-        let books = history.books(self.filter);
-        if let Gesture::Down(p) = *g {
-            self.pressed = self.rows(books.len()).into_iter().find(|(_, r)| r.contains(p)).map(|(i, _)| i);
-        }
-        let Some(i) = self.pressed else { return };
-        let row = self.rows(books.len()).into_iter().find(|&(j, _)| j == i).map(|(_, r)| r).unwrap_or_default();
-        if self.press.on_gesture(g, row) == Some(PressEvent::Tap)
-            && let Some(book) = books.get(i)
-        {
-            let id = book.id.clone();
-            self.open_book(t, &id, history);
-        }
-        if !self.press.is_down() {
-            self.pressed = None;
-        }
-    }
-
-    pub fn draw(&mut self, cx: &mut DrawCx, history: &History) {
         let t = cx.theme;
-        self.filters.draw(cx);
-        let books = history.books(self.filter);
-        self.pager.set(self.pager.page, books.len().div_ceil(self.per_page()));
-        let count = match (self.filter, books.len()) {
-            (Filter::All, 1) => "1 book".to_owned(),
-            (Filter::All, n) => format!("{n} books"),
-            (Filter::Finished, n) => format!("{n} finished"),
-        };
-        cx.line(&count, t.small.gray(INK2), self.l.count, HAlign::Right);
-        let most = books.iter().map(|b| b.totals.secs).max().unwrap_or(0).max(1);
-        let rows = self.rows(books.len());
-        for (k, &(i, r)) in rows.iter().enumerate() {
-            let book = books[i];
-            let removed = !self.is_kept(&book.id);
-            let pressed = self.pressed == Some(i) && self.press.is_down();
-            let row =
-                Row { book, removed, filter: self.filter, most, today: history.today(), last: k + 1 == rows.len() };
-            row.draw(cx, r, pressed);
+        let wide = screen.w > screen.h;
+        let toolbar = Rect { h: t.px(if wide { 44. } else { 48. }), ..area };
+        self.filter_rects =
+            [Rect { w: t.px(44.), ..toolbar }, Rect::new(area.x + t.px(56.), area.y, t.px(68.), toolbar.h)];
+        for (i, label) in ["All", "Finished"].iter().enumerate() {
+            let active = matches!((i, self.filter), (0, Filter::All) | (1, Filter::Finished));
+            let r = self.filter_rects[i];
+            cx.line(label, sans(t, 12., if active { Weight::SemiBold } else { Weight::Regular }), r, HAlign::Left);
+            if active {
+                let width = cx.text.width(label, sans(t, 12., Weight::SemiBold)).ceil() as i32;
+                cx.fill(Rect::new(r.x, r.bottom() - t.px(5.), width, t.px(2.)), INK);
+            }
+        }
+        let books = h.books(self.filter);
+        cx.line(&format!("{} books", books.len()), sans(t, 11., Weight::Regular).gray(INK2), toolbar, HAlign::Right);
+        let list = Rect::new(area.x, toolbar.bottom(), area.w, area.bottom() - toolbar.bottom());
+        let heights = books.iter().map(|b| self.row_height(cx, b, list.w, wide)).collect();
+        self.pages.layout(list, heights, if self.filter == Filter::All { 0 } else { 1 }, t);
+        if let Some(first) = self.anchor.take() {
+            self.pages.show_first(first);
         }
         if books.is_empty() {
-            let note = match self.filter {
-                Filter::All => "No books read yet.",
-                Filter::Finished => "No books finished yet.",
-            };
-            cx.paragraph(note, t.body.gray(INK2), self.l.list.inset_xy(0, self.l.list.h / 3), HAlign::Center);
+            cx.line(
+                if self.filter == Filter::All { "No books read yet." } else { "No books finished yet." },
+                sans(t, 12., Weight::Regular).gray(INK2),
+                Rect { h: t.px(60.), ..list },
+                HAlign::Center,
+            );
         }
-        self.pager.draw(cx);
-        if let Some(sheet) = &mut self.sheet {
-            sheet.draw(cx, history);
+        let rows = self.pages.rows();
+        for (k, (i, r)) in rows.iter().enumerate() {
+            self.draw_row(cx, *r, books[*i], h.provenance.health != Health::Complete, k + 1 < rows.len());
         }
+        self.pages.draw(screen, cx);
+    }
+    fn row_metadata(&self, b: &BookLine) -> Vec<String> {
+        let mut lines = Vec::new();
+        if !b.authors.is_empty() {
+            lines.push(b.authors.clone());
+        }
+        if self.filter == Filter::Finished {
+            lines.push(match b.finished_dates.last() {
+                Some(d) => format!("Last finished {}", long_date(*d)),
+                None => "Last finished — · date unknown".into(),
+            });
+        }
+        if !self.available(&b.id) {
+            lines.push("Removed from library".into());
+        }
+        lines
+    }
+    fn row_height(&self, cx: &mut DrawCx, b: &BookLine, width: i32, wide: bool) -> i32 {
+        let t = cx.theme;
+        let left_w = width - t.px(44.) - t.px(104.);
+        let title_h =
+            (cx.text.measure(title(b), serif(t, 14., Weight::Medium).leading(19. / 14.), Some(left_w as f32)).1.ceil()
+                as i32)
+                .min(t.px(38.));
+        let metadata = self.row_metadata(b);
+        let meta_h = metadata
+            .iter()
+            .map(|s| {
+                cx.text.measure(s, sans(t, 10., Weight::Regular).leading(1.2), Some(left_w as f32)).1.ceil() as i32
+            })
+            .sum::<i32>();
+        (title_h + meta_h + t.px(16.)).max(t.px(if wide { 66. } else { 78. }))
+    }
+    fn draw_row(&self, cx: &mut DrawCx, r: Rect, b: &BookLine, partial: bool, divider: bool) {
+        let t = cx.theme;
+        if divider {
+            cx.fill(Rect::new(r.x, r.bottom() - t.hairline, r.w, t.hairline), LINE);
+        }
+        let cover = Rect::new(r.x, r.center().y - t.px(22.), t.px(30.), t.px(44.));
+        if let Some(image) = self.metadata.covers.get(&b.id) {
+            covers::resize(image, cover.w as u32, cover.h as u32).blit(cx.canvas, cover);
+        } else {
+            cx.fill(cover, 0xee);
+            cx.fill(Rect { w: t.px(3.), ..cover }, LINE);
+        }
+        let left = Rect::new(r.x + t.px(44.), r.y + t.px(8.), r.w - t.px(44.) - t.px(104.), r.h - t.px(16.));
+        let style = serif(t, 14., Weight::Medium).leading(19. / 14.);
+        let height = (cx.text.measure(title(b), style, Some(left.w as f32)).1.ceil() as i32).min(t.px(38.));
+        cx.text.draw_lines(cx.canvas, title(b), style, Rect { h: height, ..left }, HAlign::Left, 2);
+        let mut y = left.y + height;
+        for meta in self.row_metadata(b) {
+            let mh =
+                cx.text.measure(&meta, sans(t, 10., Weight::Regular).leading(1.2), Some(left.w as f32)).1.ceil() as i32;
+            cx.paragraph(
+                &meta,
+                sans(t, 10., Weight::Regular).leading(1.2),
+                Rect::new(left.x, y, left.w, mh),
+                HAlign::Left,
+            );
+            y += mh;
+        }
+        let right = Rect::new(r.right() - t.px(100.), r.center().y - t.px(20.), t.px(100.), t.px(40.));
+        let time = if b.totals.secs > 0 {
+            short_duration(b.totals.secs)
+        } else if partial {
+            "—".into()
+        } else {
+            "No time recorded".into()
+        };
+        cx.line(
+            &time,
+            if b.totals.secs == 0 { sans(t, 11., Weight::Regular) } else { serif(t, 14., Weight::Medium) },
+            Rect { h: t.px(22.), ..right },
+            HAlign::Right,
+        );
+        cx.line(
+            status(b),
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect { y: right.y + t.px(22.), h: t.px(18.), ..right },
+            HAlign::Right,
+        );
+    }
+    fn draw_detail(&mut self, cx: &mut DrawCx, area: Rect, screen: Rect, h: &History, b: &BookLine) {
+        let t = cx.theme;
+        let wide = screen.w > screen.h;
+        let partial = h.provenance.health != Health::Complete;
+        self.back_rect = Rect { w: t.px(72.), h: t.px(44.), ..area };
+        cx.line("‹ Books", sans(t, 12., Weight::Medium), self.back_rect, HAlign::Left);
+        cx.line(
+            if partial { "Available all-time records" } else { "All-time · includes rereading" },
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect { y: area.y + t.px(4.), h: t.px(18.), ..area },
+            HAlign::Right,
+        );
+        let content = Rect::new(area.x, area.y + t.px(44.), area.w, area.h - t.px(44.));
+        let identity_w = if wide { t.px(172.) } else { content.w };
+        self.identity_rect = Rect::new(content.x, content.y, identity_w, t.px(if wide { 92. } else { 90. }));
+        let identity = identity_text(b, &self.metadata);
+        let mut title_style = serif(t, if wide { 25. } else { 28. }, Weight::SemiBold).tracking(-0.025).leading(1.12);
+        let subtitle_style = serif(t, 14., Weight::Regular).leading(18. / 14.);
+        let sub_h = if identity.1.is_empty() {
+            0
+        } else {
+            cx.text.measure(&identity.1, subtitle_style, Some(identity_w as f32)).1.ceil() as i32 + t.px(2.)
+        };
+        let author_h = if b.authors.is_empty() { 0 } else { t.px(20.) };
+        let mut title_h = 0;
+        for size in (18..=if wide { 25 } else { 28 }).rev() {
+            title_style = title_style.size(t.px_f32(size as f32));
+            title_h = cx.text.measure(&identity.0, title_style, Some(identity_w as f32)).1.ceil() as i32;
+            if title_h + sub_h + author_h <= self.identity_rect.h - t.px(4.) {
+                break;
+            }
+        }
+        self.identity_height = title_h + sub_h + author_h + t.px(4.);
+        self.identity_rect.h = self.identity_rect.h.min(self.identity_height);
+        self.identity_scroll = self.identity_scroll.clamp(0, (self.identity_height - self.identity_rect.h).max(0));
+        let mut y = self.identity_rect.y + t.px(4.) - self.identity_scroll;
+        cx.text.draw_scrolled(cx.canvas, &identity.0, title_style, self.identity_rect, y);
+        y += title_h;
+        if sub_h > 0 {
+            cx.text.draw_scrolled(cx.canvas, &identity.1, subtitle_style, self.identity_rect, y);
+            y += sub_h;
+        }
+        if author_h > 0 {
+            cx.text.draw_scrolled(
+                cx.canvas,
+                &b.authors,
+                sans(t, 11., Weight::Regular).gray(INK2),
+                self.identity_rect,
+                y + t.px(5.),
+            );
+        }
+
+        let metric_area = Rect::new(content.x, self.identity_rect.bottom(), identity_w, t.px(50.));
+        let available = self.available(&b.id);
+        let state = if !available { "Removed from library" } else { status(b) };
+        if b.totals.secs == 0 && !partial {
+            let note = format!(
+                "{}\nNo reading time was recorded in Verso. Imported or finished before recording began.",
+                match b.finished_dates.last() {
+                    Some(d) => format!("Marked finished {}.", long_date(*d)),
+                    None => "Marked finished · date unknown.".into(),
+                }
+            );
+            cx.paragraph(
+                &note,
+                sans(t, 11., Weight::Regular).leading(1.4),
+                Rect::new(content.x, metric_area.y, identity_w, content.bottom() - metric_area.y),
+                HAlign::Left,
+            );
+            return;
+        }
+        let unknown = partial && b.totals.secs == 0;
+        let cells = [
+            (
+                if unknown { "—".into() } else { short_duration(b.totals.secs) },
+                if partial { "Recorded time" } else { "Time read" },
+            ),
+            (if unknown { "—".into() } else { grouped(b.totals.pages) }, "Pages read"),
+            (if unknown { "—".into() } else { b.days_read.to_string() }, "Reading days"),
+        ];
+        for ((value, label), r) in cells.iter().zip(metric_area.columns(3, 0)) {
+            cx.line(value, serif(t, 22., Weight::Medium), Rect { h: t.px(30.), ..r }, HAlign::Center);
+            cx.line(
+                label,
+                sans(t, 10., Weight::Regular).gray(INK2),
+                Rect { y: r.y + t.px(30.), h: t.px(20.), ..r },
+                HAlign::Center,
+            );
+        }
+        let dates = Rect::new(content.x, metric_area.bottom(), identity_w, t.px(24.));
+        let first = b.first_read.map_or("—".into(), long_date);
+        let last = b.finished_dates.last().or(b.last_read.as_ref()).copied().map_or("—".into(), long_date);
+        let date_label = format!(
+            "First read {first} · {} {last}",
+            if b.finished_dates.is_empty() { "Last read" } else { "Last finished" }
+        );
+        cx.paragraph(&date_label, sans(t, 10., Weight::Regular).gray(INK2), dates, HAlign::Left);
+        let sessions = h.sessions_of(&b.id);
+        let history_area = if wide {
+            Rect::new(content.x + t.px(190.), content.y, content.w - t.px(190.), content.h)
+        } else {
+            Rect::new(content.x, dates.bottom(), content.w, content.bottom() - dates.bottom())
+        };
+        let heading = Rect { h: t.px(24.), ..history_area };
+        cx.line("Reading history", sans(t, 12., Weight::SemiBold), heading, HAlign::Left);
+        cx.line(&sessions.len().to_string(), sans(t, 11., Weight::Regular).gray(INK2), heading, HAlign::Right);
+        let list =
+            Rect::new(history_area.x, heading.bottom(), history_area.w, history_area.bottom() - heading.bottom());
+        // Landscape footer spans the full workspace; session rows keep the right pane.
+        let height = t.px(48.);
+        let heights = vec![height; sessions.len()];
+        self.detail_pages.layout(list, heights, 0, t);
+        if let Some(first) = self.detail_anchor.take() {
+            self.detail_pages.show_first(first);
+        }
+        for (i, r) in self.detail_pages.rows() {
+            let e = sessions[i];
+            let (a, z) = e.times();
+            if i != self.detail_pages.first() {
+                cx.fill(Rect { h: t.hairline, ..r }, LINE);
+            }
+            cx.line(&long_date(e.day), serif(t, 13., Weight::Regular), Rect { h: t.px(24.), ..r }, HAlign::Left);
+            cx.line(&duration(e.session.secs), sans(t, 11., Weight::Medium), Rect { h: t.px(24.), ..r }, HAlign::Right);
+            let meta = Rect { y: r.y + t.px(24.), h: t.px(20.), ..r };
+            cx.line(
+                &format!("{} – {}", a.h24(), z.h24()),
+                sans(t, 10., Weight::Regular).gray(INK2),
+                meta,
+                HAlign::Left,
+            );
+            cx.line(&pages(e.session.pages), sans(t, 10., Weight::Regular).gray(INK2), meta, HAlign::Right);
+        }
+        if wide {
+            self.detail_pages.footer_width(area);
+        }
+
+        self.detail_pages.draw(screen, cx);
+        cx.line(
+            state,
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect::new(area.x + t.px(72.), area.y + t.px(22.), area.w - t.px(72.), t.px(18.)),
+            HAlign::Right,
+        );
+    }
+    #[cfg(feature = "desktop")]
+    pub fn capture(&self, h: &History) -> serde_json::Value {
+        serde_json::json!({"filter":format!("{:?}",self.filter),"selected":self.selected,"filter_rects":self.filter_rects.iter().map(|r|rect_json(*r)).collect::<Vec<_>>(),"list":self.pages.capture(),"detail":self.detail_pages.capture(),"back":rect_json(self.back_rect),"books":h.books(self.filter).iter().map(|b|serde_json::json!({"id":b.id,"title":b.title,"secs":b.totals.secs,"pages":b.totals.pages,"days":b.days_read,"sessions":b.sessions,"finished":b.finished,"dates":b.finished_dates.iter().map(|d|d.to_string()).collect::<Vec<_>>(),"available":self.available(&b.id)})).collect::<Vec<_>>()})
     }
 }
-
-/// A book's name, or what stands for it when no record names it.
-fn title(book: &BookLine) -> &str {
-    if book.title.is_empty() { "Untitled" } else { &book.title }
+fn title(b: &BookLine) -> &str {
+    if b.title.trim().is_empty() { "Untitled" } else { &b.title }
 }
-
-/// `Finished 14 Oct 2026`, or `Finished` on a day nobody knows.
-fn finished(book: &BookLine) -> String {
-    match book.finished_dates.last() {
-        Some(&day) => format!("Finished {}", long_date(day)),
-        None => "Finished".into(),
-    }
-}
-
-/// Where the book stands now. A book unfinished with finishes before is
-/// being read again (a re-read, or a finish undone after one).
-fn status(book: &BookLine) -> &'static str {
-    match (book.finished, book.finished_dates.is_empty()) {
+fn status(b: &BookLine) -> &'static str {
+    match (b.finished, b.finished_dates.is_empty()) {
         (true, _) => "Finished",
         (false, true) => "Reading",
         (false, false) => "Reading again",
     }
 }
-
-/// One book in the list.
-struct Row<'a> {
-    book: &'a BookLine,
-    removed: bool,
-    filter: Filter,
-    /// The most time any listed book has, for the bars.
-    most: u64,
-    today: Day,
-    last: bool,
-}
-
-/// What a book's row says on the right, big then small: its time and
-/// whether it is finished, or under `Finished` its latest finish and time.
-/// A book without time recorded says so rather than `0 min`.
-pub(super) fn right_side(b: &BookLine, filter: Filter, today: Day) -> (String, String) {
-    let time = |none: &str| if b.totals.secs > 0 { short_duration(b.totals.secs) } else { none.to_owned() };
-    match filter {
-        Filter::All if b.totals.secs == 0 => ("Finished".into(), "No time logged".into()),
-        Filter::All => (time(""), status(b).into()),
-        Filter::Finished => {
-            let day = b.finished_dates.last().map_or_else(|| "Finished".into(), |&d| short_date(d, today));
-            (day, time("No time logged"))
-        }
-    }
-}
-
-impl Row<'_> {
-    fn draw(&self, cx: &mut DrawCx, r: Rect, pressed: bool) {
-        let t = cx.theme;
-        let b = self.book;
-        let (fg, fg2) = if pressed {
-            cx.fill(r, INK_FILL);
-            cx.hint(r, RefreshMode::Fast);
-            (PAPER, PAPER)
-        } else {
-            (INK, INK2)
-        };
-        if !self.last && !pressed {
-            cx.fill(Rect { y: r.bottom() - t.hairline, h: t.hairline, ..r }, LINE);
-        }
-        let bold = t.body.weight(Weight::SemiBold).gray(fg);
-        let (main, sub) = right_side(b, self.filter, self.today);
-        let chevron = t.icon_small;
-        let right_w = cx.text.width(&main, bold).max(cx.text.width(&sub, t.caption)).ceil() as i32;
-        let right = Rect::new(r.right() - chevron - t.mm(1.4) - right_w, r.y, right_w, r.h);
-        cx.icon(
-            Icon::ChevronRight,
-            Rect { x: r.right() - chevron, w: chevron, ..r },
-            chevron,
-            if pressed { PAPER } else { INK2 },
-        );
-        let (main_h, sub_h) = (line_h(t.body), line_h(t.caption));
-        let y = r.center().y - (main_h + sub_h) / 2;
-        cx.line(&main, bold, Rect { y, h: main_h, ..right }, HAlign::Right);
-        cx.line(&sub, t.caption.gray(fg2), Rect { y: y + main_h, h: sub_h, ..right }, HAlign::Right);
-        // The left side: the title (and tag), the author and totals, a bar.
-        let left = Rect { w: right.x - t.mm(2.5) - r.x, ..r };
-        let bar = self.filter == Filter::All && b.totals.secs > 0;
-        let block = line_h(t.body) + t.mm(0.45) + line_h(t.small) + if bar { t.mm(1.7) } else { 0 };
-        let mut y = r.center().y - block / 2;
-        let tag = "Removed";
-        let tag_style = t.caption.weight(Weight::SemiBold).gray(fg2);
-        let tag_w = if self.removed { cx.text.width(tag, tag_style).ceil() as i32 + 2 * t.mm(1.0) } else { 0 };
-        let name = title(b);
-        let room = left.w - if self.removed { tag_w + t.mm(1.2) } else { 0 };
-        let name_w = (cx.text.width(name, bold).ceil() as i32).min(room).max(0);
-        cx.line(name, bold, Rect::new(left.x, y, name_w, main_h), HAlign::Left);
-        if self.removed {
-            let h = line_h(t.caption);
-            let pill = Rect::new(left.x + name_w + t.mm(1.2), y + (main_h - h) / 2, tag_w, h);
-            cx.canvas.stroke_rounded_rect(
-                pill,
-                t.mm(0.7) as f32,
-                t.hairline as f32,
-                if pressed { PAPER } else { INK3 },
-            );
-            cx.line(tag, tag_style, pill, HAlign::Center);
-        }
-        y += main_h + t.mm(0.45);
-        let mut parts: Vec<String> = Vec::new();
-        if !b.authors.is_empty() {
-            parts.push(crate::gfx::isolate_bidi(&b.authors).into_owned());
-        }
-        if b.totals.secs > 0 {
-            parts.push(pages(b.totals.pages));
-            parts.push(format!("{}d", b.days_read));
-        } else {
-            parts.push(finished(b));
-        }
-        cx.line(&parts.join(" · "), t.small.gray(fg2), Rect::new(left.x, y, left.w, line_h(t.small)), HAlign::Left);
-        if bar {
-            let track =
-                Rect::new(left.x, y + line_h(t.small) + t.mm(1.0), (left.w * 72 / 100).min(t.mm(44.0)), t.mm(0.7));
-            cx.fill(track, if pressed { INK2 } else { FILL });
-            let w = (i64::from(track.w) * b.totals.secs as i64 / self.most as i64) as i32;
-            cx.fill(Rect { w: w.max(1), ..track }, if pressed { PAPER } else { INK_FILL });
-        }
-    }
-}
-
-/// Where the Book Stats sheet's parts go.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct SheetLayout {
-    sub: Rect,
-    pub(super) kpis: Rect,
-    dates: Rect,
-    label: Rect,
-    pub(super) list: Rect,
-    /// The note in place of the totals, without time recorded.
-    note: Rect,
-}
-
-/// One book's totals and sessions.
-pub(super) struct BookSheet {
-    pub(super) id: String,
-    pub(super) sheet: Sheet,
-    pub(super) pager: Pager,
-    pub(super) l: SheetLayout,
-    per_page: usize,
-    removed: bool,
-    compact: bool,
-}
-
-impl BookSheet {
-    pub(super) fn new(t: &Theme, screen: Rect, book: &BookLine, sessions: usize, removed: bool) -> Self {
-        let compact = compact(t, screen);
-        let landscape = screen.w > screen.h;
-        let z = Sizes::new(t, compact);
-        let timed = book.totals.secs > 0;
-        let (header, pad) = (t.mm(13.0), t.mm(3.5));
-        let sub_h = line_h(t.small) + t.mm(2.0);
-        let note_h = 2 * t.mm(2.8) + 3 * t.body.line_height().round() as i32;
-        let name = title(book);
-        // Above the sessions: the header, the line under it, the totals,
-        // the dates and the sessions' label.
-        let above =
-            header + sub_h + z.kpis_h(t) + t.mm(1.6) + line_h(t.small) + t.mm(2.2) + line_h(t.section) + t.mm(0.8);
-        let (row, pager_h) = (session_h(t), t.mm(7.5));
-        let most = if landscape { screen.h } else { screen.h * if compact { 80 } else { 75 } / 100 };
-        let mut per_page = ((most - above - pad - pager_h) / row).max(1) as usize;
-        let height = match sessions {
-            _ if !timed => header + sub_h + note_h + pad,
-            n if n <= per_page => {
-                per_page = n.max(1);
-                above + per_page as i32 * row + pad
-            }
-            _ => above + per_page as i32 * row + pager_h + pad,
-        };
-        let sheet = if landscape {
-            Sheet::side(name, screen.w * 62 / 100, true, screen, t)
-        } else {
-            Sheet::open(name, height, screen, t)
-        };
-        let c = sheet.content(t);
-        let sub = Rect { h: line_h(t.small), ..c };
-        let kpis = Rect { y: c.y + sub_h, h: z.kpis_h(t), ..c };
-        let dates = Rect { y: kpis.bottom() + t.mm(1.6), h: line_h(t.small), ..c };
-        let label = Rect { y: dates.bottom() + t.mm(2.2), h: line_h(t.section), ..c };
-        let list_y = label.bottom() + t.mm(0.8);
-        let list = Rect { y: list_y, h: per_page as i32 * row, ..c };
-        let mut pager = Pager::new(sessions.div_ceil(per_page));
-        pager.compact = true;
-        // At the foot of a side sheet; under the sessions in a bottom one.
-        let pager_y = if landscape { c.bottom() - pad - pager_h } else { list.bottom() };
-        pager.place(Rect { y: pager_y, h: pager_h, ..c }, t);
-        let l = SheetLayout { sub, kpis, dates, label, list, note: Rect { y: c.y + sub_h, h: note_h, ..c } };
-        Self { id: book.id.clone(), sheet, pager, l, per_page, removed, compact }
-    }
-
-    /// True when it should close.
-    fn on_gesture(&mut self, g: &Gesture) -> bool {
-        if let Gesture::Swipe { dir, from, .. } = *g
-            && self.sheet.rect().contains(from)
-        {
-            self.pager.on_swipe(dir);
-            return false;
-        }
-        if self.pager.on_gesture(g).is_some() {
-            return false;
-        }
-        self.sheet.on_gesture(g)
-    }
-
-    fn draw(&mut self, cx: &mut DrawCx, history: &History) {
-        let t = cx.theme;
-        self.sheet.draw(cx);
-        let Some(book) = history.book(&self.id) else { return };
-        let mut sub: Vec<String> = Vec::new();
-        if !book.authors.is_empty() {
-            sub.push(crate::gfx::isolate_bidi(&book.authors).into_owned());
-        }
-        if self.removed {
-            sub.push("Removed from library".into());
-        }
-        sub.push(if book.finished { finished(book) } else { status(book).into() });
-        cx.line(&sub.join(" · "), t.small.gray(INK2), self.l.sub, HAlign::Left);
-        if book.totals.secs == 0 {
-            let note = match book.finished_dates.last() {
-                Some(&day) => format!("Marked finished on {}. ", long_date(day)),
-                None => "Marked finished. ".into(),
-            } + "No reading time was recorded in Verso (imported or finished earlier).";
-            cx.canvas.stroke_rounded_rect(self.l.note, t.radius, t.hairline as f32, LINE);
-            cx.paragraph(&note, t.body.gray(INK2), self.l.note.inset(t.mm(2.8)), HAlign::Left);
-            return;
-        }
-        let z = Sizes::new(t, self.compact);
-        let pace = book.totals.words_per_min().map_or_else(|| "–".to_owned(), |w| format!("{w} wpm"));
-        let cells = [
-            (duration(book.totals.secs), "Time read"),
-            (pace, "Reading pace"),
-            (grouped(book.totals.pages), "Pages read"),
-            (days(book.days_read), "Days read"),
-        ];
-        draw_kpis(cx, self.l.kpis, &cells, &z);
-        let mut dates = Vec::new();
-        if let Some(first) = book.first_read {
-            dates.push(format!("First read: {}", long_date(first)));
-        }
-        if let Some(&last) = book.finished_dates.last() {
-            dates.push(format!("Finished: {}", long_date(last)));
-        }
-        cx.line(&dates.join(" · "), t.small.gray(INK2), self.l.dates, HAlign::Left);
-        let sessions = history.sessions_of(&self.id);
-        cx.section_label(&format!("Reading sessions ({})", sessions.len()), self.l.label);
-        self.pager.set(self.pager.page, sessions.len().div_ceil(self.per_page));
-        let first = (self.pager.page * self.per_page).min(sessions.len());
-        let shown = &sessions[first..(first + self.per_page).min(sessions.len())];
-        let today = history.today();
-        super::draw_sessions(cx, self.l.list, shown, |e| short_date(e.day, today));
-        self.pager.draw(cx);
-    }
-}
-
-#[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
-    use super::overview::kpi_cells;
-    use crate::stats::Totals;
-    use crate::ui::fit::Parts;
-    let mut text = crate::gfx::TextRenderer::new();
-    let s = super::tests::sample(t, screen);
-    let b = &s.books;
-    let panel = Rect::new(screen.x + t.margin, t.top_bar, screen.w - 2 * t.margin, screen.h - t.top_bar);
-    let z = Sizes::new(t, compact(t, screen));
-    let rows = (0..b.per_page()).map(|k| Rect { y: b.l.list.y + k as i32 * b.row_h, h: b.row_h, ..b.l.list });
-    let mut parts = vec![
-        Parts::new(
-            "Reading stats books",
-            panel,
-            [s.tabs.rect(), b.filters.rect(), b.pager.rect()].into_iter().chain(rows),
-        )
-        .dense(z.seg_h)
-        .title(b.l.count, text.width("999 finished", t.small).ceil() as i32),
-    ];
-    // A row keeps room for the title beside the widest right side.
-    let bold = t.body.weight(Weight::SemiBold);
-    let right = text.width("No time logged", t.caption).max(text.width("999h 59m", bold)).ceil() as i32;
-    let left = b.l.list.w - right - t.icon_small - t.mm(1.4) - t.mm(2.5);
-    parts.push(Parts::new("Reading stats book row", panel, []).title(Rect { w: left, ..b.l.list }, t.mm(30.0)));
-    let book = BookLine {
-        id: "a".into(),
-        title: "The Left Hand of Darkness".into(),
-        authors: "Ursula K. Le Guin".into(),
-        totals: Totals { secs: 3600, pages: 40, chars: 60_000, timed_secs: 3000 },
-        sessions: 40,
-        days_read: 30,
-        first_read: Day::parse("2026-11-01"),
-        last_read: Day::parse("2026-11-30"),
-        finished_dates: vec![],
-        finished: false,
-    };
-    let sheet = BookSheet::new(t, screen, &book, 40, true);
-    let title = sheet.sheet.title_rect(t).unwrap();
-    parts.push(
-        Parts::new("Reading stats book sheet", sheet.sheet.rect(), [sheet.pager.rect()])
-            .dense(t.mm(7.5))
-            .title(title, text.width("Speaker for the Dead", t.heading).ceil() as i32)
-            .body(sheet.l.kpis, z.kpis_h(t))
-            .body(sheet.l.list, session_h(t) * 3),
-    );
-    for (cell, label) in
-        kpi_cells(sheet.l.kpis, &z).iter().zip(["Time read", "Reading pace", "Pages read", "Days read"])
-    {
-        let needed = text.width(&label.to_uppercase(), t.section).ceil() as i32;
-        parts.push(Parts::new("Reading stats book sheet total label", panel, []).title(*cell, needed));
-        let value = text.width("999 h 59 min", z.kpi_value).ceil() as i32;
-        parts.push(Parts::new("Reading stats book sheet total", panel, []).title(*cell, value));
-    }
-    let untimed = BookLine { totals: Totals::default(), finished: true, ..book };
-    let sheet = BookSheet::new(t, screen, &untimed, 0, false);
-    let note = "Marked finished on 30 Sep 2026. No reading time was recorded in Verso (imported or finished earlier).";
-    let needed = crate::ui::fit::text_h(&mut text, note, t.body, sheet.l.note.w - 2 * t.mm(2.8)) + 2 * t.mm(2.8);
-    parts.push(Parts::new("Reading stats untimed book sheet", sheet.sheet.rect(), []).body(sheet.l.note, needed));
-    parts
+fn identity_text(b: &BookLine, metadata: &Metadata) -> (String, String) {
+    let mut m = metadata.books.get(&b.id).map(|b| b.metadata.clone()).unwrap_or_default();
+    m.title = title(b).into();
+    m.authors = b.authors.clone();
+    let title = m.current_title();
+    (title.title.to_string(), title.subtitle.unwrap_or_default().to_string())
 }

@@ -162,6 +162,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     let fold = r.search_bar.as_ref().unwrap().fold_button().center();
     tap(&mut r, &mut cx, fold);
     assert!(folded(&r));
+    assert!(!r.reading_bare(), "ST07: folded Search still pauses statistics");
     draw_reader(&mut r, &theme);
     let [_, next, show] = r.search_bar.as_ref().unwrap().folded_touch()[..] else {
         panic!("expected ‹, › and Show bar")

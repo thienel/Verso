@@ -382,6 +382,7 @@ fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rece
     test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     draw_reader(&mut r, theme);
     assert!(r.pill_visible());
+    assert!(r.reading_bare(), "S08: passive position feedback preserves eligibility");
     (r, commands, phone)
 }
 

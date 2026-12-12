@@ -231,6 +231,7 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
             }
             _ => panic!("no lookup or passage bar"),
         };
+        assert!(!r.reading_bare(), "ST07: Lookup/selection covering the page pauses statistics");
         // The online tab's request is under way when the card goes.
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(online), cx);

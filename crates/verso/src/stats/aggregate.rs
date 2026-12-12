@@ -19,7 +19,10 @@
 //! The loaded history is fixed while the screen is open, so what a view
 //! asks for on every touch is cheap: the Books lists are built once, and a
 //! day's sessions are found by binary search.
-use super::store::{self, Books, ReadingSession};
+use super::health::Provenance;
+#[cfg(test)]
+use super::store;
+use super::store::{Books, ReadingSession};
 use super::{Day, Totals};
 use crate::clock::{LocalTime, civil_from_days, days_from_civil};
 use std::collections::{BTreeMap, HashMap};
@@ -222,6 +225,7 @@ impl BookLine {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Record {
     title: String,
     authors: String,
@@ -230,7 +234,9 @@ struct Record {
 }
 
 /// Every recorded session and book, ready to sum.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct History {
+    pub provenance: Provenance,
     today: Day,
     /// Oldest first.
     sessions: Vec<(Day, ReadingSession)>,
@@ -249,13 +255,14 @@ impl History {
     /// Reads every yearly file and `books.json`. `today` is None while the
     /// clock isn't set: the last day read or finished stands for it.
     pub fn load(root: &Path, today: Option<Day>) -> Self {
-        let years = std::fs::read_dir(store::dir(root)).into_iter().flatten().flatten().filter_map(|entry| {
-            let name = entry.file_name();
-            let year = name.to_str()?.strip_suffix(".json")?;
-            (year.len() == 4).then(|| year.parse::<i32>().ok()).flatten()
-        });
-        let sessions = years.flat_map(|year| store::read_year(root, year).sessions);
-        Self::new(sessions.collect(), store::read_books(root), today)
+        let (sessions, books, provenance) = super::health::load(root, today);
+        let mut history = Self::new(sessions, books, today);
+        history.provenance = provenance;
+        if today.is_some_and(|today| history.latest > today) {
+            history.provenance.clock_set = false;
+            history.provenance.issues.push("device date predates recorded history".into());
+        }
+        history
     }
 
     pub fn new(sessions: Vec<ReadingSession>, books: Books, today: Option<Day>) -> Self {
@@ -293,7 +300,17 @@ impl History {
             let (a, b) = (&lines[a], &lines[b]);
             b.finished_dates.last().cmp(&a.finished_dates.last()).then((&a.title, &a.id).cmp(&(&b.title, &b.id)))
         });
-        Self { today, sessions, days, books, earliest, latest, lines, finished }
+        Self {
+            provenance: Provenance::verified(today != Day(0)),
+            today,
+            sessions,
+            days,
+            books,
+            earliest,
+            latest,
+            lines,
+            finished,
+        }
     }
 
     pub fn today(&self) -> Day {

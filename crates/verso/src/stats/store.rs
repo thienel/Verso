@@ -136,9 +136,11 @@ fn read_to_edit<T: serde::de::DeserializeOwned + Versioned>(path: &Path) -> Resu
     }
     Ok(value)
 }
+#[cfg(test)]
 pub fn read_year(root: &Path, year: i32) -> Year {
     read(&year_path(root, year)).unwrap_or_default()
 }
+#[cfg(test)]
 pub fn read_books(root: &Path) -> Books {
     read(&dir(root).join("books.json")).unwrap_or_default()
 }
