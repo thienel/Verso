@@ -23,24 +23,34 @@ impl Page for LookupPage {
     }
 
     fn sections(&self) -> Vec<Section> {
-        vec![Section::new(vec![
-            Row::link("dictionaries", "Dictionaries").sub("StarDict sets, order and folders").keywords(&[
-                "stardict",
-                "lookup",
-                "definitions",
-                "words",
-                "languages",
-            ]),
-            Row::link("get_dictionaries", "Get dictionaries").sub("Free dictionaries to download").keywords(&[
-                "download",
-                "install",
-                "wiktionary",
-                "thesaurus",
-            ]),
-            Row::link("translate", PageId::Translate.title())
-                .value(PageId::Translate.summary(&self.env.store))
-                .opens(PageId::Translate),
-        ])]
+        vec![
+            Section::labelled(
+                "Dictionaries",
+                vec![
+                    Row::link("dictionaries", "Dictionaries").sub("StarDict sets, order and folders").keywords(&[
+                        "stardict",
+                        "lookup",
+                        "definitions",
+                        "words",
+                        "languages",
+                    ]),
+                    Row::link("get_dictionaries", "Get dictionaries").sub("Free dictionaries to download").keywords(&[
+                        "download",
+                        "install",
+                        "wiktionary",
+                        "thesaurus",
+                    ]),
+                ],
+            ),
+            Section::labelled(
+                "Translation",
+                vec![
+                    Row::link("translate", "Translation provider & key")
+                        .value(PageId::Translate.summary(&self.env.store))
+                        .opens(PageId::Translate),
+                ],
+            ),
+        ]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {

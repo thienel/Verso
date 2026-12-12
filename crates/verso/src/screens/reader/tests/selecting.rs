@@ -482,6 +482,14 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     r.annotations.service =
         Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
+    r.store
+        .update_settings(|s| {
+            s.highlight = crate::annotations::Mark {
+                style: crate::annotations::Style::Underline,
+                color: crate::annotations::Color::Blue,
+            }
+        })
+        .unwrap();
     open(&mut r);
     let highlight = match &r.overlay {
         Overlay::SelectionActions(b) => b.cell(SelectionAction::Highlight).center(),
@@ -501,6 +509,16 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     assert!(r.selection.selected.is_none());
     assert_eq!(r.annotations.collection.records.len(), 1);
     assert_eq!(r.annotations.collection.records[0].id, id);
+    assert_eq!(r.annotations.collection.records[0].style, crate::annotations::Style::Underline);
+    assert_eq!(r.annotations.collection.records[0].color, crate::annotations::Color::Blue);
+    // Settings changes affect the next draft, while the durable annotation
+    // remains the originally chosen style and color.
+    r.store.update_settings(|s| s.highlight.style = crate::annotations::Style::Strikethrough).unwrap();
+    open(&mut r);
+    let next = r.draft(r.store.settings().highlight).unwrap();
+    assert_eq!(next.style, crate::annotations::Style::Strikethrough);
+    assert_eq!(next.color, crate::annotations::Color::Blue);
+    assert_eq!(r.annotations.collection.records[0].style, crate::annotations::Style::Underline);
     r.annotations.service = None;
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }

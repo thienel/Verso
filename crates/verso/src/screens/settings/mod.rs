@@ -1,22 +1,15 @@
-//! Settings: a list of eight categories (`list`), each a page of its own,
-//! with deeper pages under some (Text, Page layout, Page numbers, Tap zones, Highlights,
-//! Progress sync, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
-//! Translate, Library folders, Home, Progress bars, Text files, About this Kindle, titled for the device). A page is data (`model`): sections of rows built from
-//! the stored settings, laid out (`layout`) and shown by
-//! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
-//! stack, so Back and links from elsewhere work like the rest of the app,
-//! and each page keeps only the state it shows. 🔍 on the list opens
-//! `search`, which indexes the pages by building them, so every row is
-//! found with no list of settings to keep in step.
-//!
-//! After the screen turns, the settings screens come back as they were:
-//! each notes itself in `RelayoutState::settings` and `rebuild` makes them
-//! again. Settings opens on the list and never remembers a page, except
-//! that the Top Drawer's About tile opens the About page directly.
+//! Settings keeps the existing PageId/app stack and Store preference owners.
+//! Six editorial roots index actual page rows through one capability-filtered
+//! Search registry. Reader-only and removed legacy editors are not indexed.
+//! Reference pages use native measured whole-row/group layout and shared
+//! Universal Pagination; later-slice detail owners retain their production paths.
+//! PageState/SearchState preserve collection page and row focus across rotation.
+//! App owns the invoking drawer session and required Reader save barrier.
 mod about;
 mod advanced;
 mod dark_mode;
 mod display;
+mod display_index;
 mod drawer;
 mod help;
 mod input_panel;
@@ -28,11 +21,13 @@ mod list;
 mod lookup;
 mod model;
 mod page_layout;
+mod pagination;
 mod progress_sync;
 mod reading;
 mod report;
 mod screen;
 mod search;
+mod shell;
 mod sleep;
 mod text;
 mod text_files;
@@ -51,12 +46,12 @@ pub(super) use layout::{draw_zones, switch_row};
 use model::{Page, RowId, Section};
 use screen::SettingsPage;
 
-/// Every settings page: the eight categories on the list, then the pages
-/// under them.
+/// The six root categories and retained native child destinations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageId {
     Reading,
     Display,
+    ScreenControls,
     Library,
     Lookup,
     Wifi,
@@ -88,19 +83,11 @@ pub enum PageId {
 
 impl PageId {
     /// The list's rows, in order.
-    pub const CATEGORIES: [PageId; 8] = [
-        Self::Reading,
-        Self::Display,
-        Self::Library,
-        Self::Lookup,
-        Self::Wifi,
-        Self::Updates,
-        Self::Help,
-        Self::Advanced,
-    ];
+    pub const CATEGORIES: [PageId; 6] =
+        [Self::Reading, Self::Library, Self::Display, Self::Lookup, Self::Wifi, Self::Help];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 29] = [
+    pub const ALL: [PageId; 30] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -109,6 +96,7 @@ impl PageId {
         Self::Updates,
         Self::Help,
         Self::Advanced,
+        Self::ScreenControls,
         Self::DarkMode,
         Self::SleepScreen,
         Self::Translate,
@@ -141,12 +129,13 @@ impl PageId {
                 _ => "About this Kindle",
             },
             Self::Reading => "Reading",
-            Self::Display => "Display",
+            Self::Display => "Display & interface",
+            Self::ScreenControls => "Screen controls",
             Self::Library => "Library & Home",
             Self::Lookup => "Dictionaries & translation",
-            Self::Wifi => "Wi-Fi & transfer",
+            Self::Wifi => "Connections",
             Self::Updates => "Updates & downloads",
-            Self::Help => "Help",
+            Self::Help => "System & support",
             Self::Advanced => "Advanced",
             Self::DarkMode => "Dark mode",
             Self::SleepScreen => "Sleep screen",
@@ -160,8 +149,8 @@ impl PageId {
             Self::Text => "Text",
             Self::PageLayout => "Page layout",
             Self::Pages => "Page numbers",
-            Self::TapZones => "Tap zones",
-            Self::Highlights => "Highlights",
+            Self::TapZones => "Reading controls",
+            Self::Highlights => "Highlight defaults",
             Self::TextFiles => "Text files",
             Self::Interface => "Interface",
             Self::InterfaceFont => "Interface font",
@@ -185,17 +174,19 @@ impl PageId {
     /// Its picture on the list (and in search results).
     pub fn icon(self) -> Icon {
         match self {
-            Self::Reading | Self::Pages | Self::TapZones => Icon::BookOpen,
+            Self::Reading => Icon::SettingsReading,
+            Self::Pages | Self::TapZones => Icon::BookOpen,
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
-            Self::Display => Icon::Sun,
-            Self::Library | Self::LibraryFolders | Self::Covers | Self::ProgressBars | Self::TextFiles => Icon::Folder,
+            Self::Display | Self::ScreenControls => Icon::SettingsMonitor,
+            Self::Library => Icon::LibraryShelf,
+            Self::LibraryFolders | Self::Covers | Self::ProgressBars | Self::TextFiles => Icon::Folder,
             Self::Home => Icon::Home,
-            Self::Lookup => Icon::TextSize,
-            Self::Wifi => Icon::Wifi,
+            Self::Lookup => Icon::SettingsLanguages,
+            Self::Wifi => Icon::SettingsConnections,
             Self::Updates => Icon::Refresh,
             Self::ProgressSync | Self::SyncServer | Self::ProgressSyncOptions => Icon::Sync,
-            Self::Help => Icon::Info,
+            Self::Help => Icon::SettingsWrench,
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
             Self::SleepScreen => Icon::Portrait,
@@ -209,8 +200,14 @@ impl PageId {
     /// The page with the link to this one; None for the list's categories.
     pub fn parent(self) -> Option<PageId> {
         match self {
-            Self::SleepScreen | Self::Interface => Some(Self::Display),
-            Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts => Some(Self::Interface),
+            Self::ScreenControls
+            | Self::SleepScreen
+            | Self::Interface
+            | Self::DarkMode
+            | Self::TopDrawer
+            | Self::InterfaceFont
+            | Self::KeyboardLayouts => Some(Self::Display),
+            Self::Updates => Some(Self::Help),
             Self::Translate => Some(Self::Lookup),
             Self::About => Some(Self::Help),
             Self::LibraryFolders | Self::Home | Self::Covers | Self::ProgressBars | Self::TextFiles => {
@@ -236,7 +233,7 @@ impl PageId {
     /// Words search finds the page by that its title doesn't use.
     fn keywords(self) -> &'static [&'static str] {
         match self {
-            Self::Display => &["screen"],
+            Self::Display | Self::ScreenControls => &["screen"],
             Self::Library | Self::LibraryFolders => &["books", "location"],
             Self::Lookup => &["lookup", "definitions"],
             Self::Wifi => &["wireless", "network"],
@@ -311,6 +308,7 @@ impl PageId {
         match self {
             Self::Reading => "reading",
             Self::Display => "display",
+            Self::ScreenControls => "screen-controls",
             Self::Library => "library",
             Self::Lookup => "dictionaries",
             Self::Wifi => "wifi",
@@ -347,7 +345,7 @@ impl PageId {
         let s = store.settings();
         match self {
             Self::Reading => reading::summary(&s),
-            Self::Display => display::summary(&s, store),
+            Self::Display | Self::ScreenControls => display::summary(&s, store),
             Self::Library => library::summary(&s, store),
             Self::Lookup => format!("Translate: {}", translate::translate_summary(&s)),
             Self::Wifi => wifi::summary(&s, store),
@@ -386,12 +384,28 @@ impl PageId {
 
     /// The page with a bar beside row `mark` until the next touch, for a
     /// search result.
-    fn open_marked(self, t: &Theme, screen: Rect, env: &Env, mark: Option<RowId>) -> Box<dyn Screen> {
+    pub(super) fn open_marked(self, t: &Theme, screen: Rect, env: &Env, mark: Option<RowId>) -> Box<dyn Screen> {
+        self.open_at(t, screen, env, 1, mark)
+    }
+
+    pub(super) fn reference(self) -> bool {
+        Self::CATEGORIES.contains(&self) || matches!(self, Self::TapZones | Self::Highlights | Self::Pages)
+    }
+
+    pub(super) fn open_at(
+        self,
+        t: &Theme,
+        screen: Rect,
+        env: &Env,
+        number: usize,
+        mark: Option<RowId>,
+    ) -> Box<dyn Screen> {
         // A macro, not a closure: each page is its own type.
         macro_rules! page {
             ($page:expr) => {{
                 let mut page = SettingsPage::new(t, screen, env.store.clone(), $page);
                 page.mark = mark;
+                page.restore_page(number);
                 Box::new(page)
             }};
         }
@@ -399,8 +413,11 @@ impl PageId {
         match self {
             Self::About => page!(about::AboutPage::new(env.clone()).opened()),
             Self::Reading => page!(reading::ReadingPage::new(env.clone())),
-            Self::Display => page!(display::DisplayPage::new(env.clone())),
-            Self::Library => Box::new(library_management::LibraryManagement::new(t, screen, env.clone())),
+            Self::Display => page!(display_index::DisplayIndex::new(env.clone())),
+            Self::ScreenControls => page!(display::DisplayPage::new(env.clone())),
+            Self::Library => {
+                Box::new(library_management::LibraryManagement::restore(t, screen, env.clone(), number, mark))
+            }
             Self::Lookup => page!(lookup::LookupPage::new(env.clone())),
             Self::Wifi => page!(wifi::WifiPage::new(env.clone()).opened()),
             Self::Updates => page!(updates::UpdatesPage::new(env.clone())),
@@ -437,8 +454,9 @@ impl PageId {
         match self {
             Self::About => about::AboutPage::new(env.clone()).sections(),
             Self::Reading => reading::ReadingPage::new(env.clone()).sections(),
-            Self::Display => display::DisplayPage::new(env.clone()).sections(),
-            Self::Library => library::LibraryPage::new(env.clone()).sections(),
+            Self::Display => display_index::DisplayIndex::new(env.clone()).sections(),
+            Self::ScreenControls => display::DisplayPage::new(env.clone()).sections(),
+            Self::Library => library_management::sections(&store),
             Self::Lookup => lookup::LookupPage::new(env.clone()).sections(),
             Self::Wifi => wifi::WifiPage::new(env.clone()).indexed().sections(),
             Self::Updates => updates::UpdatesPage::new(env.clone()).sections(),
@@ -486,6 +504,15 @@ pub enum SettingsScreen {
     Page(PageId),
     /// Search, with what was typed.
     Search(String),
+    PageState {
+        id: PageId,
+        page: usize,
+        focus: Option<RowId>,
+    },
+    SearchState {
+        query: String,
+        page: usize,
+    },
 }
 
 /// The list of categories, where Settings opens.
@@ -501,6 +528,10 @@ pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> 
             SettingsScreen::List => open_list(t, screen, env),
             SettingsScreen::Page(id) => id.open(t, screen, env),
             SettingsScreen::Search(query) => Box::new(search::SettingsSearch::new(t, screen, env.clone(), query)),
+            SettingsScreen::PageState { id, page, focus } => id.open_at(t, screen, env, *page, *focus),
+            SettingsScreen::SearchState { query, page } => {
+                Box::new(search::SettingsSearch::restore(t, screen, env.clone(), query, *page))
+            }
         })
         .collect()
 }

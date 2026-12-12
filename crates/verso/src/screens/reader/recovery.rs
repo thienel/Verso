@@ -9,6 +9,8 @@ pub(super) enum Intent {
     Annotations,
     Close(Leave),
     Barrier,
+    /// Save before covering with Settings while retaining Reader-owned drafts.
+    Settings,
     Rebuild,
 }
 
@@ -98,6 +100,12 @@ impl Reader {
                         Action::None
                     }
                     Intent::Close(leave) => self.leave_book(leave, cx),
+                    Intent::Settings => {
+                        if self.save_for_relayout().is_err() {
+                            self.show_save_recovery(Intent::Settings);
+                        }
+                        Action::None
+                    }
                     Intent::Rebuild => {
                         if self.save_for_relayout().is_err() {
                             self.show_save_recovery(Intent::Rebuild);

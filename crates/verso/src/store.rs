@@ -1540,6 +1540,152 @@ mod tests {
     }
 
     #[test]
+    fn reading_preferences_missing_fields_keep_native_defaults() -> Result<()> {
+        use crate::annotations::{Color, Mark, Style};
+        use crate::document::TextShaping;
+        use crate::page_layout::PageNumbers;
+        for raw in [None, Some("{}"), Some(r#"{"unrelated":"retained"}"#)] {
+            let dir = tempfile::tempdir()?;
+            if let Some(raw) = raw {
+                std::fs::write(dir.path().join("settings.json"), raw)?;
+            }
+            let store = Store::at(dir.path().to_path_buf());
+            let s = store.settings();
+            assert_eq!(s.tap_zones, TapZones::Standard);
+            assert!(s.bookmark_corner && s.rtl_page_turns && s.koreader_progress && s.hanging_punctuation);
+            assert!(!s.swap_page_buttons);
+            assert_eq!(s.page_numbers(), PageNumbers::Screen);
+            assert_eq!(s.text_shaping, TextShaping::Light);
+            assert_eq!(s.highlight, Mark { style: Style::Highlight, color: Color::Yellow });
+            assert!(!s.progress_sync.on);
+            // Reading defaults must not be materialized by merely opening Settings.
+            assert_eq!(store.settings_saves(), 0);
+            assert_eq!(std::fs::read_to_string(dir.path().join("settings.json")).ok().as_deref(), raw);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reading_preference_edits_round_trip_without_rewriting_legacy_or_unknown_values() -> Result<()> {
+        use crate::annotations::{Color, Style};
+        use crate::document::TextShaping;
+        use crate::page_layout::PageNumbers;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        let raw = serde_json::json!({
+            "tap_zones":"future_layout", "pagination_swipe":"future_axis",
+            "folder_preview":"stack", "home_reading_stats":true, "home_progress_mode":17,
+            "drawer_tiles":["wifi","future_tile","settings"], "keyboard_layouts":["en","future_layout"],
+            "page_layout":{"bottom":{"on":true,"slots":["chapter_title","book_page","percent"]},"future":19},
+            "typography":{"size_pt":11.5,"future":{"retained":true}},
+            "progress_sync":{"on":false,"future":{"retained":true}},
+            "highlight":{"style":"highlight","color":"blue","future":{"retained":true}},
+            "future":{"retained":true}
+        });
+        std::fs::write(&path, serde_json::to_vec(&raw)?)?;
+        let mut store = Store::at(dir.path().to_path_buf());
+        assert_eq!(store.settings().tap_zones, TapZones::Standard);
+        assert_eq!(store.settings().page_numbers(), PageNumbers::Book);
+        type Edit = (&'static str, fn(&mut Settings), serde_json::Value);
+        let edits: Vec<Edit> = vec![
+            ("bookmark_corner", |s| s.bookmark_corner = false, false.into()),
+            ("swap_page_buttons", |s| s.swap_page_buttons = true, true.into()),
+            ("koreader_progress", |s| s.koreader_progress = false, false.into()),
+            ("hanging_punctuation", |s| s.hanging_punctuation = false, false.into()),
+            ("text_shaping", |s| s.text_shaping = TextShaping::Full, "full".into()),
+            ("text_shaping", |s| s.text_shaping = TextShaping::FreeType, "freetype".into()),
+            ("text_shaping", |s| s.text_shaping = TextShaping::Light, "light".into()),
+            ("highlight", |s| s.highlight.style = Style::Underline, "underline".into()),
+            ("highlight", |s| s.highlight.style = Style::Strikethrough, "strikethrough".into()),
+            ("highlight", |s| s.highlight.style = Style::Highlight, "highlight".into()),
+            ("page_numbers", |s| s.page_numbers = Some(PageNumbers::Screen), "screen".into()),
+            ("page_numbers", |s| s.page_numbers = Some(PageNumbers::Book), "book".into()),
+            ("tap_zones", |s| s.tap_zones = TapZones::Mirrored, "mirrored".into()),
+            ("tap_zones", |s| s.tap_zones = TapZones::Halves, "halves".into()),
+            ("tap_zones", |s| s.tap_zones = TapZones::Standard, "standard".into()),
+        ];
+        for (field, edit, expected) in edits {
+            store.update_settings(edit)?;
+            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+            let actual = if field == "highlight" { &saved[field]["style"] } else { &saved[field] };
+            assert_eq!(actual, &expected, "{field} must reach the authoritative record");
+            for key in [
+                "pagination_swipe",
+                "folder_preview",
+                "home_reading_stats",
+                "home_progress_mode",
+                "drawer_tiles",
+                "keyboard_layouts",
+                "page_layout",
+                "typography",
+                "progress_sync",
+                "future",
+            ] {
+                assert_eq!(saved[key], raw[key], "unrelated {key} must retain its raw value");
+            }
+            assert_eq!(saved["highlight"]["color"], raw["highlight"]["color"]);
+            assert_eq!(saved["highlight"]["future"], raw["highlight"]["future"]);
+            if field == "bookmark_corner" {
+                assert_eq!(saved["tap_zones"], "future_layout");
+                assert!(saved.get("page_numbers").is_none(), "an unrelated save must not materialize R04 migration");
+            }
+            let restart = Store::at(dir.path().to_path_buf());
+            assert_eq!(serde_json::to_value(restart.settings())?, serde_json::to_value(store.settings())?);
+            assert_eq!(restart.settings().highlight.color, Color::Blue);
+            assert!(!restart.settings().progress_sync.on);
+            store = restart;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reading_preferences_failed_write_keeps_published_state_and_retries_durably() -> Result<()> {
+        use crate::annotations::{Color, Style};
+        use crate::document::TextShaping;
+        use crate::page_layout::PageNumbers;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"highlight":{"color":"pink"},"future":{"retained":true}}"#)?;
+        let store = Store::at(dir.path().to_path_buf());
+        let clone = store.clone();
+        let before = serde_json::to_value(store.settings())?;
+        let bytes = std::fs::read(&path)?;
+        let saves = store.settings_saves();
+        let edit = |s: &mut Settings| {
+            s.tap_zones = TapZones::Mirrored;
+            s.bookmark_corner = false;
+            s.swap_page_buttons = true;
+            s.koreader_progress = false;
+            s.page_numbers = Some(PageNumbers::Book);
+            s.text_shaping = TextShaping::Full;
+            s.hanging_punctuation = false;
+            s.highlight.style = Style::Strikethrough;
+        };
+        std::fs::create_dir(path.with_extension("json.tmp"))?;
+        assert!(store.update_settings(edit).is_err());
+        assert_eq!(store.settings_saves(), saves);
+        assert_eq!(std::fs::read(&path)?, bytes);
+        assert_eq!(serde_json::to_value(clone.settings())?, before);
+        assert_eq!(serde_json::to_value(Store::at(dir.path().to_path_buf()).settings())?, before);
+        std::fs::remove_dir(path.with_extension("json.tmp"))?;
+        store.update_settings(edit)?;
+        assert_eq!(store.settings_saves(), saves + 1);
+        let restored = Store::at(dir.path().to_path_buf()).settings();
+        assert_eq!(serde_json::to_value(&restored)?, serde_json::to_value(clone.settings())?);
+        assert_eq!(restored.tap_zones, TapZones::Mirrored);
+        assert_eq!(restored.page_numbers(), PageNumbers::Book);
+        assert_eq!(restored.text_shaping, TextShaping::Full);
+        assert!(!restored.bookmark_corner);
+        assert!(restored.swap_page_buttons);
+        assert!(!restored.koreader_progress && !restored.hanging_punctuation && !restored.progress_sync.on);
+        assert_eq!(restored.highlight.style, Style::Strikethrough);
+        assert_eq!(restored.highlight.color, Color::Pink);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        assert_eq!(saved["future"], serde_json::json!({"retained":true}));
+        Ok(())
+    }
+
+    #[test]
     fn copied_preferences_keep_unknown_and_untouched_raw_values() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());

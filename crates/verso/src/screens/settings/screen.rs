@@ -21,12 +21,19 @@ use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, TopBar, list};
 
-use super::SettingsScreen;
 use super::layout::{self, PageLayout, Placed};
-use super::model::{Face, Kind, Opt, Page, Row, RowEvent, RowId, Section};
+use super::model::{Kind, Opt, Page, Row, RowEvent, RowId, Section};
+use super::{SettingsScreen, pagination, shell};
 
 pub(super) struct SettingsPage<P: Page> {
     top: TopBar,
+    header: Option<shell::Header>,
+    screen: Rect,
+    pages: pagination::Pages,
+    restored_page: Option<usize>,
+    picker: Option<shell::Picker>,
+    return_focus: Option<RowId>,
+    reveal_focus: bool,
     content: Rect,
     /// Landscape: the sections in two columns.
     two_columns: bool,
@@ -45,6 +52,7 @@ pub(super) struct SettingsPage<P: Page> {
     /// Something reached the page (a touch, a key, a worker's news) since
     /// `laid` was built, so its own state may have changed.
     stale: bool,
+    control_touch: bool,
 }
 
 /// A page's rows and their layout, kept between draws so that a press,
@@ -55,6 +63,7 @@ struct Laid {
     key: LaidKey,
     sections: Vec<Section>,
     layout: PageLayout,
+    visible: Vec<usize>,
 }
 
 /// What a layout depends on besides the page's own state.
@@ -77,12 +86,26 @@ enum Widget {
 
 impl<P: Page> SettingsPage<P> {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, page: P) -> Self {
+        let reference = page.id().reference();
+        let adapted = shell::theme(t, screen);
+        let t = if reference { &adapted } else { t };
         let mut top = TopBar::new(page.id().title(), true);
         top.show_battery = true;
         top.place(screen, t);
         Self {
+            header: reference.then(|| shell::Header::new(page.id().title(), false, screen, t)),
+            screen,
+            pages: pagination::Pages::new(0x6800 + page.id() as u64),
+            restored_page: None,
+            picker: None,
+            return_focus: None,
+            reveal_focus: true,
             top,
-            content: screen.split_top(t.top_bar).1.inset(t.margin),
+            content: if reference {
+                Rect::new(screen.x + t.px(16.), screen.y + t.px(44.), screen.w - t.px(32.), screen.h - t.px(44.))
+            } else {
+                screen.split_top(t.top_bar).1.inset(t.margin)
+            },
             two_columns: screen.w > screen.h,
             settings_seen: store.settings_saves(),
             store,
@@ -92,7 +115,12 @@ impl<P: Page> SettingsPage<P> {
             mark: None,
             laid: None,
             stale: true,
+            control_touch: false,
         }
+    }
+
+    pub(super) fn restore_page(&mut self, page: usize) {
+        self.restored_page = Some(page);
     }
 
     /// The page's rows as they are now, and where they go.
@@ -108,13 +136,17 @@ impl<P: Page> SettingsPage<P> {
     /// custom rows' controls (`Page::custom_pressed`).
     fn pressed(&self) -> (bool, Option<RowId>, u32) {
         let row = self.placed.iter().map(|(id, _)| *id).find(|id| self.widgets.get(id).is_some_and(Widget::pressed));
-        (self.top.is_pressed(), row, self.page.custom_pressed())
+        (
+            self.header.as_ref().map_or_else(|| self.top.is_pressed(), |h| h.is_pressed()),
+            row,
+            self.page.custom_pressed(),
+        )
     }
 
     /// Hands a touch to the top bar and the rows: what it asks for, and
     /// whether it reached the page (a row event, or a custom row's action).
     fn route(&mut self, g: &Gesture, cx: &mut EventCx) -> (Action, bool) {
-        if self.top.on_gesture(g) {
+        if self.header.as_mut().map_or_else(|| self.top.on_gesture(g), |h| h.on_gesture(g)) {
             return (Action::Pop, false);
         }
         for i in 0..self.placed.len() {
@@ -133,7 +165,20 @@ impl<P: Page> SettingsPage<P> {
                 },
             };
             if let Some(event) = event {
-                return (self.page.on_row(id, event, cx), true);
+                if event == RowEvent::Tap {
+                    let sections = self.page.sections();
+                    if let Some(row) = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id)
+                        && matches!(&row.kind, Kind::Picker { .. })
+                    {
+                        self.picker = Some(shell::Picker::new(row, self.screen, cx.theme));
+                        return (Action::None, true);
+                    }
+                }
+                let action = self.page.on_row(id, event, cx);
+                if matches!(action, Action::Push(_)) {
+                    self.return_focus = Some(id);
+                }
+                return (action, true);
             }
         }
         (Action::None, false)
@@ -158,22 +203,15 @@ fn mark_bar(t: &Theme, row: Rect) -> Rect {
 
 /// What a choice's option shows on its segment.
 fn segment(option: &Opt) -> Segment {
-    match option.face {
-        Face::Text => Segment::Text(option.name.to_owned()),
-        Face::Swatch(tint) => Segment::Swatch(tint),
-    }
+    Segment::Text(option.name.to_owned())
 }
 
 /// `widget` (made when missing or of another kind) set to show `row`, and
 /// placed; None for a custom or note row.
-fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Option<Widget> {
+fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme, reference: bool) -> Option<Widget> {
     Some(match (&row.kind, widget) {
         (Kind::Choice { options, selected, proportional }, widget) => {
-            let shows = |item: &Segment, o: &Opt| match (item, o.face) {
-                (Segment::Text(text), Face::Text) => text == o.name,
-                (Segment::Swatch(tint), Face::Swatch(face)) => *tint == face,
-                _ => false,
-            };
+            let shows = |item: &Segment, o: &Opt| matches!(item,Segment::Text(text) if text==o.name);
             let same = |s: &Segmented| {
                 s.is_proportional() == *proportional
                     && s.items.len() == options.len()
@@ -194,10 +232,20 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
         (&Kind::Switch { on }, widget) => {
             let mut toggle = match widget {
                 Some(Widget::Switch(toggle)) => toggle,
-                _ => Toggle::new(on),
+                _ => {
+                    if reference {
+                        Toggle::control(on)
+                    } else {
+                        Toggle::new(on)
+                    }
+                }
             };
             (toggle.on, toggle.enabled) = (on, row.enabled);
-            toggle.place(placed.control.right(), placed.control.center().y, t);
+            if reference {
+                toggle.place_with_hit(placed.control.right(), placed.control.center().y, t, placed.control);
+            } else {
+                toggle.place(placed.control.right(), placed.control.center().y, t);
+            }
             Widget::Switch(toggle)
         }
         (&Kind::Button { kind }, widget) => {
@@ -209,6 +257,10 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
             button.label.clone_from(&row.label);
             button.place(placed.control, t);
             Widget::Button(button)
+        }
+        (Kind::Picker { options, selected }, widget) => {
+            let row = Row::link(row.id, &row.label).value(selected.and_then(|i| options.get(i)).map_or("", |o| o.name));
+            return update(widget, &row, placed, t, reference);
         }
         (Kind::Link { value, sub }, widget) => {
             let mut link = match widget {
@@ -231,49 +283,102 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn on_return(&mut self, cx: &mut EventCx) {
+        self.mark = self.return_focus.take().or(self.mark);
+        self.reveal_focus = true;
         self.page.on_return(cx);
         self.stale = true;
         cx.redraw();
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
-        state.settings.push(SettingsScreen::Page(self.page.id()));
+        if self.header.is_some() {
+            state.settings.push(SettingsScreen::PageState {
+                id: self.page.id(),
+                page: self.pages.collection.displayed,
+                focus: self.return_focus.or(self.mark),
+            });
+        } else {
+            state.settings.push(SettingsScreen::Page(self.page.id()));
+        }
     }
 
     /// The page comes back as it is (`relayout_state`), but an overlay,
     /// typed text or pending work would be lost.
     fn can_auto_turn(&self) -> bool {
-        !self.page.has_overlay() && !self.page.has_pending_work() && self.page.can_auto_turn()
+        self.picker.is_none()
+            && !self.pages.active()
+            && !self.page.has_overlay()
+            && !self.page.has_pending_work()
+            && self.page.can_auto_turn()
     }
 
-    fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
+    fn draw(&mut self, original: &mut DrawCx) {
+        let adapted = shell::theme(original.theme, self.screen);
+        let t = if self.header.is_some() { &adapted } else { original.theme };
+        let mut hints = Vec::new();
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, t, &mut hints);
+        let cx = &mut cx;
         // A long title gives way to its short one where it doesn't fit
         // beside the battery.
         let id = self.page.id();
         let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
         let fits = cx.text.width(id.title(), t.title) <= room as f32;
         self.top.title = if fits { id.title() } else { id.short_title() }.into();
-        self.top.draw(cx);
+        if let Some(h) = &self.header {
+            h.draw(cx);
+        } else {
+            self.top.draw(cx);
+        }
         self.settings_seen = self.store.settings_saves();
         let key = LaidKey { saves: self.settings_seen, font: cx.text.ui_font_changes(), dpi: t.dpi.to_bits() };
         if self.stale || self.laid.as_ref().is_none_or(|laid| laid.key != key) {
-            let (sections, layout) = self.layout(t, cx.text);
+            let (sections, mut layout) = self.layout(t, cx.text);
+            let mut visible: Vec<_> = (0..layout.rows.len()).collect();
+            if self.header.is_some() {
+                let page = &self.page;
+                let all = layout::editorial(t, cx.text, &sections, self.content, &mut |id, w, text| {
+                    page.custom_height(id, w, t, text)
+                });
+                self.pages.count(self.content, all.len(), self.store.settings_saves(), t);
+                if self.reveal_focus
+                    && let Some(mark) = self.mark
+                    && let Some(i) = sections.iter().flat_map(|s| &s.rows).position(|r| r.id == mark)
+                    && let Some(n) = all.iter().position(|(rows, _)| rows.contains(&i))
+                {
+                    self.restored_page = Some(n + 1);
+                }
+                self.reveal_focus = false;
+                if let Some(n) = self.restored_page.take() {
+                    self.pages.show_first(n.saturating_sub(1));
+                }
+                let n = self.pages.collection.displayed.saturating_sub(1).min(all.len() - 1);
+                (visible, layout) = all.into_iter().nth(n).unwrap();
+            }
             self.placed.clear();
-            for (row, placed) in sections.iter().flat_map(|s| &s.rows).zip(&layout.rows) {
+            for (i, (row, placed)) in sections.iter().flat_map(|s| &s.rows).zip(&layout.rows).enumerate() {
+                if !visible.contains(&i) {
+                    continue;
+                }
                 self.placed.push((row.id, *placed));
-                if let Some(widget) = update(self.widgets.remove(row.id), row, placed, t) {
+                if let Some(widget) = update(self.widgets.remove(row.id), row, placed, t, self.header.is_some()) {
                     self.widgets.insert(row.id, widget);
                 }
             }
-            self.laid = Some(Laid { key, sections, layout });
+            self.laid = Some(Laid { key, sections, layout, visible });
             self.stale = false;
         }
         let Some(laid) = &self.laid else { unreachable!("laid out above") };
         for (label, rect) in &laid.layout.labels {
-            cx.section_label(label, *rect);
+            if self.header.is_some() {
+                shell::heading(label, *rect, cx);
+            } else {
+                cx.section_label(label, *rect);
+            }
         }
-        for (row, placed) in laid.sections.iter().flat_map(|s| &s.rows).zip(&laid.layout.rows) {
+        for (i, (row, placed)) in laid.sections.iter().flat_map(|s| &s.rows).zip(&laid.layout.rows).enumerate() {
+            if !laid.visible.contains(&i) {
+                continue;
+            }
             match row.kind {
                 Kind::Choice { .. } => cx.section_label(&row.label, placed.label),
                 // On two lines when it needs them.
@@ -281,30 +386,65 @@ impl<P: Page> Screen for SettingsPage<P> {
                     cx.paragraph(&row.label, t.body, placed.label, HAlign::Left);
                 }
                 Kind::Switch { .. } => cx.line(&row.label, t.body, placed.label, HAlign::Left),
-                Kind::Button { .. } | Kind::Link { .. } | Kind::Note => {}
+                Kind::Button { .. } | Kind::Link { .. } | Kind::Picker { .. } | Kind::Note => {}
                 Kind::Custom => self.page.draw_custom(row.id, placed.control, cx),
             }
             match self.widgets.get(row.id) {
                 Some(Widget::Choice(s)) => s.draw(cx),
-                Some(Widget::Switch(toggle)) => toggle.draw(cx),
+                Some(Widget::Switch(toggle)) => {
+                    toggle.draw(cx);
+                    if self.header.is_some() {
+                        cx.hline(
+                            placed.control.bottom(),
+                            placed.control.x,
+                            placed.control.right(),
+                            t.hairline,
+                            crate::ui::theme::RULE,
+                        );
+                    }
+                }
                 Some(Widget::Button(button)) => button.draw(cx),
+                Some(Widget::Link(link)) if self.header.is_some() => link.draw_with_rule(cx, crate::ui::theme::RULE),
                 Some(Widget::Link(link)) => link.draw(cx),
                 None => {}
             }
-            if let Some(note) = &row.note {
+            if let Some(note) = &row.note
+                && placed.note.h > 0
+            {
                 cx.paragraph(note, t.small.gray(INK2), placed.note, HAlign::Left);
             }
         }
         if let Some((_, placed)) = self.placed.iter().find(|(id, _)| Some(*id) == self.mark) {
             cx.fill(mark_bar(t, placed.rect), INK);
         }
+        if self.header.is_some() {
+            self.pages.draw(self.screen, cx);
+        }
         if self.page.has_overlay() {
             self.page.draw_overlay(cx);
+        }
+        if self.picker.as_ref().is_some_and(|picker| {
+            !self.page.sections().iter().flat_map(|s| &s.rows).any(|r| r.id == picker.id && r.enabled)
+        }) {
+            self.picker = None;
+        }
+        if let Some(picker) = &mut self.picker {
+            picker.draw(cx);
         }
     }
 
     /// Pages have no pages of their own; an overlay may.
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.picker.is_some() {
+            return Action::None;
+        }
+        if self.header.is_some() && !self.page.has_overlay() {
+            self.mark = None;
+            self.return_focus = None;
+            self.pages.key(key);
+            self.stale = true;
+            cx.redraw();
+        }
         if self.page.has_overlay() {
             self.page.overlay_key(key, cx);
             self.stale = true;
@@ -315,12 +455,77 @@ impl<P: Page> Screen for SettingsPage<P> {
     /// Redraws only for a change: a press shown or lifted, the page's state
     /// or settings, or the search mark going. An overlay draws its own
     /// presses and keys without saying, so its touches always redraw.
-    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+    fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
+        let adapted = shell::theme(original.theme, self.screen);
+        let mut local = EventCx {
+            theme: if self.header.is_some() { &adapted } else { original.theme },
+            screen: original.screen,
+            now: original.now,
+            toast: original.toast,
+            forced: original.forced,
+            needs_redraw: original.needs_redraw,
+            swipe: original.swipe,
+            battery: original.battery,
+            dark: original.dark,
+        };
+        let cx = &mut local;
+        if let Some(picker) = &mut self.picker {
+            let id = picker.id;
+            if let Some(result) = picker.gesture(&g) {
+                self.picker = None;
+                self.mark = Some(id);
+                self.reveal_focus = true;
+                self.stale = true;
+                if let Some(i) = result {
+                    return self.page.on_row(id, RowEvent::Choose(i), cx);
+                }
+            }
+            cx.redraw();
+            return Action::None;
+        }
         let marked = self.mark.take().is_some();
         if self.page.has_overlay() {
             self.stale = true;
             cx.redraw();
             return self.page.overlay_gesture(&g, cx);
+        }
+        if let Gesture::Down(p) = g {
+            self.control_touch = self.placed.iter().any(|(id, placed)| {
+                placed.control.contains(p)
+                    && (matches!(self.widgets.get(id), Some(Widget::Switch(_) | Widget::Choice(_)))
+                        || (self.page.id() == super::PageId::Highlights && !self.widgets.contains_key(id)))
+            });
+            if self.control_touch {
+                self.pages.cancel_gesture();
+            }
+        }
+        let control_touch = self.control_touch;
+        if g.ends_touch() {
+            self.control_touch = false;
+        }
+        if self.header.is_some()
+            && !control_touch
+            && self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, cx)
+        {
+            for widget in self.widgets.values_mut() {
+                match widget {
+                    Widget::Choice(s) => {
+                        s.on_gesture(&Gesture::Cancel(g.pos()));
+                    }
+                    Widget::Switch(s) => {
+                        s.on_gesture(&Gesture::Cancel(g.pos()));
+                    }
+                    Widget::Button(s) => {
+                        s.on_gesture(&Gesture::Cancel(g.pos()));
+                    }
+                    Widget::Link(s) => {
+                        s.on_gesture(&Gesture::Cancel(g.pos()));
+                    }
+                }
+            }
+            self.stale = true;
+            cx.redraw();
+            return Action::None;
         }
         let before = self.pressed();
         let (action, reached) = self.route(&g, cx);
@@ -338,6 +543,20 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if self.picker.is_some() {
+            if *input == TextInput::Dismiss {
+                self.picker = None;
+                cx.redraw();
+            }
+            return true;
+        }
+        if self.header.is_some() && self.pages.active() {
+            self.mark = None;
+            self.return_focus = None;
+            self.pages.text(input, cx);
+            self.stale = true;
+            return true;
+        }
         let used = self.page.on_text_input(input, cx);
         self.stale |= used;
         used
@@ -353,11 +572,14 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.page.deadline()
+        [self.page.deadline(), self.pages.deadline()].into_iter().flatten().min()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         self.stale = true;
+        if self.pages.tick(cx.now) {
+            cx.redraw();
+        }
         self.page.on_tick(cx)
     }
 
@@ -385,6 +607,12 @@ impl<P: Page> Screen for SettingsPage<P> {
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
         self.stale = true;
         self.page.run_pending_work(cx)
+    }
+
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        let rows=self.page.sections().into_iter().flat_map(|s|s.rows).filter_map(|r|self.placed.iter().find(|(id,_)|*id==r.id).map(|(_,p)|serde_json::json!({"id":r.id,"label":r.label,"value":r.current(),"rect":shell::rect_json(p.control)}))).collect::<Vec<_>>();
+        serde_json::json!({"screen":"settings-page","id":self.page.id().slug(),"page":self.pages.collection.displayed,"pages":self.pages.collection.bounds.available(),"rows":rows,"focus":self.mark,"picker":self.picker.as_ref().map(|p|p.capture()),"overlay":self.page.capture_state(),"pagination":self.pages.capture()})
     }
 
     fn busy(&self) -> bool {
@@ -506,6 +734,46 @@ pub(super) mod tests {
         redraw
     }
 
+    #[test]
+    fn adopted_controls_keep_touch_ownership_and_picker_outside_dismissal() {
+        use super::super::reading::ReadingPage;
+        use crate::geom::Point;
+        use crate::ui::gesture::Direction;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1648, 1236);
+        let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(env(&store)));
+        draw(&mut page, &t, screen);
+        assert!(page.pages.collection.bounds.available() > 1);
+        let from = page.control("koreader").center();
+        let to = Point::new(from.x, from.y - 200);
+        let mut redraw = false;
+        with_cx(&t, screen, &mut redraw, |cx| {
+            page.on_gesture(Gesture::Down(from), cx);
+            page.on_gesture(Gesture::Swipe { dir: Direction::Up, from, to }, cx);
+        });
+        assert_eq!(page.pages.collection.displayed, 1, "toggle owns the complete touch");
+        assert!(store.settings().koreader_progress);
+        let label = Rect::new(page.control("koreader").x, page.control("koreader").y, 1, page.control("koreader").h);
+        tap(&mut page, &t, screen, label);
+        assert!(!store.settings().koreader_progress, "the label is part of the toggle target");
+        let picker_row = page.control("page_numbers");
+        tap(&mut page, &t, screen, picker_row);
+        assert!(page.picker.is_some());
+        draw(&mut page, &t, screen);
+        let outside = Point::new(10, 100);
+        with_cx(&t, screen, &mut redraw, |cx| {
+            page.on_gesture(Gesture::Down(outside), cx);
+        });
+        draw(&mut page, &t, screen);
+        with_cx(&t, screen, &mut redraw, |cx| {
+            page.on_gesture(Gesture::Tap(outside), cx);
+        });
+        assert!(page.picker.is_none(), "redraw must preserve the shared Sheet outside latch");
+        assert_eq!(page.mark, Some("page_numbers"));
+    }
+
     /// A press and its release redraw, and so does the search mark going;
     /// touches that change nothing don't.
     #[test]
@@ -601,6 +869,30 @@ pub(super) mod tests {
         /// margins and apart, and every note with room for its text.
         pub(in crate::screens::settings) fn fit_errors(&self, t: &Theme, screen: Rect) -> Vec<String> {
             let mut text = TextRenderer::new();
+            if self.header.is_some() {
+                let t = shell::theme(t, screen);
+                let sections = self.page.sections();
+                let pages = layout::editorial(&t, &mut text, &sections, self.content, &mut |id, w, text| {
+                    self.page.custom_height(id, w, &t, text)
+                });
+                let paged = pages.len() > 1;
+                let mut errors = vec![];
+                for (visible, layout) in pages {
+                    let bottom = self.content.bottom() - if paged { t.px(44.) } else { 0 };
+                    for i in visible {
+                        let r = layout.rows[i].rect;
+                        if !self.content.contains_rect(&r) || r.bottom() > bottom {
+                            errors.push(format!(
+                                "{} at {}x{}: row {i} exceeds complete-row content {r:?}",
+                                self.page.id().title(),
+                                screen.w,
+                                screen.h
+                            ));
+                        }
+                    }
+                }
+                return errors;
+            }
             let (sections, layout) = self.layout(t, &mut text);
             let name = self.page.id().title();
             let mut errors = Vec::new();
@@ -618,7 +910,11 @@ pub(super) mod tests {
                 let target = match row.kind {
                     Kind::Switch { .. } => {
                         let mut toggle = Toggle::new(false);
-                        toggle.place(placed.control.right(), placed.control.center().y, t);
+                        if self.page.id().reference() {
+                            toggle.place_with_hit(placed.control.right(), placed.control.center().y, t, placed.control);
+                        } else {
+                            toggle.place(placed.control.right(), placed.control.center().y, t);
+                        }
                         Some(toggle.rect().at_least(t.target, t.target))
                     }
                     Kind::Note => None,
@@ -640,7 +936,7 @@ pub(super) mod tests {
                     }
                     s.place(placed.control);
                     for (option, seg) in options.iter().zip(s.segments()) {
-                        if matches!(option.face, Face::Text) && !Segmented::label_fits(t, &mut text, option.name, seg) {
+                        if !Segmented::label_fits(t, &mut text, option.name, seg) {
                             fail(format!("{}'s option {:?} doesn't fit {}x{} px", row.id, option.name, seg.w, seg.h));
                         }
                     }

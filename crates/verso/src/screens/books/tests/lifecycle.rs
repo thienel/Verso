@@ -81,6 +81,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
         state,
         RelayoutState {
             reader_menu: true,
+            reader_advanced_typography: Some(books.reader.as_ref().unwrap().advanced_typography()),
             open_book: Some(id.clone()),
             next_book: expected_next,
             library_open: true,
@@ -127,7 +128,11 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let resume = crate::screens::setup::SetupResume { page: 1, ..Default::default() };
     let setup = crate::screens::setup::SetupScreen::resume(&t, portrait, store.clone(), worker.waker(), &resume);
     let state = snapshot(&[&books, list.as_ref(), display.as_ref(), dark.as_ref(), &setup]);
-    let pages = [SettingsScreen::List, SettingsScreen::Page(PageId::Display), SettingsScreen::Page(PageId::DarkMode)];
+    let pages = [
+        SettingsScreen::List,
+        SettingsScreen::PageState { id: PageId::Display, page: 1, focus: None },
+        SettingsScreen::Page(PageId::DarkMode),
+    ];
     assert_eq!(state.settings, pages);
     assert_eq!(state.open_book.as_deref(), Some(id.as_str()));
     assert_eq!(state.setup, Some(resume));
@@ -1087,12 +1092,39 @@ fn rotation_restores_menu_return_anchor_and_requires_fresh_screen_entry() -> any
     let mut state = RelayoutState::default();
     books.relayout_state(&mut state);
     assert_eq!(state.reader_navigation, Some(resume.clone()));
+    let advanced = books.reader.as_ref().unwrap().advanced_typography();
+    assert_eq!(state.reader_advanced_typography, Some(advanced));
+    store.update_settings(|s| {
+        s.text_shaping = crate::document::TextShaping::FreeType;
+        s.hanging_punctuation = !advanced.1;
+    })?;
     books.on_quit()?;
-    let mut rebuilt =
-        Books::with_library(&t, Rect::new(0, 0, 1696, 1272), worker, store.clone(), Some(LibraryWorker::stub()));
+    let (worker, commands) = Worker::recording_stub();
+    let mut rebuilt = Books::with_library(
+        &t,
+        Rect::new(0, 0, 1696, 1272),
+        Rc::new(worker),
+        store.clone(),
+        Some(LibraryWorker::stub()),
+    );
     rebuilt.reopen_after_relayout(&state, &t, None);
     assert_eq!(rebuilt.reader.as_ref().unwrap().navigation_resume(), Some(resume));
     assert!(rebuilt.reader.as_ref().unwrap().menu_open());
+    assert_eq!(rebuilt.reader.as_ref().unwrap().advanced_typography(), advanced);
+    let opens: Vec<_> = commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::Open { layout, .. } => Some((layout.shaping, layout.hanging_punctuation)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opens, vec![advanced], "rotation must not issue an Open with next-book typography first");
+    // A real subsequent book open reads the new persisted defaults.
+    rebuilt.open_book(rebuilt.index.books[0].clone(), &t);
+    assert_eq!(
+        rebuilt.reader.as_ref().unwrap().advanced_typography(),
+        (crate::document::TextShaping::FreeType, !advanced.1)
+    );
     rebuilt.on_quit()?;
     drop(rebuilt);
     drop(books);

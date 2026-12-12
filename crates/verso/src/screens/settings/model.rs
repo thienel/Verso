@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use crate::geom::Rect;
-use crate::gfx::{TextRenderer, Tint};
+use crate::gfx::TextRenderer;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -21,8 +21,8 @@ use super::PageId;
 /// touches come back with it.
 pub(super) type RowId = &'static str;
 
-/// Rows that stay together: in landscape a section is never split between
-/// the two columns.
+/// A passive heading with related rows. Editorial pages preserve complete
+/// groups where they fit and repeat headings when a group spans pages.
 pub(super) struct Section {
     /// A section label above the rows.
     pub(super) label: Option<&'static str>,
@@ -64,22 +64,14 @@ pub(super) struct Row {
 /// what its segment shows.
 pub(super) struct Opt {
     pub(super) name: &'static str,
-    pub(super) face: Face,
-}
-
-/// What a choice's segment shows.
-#[derive(Clone, Copy)]
-pub(super) enum Face {
-    /// The option's name.
-    Text,
-    /// A highlight colour's sample, for options a colour says best.
-    Swatch(Tint),
 }
 
 pub(super) enum Kind {
     /// One of `options` in a row of segments, below its label. None is
     /// selected when the settings match none (a custom mix).
     Choice { options: Vec<Opt>, selected: Option<usize>, proportional: bool },
+    /// Current value opens the shared bottom/right single-choice picker.
+    Picker { options: Vec<Opt>, selected: Option<usize> },
     /// A label beside an on/off switch.
     Switch { on: bool },
     /// A button across the column, or beside its note.
@@ -109,8 +101,12 @@ impl Row {
     }
 
     pub(super) fn choice(id: RowId, label: &str, options: Vec<&'static str>, selected: Option<usize>) -> Self {
-        let options = options.into_iter().map(|name| Opt { name, face: Face::Text }).collect();
+        let options = options.into_iter().map(|name| Opt { name }).collect();
         Self::new(id, label, Kind::Choice { options, selected, proportional: false })
+    }
+
+    pub(super) fn picker(id: RowId, label: &str, options: Vec<&'static str>, selected: Option<usize>) -> Self {
+        Self::new(id, label, Kind::Picker { options: options.into_iter().map(|name| Opt { name }).collect(), selected })
     }
 
     pub(super) fn switch(id: RowId, label: &str, on: bool) -> Self {
@@ -184,7 +180,9 @@ impl Row {
             return None;
         }
         match &self.kind {
-            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.to_owned()),
+            Kind::Choice { options, selected, .. } | Kind::Picker { options, selected } => {
+                selected.map(|i| options[i].name.to_owned())
+            }
             Kind::Switch { on } => Some(if *on { "On" } else { "Off" }.to_owned()),
             Kind::Link { value, .. } => value.clone(),
             _ => None,
@@ -195,17 +193,6 @@ impl Row {
     pub(super) fn value(mut self, text: impl Into<String>) -> Self {
         if let Kind::Link { value, .. } = &mut self.kind {
             *value = Some(text.into());
-        }
-        self
-    }
-
-    /// A choice's options shown as colour samples, in order; search still
-    /// knows them by name.
-    pub(super) fn swatches(mut self, tints: impl IntoIterator<Item = Tint>) -> Self {
-        if let Kind::Choice { options, .. } = &mut self.kind {
-            for (option, tint) in options.iter_mut().zip(tints) {
-                option.face = Face::Swatch(tint);
-            }
         }
         self
     }
@@ -246,6 +233,10 @@ pub(super) enum RowEvent {
 /// need them.
 pub(super) trait Page {
     fn id(&self) -> PageId;
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
 
     fn sections(&self) -> Vec<Section>;
 

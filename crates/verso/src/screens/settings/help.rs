@@ -5,7 +5,6 @@ use crate::screens::setup::SetupScreen;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::ButtonKind;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::report::ReportSheet;
@@ -36,29 +35,50 @@ impl Page for HelpPage {
     fn sections(&self) -> Vec<Section> {
         let creating = self.report.is_some();
         let label = if creating { "Creating report…" } else { "Create problem report" };
+        let store = &self.env.store;
+        let mut behavior = vec![
+            Row::switch("confirm_exit", "Confirm before exiting Verso", store.settings().confirm_exit)
+                .keywords(&["quit", "close", "ssh"]),
+        ];
+        if store.settings().developer {
+            behavior.push(Row::link("developer", "Developer").keywords(&["debug", "keep awake"]));
+        }
         vec![
-            Section::new(vec![
-                Row::button("setup", "Run setup again", ButtonKind::Secondary)
-                    .keywords(&["first-time", "welcome"])
-                    .note("The first-time pages again: library folders, turning pages, your page and KOReader."),
-            ]),
-            Section::new(vec![
-                Row::button("report", label, ButtonKind::Secondary)
-                    .search("Create problem report")
-                    .keywords(&["bug", "log", "feedback", "support"])
-                    .note("A text file with the version, settings and recent log, for a bug report. Book names are left out.")
-                    .enabled(!creating),
-            ]),
-            Section::new(vec![
-                Row::link("about", PageId::About.title())
-                    .value(PageId::About.summary(&self.env.store))
-                    .opens(PageId::About),
-            ]),
+            Section::labelled(
+                "Updates & downloads",
+                vec![
+                    Row::link("updates", "Updates").opens(PageId::Updates),
+                    Row::link("downloads", "Downloads").keywords(&["modules", "fonts", "install", "remove"]),
+                ],
+            ),
+            Section::labelled(
+                "Support",
+                vec![
+                    Row::link("setup", "Run setup again").keywords(&["first-time", "welcome"]),
+                    Row::link("report", label)
+                        .search("Create problem report")
+                        .keywords(&["bug", "log", "feedback", "support"])
+                        .enabled(!creating),
+                ],
+            ),
+            Section::labelled("App behavior", behavior),
         ]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
+            ("updates", RowEvent::Tap) => return Action::Push(PageId::Updates.open(cx.theme, cx.screen, &self.env)),
+            ("downloads", RowEvent::Tap) => {
+                return Action::Push(Box::new(crate::screens::downloads::DownloadsScreen::new(
+                    cx.theme,
+                    cx.screen,
+                    self.env.store.clone(),
+                    self.env.waker.clone(),
+                )));
+            }
+            ("confirm_exit", _) | ("developer", _) => {
+                return super::advanced::AdvancedPage::new(self.env.store.clone()).on_row(id, event, cx);
+            }
             ("setup", RowEvent::Tap) => {
                 let (store, waker) = (self.env.store.clone(), self.env.waker.clone());
                 let setup = SetupScreen::new(cx.theme, cx.screen, store, waker, None);

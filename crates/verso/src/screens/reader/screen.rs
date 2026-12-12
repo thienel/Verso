@@ -780,9 +780,17 @@ impl Screen for Reader {
             recovery::Intent::Close(Leave::Library(_)) => "library",
             recovery::Intent::Close(_) => "close",
             recovery::Intent::Barrier => "barrier",
+            recovery::Intent::Settings => "settings",
             recovery::Intent::Rebuild => "rebuild",
         });
         serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"menu_header":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_header()),_=>None},"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"font_pagination":match &self.overlay {Overlay::Text(t)=>t.capture_pagination(),_=>None},"lookup":match &self.overlay{Overlay::Lookup(v)=>Some(v.capture_state(&Theme::for_dpi(300))),_=>None},"image_viewer":match &self.overlay{Overlay::ImageViewer(v)=>Some(v.capture_state()),_=>None},"selection":self.selection.selected.as_ref().map(|s|serde_json::json!({"text":s.text,"range":s.range,"rects":s.rects.iter().map(|r|[r.x,r.y,r.w,r.h]).collect::<Vec<_>>() })),"passage_actions":match &self.overlay{Overlay::SelectionActions(v)=>Some(v.capture_state()),_=>None},"annotations":match &self.overlay {Overlay::Highlights(v)=>Some(v.capture_state()),_=>None},"annotation_count":self.annotations.collection.records.len(),"annotation_pending":self.annotations.pending,"annotation_error":self.annotations.save_error,"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"finished_v2":match &self.overlay {Overlay::End(s)=>Some(s.capture()),_=>None},"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
+    }
+    fn before_settings(&mut self) -> anyhow::Result<()> {
+        let result = self.save_for_relayout();
+        if result.is_err() {
+            self.show_save_recovery(recovery::Intent::Settings);
+        }
+        result
     }
     fn on_relayout(&mut self) -> anyhow::Result<()> {
         // Rotation flushes applied state; the tool retains the unapplied draft.

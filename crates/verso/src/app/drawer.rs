@@ -74,6 +74,15 @@ impl App {
     /// Opens Settings (the list when `None`, or a specific page) with the
     /// app's shared network/SSH worker.
     pub(super) fn open_settings(&mut self, page: Option<crate::screens::settings::PageId>) {
+        if let Some(caller) = self.stack.last_mut()
+            && let Err(error) = caller.before_settings()
+        {
+            if !caller.owns_save_recovery() {
+                self.toast = Some(Toast::new(error.to_string(), None, Instant::now()));
+            }
+            self.needs_redraw = true;
+            return;
+        }
         let Some(services) = &self.services else { return };
         let (store, waker) = (services.store.clone(), services.waker.clone());
         let net = self.net.get_or_insert_with(|| services.drawer_worker()).clone();
@@ -320,8 +329,12 @@ impl App {
                 self.sync_now();
             }
             DrawerEvent::Settings => {
+                let caller_depth = self.stack.len();
                 self.drop_drawer();
                 self.open_settings(None);
+                if self.stack.len() > caller_depth {
+                    self.settings_drawer_caller_depth = Some(caller_depth);
+                }
             }
             DrawerEvent::About => {
                 self.drop_drawer();
@@ -751,6 +764,11 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_none());
         assert_eq!(d.app.stack.len(), 2);
+        assert_eq!(d.app.settings_drawer_caller_depth, Some(1));
+        d.app.apply(crate::screens::Action::Pop);
+        assert!(d.app.drawer.is_some(), "root Close restores the invoking drawer session");
+        assert!(d.app.settings_drawer_caller_depth.is_none());
+        d.app.close_drawer();
         // A reading that finds Bluetooth tells the store, for the editor.
         *d.ops.bluetooth.lock().unwrap() = Some(false);
         d.app.probe_net();
@@ -1285,7 +1303,7 @@ pub(super) mod tests {
 
     #[test]
     fn open_settings_covers_underneath_and_marks_redraw() {
-        struct Covered(Rc<Cell<bool>>);
+        struct Covered(Rc<Cell<bool>>, Rc<Cell<usize>>, Rc<Cell<bool>>);
         impl Screen for Covered {
             fn draw(&mut self, cx: &mut DrawCx) {
                 cx.canvas.fill(0xff);
@@ -1296,13 +1314,26 @@ pub(super) mod tests {
             fn set_covered(&mut self, covered: bool) {
                 self.0.set(covered);
             }
+            fn before_settings(&mut self) -> anyhow::Result<()> {
+                self.1.set(self.1.get() + 1);
+                anyhow::ensure!(!self.2.get(), "Required caller save failed");
+                Ok(())
+            }
         }
         let covered = Rc::new(Cell::new(false));
+        let barriers = Rc::new(Cell::new(0));
+        let blocked = Rc::new(Cell::new(true));
         let mut d = drawer_app(true, false);
-        d.app.push_screen(Box::new(Covered(covered.clone())));
+        d.app.push_screen(Box::new(Covered(covered.clone(), barriers.clone(), blocked.clone())));
         d.app.frame();
         assert!(!d.app.needs_redraw && !covered.get());
         d.app.on_gesture(Gesture::Tap(Point::new(300, 400)));
+        assert_eq!(d.app.stack.len(), 2, "failed required save retains the caller");
+        assert!(!covered.get());
+        assert_eq!(barriers.get(), 1);
+        blocked.set(false);
+        d.app.on_gesture(Gesture::Tap(Point::new(300, 400)));
+        assert_eq!(barriers.get(), 2);
         assert!(covered.get(), "opening Settings covers the screen underneath");
         assert!(d.app.needs_redraw, "opening Settings schedules a redraw");
         assert_eq!(d.app.stack.len(), 3);

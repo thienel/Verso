@@ -166,24 +166,42 @@ fn the_list_fits_one_column_upright() {
             assert_eq!(columns, 1, "{w}x{h}");
         }
         if (w, h) == (800, 600) {
-            assert_eq!(columns, 2, "{w}x{h}");
+            assert_eq!(columns, 1, "{w}x{h}");
         }
         for i in 0..PageId::CATEGORIES.len() {
             let row = list.row_rect(i);
-            assert!(row.y > t.top_bar && row.bottom() <= h - t.margin, "{w}x{h}: row {i} {row:?}");
-            assert!(row.h >= t.row, "{w}x{h}: row {i} {row:?}");
+            let reference = super::shell::theme(&t, screen);
+            assert!(row.y >= reference.top_bar && row.bottom() <= h, "{w}x{h}: row {i} {row:?}");
+            assert_eq!(row.h, reference.px(if w > h { 44. } else { 56. }));
         }
     }
 }
 
 /// `parent`'s link `row` opens page `id`, whose back arrow pops it.
 fn opens<P: Page>(parent: &mut SettingsPage<P>, row: RowId, id: PageId, t: &Theme, screen: Rect) {
+    parent.mark = Some(row);
     draw(parent, t, screen);
     let rect = parent.control(row);
     let (Action::Push(mut page), _) = tap(parent, t, screen, rect) else { panic!("{row} opens {id:?}") };
     assert_eq!(page.name(), id.title());
     draw(page.as_mut(), t, screen);
-    assert!(matches!(tap(page.as_mut(), t, screen, back(t)).0, Action::Pop), "{id:?}'s Back");
+    assert!(
+        matches!(
+            tap(
+                page.as_mut(),
+                t,
+                screen,
+                if id.reference() {
+                    crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)
+                } else {
+                    back(t)
+                }
+            )
+            .0,
+            Action::Pop
+        ),
+        "{id:?}'s Back"
+    );
 }
 
 #[test]
@@ -199,7 +217,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
         let (Action::Push(mut page), _) = tap(&mut list, &t, screen, row) else { panic!("row {i} opens {id:?}") };
         assert_eq!(page.name(), id.title());
         draw(page.as_mut(), &t, screen);
-        let back_target = if id == PageId::Library {
+        let back_target = if id.reference() {
             // The approved 62A slice has trailing Back; other Settings owners
             // retain their existing header until their own implementation batch.
             crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)
@@ -208,16 +226,15 @@ fn every_page_opens_from_its_row_and_back_returns() {
         };
         assert!(matches!(tap(page.as_mut(), &t, screen, back_target).0, Action::Pop), "{id:?}'s Back");
     }
-    assert!(matches!(tap(&mut list, &t, screen, back(&t)).0, Action::Pop));
+    assert!(matches!(
+        tap(&mut list, &t, screen, crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)).0,
+        Action::Pop
+    ));
     // The deeper pages, from their parents.
     let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(env.clone()));
-    opens(&mut reading, "text", PageId::Text, &t, screen);
-    opens(&mut reading, "page_layout", PageId::PageLayout, &t, screen);
-    opens(&mut reading, "pages", PageId::Pages, &t, screen);
     opens(&mut reading, "tap_zones", PageId::TapZones, &t, screen);
     opens(&mut reading, "highlights", PageId::Highlights, &t, screen);
-    let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
-    opens(&mut display, "interface", PageId::Interface, &t, screen);
+    let mut display = SettingsPage::new(&t, screen, store.clone(), display_index::DisplayIndex::new(env.clone()));
     opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
     let mut interface = SettingsPage::new(&t, screen, store.clone(), interface::InterfacePage::new(env.clone()));
     opens(&mut interface, "ui_font", PageId::InterfaceFont, &t, screen);
@@ -226,8 +243,6 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
-    let mut help = SettingsPage::new(&t, screen, store.clone(), help::HelpPage::new(env.clone()));
-    opens(&mut help, "about", PageId::About, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
     opens(&mut library, "home", PageId::Home, &t, screen);
@@ -239,7 +254,9 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut sync, "server", PageId::SyncServer, &t, screen);
     opens(&mut sync, "options", PageId::ProgressSyncOptions, &t, screen);
     for id in PageId::ALL {
-        assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
+        if PageId::CATEGORIES.contains(&id) {
+            assert!(id.parent().is_none(), "{id:?}");
+        }
     }
 }
 
@@ -261,11 +278,13 @@ fn settings_screens_turn_with_the_screen() {
         assert!(s.can_auto_turn(), "{}", s.name());
         s.relayout_state(&mut state);
     }
-    assert_eq!(state.settings, stack);
-    assert_eq!(
-        simulator_stack("settings/dark-mode"),
-        Some(stack_of(&[PageId::Display, PageId::Interface, PageId::DarkMode]))
-    );
+    let restored = rebuild(&state.settings, &t, screen, &env);
+    let mut again = crate::screens::RelayoutState::default();
+    for s in &restored {
+        s.relayout_state(&mut again);
+    }
+    assert_eq!(again.settings, state.settings);
+    assert_eq!(simulator_stack("settings/dark-mode"), Some(stack_of(&[PageId::Display, PageId::DarkMode])));
     assert_eq!(simulator_stack("settings/text"), Some(stack_of(&[PageId::Reading, PageId::Text])));
     assert_eq!(simulator_stack("settings/page-layout"), Some(stack_of(&[PageId::Reading, PageId::PageLayout])));
     assert_eq!(simulator_stack("settings/tap-zones"), Some(stack_of(&[PageId::Reading, PageId::TapZones])));
@@ -285,24 +304,18 @@ fn summaries_follow_the_settings() {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
     let mut list = list::SettingsList::new(&t, screen, env(&store));
     draw(&mut list, &t, screen);
-    assert_eq!(list.summary(0), "Literata 10 pt · Standard tap zones · bookmark corner · KOReader check");
-    let mut zones = SettingsPage::new(&t, screen, store.clone(), reading::TapZonesPage::new(screen, store.clone()));
-    draw(&mut zones, &t, screen);
-    let halves = zones.control("zones").columns(3, 0)[2];
-    tap(&mut zones, &t, screen, halves);
-    let corner = zones.control("corner");
-    tap(&mut zones, &t, screen, corner);
-    let mut needs_redraw = false;
-    super::screen::tests::with_cx(&t, screen, &mut needs_redraw, |cx| list.on_background(cx));
-    assert!(needs_redraw, "the list sees the change");
-    draw(&mut list, &t, screen);
-    assert_eq!(list.summary(0), "Literata 10 pt · Halves tap zones · KOReader check");
-    assert_eq!(PageId::TapZones.summary(&store), "Halves");
-    let rtl_switch = zones.control("rtl_page_turns");
-    tap(&mut zones, &t, screen, rtl_switch);
-    assert!(!store.settings().rtl_page_turns);
-    assert_eq!(PageId::TapZones.summary(&store), "Halves · RTL off");
-    assert_eq!(PageId::Text.summary(&store), "Literata · 10 pt");
+    assert_eq!(list.columns(), 1);
+    assert_eq!(
+        PageId::CATEGORIES.map(PageId::title),
+        [
+            "Reading",
+            "Library & Home",
+            "Display & interface",
+            "Dictionaries & translation",
+            "Connections",
+            "System & support"
+        ]
+    );
     // The highlight's colour only where colours show.
     let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
     assert_eq!(PageId::Highlights.summary(&colour), "Highlight · Yellow");
@@ -329,7 +342,7 @@ fn summaries_follow_the_settings() {
     store.update_settings(|s| (s.page_flash, s.dark_mode) = (0, true)).unwrap();
     assert_eq!(PageId::Display.summary(&store), "Portrait · no full refresh · dark mode");
     assert_eq!(PageId::DarkMode.summary(&store), "Balanced");
-    assert_eq!(PageId::Advanced.summary(&store), "Light text shaping · hanging punctuation");
+    assert_eq!(PageId::Advanced.summary(&store), "");
     assert_eq!(PageId::Covers.summary(&store), "Stacked covers · series numbers");
     store.update_settings(|s| s.stretch_covers = true).unwrap();
     assert_eq!(PageId::Covers.summary(&store), "Stacked covers · stretched · series numbers");
