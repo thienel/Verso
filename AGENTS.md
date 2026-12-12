@@ -1,3 +1,18 @@
+## I4.7 local owner acceptance — 13 December 2026
+
+Owner “Implement I4.8.A — Settings Shell & Reading” accepts native I4.7
+**`a558b8e4`**, against canonical/specifications **`43f8c5b`**. This separate local
+acceptance supersedes earlier I4.7 review-pending statements; their verification
+remains historical evidence, not fresh I4.8 evidence or physical acceptance.
+Exactly **166 canonical IDs** remain. I4.8 is split into **A: Settings Shell &
+Reading**, **B: Display, Interface & Library Preferences**, **C: Adaptive Top
+Drawer**, and **D: Dictionaries & System Preferences**. Only A is authorized.
+Progress-sync network/configuration and S01–S08 lifecycle integration remain I4.9;
+setup/transfer/update lifecycles remain I4.10. I4.8.A is **not owner-accepted**.
+Preserve I5 Reader grayscale restoration, recurring Finished worker timeout and
+asynchronous position-waker investigations, plus every I4.9/I6 gate. No push,
+deployment or packaging. Stop for owner review after A.
+
 # Agent guide for Verso
 
 Verso is a fast, modern e-reader for jailbroken Kindles, written in Rust:
