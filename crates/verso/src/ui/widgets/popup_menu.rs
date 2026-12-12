@@ -160,7 +160,7 @@ impl PopupMenu {
             width - t.px(24.),
             t.px(44.),
         );
-        let mut control = Segmented::texts(&["Tiles", "List"], view);
+        let mut control = Segmented::control(&["Tiles", "List"], view);
         control.place(r);
         menu.choice = Some(Choice { label: String::new(), control, rect: r, touched: false });
         menu
