@@ -638,6 +638,9 @@ impl Store {
         let mut error = None;
         let now = crate::update::unix_now();
         let lock = self.lock_books();
+        // Includes checked/edit reads that can quarantine corrupt records,
+        // plus every committed member of the existing atomic batch.
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let saved = (!finished).then(|| self.saved_book_ids());
         for id in ids {
             if saved.as_ref().is_some_and(|saved| !saved.contains(id)) {
@@ -677,6 +680,7 @@ impl Store {
         if !changed.is_empty() {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
         drop(lock);
         self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
         if let Err(e) = self.update_shown_after_saves(&changed) {
@@ -710,7 +714,9 @@ impl Store {
             }
         }
         let lock = self.lock_books();
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let (written, error) = atomic_batch_with_progress(&self.root.join("books"), &files, progress);
+        self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
         let error = error.map(|(index, e)| match index.and_then(|i| states.get(i)) {
             Some((id, _)) => e.context(format!("saving the reading state of {id}")),
             None => e.context("saving reading states"),
@@ -1740,10 +1746,16 @@ mod tests {
 
         // Multi-file batch uses one batch sync and recovers if the cached folder was removed.
         std::fs::remove_dir_all(&books_dir)?;
+        let reading_before = store.reading_revision();
         let (written, err) = store.save_books(
             &[("a".into(), state("/a")), ("b".into(), state("/b")), ("c".into(), state("/c"))],
-            &mut |_, _| {},
+            &mut |written, _| {
+                if written > 0 {
+                    assert!(!store.reading_revision().is_multiple_of(2), "partial bulk state must be unverified");
+                }
+            },
         );
+        assert!(store.reading_revision() > reading_before && store.reading_revision().is_multiple_of(2));
         assert_eq!((written, err.is_none()), (3, true));
         assert_eq!(batch_sync_count(), before_syncs + 1);
         assert_eq!((store.book("a").position.0.as_str(), store.book("c").position.0.as_str()), ("/a", "/c"));
