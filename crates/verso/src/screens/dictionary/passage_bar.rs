@@ -282,13 +282,6 @@ impl SelectionActions {
                     if self.vertical { HAlign::Left } else { HAlign::Center },
                 );
             }
-            let boundary = self.cells[if matches!(self.actions[0].2, SelectionAction::Dictionary) { 2 } else { 3 }];
-            let divider = if self.vertical {
-                Rect::new(self.rect.x, boundary.bottom(), self.rect.w, t.hairline)
-            } else {
-                Rect::new(boundary.right(), self.rect.y, t.hairline, self.rect.h)
-            };
-            cx.fill(divider, crate::ui::theme::DIVIDER);
             return;
         }
         let t = cx.theme;

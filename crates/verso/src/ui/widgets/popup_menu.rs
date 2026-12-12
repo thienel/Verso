@@ -247,6 +247,9 @@ impl PopupMenu {
             cx.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, crate::ui::theme::DIVIDER);
             for (k, (_, label)) in self.items.iter().enumerate() {
                 let r = self.item_rect(k, &t);
+                if k > 0 {
+                    cx.fill(Rect::new(r.x + t.px(16.), r.y, r.w - t.px(32.), t.hairline), crate::ui::theme::RULE);
+                }
                 if self.pressed == Some(k) && self.press.is_down() {
                     cx.fill(r, crate::ui::theme::ROW);
                 }

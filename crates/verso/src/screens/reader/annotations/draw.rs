@@ -183,7 +183,7 @@ impl View {
                 } else if state.preview.is_some() && !stale {
                     import_summary(&state.preview_counts())
                 } else {
-                    "Choose a KOReader metadata file, then Preview.".into()
+                    "Enter the path to this book’s metadata.epub.lua file.".into()
                 };
                 let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
                 let status_y = t.px(if self.preview_stage {
@@ -198,15 +198,22 @@ impl View {
                 } else {
                     52.
                 });
+                let status_height = if !self.preview_stage
+                    && !state.importing
+                    && state.import_error.is_none()
+                    && state.preview.is_none()
+                {
+                    cx.text
+                        .measure(&status, self.style(13., false).leading(1.4), Some((self.screen.w - t.px(32.)) as f32))
+                        .1
+                        .ceil() as i32
+                } else {
+                    (bottom - action_h - status_y - t.px(8.)).max(0)
+                };
                 cx.paragraph(
                     &status,
                     self.style(if self.preview_stage { 14. } else { 13. }, false).leading(1.4),
-                    Rect::new(
-                        t.px(16.),
-                        status_y,
-                        self.screen.w - t.px(32.),
-                        (bottom - action_h - status_y - t.px(8.)).max(0),
-                    ),
+                    Rect::new(t.px(16.), status_y, self.screen.w - t.px(32.), status_height),
                     HAlign::Left,
                 );
                 let counts = state.preview_counts();
