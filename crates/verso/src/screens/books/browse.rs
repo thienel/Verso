@@ -221,10 +221,13 @@ impl Books {
         self.end_selection(cx);
         let old_grid = self.grid.rect();
         self.navigation.set_page(self.pager.page);
-        if let Some(saved) = self.browsing.saved_navigation.take() {
+        // A Finished visit owns every browsing choice until Home or ordinary
+        // Library entry. Keep Browse by detached just like Sort and Tiles/List.
+        if self.browsing.contextual_choices.is_none()
+            && let Some(saved) = self.browsing.saved_navigation.take()
+        {
             self.navigation = saved;
         }
-        self.restore_contextual_library(cx.theme);
         self.navigation.browse = browse;
         (self.navigation.group, self.navigation.series) = (None, None);
         if browse == Browse::Folders {
