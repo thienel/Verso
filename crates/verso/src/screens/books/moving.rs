@@ -105,8 +105,8 @@ impl ClashSheet {
         let mut keep = Button::control("Keep both", ButtonKind::Primary);
         keep.content_padding(t.px(8.));
         keep.place(Rect::new(c.right() - w, y, w, t.px(44.)), &t);
-        let mut skip = Button::control("Skip", ButtonKind::Text);
-        skip.place(Rect::new(keep.rect().x - t.px(8.) - w, y, w, t.px(44.)), &t);
+        let mut skip = Button::control("Skip", ButtonKind::Secondary);
+        skip.place(Rect::new(keep.rect().x - t.px(8.) - t.px(54.), y, t.px(54.), t.px(44.)), &t);
         Self { sheet, message, text, all, all_label, skip, keep }
     }
     pub(super) fn draw(&self, cx: &mut DrawCx) {
