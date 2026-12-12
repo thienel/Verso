@@ -11,7 +11,11 @@ LIB=Path('/private/tmp/verso-i48a/Library')
 assert (LIB/'reader.epub').exists(),'Reuse original native fixture from I4.8.A receipts'
 BASE=OUT/'base' if resume else sim.state(OUT/'base',LIB)
 SHA=hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
-REPORT={'batch':'I4.8.A final refinement','source_baseline':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':SHA,'cases':[]}
+marker=OUT/'binary.sha256'
+if resume:
+ assert marker.exists()and marker.read_text().strip()==SHA,'Resume requires the same production binary'
+else: marker.write_text(SHA+'\n')
+REPORT={'batch':'I4.8.A final refinement','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':SHA,'cases':[]}
 def run(name,steps=(),state=BASE,wide=False,screen=None,keep=False,device=None):
  existing=OUT/(name+'.state.json')
  if resume and existing.exists():
@@ -50,7 +54,7 @@ for wide in [False,True]:
    # Persist choice from the complete production Settings option target.
    chosen=run(f'chosen-{suffix}-{zones}-{bookmark}',picksteps+tap(options[i]['rect']),state=state,wide=wide,screen='settings/tap-zones')
    saved=json.loads((state/'settings.json').read_text());assert saved.get('tap_zones','standard')==zones and saved['bookmark_corner']==bookmark and saved['future_setting']=={'kept':7},saved
-   book=['--book',str(LIB/'reader.epub'),'--settle','--swipe','1000,600,200,600','--settle']
+   book=['--book',str(LIB/'reader.epub'),'--settle']
    origin=run(f'origin-{suffix}-{zones}-{bookmark}',book,state=state,wide=wide)
    top=run(f'top-{suffix}-{zones}-{bookmark}',book+point(.5,.05,wide),state=state,wide=wide,keep=zones=='standard'and bookmark)
    assert top['drawer']and top['overlay']=='none',top
@@ -73,6 +77,57 @@ for wide in [False,True]:
  close=point((458/480)if wide else(338/360),(22/360)if wide else(22/480),wide)
  back=run('search-back-'+suffix,searchsteps+tap(home['rect'])+close,wide=wide,screen='settings')
  assert back['query']=='page'and back['page']==search['page'],back
+# Root Close restores the invoking production drawer, then the same Reader.
+for wide in [False,True]:
+ suffix='landscape'if wide else'portrait'
+ state=OUT/f'state-{suffix}-standard-True'
+ book=['--book',str(LIB/'reader.epub'),'--settle']
+ top=json.loads((OUT/f'top-{suffix}-standard-True.state.json').read_text())
+ settings=next(x['rect']for x in top['drawer']['tiles']if x['id']=='settings')
+ enter=book+point(.5,.05,wide)+tap(settings)
+ root=run('reader-settings-'+suffix,enter,state=state,wide=wide)
+ assert root['screen']=='settings-root'and root['settings_drawer_origin'],root
+ close=point((458/480)if wide else(338/360),(22/360)if wide else(22/480),wide)
+ restored=run('reader-close-'+suffix,enter+close,state=state,wide=wide)
+ assert restored['drawer']and not restored['settings_drawer_origin'],restored
+ same(top,restored)
+ dismissed=run('reader-close-dismiss-'+suffix,enter+close+point(.05,.95,wide),state=state,wide=wide)
+ assert not dismissed['drawer'];same(top,dismissed)
+ # Rebuild through actual App rotation; re-evaluate zones on the new surface.
+ turned=not wide
+ turn=book+['--turn','portrait'if wide else'landscape','--settle']
+ origin=run('rotated-origin-'+suffix,turn,state=state,wide=wide)
+ drawer=run('rotated-top-'+suffix,turn+point(.5,.05,turned),state=state,wide=wide)
+ assert drawer['drawer'];same(origin,drawer)
+ menu=run('rotated-menu-'+suffix,turn+point(.5,.95,turned),state=state,wide=wide)
+ assert menu['overlay']=='menu';same(origin,menu)
+# One actual horizontal swipe retains its existing App/Reader direction.
+state=OUT/'state-portrait-standard-True'
+book=['--book',str(LIB/'reader.epub'),'--settle']
+origin=run('swipe-origin',book,state=state)
+turned=run('swipe-next',book+['--swipe','1000,600,200,600'],state=state)
+assert turned['presented']['page']>origin['presented']['page']and turned['overlay']=='none'
+# Hardware keys keep the real App button owner on its supported device.
+state=OUT/'state-landscape-standard-True'
+book=['--book',str(LIB/'reader.epub'),'--settle']
+origin=run('hardware-origin',book,state=state,wide=True,device='oasis3')
+turned=run('hardware-next',book+['--key','next'],state=state,wide=True,device='oasis3')
+assert turned['presented']['page']>origin['presented']['page']and turned['overlay']=='none'
+# Home and Library share the incumbent caller restoration owner.
+for library in [False,True]:
+ suffix='library'if library else'home'
+ home=run('caller-home')
+ before_steps=tap(home['navigation']['library'])if library else[]
+ before=run('caller-'+suffix,before_steps)
+ drawer_steps=before_steps+['--swipe','600,10,600,700']
+ drawer=run('caller-drawer-'+suffix,drawer_steps)
+ settings=next(x['rect']for x in drawer['drawer']['tiles']if x['id']=='settings')
+ enter=drawer_steps+tap(settings)
+ root=run('caller-settings-'+suffix,enter)
+ assert root['screen']=='settings-root'and root['settings_drawer_origin'],root
+ restored=run('caller-close-'+suffix,enter+point(338/360,22/480))
+ assert restored['screen']==before['screen']and restored['drawer']and not restored['settings_drawer_origin'],restored
+ if library: assert restored['library']['page']==before['library']['page']and restored['library']['browse']==before['library']['browse']
 assert SHA==hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 (OUT/'evidence.json').write_text(json.dumps(REPORT,indent=2)+'\n')
 print('PASS',len(REPORT['cases']),'production scenarios',OUT)

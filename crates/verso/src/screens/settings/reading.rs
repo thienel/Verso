@@ -193,7 +193,7 @@ fn diagram(cx: &mut DrawCx, rect: Rect, zones: TapZones, bookmark: bool) {
     cx.line("Next", style, next, HAlign::Center);
     for (region, words) in [(TapZones::drawer(rect), ["Top", "Drawer"]), (TapZones::menu(rect), ["Reading", "Menu"])] {
         cx.fill(region, RULE);
-        cx.canvas.stroke_rounded_rect(region, 0., t.px_f32(1.), crate::ui::theme::DIVIDER);
+        cx.canvas.stroke_rounded_rect(region, 0., t.px_f32(1.), INK);
         if rect.w > rect.h {
             cx.line(&words.join(" "), style, region, HAlign::Center);
         } else {
@@ -209,7 +209,7 @@ fn diagram(cx: &mut DrawCx, rect: Rect, zones: TapZones, bookmark: bool) {
         let size = rect.w * 12 / 100;
         let corner = Rect::new(rect.right() - size, rect.y, size, size);
         cx.fill(corner, PAPER);
-        cx.canvas.stroke_rounded_rect(corner, 0., t.px_f32(1.), crate::ui::theme::DIVIDER);
+        cx.canvas.stroke_rounded_rect(corner, 0., t.px_f32(1.), INK);
         cx.icon(Icon::Bookmark, corner, size * 4 / 5, INK);
     }
 }
@@ -339,7 +339,7 @@ impl Page for TapZonesPage {
         let rect = picker.sheet.rect();
         cx.line(
             "Tap zones",
-            t.text(TypeRole::Body).weight(Weight::SemiBold).size(t.px_f32(13.)),
+            t.text(TypeRole::Heading).family(Family::Serif).weight(Weight::SemiBold).size(t.px_f32(17.)),
             Rect::new(rect.x + t.px(16.), rect.y + t.px(6.), rect.w - t.px(32.), t.px(22.)),
             HAlign::Left,
         );
