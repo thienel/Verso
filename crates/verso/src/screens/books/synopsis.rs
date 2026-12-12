@@ -126,6 +126,9 @@ fn synopsis_blocks(html: &str, title: &str) -> Vec<crate::dictionary::Block> {
         let mut heading = crate::dictionary::Block::plain(title);
         heading.kind = crate::dictionary::BlockKind::Heading;
         parsed.insert(0, heading);
+        let mut gap = crate::dictionary::Block::plain("");
+        gap.kind = crate::dictionary::BlockKind::Gap;
+        parsed.insert(1, gap);
     }
     parsed
 }
