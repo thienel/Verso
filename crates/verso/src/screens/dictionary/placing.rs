@@ -111,22 +111,20 @@ impl Lookup {
         ] {
             control.place(Rect::default());
         }
-        self.previous.place(Rect::default(), t);
-        self.next.place(Rect::default(), t);
+        self.previous.place(Rect::default());
+        self.next.place(Rect::default());
         if !typing && !picker {
             if self.on_dictionary() {
                 let end = row.right() - t.px(2.);
                 let arrow = t.px(44.);
-                self.next.place_with_hit(
-                    Rect::new(end - arrow, row.y, arrow, row.h),
-                    Rect::new(end - arrow, row.y, arrow, row.h),
-                );
-                let previous = Rect::new(end - 2 * arrow - t.px(40.), row.y, arrow, row.h);
-                self.previous.place_with_hit(previous, previous);
-                self.hit_count = Rect::new(previous.right(), row.y, t.px(40.), row.h);
+                self.next.place(Rect::new(end - arrow, row.y, arrow, row.h));
+                let width = self.match_counter_width.max(t.px(40.));
+                let previous = Rect::new(end - 2 * arrow - width, row.y, arrow, row.h);
+                self.previous.place(previous);
+                self.hit_count = Rect::new(previous.right(), row.y, width, row.h);
                 self.switcher.place(Rect::new(row.x, row.y, previous.x - row.x, row.h));
             } else if self.on_wikipedia() {
-                let (edition, rest) = row.split_left(row.w / 2);
+                let (edition, rest) = row.split_left(t.px(108.).min(row.w - t.px(156.)));
                 self.edition.place(edition);
                 self.hit_count = rest.inset_xy(t.px(4.), 0);
                 if self.tabs.wikipedia().opened().is_some() && self.tabs.wikipedia().matches().len() > 1 {
@@ -172,7 +170,7 @@ impl Lookup {
         self.pager.reference = true;
         self.pager.compact = true;
         self.pager.place(pager, t);
-        let top = row.bottom() + t.px(if landscape { 6. } else { 8. });
+        let top = row.bottom() + t.px(4.);
         let recovery = if self.retry_shown() || self.another_language_shown() { t.px(44.) } else { 0 };
         self.body_full =
             Rect::new(pane.x + t.px(16.), top, pane.w - t.px(32.), (content_bottom - top - t.px(8.) - recovery).max(1));

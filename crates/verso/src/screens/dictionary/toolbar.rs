@@ -1,5 +1,5 @@
 //! Phase 4 seven-slot toolbar, sharing the accepted selection glyphs and
-//! action owners. Hidden passage actions retain empty slots, without targets.
+//! action owners. Nested and edited visits retain disabled original-action slots.
 use super::*;
 const ACTIONS: [(Icon, &str); 4] = [
     (Icon::SelectionHighlight, "Highlight"),
@@ -41,11 +41,10 @@ impl Lookup {
         let indices = if wide { [6, 5, 3, 4] } else { [3, 2, 0, 1] };
         let shown = self.actions_shown() && !r.is_empty();
         for (b, i) in self.actions.iter_mut().zip(indices) {
-            let target = if shown { cells[i] } else { Rect::default() };
+            let target = if !r.is_empty() { cells[i] } else { Rect::default() };
             b.place(target, t);
             b.enabled = shown;
         }
-        self.actions_divider = shown.then_some(r.y);
         if !shown {
             self.style_picker = None;
         }
@@ -70,16 +69,24 @@ impl Lookup {
             picker.draw(cx);
             return;
         }
-        if self.actions_shown() {
-            for (b, (icon, label)) in self.actions.iter().zip(ACTIONS) {
+        for (b, (icon, label)) in self.actions.iter().zip(ACTIONS) {
+            if b.enabled {
                 cell(cx, b.rect(), icon, label, false, b.is_pressed(), wide);
-            }
-            if wide {
-                let y = self.actions[2].rect().y;
-                cx.fill(Rect::new(r.x, y, r.w, t.hairline), LINE);
             } else {
-                let x = self.actions[0].rect().right();
-                cx.fill(Rect::new(x, r.y, t.hairline, r.h), LINE);
+                let r = b.rect();
+                let cy = r.center().y;
+                cx.icon(
+                    icon,
+                    Rect::new(r.x, cy - t.px(18.), r.w, t.px(20.)),
+                    t.px(18.),
+                    crate::ui::theme::DISABLED_TEXT,
+                );
+                cx.line(
+                    label,
+                    t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(10.)).gray(crate::ui::theme::DISABLED_TEXT),
+                    Rect::new(r.x, cy + t.px(5.), r.w, t.px(14.)),
+                    HAlign::Center,
+                );
             }
         }
     }

@@ -504,13 +504,11 @@ impl Lookup {
                         Some(_) => format!("{headwords} (base form)"),
                         None => headwords,
                     };
-                    Row::new(name)
-                        .sub(format!(
-                            "{label} · {} {}",
-                            m.hits.records.len(),
-                            if m.hits.records.len() == 1 { "entry" } else { "entries" }
-                        ))
-                        .value(if self.selected.as_ref() == Some(&m.dictionary) { "Current" } else { "" })
+                    let mut row = Row::new(name);
+                    if m.hits.forms.is_some() {
+                        row = row.sub(label);
+                    }
+                    row.value(if self.selected.as_ref() == Some(&m.dictionary) { "Current" } else { "" })
                 })
                 .collect()
         };

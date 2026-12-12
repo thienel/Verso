@@ -100,6 +100,14 @@ impl Translate {
         }
     }
 
+    pub fn source_code(&self, languages: &Languages) -> String {
+        match (languages.source, self.detected()) {
+            (Some(source), _) => display_code(source),
+            (None, Some(detected)) => format!("Auto · {}", display_code(detected)),
+            (None, None) => "Auto".into(),
+        }
+    }
+
     /// What shows under the tab's row once a language is chosen.
     pub fn content(&self, languages: &Languages, t: &Theme) -> Vec<StyledBlock> {
         let line = |s: &str| vec![plain(s.into(), t.body, true)];
@@ -116,6 +124,8 @@ impl Translate {
                     blocks.push(plain(text.into(), t.dictionary_body, true));
                     blocks.push(StyledBlock::Gap(t.dictionary_body.line_height() / 2.0));
                 }
+                // Keep existing result attribution: the GTX integration has no
+                // verified permission to omit it. Fallback reasons stay here too.
                 blocks.push(plain(attribution(translation, languages), t.small.gray(INK2), true));
                 blocks
             }
@@ -135,6 +145,11 @@ impl Translate {
             }
         }
     }
+}
+
+/// Display-only; provider identifiers (including script and region) stay intact.
+pub(super) fn display_code(code: &str) -> String {
+    code.replace('_', "-").to_uppercase()
 }
 
 /// The service that answered and, when DeepL is chosen but Google answered,

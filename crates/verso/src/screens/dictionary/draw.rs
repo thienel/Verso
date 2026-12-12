@@ -113,6 +113,8 @@ impl Lookup {
             .to_owned()
         } else if self.tabs.current() == Tab::Translate {
             "Translation".to_owned()
+        } else if self.on_wikipedia() {
+            one_line(self.tabs.wikipedia().article_title().unwrap_or(&self.query))
         } else {
             one_line(self.shown_query())
         };
@@ -145,13 +147,18 @@ impl Lookup {
                 cx.line(
                     pronunciation,
                     secondary.gray(if pressed { PAPER } else { INK2 }),
-                    Rect::new(title.x + width + t.px(8.), title.y, available, title.h),
+                    Rect::new(title.x + width + t.px(8.), title.y + t.px(6.), available, title.h),
                     HAlign::Left,
                 );
                 self.header_pronunciation = Some(pronunciation.into());
             }
         }
-        cx.line(&label, style.gray(ink), title, HAlign::Left);
+        cx.line(
+            &label,
+            style.gray(ink),
+            if edit { Rect { y: title.y + t.px(6.), ..title } } else { title },
+            HAlign::Left,
+        );
 
         if edit {
             cx.icon(Icon::SelectionHighlight, Rect::new(r.right() - t.px(44.), r.y, t.px(44.), r.h), t.px(16.), ink);
@@ -164,11 +171,22 @@ impl Lookup {
         }
     }
     fn draw_switcher(&mut self, cx: &mut DrawCx, status: &str) {
+        let style = cx.theme.text(crate::ui::theme::TypeRole::Secondary).size(cx.theme.px_f32(11.)).tabular_numbers();
+        // Reserve the largest current value for this count, not the selected
+        // match's narrower spelling. Arrows remain independent 44px targets.
+        let max = self.matches.len();
+        let width =
+            cx.theme.px(40.).max(cx.text.width(&format!("{max} / {max}"), style).ceil() as i32 + cx.theme.px(6.));
+        if self.match_counter_width != width {
+            self.match_counter_width = width;
+            self.place(cx.theme);
+        }
         let index = self.matches.iter().position(|m| Some(&m.dictionary) == self.selected.as_ref());
         self.previous.enabled = index.is_some_and(|i| i > 0);
         self.next.enabled = index.is_some_and(|i| i + 1 < self.matches.len());
-        self.previous.draw(cx);
-        self.next.draw(cx);
+        let visual = |r: Rect| Rect { y: r.y - cx.theme.px(6.), ..r };
+        self.previous.draw_in(cx, visual(self.previous.rect()));
+        self.next.draw_in(cx, visual(self.next.rect()));
         let name = self
             .catalog
             .iter()
@@ -178,16 +196,11 @@ impl Lookup {
         let _ = status;
         let counter =
             index.map_or_else(|| self.matches.len().to_string(), |i| format!("{} / {}", i + 1, self.matches.len()));
-        cx.line(
-            &counter,
-            cx.theme.text(crate::ui::theme::TypeRole::Secondary).size(cx.theme.px_f32(11.)),
-            self.hit_count,
-            HAlign::Center,
-        );
+        cx.line(&counter, style, Rect { y: self.hit_count.y - cx.theme.px(6.), ..self.hit_count }, HAlign::Center);
     }
     fn draw_wikipedia_row(&self, cx: &mut DrawCx) {
         let found = self.tabs.wikipedia();
-        self.other_matches.draw(cx, "Other matches", &found.matches().len().saturating_sub(1).to_string());
+        self.other_matches.draw_action(cx, "Other matches");
         if let Some(hits) = found.listing() {
             let style = cx.theme.small.gray(INK2);
             let count = format!("{} {}", hits.len(), if hits.len() == 1 { "result" } else { "results" });
@@ -197,18 +210,8 @@ impl Lookup {
     }
     fn draw_translate_row(&self, cx: &mut DrawCx) {
         let languages = self.tabs.languages();
-        let mut source = self.tabs.translate().source_label(languages);
-        let mut target = languages.target.map_or("Choose", language_name).to_owned();
-        let style = cx.theme.text(crate::ui::theme::TypeRole::Value).size(cx.theme.px_f32(12.));
-        let room = |r: Rect| (r.w - cx.theme.px(14.)).max(1) as f32;
-        if cx.text.width(&source, style) > room(self.source.rect()) {
-            source = languages.source.map_or_else(|| "Auto".into(), str::to_uppercase);
-        }
-        if cx.text.width(&target, style) > room(self.target.rect())
-            && let Some(code) = languages.target
-        {
-            target = code.to_uppercase();
-        }
+        let source = self.tabs.translate().source_code(languages);
+        let target = languages.target.map_or_else(|| "Choose".into(), translate::display_code);
         let provider = self.tabs.translate().answered_provider().unwrap_or(languages.provider);
         self.source.draw_labeled(cx, "From", &source);
         self.target.draw_labeled(cx, "To", &target);
@@ -245,7 +248,7 @@ impl Lookup {
             let mut blocks: Vec<StyledBlock> = if self.on_dictionary() {
                 blocks.into_iter().filter(|b| !matches!(b,StyledBlock::Paragraph(p) if content::same_query(&p.text,self.shown_query()) && p.base.size==t.dictionary_headword.size)).collect()
             } else if self.on_wikipedia() {
-                blocks.into_iter().filter(|b| !matches!(b,StyledBlock::Paragraph(p) if content::same_query(&p.text,&self.query) && p.base.size==t.dictionary_headword.size)).collect()
+                blocks.into_iter().filter(|b| !matches!(b,StyledBlock::Paragraph(p) if content::same_query(&p.text,self.tabs.wikipedia().article_title().unwrap_or(&self.query)) && p.base.size==t.dictionary_headword.size)).collect()
             } else {
                 blocks
             };
@@ -438,7 +441,15 @@ impl Lookup {
             self.field.draw(cx);
             self.search.draw(cx);
         }
-        rule(cx, self.divider, self.body_full);
+        rule(
+            cx,
+            self.divider,
+            Rect {
+                x: self.sheet.rect().x,
+                w: if self.landscape() { self.sheet.rect().w - t.px(56.) } else { self.sheet.rect().w },
+                ..self.body_full
+            },
+        );
         if self.manage_shown() {
             self.manage.draw(cx);
         }
@@ -479,6 +490,7 @@ impl Lookup {
             cx.text.draw(cx.canvas, error, t.body, self.body, HAlign::Left);
         }
         if self.paged {
+            rule(cx, self.pager.rect().y, self.pager.rect());
             self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         }
         self.draw_toolbar(cx);

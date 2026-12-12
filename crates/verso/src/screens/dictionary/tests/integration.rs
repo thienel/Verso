@@ -153,6 +153,11 @@ fn relayout_restores_history_draft_and_dictionary_logical_origin() {
     }
     l.place(&t);
     assert!(!l.original && !l.allows_handles());
+    assert!(l.actions.iter().all(|b| !b.rect().is_empty() && !b.enabled));
+    // Returning to the same spelling through a new query never restores range ownership.
+    l.look_up_word("boxes".into(), None);
+    l.place(&t);
+    assert!(!l.original && l.actions.iter().all(|b| !b.enabled));
     drop(l);
     drop(worker);
     let _ = fs::remove_dir_all(root);
@@ -198,6 +203,100 @@ fn query_editor_rejects_over_limit_submissions_without_replacing_the_valid_visit
         assert_eq!(l.depth(), 0);
         assert!(l.keyboard.visible && l.editor_error.is_some());
         assert_eq!(l.field.value().chars().count(), limit + 1);
+    }
+    drop(worker);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn measured_lookup_rows_keep_normal_rows_compact_and_status_labels_complete() {
+    use crate::ui::widgets::Row;
+    let screen = Rect::new(0, 0, 360, 480);
+    let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+    let mut picker = super::super::picker::DictionaryPicker::new();
+    picker.set_rows(
+        vec![
+            Row::new("Webster's Unabridged"),
+            Row::new("A full dictionary name that needs two lines").sub("Unavailable; open Manage dictionaries"),
+            Row::new("WordNet"),
+        ],
+        "English reading",
+    );
+    picker.screen = screen;
+    picker.place(Rect::new(0, 0, 280, 300), &t);
+    let mut canvas = Canvas::new(360, 480);
+    let mut text = TextRenderer::new();
+    let mut icons = crate::gfx::IconRenderer::default();
+    let mut hints = vec![];
+    picker.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints), "");
+    let rows = picker.list.visible().collect::<Vec<_>>();
+    assert_eq!(rows[0].1.h, 44);
+    assert!(rows[1].1.h > 44);
+    assert_eq!(rows[2].1.h, 44);
+    assert_eq!(picker.pager.pages, 1);
+    assert!(picker.capture()["pagination"]["counter"].as_array().unwrap().iter().all(|v| v == 0));
+    // Measured status rows can have more pages than the fixed 44px estimate.
+    // Repeated placement must not clamp their page through that old estimate.
+    picker.set_rows(
+        (0..12)
+            .map(|i| {
+                Row::new(format!("Source {i}")).sub("Searching for a matching definition in the current dictionary")
+            })
+            .collect(),
+        "English reading",
+    );
+    picker.place(Rect::new(0, 0, 280, 300), &t);
+    picker.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints), "");
+    let last = picker.list.page_count() - 1;
+    assert!(last > 2);
+    picker.list.page = last;
+    picker.place(Rect::new(0, 0, 280, 300), &t);
+    assert_eq!(picker.list.page, last);
+}
+
+#[test]
+fn dictionary_match_counter_is_centered_between_real_icon_controls_and_grows_for_exact_values() {
+    let (root, store) = fixture();
+    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    for (w, h) in [(360, 480), (480, 360), (1236, 1648)] {
+        let screen = Rect::new(0, 0, w, h);
+        let t = Theme::for_dpi(300);
+        let theme = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let mut text = TextRenderer::new();
+        let mut lookup =
+            Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+        wait(&mut lookup, &t, screen);
+        let template = lookup.matches[0].clone();
+        for count in [9, 68, 999, 12000] {
+            lookup.matches = (0..count)
+                .map(|i| {
+                    let mut m = template.clone();
+                    m.dictionary = format!("source{i}");
+                    m
+                })
+                .collect();
+            let mut previous = None;
+            for current in [1, 9, 10, 111, count].into_iter().filter(|n| *n <= count) {
+                lookup.selected = Some(format!("source{}", current - 1));
+                draw_hints(&mut lookup, &t, screen, &mut text);
+                let r = lookup.hit_count;
+                let label = format!("{current} / {count}");
+                let style = theme.text(crate::ui::theme::TypeRole::Secondary).size(theme.px_f32(11.)).tabular_numbers();
+                assert!(text.width(&label, style) <= r.w as f32);
+                let a = lookup.previous.rect();
+                let b = lookup.next.rect();
+                assert!((2 * r.center().x - a.center().x - b.center().x).abs() <= 2);
+                assert_eq!((a.w, b.w), (theme.px(44.), theme.px(44.)));
+                if let Some(old) = previous {
+                    assert_eq!(old, r);
+                }
+                previous = Some(r);
+                println!(
+                    "P01_MATCH {}",
+                    serde_json::json!({"viewport":[w,h],"count":count,"current":current,"counter":[r.x,r.w],"previous_center":a.center().x,"next_center":b.center().x,"text_width":text.width(&label,style)})
+                );
+            }
+        }
     }
     drop(worker);
     let _ = fs::remove_dir_all(root);

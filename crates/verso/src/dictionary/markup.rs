@@ -210,7 +210,7 @@ impl<'a> Tag<'a> {
                 | "ol"
                 | "hr"
         ) || self.name == "tr" && kind != b'x'
-            || self.name == "k" && kind == b'x'
+            || matches!(self.name.as_str(), "k" | "ex") && kind == b'x'
     }
     fn indent(&self) -> bool {
         matches!(self.name.as_str(), "blockquote" | "dd" | "ul" | "ol" | "li")
@@ -427,6 +427,31 @@ fn join_sense_markers(source: &str) -> String {
     }
     out
 }
+#[cfg(test)]
+#[test]
+fn xdxf_example_boundary_retains_actual_source_styles_and_inline_spacing() {
+    let source = "<tr>/weɪl/</tr> <i>n.</i> A <kref>whale</kref>.<ex>the barnacled hulls of the leviathan</ex><def>Next<br/>line<blockquote><b>Indented</b> <em>example</em></blockquote></def>";
+    let blocks = parse(source, b'x');
+    assert_eq!(
+        blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+        ["/weɪl/ n. A whale.", "the barnacled hulls of the leviathan", "Next", "line", "Indented example"]
+    );
+    assert!(
+        blocks[0]
+            .spans
+            .iter()
+            .any(|s| s.style.contains(Style::LINK) && &blocks[0].text[s.start as usize..s.end as usize] == "whale")
+    );
+    assert!(blocks[1].spans.iter().all(|s| s.style.contains(Style::ITALIC)));
+    assert!(
+        blocks[4].depth > 0
+            && blocks[4].spans.iter().any(|s| s.style.contains(Style::BOLD))
+            && blocks[4].spans.iter().any(|s| s.style.contains(Style::ITALIC))
+    );
+    // Ordinary inline emphasis has no invented separator; source whitespace survives.
+    assert_eq!(parse("a <b>word</b> with <i>style</i>.", b'h')[0].text, "a word with style.");
+}
+
 #[cfg(test)]
 fn parse(source: &str, kind: u8) -> Vec<Block> {
     let mut blocks = parse_field(source, kind, &mut true);

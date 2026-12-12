@@ -123,6 +123,8 @@ fn wikipedia_opens_a_clear_match_and_switches_matches_and_languages() {
     };
     assert!(online_text(&lookup, &t).starts_with("United States\nRedirected from “USA”\nAbout United States."));
     assert!(ends(&lookup, "English", "en", "United_States"));
+    assert_eq!(lookup.tabs.wikipedia().article_title(), Some("United States"));
+    assert_eq!(lookup.query, "usa");
     // Headings keep with their text, and the rest is laid out while idle.
     let kept = lookup.tabs.content(&t).iter().filter(|b| matches!(b, StyledBlock::Paragraph(p) if p.keep)).count();
     assert_eq!(kept, 3, "two headings, and the address with the license");

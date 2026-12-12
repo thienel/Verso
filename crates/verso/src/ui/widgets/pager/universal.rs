@@ -122,7 +122,10 @@ impl UniversalPagination {
         self
     }
     fn style(t: &Theme, size: f32, strong: bool) -> TextStyle {
-        t.text(if strong { TypeRole::Value } else { TypeRole::Body }).size(t.px_f32(size)).leading(1.0)
+        t.text(if strong { TypeRole::Value } else { TypeRole::Body })
+            .size(t.px_f32(size))
+            .leading(1.0)
+            .tabular_numbers()
     }
     pub(super) fn indicator_width(t: &Theme, text: &mut TextRenderer, page: usize, total: Option<usize>) -> i32 {
         let max = total.unwrap_or(page).max(page);
@@ -136,7 +139,7 @@ impl UniversalPagination {
         } else {
             0
         };
-        t.px(48.).max(width)
+        t.px(if max >= 100 { 64. } else { 48. }).max(width)
     }
     pub fn draft(&self) -> Option<crate::ui::widgets::text_field::EditState> {
         self.editing.then(|| self.field.state())
@@ -528,7 +531,7 @@ impl UniversalPagination {
                 &format!("/ {}", c.bounds.available()),
                 Self::style(t, 13.0, false).gray(SECONDARY),
                 geo.total,
-                HAlign::Left,
+                HAlign::Center,
             );
             let enabled = c.return_enabled();
             let icon = Rect::new(geo.return_hit.x + t.px(10.0), geo.return_hit.y, t.px(16.0), geo.return_hit.h);
@@ -607,6 +610,64 @@ mod tests {
         );
     }
     #[test]
+    fn numeric_ink_centers_in_its_region_without_consumer_offsets() {
+        use crate::gfx::Canvas;
+        let t = theme(360, 480, 300);
+        let mut text = TextRenderer::new();
+        for label in
+            ["1 / 9", "1 / 68", "12 / 68", "1 / 999", "111 / 999", "888 / 999", "1000 / 12000", "1234567 / 1234567"]
+        {
+            let mut canvas = Canvas::new(300, 60);
+            let style = UniversalPagination::style(&t, 12., true);
+            text.line(&mut canvas, label, style, Rect::new(0, 0, 300, 60), HAlign::Center);
+            let gray = canvas.gray_data();
+            let xs: Vec<_> = (0..300).filter(|x| (0..60).any(|y| gray[y * 300 + x] < 128)).collect();
+            let center = (*xs.first().unwrap() + *xs.last().unwrap()) as f32 / 2.;
+            assert!((center - 150.).abs() <= 1., "{label}: {center}");
+            println!(
+                "ALIGN {}",
+                serde_json::json!({"label":label,"advance":text.width(label,style),"ink":[xs.first(),xs.last()]})
+            );
+        }
+    }
+    #[test]
+    fn counter_regions_use_actual_navigation_centerlines_and_stable_tiers() {
+        for (w, h, dpi) in [(360, 480, 300), (480, 360, 300), (600, 800, 167), (1236, 1648, 300), (1648, 1236, 300)] {
+            let t = theme(w, h, dpi);
+            for host in [264., 280., 360., 480.] {
+                for total in [9, 68, 100, 999, 12000, 1234567] {
+                    let mut p = UniversalPagination::default();
+                    let mut prior = None;
+                    for current in [1, 9, 10, 111, total].into_iter().filter(|n| *n <= total) {
+                        let mut c = Collection::new(1, 6, Bounds::Known(total), current);
+                        layout(&mut p, &c, &t, host, 480.);
+                        let g = p.geometry;
+                        assert!((2 * g.counter.center().x - g.previous.center().x - g.next.center().x).abs() <= 2);
+                        if total >= 100 {
+                            assert!(g.counter.w >= t.px(64.));
+                        }
+                        if let Some(old) = prior {
+                            assert_eq!(g.counter, old);
+                        }
+                        prior = Some(g.counter);
+                        c.open();
+                        layout(&mut p, &c, &t, host, 480.);
+                        let e = p.geometry;
+                        if !e.bar.is_empty() {
+                            let center = (e.field_hit.x + e.total.right()) as f32 / 2.;
+                            let arrows = (e.previous.center().x + e.next.center().x) as f32 / 2.;
+                            assert!((center - arrows).abs() <= 1.5);
+                        }
+                        println!(
+                            "P01_GEOMETRY {}",
+                            serde_json::json!({"viewport":[w,h,dpi],"host":host,"total":total,"current":current,"counter":[g.counter.x,g.counter.w],"previous_center":g.previous.center().x,"next_center":g.next.center().x,"expanded_level":e.level,"field":[e.field.x,e.field.w],"suffix":[e.total.x,e.total.w],"fit_error":p.fit_error})
+                        );
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn counts_dots_numeric_boundaries_and_exact_growth_share_chevron_anchors() {
         let t = theme(360, 480, 300);
         let mut p = UniversalPagination::default();
@@ -633,7 +694,7 @@ mod tests {
                 }
                 previous = Some(p.geometry.previous);
             } else {
-                assert!(p.geometry.counter.w > t.px(48.0));
+                assert!(p.geometry.counter.w >= t.px(64.0));
             }
             assert!(p.geometry.previous.right() <= p.geometry.counter.x);
             assert!(p.geometry.counter.right() <= p.geometry.next.x);
