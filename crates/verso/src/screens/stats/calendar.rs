@@ -286,26 +286,33 @@ impl Calendar {
         let detail = h.day(selected);
         let time = if partial && detail.sessions.is_empty() { "—".into() } else { duration(detail.totals.secs) };
         let left = Rect { w: self.summary.w - t.px(70.), ..self.summary };
-        cx.line(&compact_date(selected), serif(t, 14., Weight::Medium), Rect { h: left.h / 2, ..left }, HAlign::Left);
+        let date_h = if status.is_some() { t.px(18.) } else { left.h / 2 };
+        cx.line(&compact_date(selected), serif(t, 14., Weight::Medium), Rect { h: date_h, ..left }, HAlign::Left);
+        let info = if partial && detail.sessions.is_empty() {
+            "— · — pages · — sessions".into()
+        } else {
+            format!(
+                "{}{} · {} · {}",
+                if partial { "Recorded · " } else { "" },
+                time,
+                pages(detail.totals.pages),
+                counted(detail.sessions.len(), "session", "sessions")
+            )
+        };
         cx.line(
-            &status.map_or_else(
-                || {
-                    if partial && detail.sessions.is_empty() {
-                        "— · — pages · — sessions".into()
-                    } else {
-                        format!(
-                            "{time} · {} · {}",
-                            pages(detail.totals.pages),
-                            counted(detail.sessions.len(), "session", "sessions")
-                        )
-                    }
-                },
-                str::to_owned,
-            ),
+            &info,
             sans(t, 10., Weight::Regular).gray(INK2),
-            Rect { y: left.y + left.h / 2, h: left.h / 2, ..left },
+            Rect { y: left.y + date_h, h: if status.is_some() { t.px(12.) } else { left.h / 2 }, ..left },
             HAlign::Left,
         );
+        if let Some(message) = status {
+            cx.line(
+                message,
+                sans(t, 10., Weight::Regular).gray(INK2),
+                Rect { y: left.y + date_h + t.px(12.), h: t.px(12.), ..left },
+                HAlign::Left,
+            );
+        }
         cx.line("View day ›", sans(t, 11., Weight::SemiBold), self.view_rect, HAlign::Right);
     }
     fn draw_detail(&mut self, cx: &mut DrawCx, area: Rect, screen: Rect, h: &History) {

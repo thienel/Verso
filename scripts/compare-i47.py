@@ -24,4 +24,4 @@ mod.sheet('C-books-history.png','C. All / Finished and lifetime Reading History'
  ('65C / lifetime Reading History - 19 sessions and shared Universal Pagination',st/'65C.png',n/'65C.png',360,480)],
  ['Native original fixtures have no embedded artwork, so existing cache misses use the approved blank spine.',
   'Recorded names survive missing Library entries. Untimed finishes do not invent duration, pages or reading dates.',
-  'Exceptionally tall session/list rows expose a fit error without painting into navigation; physical policy remains open.'])
+  'Long row text is bounded without changing stored metadata; constrained mandatory-content fit errors remain truthful.'])
