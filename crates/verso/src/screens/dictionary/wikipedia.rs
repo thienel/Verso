@@ -125,6 +125,11 @@ impl Wikipedia {
         self.open.as_ref().map(|o| o.index)
     }
 
+    pub fn article_title(&self) -> Option<&str> {
+        let index = self.opened()?;
+        self.articles.iter().find(|(i, _)| *i == index).map(|(_, a)| a.title.as_str())
+    }
+
     pub fn selected(&self) -> Option<usize> {
         self.last_opened
     }

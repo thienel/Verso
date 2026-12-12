@@ -812,7 +812,7 @@ An outside tap first dismisses a picker, editor or expanded pager; at the root i
 closes lookup. These gestures do not turn the book's page.
 
 The shared toolbar keeps Search, Extend, Note and Highlight attached to the original
-book selection. Those actions disappear for nested or edited queries. Lookup never
+book selection. Those actions remain visible but disabled for nested or edited queries. Lookup never
 moves that selection or reflows the book to make room.
 
 The card first opens expanded. The portrait size control switches between compact
@@ -843,7 +843,9 @@ when Wi-Fi is already on.
   tab of Wi-Fi transfer. Keys ending in `:fx` use DeepL Free. When DeepL
   doesn't support a language, or the key is empty, Verso uses Google instead,
   and the line under the translation says why. The **Provider** selector beside
-  **From** and **To** switches the saved provider and translates again. Saving a
+  **From** and **To** switches the saved provider and translates again. The language
+  controls show codes such as EN and VI; their pickers show full language names.
+  Auto shows a detected code only after a service has detected it. Saving a
   DeepL key does not verify the connection. The first time, Translate asks which language to
   translate into; it detects the source language itself. Google may refuse some
   shared or VPN connections, saying it's busy.

@@ -371,6 +371,10 @@ impl IconButton {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
+        self.draw_in(cx, self.rect);
+    }
+    /// Visual placement may differ from the unchanged interactive target.
+    pub fn draw_in(&self, cx: &mut DrawCx, visual: Rect) {
         let size = self.size.unwrap_or(cx.theme.icon);
         let fg = if !self.enabled || self.dimmed && !self.press.is_down() {
             if self.foundation { DISABLED_TEXT } else { INK3 }
@@ -382,7 +386,7 @@ impl IconButton {
         } else {
             INK
         };
-        cx.icon(self.icon, self.rect, size, fg);
+        cx.icon(self.icon, visual, size, fg);
     }
 }
 

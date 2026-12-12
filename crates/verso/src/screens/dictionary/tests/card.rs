@@ -136,12 +136,17 @@ fn picker_and_editor_dismiss_one_level_and_restore_parent_without_submitting_dra
     });
     assert_eq!(l.field.value(), "boxes");
     assert_eq!(l.rect(&t), frame);
-    // A committed edit creates history and hides every original-range action.
+    // A committed edit creates history and disables every original-range action in stable slots.
     submit(&mut l, "nothing", &t, screen);
     wait(&mut l, &t, screen);
     l.place(&t);
     assert_eq!(l.depth(), 1);
-    assert!(l.actions.iter().all(|b| b.rect().is_empty()));
+    assert!(l.actions.iter().all(|b| !b.rect().is_empty() && !b.enabled));
+    for i in 0..4 {
+        let at = l.actions[i].rect().center();
+        assert!(tap(&mut l, at, &t, screen).is_none());
+        assert_eq!(l.query, "nothing");
+    }
     tap(&mut l, outside, &t, screen);
     assert_eq!(l.query, "boxes");
     assert!(l.original);

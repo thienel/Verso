@@ -52,7 +52,7 @@ impl Lookup {
             target: self.tabs.languages().target,
             edition: self.tabs.languages().wikipedia,
             provider: self.tabs.languages().provider,
-            picker: self.picker.as_ref().map(|p| (p.sets, p.list.paging().range(p.list.page).start)),
+            picker: self.picker.as_ref().map(|p| (p.sets, p.list.first_index())),
             chooser: self.chooser.as_ref().map(|(kind, c)| (kind.clone(), c.page())),
             editor: self.keyboard.visible.then(|| self.field.state()),
             origin: self.content_origin(),

@@ -44,6 +44,7 @@ fn translate_waits_for_a_language_and_translates_between_the_chosen_ones() {
     assert_eq!(online_text(&lookup, &t), "un renard in en.\nGoogle Translate");
     let label = |lookup: &Lookup| lookup.tabs.translate().source_label(lookup.tabs.languages());
     assert_eq!(label(&lookup), "Auto (French)");
+    assert_eq!(lookup.tabs.translate().source_code(lookup.tabs.languages()), "Auto · FR");
     // Another source is only this card's; another target is every book's.
     let p = lookup.language_points().0;
     tap(&mut lookup, p, &t, screen);
@@ -265,4 +266,24 @@ fn a_late_translation_never_replaces_newer_words_or_languages() {
     assert!(lookup.tabs.waiting());
     shows(&mut lookup, "renard in en.");
     assert_eq!(asked_between(&server).0, "fr");
+}
+
+#[test]
+fn language_codes_preserve_provider_script_and_region_identifiers() {
+    for (code, shown) in [
+        ("en", "EN"),
+        ("vi", "VI"),
+        ("ja", "JA"),
+        ("pt-BR", "PT-BR"),
+        ("pt-PT", "PT-PT"),
+        ("zh-Hant", "ZH-HANT"),
+        ("sr_Latn", "SR-LATN"),
+    ] {
+        assert_eq!(translate::display_code(code), shown);
+    }
+    let mut languages = Languages::for_test(None, Some("vi"));
+    let result = translate::Translate::default();
+    assert_eq!(result.source_code(&languages), "Auto");
+    languages.source = Some("en");
+    assert_eq!(result.source_code(&languages), "EN");
 }

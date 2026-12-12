@@ -39,6 +39,8 @@ pub struct DictionaryPicker {
     pub(super) screen: Rect,
     initial: bool,
     matches_page: usize,
+    heights: Vec<i32>,
+    area: Rect,
     restore_first: Option<usize>,
 }
 
@@ -58,11 +60,15 @@ impl DictionaryPicker {
             screen: Rect::default(),
             initial: true,
             matches_page: 0,
+            heights: vec![],
+            area: Rect::default(),
             restore_first: None,
         }
     }
 
     pub fn place(&mut self, area: Rect, t: &Theme) {
+        self.area = area;
+        let page = self.list.page;
         let footer = Rect::new(area.x, area.bottom() - t.px(44.), area.w, t.px(44.));
         self.back.place_with_hit(Rect::default(), Rect::default());
         self.manage.place(footer, t);
@@ -75,21 +81,29 @@ impl DictionaryPicker {
         let top = area.y + if self.sets { 0 } else { t.px(44.) };
         let full = Rect::new(area.x, top, area.w, footer.y - top);
         self.list.place(full, t.px(44.), 0);
-        if self.list.paging().pages() > 1 {
-            self.list.place(Rect { h: (full.h - t.px(44.)).max(1), ..full }, t.px(44.), 0);
+        if self.heights.len() == self.list.rows.len() {
+            self.list.place_lookup_rows(full, self.heights.clone());
         }
+        if self.list.page_count() > 1 {
+            let paged = Rect { h: (full.h - t.px(44.)).max(1), ..full };
+            self.list.place(paged, t.px(44.), 0);
+            if self.heights.len() == self.list.rows.len() {
+                self.list.place_lookup_rows(paged, self.heights.clone());
+            }
+        }
+        self.list.page = page.min(self.list.page_count().saturating_sub(1));
         if !self.list.rows.is_empty()
             && let Some(index) = self.restore_first.take()
         {
-            self.list.page = index / self.list.paging().per_page;
+            self.list.page = self.list.page_of_index(index);
         }
-        if self.initial && !self.list.rows.is_empty() {
+        if self.initial && !self.list.rows.is_empty() && !self.heights.is_empty() {
             if let Some(i) = self.list.rows.iter().position(|r| r.mark) {
-                self.list.page = i / self.list.paging().per_page;
+                self.list.page = self.list.page_of_index(i);
             }
             self.initial = false;
         }
-        self.pager.set(self.list.page, self.list.paging().pages());
+        self.pager.set(self.list.page, self.list.page_count());
     }
 
     /// Shows `rows` (matches or sets, as `sets` says), keeping the page
@@ -104,17 +118,18 @@ impl DictionaryPicker {
             .map(|r| (&r.label, &r.sub, r.enabled))
             .ne(rows.iter().map(|r| (&r.label, &r.sub, r.enabled)))
         {
+            self.heights.clear();
             self.navigation.cancel();
             self.list.cancel_press();
         }
         self.list.rows = rows;
-        self.pager.set(self.list.page, self.list.paging().pages());
+        self.pager.set(self.list.page, self.list.page_count());
         self.list.page = self.pager.page;
     }
 
     #[cfg(feature = "desktop")]
     pub fn capture(&self) -> serde_json::Value {
-        serde_json::json!({"body":[self.list.body_rect().x,self.list.body_rect().y,self.list.body_rect().w,self.list.body_rect().h],"page":self.pager.page,"pages":self.pager.pages,"rows":self.list.visible().map(|(i,r)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"selected":self.list.rows[i].mark,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),"pagination":self.navigation.capture()})
+        serde_json::json!({"body":[self.list.body_rect().x,self.list.body_rect().y,self.list.body_rect().w,self.list.body_rect().h],"page":self.pager.page,"pages":self.pager.pages,"rows":self.list.visible().map(|(i,r)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"status":self.list.rows[i].sub,"enabled":self.list.rows[i].enabled,"selected":self.list.rows[i].mark,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),"pagination":self.navigation.capture()})
     }
     pub(super) fn restore_first(&mut self, index: usize) {
         self.restore_first = Some(index);
@@ -177,8 +192,51 @@ impl DictionaryPicker {
     /// `status` is the switcher's counter, shown above the pager.
     pub fn draw(&mut self, cx: &mut DrawCx, status: &str) {
         let t = cx.theme;
+        let width = self.area.w - t.px(32.);
+        let style = t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(13.)).leading(17. / 13.);
+        let heights = self
+            .list
+            .rows
+            .iter()
+            .map(|row| {
+                let label = cx
+                    .text
+                    .measure(
+                        &row.label,
+                        style.weight(if row.mark { crate::gfx::Weight::SemiBold } else { crate::gfx::Weight::Regular }),
+                        Some(width as f32),
+                    )
+                    .1;
+                let sub = row.sub.as_ref().map_or(0., |s| {
+                    cx.text
+                        .measure(
+                            s,
+                            t.text(crate::ui::theme::TypeRole::Secondary).size(t.px_f32(11.)).leading(15. / 11.),
+                            Some(width as f32),
+                        )
+                        .1
+                });
+                t.px(44.).max((label + sub).ceil() as i32 + t.px(12.))
+            })
+            .collect::<Vec<_>>();
+        if self.heights != heights {
+            let first = self.list.first_index();
+            self.heights = heights;
+            if !self.initial && self.restore_first.is_none() {
+                self.restore_first = Some(first);
+            }
+            self.place(self.area, t);
+        }
         self.set.draw_labeled_with_inset(cx, "Active set", &self.set_name, t.px(16.));
         self.list.draw_lookup(cx);
+        cx.hline(self.area.y, self.area.x, self.area.right(), t.hairline, crate::ui::theme::DIVIDER);
+        if !self.sets {
+            cx.hline(self.area.y + t.px(44.), self.area.x, self.area.right(), t.hairline, crate::ui::theme::DIVIDER);
+        }
+        if self.pager.pages > 1 {
+            let r = self.pager.rect();
+            cx.hline(r.y, r.x, r.right(), t.hairline, crate::ui::theme::DIVIDER);
+        }
         self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         self.back.draw(cx);
         let r = self.manage.rect();

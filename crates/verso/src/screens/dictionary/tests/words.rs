@@ -84,7 +84,7 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
     draw_hints(&mut lookup, &t, screen, &mut text);
     // Depth 1: ← and the previous word in the header, no book actions.
     assert!(lookup.back.rect().w > 0 && lookup.heading.x >= lookup.back.rect().right());
-    assert!(lookup.actions_divider.is_none() && !lookup.allows_handles());
+    assert!(lookup.actions.iter().all(|b| !b.enabled) && !lookup.allows_handles());
     capture(&mut lookup, &t, screen, "chained");
     // Hidden passage slots have no targets and cannot page or annotate.
     for r in actions {
@@ -238,7 +238,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     assert_eq!(lookup.selected, chosen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!(lookup.pager.page, 2);
-    assert!(lookup.actions_divider.is_some() && lookup.back.rect().w == 0);
+    assert!(lookup.actions.iter().all(|b| b.enabled) && lookup.back.rect().w == 0);
     // Switching dictionaries after that asks the worker again for this word.
     lookup.cycle(1);
     wait(&mut lookup, &t, screen);

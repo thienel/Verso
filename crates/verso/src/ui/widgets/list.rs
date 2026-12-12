@@ -192,6 +192,7 @@ pub struct List {
     pub slot: i32,
     rect: Rect,
     row_h: i32,
+    measured: Option<(Vec<i32>, Vec<std::ops::Range<usize>>)>,
     /// Text inset from the list's left and right edge.
     pad: i32,
     pressed: Option<(usize, Part)>,
@@ -203,10 +204,21 @@ impl List {
         self.rect
     }
     pub fn new(rows: Vec<Row>) -> Self {
-        Self { rows, page: 0, slot: 0, rect: Rect::default(), row_h: 1, pad: 0, pressed: None, press: Press::default() }
+        Self {
+            rows,
+            page: 0,
+            slot: 0,
+            rect: Rect::default(),
+            row_h: 1,
+            measured: None,
+            pad: 0,
+            pressed: None,
+            press: Press::default(),
+        }
     }
 
     pub fn place(&mut self, rect: Rect, row_h: i32, pad: i32) {
+        self.measured = None;
         self.rect = rect;
         self.row_h = row_h.max(1);
         self.pad = pad;
@@ -242,18 +254,44 @@ impl List {
         self.fits()
     }
 
-    /// The visible rows: (index, rect).
-    pub fn visible(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
-        self.paging()
-            .range(self.page)
-            .filter(|_| self.fits())
-            .enumerate()
-            .map(|(k, i)| (i, Rect::new(self.rect.x, self.rect.y + k as i32 * self.row_h, self.rect.w, self.row_h)))
+    /// Lookup-only whole-row pagination. Existing fixed-height callers keep their geometry.
+    pub fn place_lookup_rows(&mut self, rect: Rect, heights: Vec<i32>) -> bool {
+        let Some(pages) = crate::ui::layout::group_pages(&heights, rect.h, 0) else { return false };
+        self.rect = rect;
+        self.measured = Some((heights, pages));
+        self.page = self.page.min(self.page_count().saturating_sub(1));
+        true
     }
-
-    /// Whether even one row fits where the list is placed.
+    pub fn page_count(&self) -> usize {
+        self.measured.as_ref().map_or_else(|| self.paging().pages(), |(_, p)| p.len().max(1))
+    }
+    pub fn page_of_index(&self, index: usize) -> usize {
+        self.measured.as_ref().map_or_else(
+            || self.paging().page_of(index),
+            |(_, p)| p.iter().position(|r| r.contains(&index)).unwrap_or(0),
+        )
+    }
+    pub fn first_index(&self) -> usize {
+        self.measured
+            .as_ref()
+            .map_or_else(|| self.paging().range(self.page).start, |(_, p)| p.get(self.page).map_or(0, |r| r.start))
+    }
+    /// The visible rows: (index, rect), retaining the same hit and draw owner.
+    pub fn visible(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
+        let range = self
+            .measured
+            .as_ref()
+            .map_or_else(|| self.paging().range(self.page), |(_, p)| p.get(self.page).cloned().unwrap_or(0..0));
+        let mut y = self.rect.y;
+        range.filter(|_| self.fits()).map(move |i| {
+            let h = self.measured.as_ref().map_or(self.row_h, |(h, _)| h[i]);
+            let r = Rect::new(self.rect.x, y, self.rect.w, h);
+            y += h;
+            (i, r)
+        })
+    }
     pub fn fits(&self) -> bool {
-        self.rect.h >= self.row_h
+        self.measured.as_ref().map_or(self.rect.h >= self.row_h, |(_, p)| !p.is_empty())
     }
 
     /// Where the visible row `i` is.
@@ -437,14 +475,19 @@ impl List {
                 .leading(17. / 13.)
                 .weight(if row.mark { Weight::SemiBold } else { Weight::Regular })
                 .gray(ink);
-            let has_sub = row.sub.is_some() && cx.text.width(&row.label, style) <= inner.w as f32;
-            let label = Rect { h: if has_sub { inner.h - t.px(15.) } else { inner.h }, ..inner };
+            let label_h = cx.text.measure(&row.label, style, Some(inner.w as f32)).1.ceil() as i32;
+            let label = if row.sub.is_some() { Rect { h: label_h, ..inner } } else { inner };
             cx.text.draw(cx.canvas, &row.label, style, label, HAlign::Left);
-            if let Some(sub) = row.sub.as_ref().filter(|_| has_sub) {
-                cx.line(
+            if let Some(sub) = &row.sub {
+                cx.text.draw(
+                    cx.canvas,
                     sub,
-                    t.text(TypeRole::Secondary).size(t.px_f32(11.)).gray(if pressed { PAPER } else { INK2 }),
-                    Rect::new(inner.x, label.bottom(), inner.w, t.px(15.)),
+                    t.text(TypeRole::Secondary).size(t.px_f32(11.)).leading(15. / 11.).gray(if pressed {
+                        PAPER
+                    } else {
+                        INK2
+                    }),
+                    Rect::new(inner.x, label.bottom(), inner.w, (inner.bottom() - label.bottom()).max(1)),
                     HAlign::Left,
                 );
             }

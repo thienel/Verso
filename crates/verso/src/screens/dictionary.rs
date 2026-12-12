@@ -138,14 +138,15 @@ pub struct Lookup {
     editor_error: Option<String>,
     expand: IconButton,
     close: IconButton,
-    previous: Button,
+    previous: IconButton,
     /// The dictionary switcher between ‹ and ›, which opens the picker.
     switcher: DropDown,
-    next: Button,
+    next: IconButton,
     /// Wikipedia's row: the other matches (or how many there are while they
     /// show as a list), and its language.
     other_matches: DropDown,
     hit_count: Rect,
+    match_counter_width: i32,
     edition: DropDown,
     /// Translate's row: the languages it translates from and into, and the
     /// service, while a DeepL key is saved.
@@ -164,7 +165,6 @@ pub struct Lookup {
     /// The divider under the header rows, and the one above the action
     /// strip while it shows.
     divider: i32,
-    actions_divider: Option<i32>,
     field: TextArea,
     keyboard: Keyboard,
     search: Button,
@@ -291,11 +291,12 @@ impl Lookup {
             editor_error: None,
             expand: IconButton::control(Icon::Expand),
             close: IconButton::new(Icon::Close),
-            previous: Button::control("", ButtonKind::Text).with_icon(Icon::PaginationPrevious),
+            previous: IconButton::control(Icon::PaginationPrevious),
             switcher: DropDown::default(),
-            next: Button::control("", ButtonKind::Text).with_icon(Icon::PaginationNext),
+            next: IconButton::control(Icon::PaginationNext),
             other_matches: DropDown::default(),
             hit_count: Rect::default(),
+            match_counter_width: 0,
             edition: DropDown::default(),
             source: DropDown::default(),
             target: DropDown::default(),
@@ -306,7 +307,6 @@ impl Lookup {
             forms_offer: None,
             download: Button::new("Download", ButtonKind::Secondary),
             divider: 0,
-            actions_divider: None,
             field,
             keyboard,
             search: Button::new("Look up", ButtonKind::Primary),

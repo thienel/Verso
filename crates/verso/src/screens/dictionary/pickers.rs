@@ -35,34 +35,40 @@ impl DropDown {
     }
 
     pub fn draw(&self, cx: &mut DrawCx, label: &str, note: &str) {
+        self.draw_value(cx, label, note, Icon::ChevronDown);
+    }
+    pub fn draw_action(&self, cx: &mut DrawCx, label: &str) {
+        self.draw_value(cx, label, "", Icon::ChevronRight);
+    }
+    fn draw_value(&self, cx: &mut DrawCx, label: &str, note: &str, icon: Icon) {
         let t = cx.theme;
         let r = self.rect;
         if r.is_empty() {
             return;
         }
-        let (fg, quiet) = if self.press.is_down() {
-            cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
+        let pressed = self.press.is_down();
+        if pressed {
+            cx.fill(r, INK_FILL);
             cx.hint(r, RefreshMode::Fast);
-            (PAPER, PAPER)
-        } else {
-            (INK, INK2)
-        };
-        let (pad, icon) = (t.px(16.), t.px(12.));
-        let chevron = Rect::new(r.right() - pad - icon, r.y, icon, r.h);
-        cx.icon(Icon::ChevronDown, chevron, icon, quiet);
-        let mut right = chevron.x - t.mm(1.0);
-        if !note.is_empty() {
-            let note_style = t.small.gray(quiet);
-            let note_w = (cx.text.width(note, note_style).ceil() as i32).min(r.w / 2);
-            let note_rect = Rect::new(right - note_w, r.y, note_w + 1, r.h);
-            cx.line(note, note_style, note_rect, HAlign::Right);
-            right = note_rect.x - t.mm(1.0);
         }
-        let left = r.x + pad;
-        let label_rect = Rect::new(left, r.y, (right - left).max(0), r.h);
+        let ink = if pressed { PAPER } else { INK };
+        let quiet = if pressed { PAPER } else { INK2 };
+        let (pad, size, gap) = (t.px(16.), t.px(12.), t.px(6.));
         let style = t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(12.));
-        cx.line(label, style.gray(fg), label_rect, HAlign::Left);
+        let width = (cx.text.width(label, style).ceil() as i32).min((r.w - pad - t.px(4.) - size - gap).max(0));
+        let visual = Rect { y: r.y - t.px(6.), ..r };
+        cx.line(label, style.gray(ink), Rect::new(r.x + pad, visual.y, width, r.h), HAlign::Left);
+        cx.icon(icon, Rect::new(r.x + pad + width + gap, visual.y, size, r.h), size, quiet);
+        if !note.is_empty() {
+            cx.line(
+                note,
+                t.small.gray(quiet),
+                Rect::new(r.x + pad + width + gap + size, r.y, (r.w - pad - width - gap - size).max(0), r.h),
+                HAlign::Right,
+            );
+        }
     }
+
     pub fn draw_labeled(&self, cx: &mut DrawCx, label: &str, value: &str) {
         self.draw_labeled_with_inset(cx, label, value, 0);
     }
@@ -79,20 +85,19 @@ impl DropDown {
         }
         let ink = if pressed { PAPER } else { INK };
         let quiet = if pressed { PAPER } else { INK2 };
-        let text = Rect { w: (r.w - t.px(14.)).max(1), ..r };
+        let style = t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(12.));
+        let size = t.px(12.);
+        let gap = t.px(6.);
+        let width = (cx.text.width(value, style).ceil() as i32).min((r.w - size - gap).max(1));
+        let text = Rect { y: r.y - t.px(6.), w: width, ..r };
         cx.line(
             label,
             t.text(crate::ui::theme::TypeRole::Secondary).size(t.px_f32(10.)).gray(quiet),
             Rect { h: r.h / 2, ..text },
             HAlign::Left,
         );
-        cx.line(
-            value,
-            t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(12.)).gray(ink),
-            Rect { y: r.y + r.h / 2, h: r.h / 2, ..text },
-            HAlign::Left,
-        );
-        cx.icon(Icon::ChevronDown, Rect::new(r.right() - t.px(12.), r.y, t.px(12.), r.h), t.px(12.), quiet);
+        cx.line(value, style.gray(ink), Rect { y: text.y + r.h / 2, h: r.h / 2, ..text }, HAlign::Left);
+        cx.icon(Icon::ChevronDown, Rect::new(text.right() + gap, text.y, size, r.h), size, quiet);
     }
 }
 
@@ -205,6 +210,13 @@ impl Chooser {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.list.draw_lookup(cx);
+        // Selected-row fill must not paint over the full-width title boundary.
+        let body = self.list.body_rect();
+        cx.hline(body.y, body.x, body.right(), cx.theme.hairline, crate::ui::theme::DIVIDER);
+        if self.pager.pages > 1 {
+            let r = self.pager.rect();
+            cx.hline(r.y, r.x, r.right(), cx.theme.hairline, crate::ui::theme::DIVIDER);
+        }
         self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         self.back.draw(cx);
     }
