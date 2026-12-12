@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wikipedia {
     lookup: Slot<()>,
     /// Everything the search found, the best first.
@@ -25,8 +25,13 @@ pub struct Wikipedia {
     open: Option<Open>,
     /// The articles opened so far, by their match.
     articles: Vec<(usize, Article)>,
+    list_page: usize,
+    article_pages: Vec<(usize, usize)>,
+    article_from_list: bool,
+    last_opened: Option<usize>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Open {
     /// In `matches`.
     index: usize,
@@ -35,6 +40,9 @@ struct Open {
 }
 
 impl Wikipedia {
+    pub fn reject(&mut self, error: Error) {
+        self.lookup = Slot::Done(Err(error));
+    }
     pub fn is_unasked(&self) -> bool {
         matches!(self.lookup, Slot::Unasked)
     }
@@ -99,12 +107,15 @@ impl Wikipedia {
                 self.matches.extend(others);
                 self.articles = vec![(0, article)];
                 self.open = Some(Open { index: 0, article: Slot::Done(Ok(())) });
+                self.last_opened = Some(0);
             }
         }
     }
 
     /// Opens a match; its article is then wanted, unless it was open before.
     pub fn open(&mut self, index: usize) {
+        self.article_from_list = true;
+        self.last_opened = Some(index);
         let here = self.articles.iter().any(|(i, _)| *i == index);
         self.open = Some(Open { index, article: if here { Slot::Done(Ok(())) } else { Slot::Unasked } });
     }
@@ -114,18 +125,42 @@ impl Wikipedia {
         self.open.as_ref().map(|o| o.index)
     }
 
+    pub fn selected(&self) -> Option<usize> {
+        self.last_opened
+    }
     pub fn matches(&self) -> &[Hit] {
         &self.matches
     }
 
     /// The matches while they show as a list.
+    pub fn save_page(&mut self, page: usize) {
+        if let Some(index) = self.opened() {
+            if let Some((_, p)) = self.article_pages.iter_mut().find(|(i, _)| *i == index) {
+                *p = page;
+            } else {
+                self.article_pages.push((index, page));
+            }
+        } else {
+            self.list_page = page;
+        }
+    }
+    pub fn page(&self) -> usize {
+        self.opened()
+            .and_then(|i| self.article_pages.iter().find(|(n, _)| *n == i).map(|(_, p)| *p))
+            .unwrap_or(if self.open.is_none() { self.list_page } else { 0 })
+    }
+    pub fn show_matches(&mut self) {
+        self.open = None;
+    }
+    pub fn back_view(&mut self) -> bool {
+        if self.open.is_some() && (self.article_from_list || self.matches.len() > 1) {
+            self.open = None;
+            return true;
+        }
+        false
+    }
     pub fn listing(&self) -> Option<&[Hit]> {
         (self.open.is_none() && !self.matches.is_empty()).then_some(&self.matches)
-    }
-
-    /// The search worked and found nothing.
-    pub fn found_nothing(&self) -> bool {
-        matches!(self.lookup, Slot::Done(Ok(()))) && self.matches.is_empty()
     }
 
     pub fn error(&self) -> Option<&Error> {

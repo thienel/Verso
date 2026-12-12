@@ -53,12 +53,61 @@ impl Reader {
             deepl_api_key: settings.deepl_api_key.clone(),
         }
     }
+    fn lookup_obstacles(&self, t: &Theme) -> Vec<Rect> {
+        let mut obstacles = self.selection.selected.as_ref().map_or_else(Vec::new, |s| s.rects.clone());
+        if let Some(first) = obstacles.first().copied() {
+            obstacles.push(Rect::centered(crate::geom::Point::new(first.x, first.y - t.px(4.5)), t.px(44.), t.px(44.)));
+        }
+        if let Some(last) = self.selection.selected.as_ref().and_then(|s| s.rects.last()) {
+            obstacles.push(Rect::centered(
+                crate::geom::Point::new(last.right(), last.bottom() + t.px(4.5)),
+                t.px(44.),
+                t.px(44.),
+            ));
+        }
+        obstacles
+    }
+    pub fn lookup_resume(&self) -> Option<(crate::screens::dictionary::Resume, crate::document::Selection)> {
+        let Overlay::Lookup(l) = &self.overlay else { return None };
+        Some((l.resume(), self.selection.selected.clone()?))
+    }
+    pub fn restore_lookup(
+        &mut self,
+        resume: Option<(crate::screens::dictionary::Resume, crate::document::Selection)>,
+        t: &Theme,
+    ) {
+        let Some((resume, selection)) = resume else {
+            return;
+        };
+        let settings = self.store.settings();
+        let state = self.store.book(&self.id);
+        let resolved = self.dictionary_selection(&state);
+        let languages = self.online_languages(&state, &settings);
+        let tabs = Tabs::new(Tab::Dictionary, self.store.online(), self.worker.waker(), languages);
+        let worker = self.dictionary_service().clone();
+        let mut lookup = Lookup::restore(resume, worker, t, self.screen, resolved, tabs)
+            .with_placement(settings.dictionary_at_bottom, vec![], t)
+            .with_keyboard_layouts(&settings.keyboard_layouts, t)
+            .with_forms_offer(self.store.updates().offer("wordforms-ru"), t);
+        lookup.pagination_swipe = settings.pagination_swipe;
+        self.selection.restore_selection(selection);
+        self.overlay = Overlay::Lookup(Box::new(lookup));
+    }
+    pub(super) fn refresh_lookup_placement(&mut self, t: &Theme) {
+        let theme = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+        let obstacles = self.lookup_obstacles(&theme);
+        if let Overlay::Lookup(l) = &mut self.overlay {
+            l.placement_changed(self.store.settings().dictionary_at_bottom, obstacles, t);
+        }
+    }
     pub(in crate::screens) fn lookup(&mut self, query: &str, tab: Tab, cx: &mut EventCx) {
         self.dictionary_prepare_at = None;
         let service = self.dictionary_service().clone();
         let settings = self.store.settings();
         // Without the word, the card takes its place at the bottom.
-        let word = if settings.dictionary_at_bottom { None } else { self.selected_rect() };
+        let word = self.selected_rect();
+        let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+        let obstacles = self.lookup_obstacles(&t);
         let state = self.store.book(&self.id);
         let selection = self.dictionary_selection(&state);
         let languages = self.online_languages(&state, &settings);
@@ -67,6 +116,7 @@ impl Reader {
         // A long-pressed word (not a drag) comes with the units around it.
         let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);
         let mut lookup = Lookup::in_context(query, context, service, cx.theme, self.screen, word, selection, tabs)
+            .with_placement(settings.dictionary_at_bottom, obstacles, cx.theme)
             .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
             .with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {

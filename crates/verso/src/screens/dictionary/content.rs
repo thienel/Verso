@@ -149,6 +149,7 @@ pub enum LookupEvent {
     /// Open dictionary management at this lookup's set, or at the list of
     /// sets while the worker hasn't yet said which set the lookup resolves to.
     Manage(Option<String>),
+    GetDictionaries,
     Set(String),
     /// Another Wikipedia was chosen, for this book.
     Edition(Edition),
@@ -163,6 +164,7 @@ pub enum LookupEvent {
 }
 
 /// A finished reply, kept so Back can show it again without the worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Snapshot {
     pub(super) revision: u64,
     pub(super) matches: Vec<Match>,
@@ -173,8 +175,10 @@ pub(super) struct Snapshot {
 
 /// An earlier lookup in a chain: Back returns to its word, tab, dictionary
 /// and page.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Visit {
     pub(super) query: String,
+    pub(super) original: bool,
     pub(super) tab: Tab,
     /// The page each tab showed.
     pub(super) pages: [usize; 3],
@@ -207,9 +211,8 @@ pub(super) fn one_line(query: &str) -> String {
 }
 
 /// What the online tabs' chooser is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Choosing {
-    /// One of Wikipedia's matches.
-    Match,
     /// A Wikipedia, in the rows' order.
     Edition(Vec<Edition>),
     /// A language to translate from (None detects it), in the rows' order.

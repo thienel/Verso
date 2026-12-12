@@ -157,6 +157,18 @@ impl TextArea {
         self.edit(input)
     }
 
+    /// Lookup's focused wrapping field; the owning panel draws its outline.
+    pub fn draw_lookup_editor(&mut self, cx: &mut DrawCx) {
+        let rect = self.rect;
+        let t = cx.theme;
+        self.rect = rect.inset_xy(t.px(12.), t.px(8.));
+        self.draw_with_style(
+            cx,
+            t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(16.)).leading(22. / 16.),
+            false,
+        );
+        self.rect = rect;
+    }
     pub fn draw_editor(&mut self, cx: &mut DrawCx) {
         self.draw_with_style(
             cx,

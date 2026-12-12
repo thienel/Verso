@@ -2,9 +2,9 @@
 //! the online servers, taps, waits and captures. The tests are in `tests/`.
 
 use super::*;
+use crate::online::QUERY_LIMIT;
 use crate::{
     dictionary::{Preference, sets::Preferences},
-    gfx::Icon,
     gfx::{Canvas, IconRenderer},
     net::tests::{Reply as Http, Server},
     online::Service,
@@ -23,6 +23,7 @@ use std::{
 
 mod basics;
 mod card;
+mod integration;
 mod online;
 mod passage;
 mod picking;

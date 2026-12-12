@@ -795,15 +795,35 @@ headwords automatically:
 
 ### Using the lookup card
 
-Tap the word in the card's header to edit it. Use `‹` and `›`, or tap the
-dictionary's name, to switch between matches. In portrait, `⤢` expands the
-card. **Tap any word in a definition** to look that word up too, up to 24 levels
-deep; `←` steps back.
+Tap the query or edit icon in the card header to edit it, then submit **Look up**.
+Typing does not change the result. Tapping outside the editor discards its draft.
+Translation passages wrap in the editor and keep their paragraph breaks.
 
-The card first opens expanded. After that, it opens at the size you last chose
-with `⤢`. The small card stays at the bottom of the screen (on the right in
-landscape). To have it open away from the word you looked up instead, turn off
-**Dictionaries → Lookup card → Always at the bottom**.
+The arrows beside the dictionary name switch matching dictionaries; the pager
+below the definition changes pages within that definition. Tap the whole dictionary
+name to choose a dictionary or set. Pickers show the current choice and return to
+the lookup when you choose an option. Unavailable resources lead to the existing
+dictionary management screens.
+
+Tap a supported word in a definition to look it up in the same card. The curved
+undo control or an outside tap returns one visit, retaining its dictionary, tab and
+content position. History is limited to 24 visits and is discarded with the card.
+An outside tap first dismisses a picker, editor or expanded pager; at the root it
+closes lookup. These gestures do not turn the book's page.
+
+The shared toolbar keeps Search, Extend, Note and Highlight attached to the original
+book selection. Those actions disappear for nested or edited queries. Lookup never
+moves that selection or reflows the book to make room.
+
+The card first opens expanded. The portrait size control switches between compact
+and expanded cards; landscape uses a full-height side card. The existing
+**Always at the bottom** setting fixes the card to bottom in portrait and right in
+landscape. Turning it off enables Adaptive placement, which uses top or left when
+that keeps the selection and handle targets clear. If neither edge is clear, the
+default bottom or right placement remains. Orientation changes retain the lookup
+context and original document range; active editing waits until the keyboard closes.
+Swipes starting in paginated content or a picker page that collection, with the
+same horizontal/vertical preference as other collection lists.
 
 ### Wikipedia and Translate
 
@@ -822,9 +842,9 @@ when Wi-Fi is already on.
   Dictionaries & translation → Translate**, or paste one in the **Translate**
   tab of Wi-Fi transfer. Keys ending in `:fx` use DeepL Free. When DeepL
   doesn't support a language, or the key is empty, Verso uses Google instead,
-  and the line under the translation says why. With a key saved, the **Google ▾
-  / DeepL ▾** button beside the languages switches the service for every book
-  and translates again. The first time, Translate asks which language to
+  and the line under the translation says why. The **Provider** selector beside
+  **From** and **To** switches the saved provider and translates again. Saving a
+  DeepL key does not verify the connection. The first time, Translate asks which language to
   translate into; it detects the source language itself. Google may refuse some
   shared or VPN connections, saying it's busy.
 

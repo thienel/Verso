@@ -39,6 +39,15 @@ pub(super) struct SelectionState {
 }
 
 impl SelectionState {
+    pub fn restore_selection(&mut self, mut selection: Selection) {
+        self.clear();
+        selection.rects.clear();
+        selection.start_visible = false;
+        selection.end_visible = false;
+        self.anchor = Some(selection.range.clone());
+        self.selected = Some(selection);
+        self.restoring = true;
+    }
     pub fn clear(&mut self) {
         self.extending = false;
         self.restoring = false;

@@ -20,6 +20,9 @@ impl Lookup {
     /// which Back returns from.
     pub(super) fn submit(&mut self, rescan: bool) {
         let query = self.field.value().to_owned();
+        if query.trim().is_empty() {
+            return;
+        }
         let changed = !same_query(&query, &self.query);
         if changed {
             self.push_history();
@@ -60,17 +63,24 @@ impl Lookup {
         }
     }
     pub(super) fn stop_typing(&mut self) {
+        self.editor_error = None;
+        self.field.set_value(&self.query);
         self.field.focused = false;
         self.keyboard.visible = false;
     }
     /// The content changed: it's laid out again, from its first page.
     fn reset_layout(&mut self) {
+        self.navigation.cancel();
+        self.restore_origin = None;
         self.pages = None;
         self.list = None;
         self.layout_error = None;
         self.text_height = None;
         self.pager.set(0, 1);
         self.pager.incomplete = true;
+    }
+    pub(super) fn reset_online_layout(&mut self) {
+        self.reset_layout();
     }
     /// The dictionaries haven't been asked for this word; they are once
     /// their tab shows.
@@ -87,6 +97,9 @@ impl Lookup {
     }
     pub(super) fn show_tab(&mut self, tab: Tab) {
         let left = self.tabs.current();
+        if tab != left {
+            self.previous_content = None;
+        }
         if tab == left {
             return;
         }
@@ -121,6 +134,7 @@ impl Lookup {
     /// Remembers the current lookup before the chain moves on, with its
     /// reply when finished. Only the newest `CACHED` visits keep theirs.
     fn push_history(&mut self) {
+        self.previous_content = None;
         let snapshot = (self.asked && self.complete && !self.pending).then(|| {
             Box::new(Snapshot {
                 revision: self.revision,
@@ -135,6 +149,7 @@ impl Lookup {
         pages[tab.index()] = self.restore_page.take().unwrap_or(self.pager.page);
         self.history.push(Visit {
             query: self.query.clone(),
+            original: self.original,
             tab,
             pages,
             selected: self.selected.clone(),
@@ -142,6 +157,7 @@ impl Lookup {
             snapshot,
             online: self.tabs.take_replies(),
         });
+        self.original = false;
         self.folded = false;
         if self.history.len() > HISTORY {
             self.history.remove(0);
@@ -162,6 +178,7 @@ impl Lookup {
     /// reply while the dictionaries are unchanged, otherwise by asking again
     /// for the same dictionary and page.
     pub(super) fn go_back(&mut self) {
+        self.previous_content = None;
         let Some(visit) = self.history.pop() else { return };
         // A reply still coming is for the word being left.
         self.forget_dictionary();
@@ -171,7 +188,8 @@ impl Lookup {
         self.picker = None;
         self.chooser = None;
         self.field.edit(&TextInput::Clear);
-        self.field.edit(&TextInput::Insert(one_line(&visit.query)));
+        self.field.set_value(&visit.query);
+        self.original = visit.original;
         self.query = visit.query;
         self.context = visit.context;
         self.tab_pages = visit.pages;
@@ -276,7 +294,9 @@ impl Lookup {
                 self.selected = reply.selected;
                 self.state = state;
                 if changed && self.on_dictionary() {
+                    let origin = self.restore_origin.take();
                     self.reset_layout();
+                    self.restore_origin = origin;
                 }
             }
             if let Some(error) = reply.save_error {
@@ -303,13 +323,10 @@ impl Lookup {
         }
     }
     pub(super) fn choose_match(&mut self) {
-        let found = self.tabs.wikipedia();
-        let rows = found
-            .matches()
-            .iter()
-            .enumerate()
-            .map(|(i, hit)| Wikipedia::row(hit).value(if found.opened() == Some(i) { "Current" } else { "" }));
-        self.chooser = Some((Choosing::Match, Chooser::new(rows.collect())));
+        self.tabs.save_wikipedia_page(self.pager.page);
+        self.tabs.show_matches();
+        self.reset_layout();
+        self.restore_page = Some(self.tabs.wikipedia().page());
     }
     /// The likely ones first: the book's, the one in use and English.
     pub(super) fn choose_edition(&mut self) {
@@ -358,10 +375,6 @@ impl Lookup {
     }
     pub(super) fn chosen(&mut self, choosing: Choosing, row: usize) -> Option<LookupEvent> {
         match choosing {
-            Choosing::Match => {
-                self.open_match(row);
-                None
-            }
             Choosing::Edition(editions) => {
                 let edition = editions[row];
                 if edition == self.tabs.languages().wikipedia {
@@ -411,8 +424,10 @@ impl Lookup {
         self.show_new_reply();
     }
     pub(super) fn open_match(&mut self, index: usize) {
+        self.tabs.save_wikipedia_page(self.pager.page);
         if self.tabs.open_match(index) {
             self.show_new_reply();
+            self.restore_page = Some(self.tabs.wikipedia().page());
         }
     }
     /// The online tab has something else to show, which may have to be asked
@@ -457,10 +472,11 @@ impl Lookup {
         // Placed first: the rows' pages depend on the list's height.
         self.place(t);
         self.refresh_picker(t);
+        self.place(t);
     }
     pub(super) fn refresh_picker(&mut self, _t: &Theme) {
         let Some(sets) = self.picker.as_ref().map(|p| p.sets) else { return };
-        let rows = if sets {
+        let rows: Vec<Row> = if sets {
             self.sets
                 .iter()
                 .map(|s| {
@@ -470,7 +486,7 @@ impl Lookup {
                         } else {
                             s.languages.join(", ")
                         })
-                        .value(if self.selection.book_set.as_ref() == Some(&s.id) { "Chosen" } else { "" })
+                        .value(if self.active_set == s.id { "Chosen" } else { "" })
                 })
                 .collect()
         } else {
@@ -498,8 +514,33 @@ impl Lookup {
                 })
                 .collect()
         };
+        let mut rows = rows;
+        if !sets {
+            for d in &self.catalog {
+                if !self.matches.iter().any(|m| m.dictionary == d.id) {
+                    let mut row = Row::new(self.title(d)).sub(if d.disabled {
+                        "Disabled in this set"
+                    } else if d.error.is_some() {
+                        "Unavailable; open Manage dictionaries"
+                    } else if !self.complete {
+                        "Searching…"
+                    } else {
+                        "No definition for this query"
+                    });
+                    row.enabled = false;
+                    rows.push(row);
+                }
+            }
+        }
         let set_name = self.sets.iter().find(|s| s.id == self.active_set).map_or("Default", |s| s.name.as_str());
         if let Some(p) = &mut self.picker {
+            let rows = rows
+                .into_iter()
+                .map(|mut r: Row| {
+                    r.mark = matches!(r.value.as_deref(), Some("Current" | "Chosen"));
+                    r
+                })
+                .collect();
             p.set_rows(rows, set_name);
         }
     }

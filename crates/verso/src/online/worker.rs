@@ -34,15 +34,19 @@ pub enum Request {
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Request::Wikipedia { edition, query } => {
-                f.debug_struct("Wikipedia").field("edition", edition).field("query", query).finish()
-            }
-            Request::Article { edition, title } => {
-                f.debug_struct("Article").field("edition", edition).field("title", title).finish()
-            }
+            Request::Wikipedia { edition, query } => f
+                .debug_struct("Wikipedia")
+                .field("edition", edition)
+                .field("query", &format_args!("<redacted: {} characters>", query.chars().count()))
+                .finish(),
+            Request::Article { edition, title } => f
+                .debug_struct("Article")
+                .field("edition", edition)
+                .field("title", &format_args!("<redacted: {} characters>", title.chars().count()))
+                .finish(),
             Request::Translate { text, source, target, provider, api_key } => f
                 .debug_struct("Translate")
-                .field("text", text)
+                .field("text", &format_args!("<redacted: {} characters>", text.chars().count()))
                 .field("source", source)
                 .field("target", target)
                 .field("provider", provider)
@@ -200,6 +204,9 @@ impl Service {
     /// Gets on the network: in Automatic mode a hold that waits for it,
     /// in slices so an obsolete request lets its thread go.
     fn reach(&self, job: &Job) -> Result<Option<Hold>, Error> {
+        if !job.is_current() {
+            return Err(Error::Obsolete);
+        }
         let Some(keeper) = self.auto_wifi() else {
             match (self.link)() {
                 Ok(Link::Off) => return Err(Error::WifiOff),
@@ -212,6 +219,9 @@ impl Service {
         let hold = keeper.hold("an online lookup");
         let deadline = Instant::now() + self.wifi_wait;
         loop {
+            if !job.is_current() {
+                return Err(Error::Obsolete);
+            }
             let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(500));
             match hold.wait_connected(slice) {
                 Ok(()) => return Ok(Some(hold)),

@@ -409,6 +409,91 @@ impl List {
         }
     }
 
+    /// Frozen contextual lookup rows: selected gray fill, leading indicator,
+    /// complete label allocation and optional secondary detail. Opt-in only.
+    pub fn draw_lookup(&self, cx: &mut DrawCx) {
+        use crate::ui::theme::{ROW, TypeRole};
+        let t = cx.theme;
+        for (i, r) in self.visible() {
+            let row = &self.rows[i];
+            let pressed = self.is_pressed(i);
+            if pressed || row.mark {
+                cx.fill(r, if pressed { INK_FILL } else { ROW });
+            }
+            let ink = if pressed {
+                PAPER
+            } else if row.enabled {
+                INK
+            } else {
+                INK3
+            };
+            if row.mark {
+                cx.fill(Rect::new(r.x, r.y, t.px(3.), r.h), INK_FILL);
+            }
+            let inner = r.inset_xy(t.px(16.), t.px(6.));
+            let style = t
+                .text(TypeRole::Body)
+                .size(t.px_f32(13.))
+                .leading(17. / 13.)
+                .weight(if row.mark { Weight::SemiBold } else { Weight::Regular })
+                .gray(ink);
+            let has_sub = row.sub.is_some() && cx.text.width(&row.label, style) <= inner.w as f32;
+            let label = Rect { h: if has_sub { inner.h - t.px(15.) } else { inner.h }, ..inner };
+            cx.text.draw(cx.canvas, &row.label, style, label, HAlign::Left);
+            if let Some(sub) = row.sub.as_ref().filter(|_| has_sub) {
+                cx.line(
+                    sub,
+                    t.text(TypeRole::Secondary).size(t.px_f32(11.)).gray(if pressed { PAPER } else { INK2 }),
+                    Rect::new(inner.x, label.bottom(), inner.w, t.px(15.)),
+                    HAlign::Left,
+                );
+            }
+            cx.hline(r.bottom() - t.hairline, r.x, r.right(), t.hairline, crate::ui::theme::RULE);
+            if pressed {
+                cx.hint(r, RefreshMode::Fast);
+            }
+        }
+    }
+
+    /// Typography-led lookup result list; body membership and targets stay in List.
+    pub fn draw_lookup_results(&self, cx: &mut DrawCx) {
+        use crate::ui::theme::TypeRole;
+        let t = cx.theme;
+        for (i, r) in self.visible() {
+            let pressed = self.is_pressed(i);
+            let row = &self.rows[i];
+            if pressed {
+                cx.fill(r, INK_FILL);
+                cx.hint(r, RefreshMode::Fast);
+            }
+            let ink = if pressed { PAPER } else { INK };
+            let quiet = if pressed { PAPER } else { INK2 };
+            let inner = r.inset_xy(t.px(16.), t.px(3.));
+            let title = Rect { w: inner.w - t.px(18.), h: t.px(19.), ..inner };
+            cx.line(
+                &row.label,
+                t.dictionary_body.size(t.px_f32(14.)).leading(19. / 14.).weight(Weight::SemiBold).gray(ink),
+                title,
+                HAlign::Left,
+            );
+            if let Some(sub) = &row.sub {
+                cx.text.draw(
+                    cx.canvas,
+                    sub,
+                    t.text(TypeRole::Secondary).size(t.px_f32(11.)).leading(15. / 11.).gray(quiet),
+                    Rect::new(
+                        inner.x,
+                        title.bottom() + t.px(2.),
+                        title.w,
+                        (inner.bottom() - title.bottom() - t.px(2.)).max(1),
+                    ),
+                    HAlign::Left,
+                );
+            }
+            cx.icon(Icon::ChevronRight, Rect::new(inner.right() - t.px(12.), r.y, t.px(12.), r.h), t.px(12.), quiet);
+        }
+    }
+
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         for (i, r) in self.visible() {

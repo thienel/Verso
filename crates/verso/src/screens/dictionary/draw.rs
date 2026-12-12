@@ -16,6 +16,9 @@ impl Lookup {
         }
     }
     pub fn busy(&self) -> bool {
+        if self.keyboard.visible {
+            return false;
+        }
         // "Connecting to Wi-Fi…" is settled enough for a screenshot.
         let online = self.tabs.waiting() && !self.tabs.joining();
         let waiting = if self.on_dictionary() { !self.complete || self.pending } else { online };
@@ -91,64 +94,74 @@ impl Lookup {
     /// a chain: ← first, and the previous word beside the query.
     fn draw_header(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let r = self.heading;
-        if self.keyboard.visible {
-            let title = match self.tabs.current() {
-                Tab::Dictionary => "Look up word",
-                Tab::Wikipedia => "Search Wikipedia",
-                Tab::Translate => "Translate text",
-            };
-            cx.line(title, t.heading, r, HAlign::Left);
-        } else {
-            // As much as may show.
-            let start = |query: &str| one_line(&query.chars().take(QUERY_LIMIT).collect::<String>());
-            let words = start(self.shown_query());
-            let label = if words.is_empty() { "Look up a word" } else { words.as_str() };
-            let style = t.dictionary_headword;
-            let gap = t.mm(1.5);
-            // Beside the query: ✎ at the book's word, "← previous" deeper, or
-            // the length of a passage too long to edit.
-            let crumb = match self.history.last() {
-                Some(v) => Some(format!("← {}", start(&v.query))),
-                // Characters, as Translate counts: not every script has spaces.
-                None => too_long(&self.query).then(|| format!("{} characters", self.query.trim().chars().count())),
-            };
-            let crumb_style = t.small;
-            let after = match &crumb {
-                // A length has to show whole, even on a side panel.
-                Some(crumb) => {
-                    let most = if self.history.is_empty() { r.w / 2 } else { r.w / 3 };
-                    (cx.text.width(crumb, crumb_style).ceil() as i32 + 2).min(most)
-                }
-                None if !self.picking() => t.icon_small,
-                None => 0,
-            };
-            let w = (cx.text.width(label, style).ceil() as i32).min((r.w - gap - after).max(0));
-            let pressed = self.heading_press.is_down();
-            let (fg, quiet) = if pressed { (PAPER, PAPER) } else { (INK, INK2) };
-            if pressed {
-                let pill = Rect::new(r.x - t.mm(1.0), r.y + t.mm(0.6), w + gap + after + t.mm(2.0), r.h - t.mm(1.2));
-                cx.canvas.fill_rounded_rect(pill, t.radius, INK_FILL);
-                cx.hint(pill, RefreshMode::Fast);
+        let label = if self.keyboard.visible {
+            match self.tabs.current() {
+                Tab::Dictionary => "Edit query",
+                Tab::Wikipedia => "Edit query",
+                Tab::Translate => "Edit query",
             }
-            cx.line(label, style.gray(fg), Rect::new(r.x, r.y, w + 2, r.h), HAlign::Left);
-            let beside = Rect::new(r.x + w + gap, r.y, after, r.h);
-            match &crumb {
-                Some(crumb) => cx.line(crumb, crumb_style.gray(quiet), beside, HAlign::Left),
-                None if !self.picking() => cx.icon(Icon::Pencil, beside, t.icon_small, quiet),
-                None => {}
+            .to_owned()
+        } else if self.picker.is_some() {
+            if self.picker.as_ref().unwrap().sets { "Dictionary set" } else { "Dictionaries" }.to_owned()
+        } else if let Some((choosing, _)) = &self.chooser {
+            match choosing {
+                Choosing::Edition(_) => "Wikipedia edition",
+                Choosing::Source(_) => "Source language",
+                Choosing::Target(_) => "Target language",
+                Choosing::Provider => "Translation provider",
+            }
+            .to_owned()
+        } else if self.tabs.current() == Tab::Translate {
+            "Translation".to_owned()
+        } else {
+            one_line(self.shown_query())
+        };
+        let r = self.heading;
+        let edit = !self.keyboard.visible && !self.picking();
+        let title = Rect { w: r.w - if edit { t.px(44.) } else { t.px(16.) }, ..r };
+        let style = if self.picking() { t.dictionary_headword.size(t.px_f32(17.)) } else { t.dictionary_headword };
+        let pressed = edit && self.heading_press.is_down();
+        if pressed {
+            cx.fill(r, INK_FILL);
+            cx.hint(r, RefreshMode::Fast);
+        }
+        let ink = if pressed { PAPER } else { INK };
+        self.header_pronunciation = None;
+        if self.on_dictionary()
+            && edit
+            && let State::Definition { entries, .. } = &self.state
+            && let Some(entry) = entries.first()
+            && content::same_query(&entry.headword, &self.query)
+            && let Some(block) = entry.blocks.first()
+            && let Some(span) = block.spans.first()
+            && span.start == 0
+            && span.style.contains(Style::PHONETIC)
+            && let Some(pronunciation) = block.text.get(..span.end as usize)
+        {
+            let secondary = t.small.size(t.px_f32(12.));
+            let width = cx.text.width(&label, style).ceil() as i32;
+            let available = title.w - width - t.px(8.);
+            if cx.text.width(pronunciation, secondary) <= available as f32 {
+                cx.line(
+                    pronunciation,
+                    secondary.gray(if pressed { PAPER } else { INK2 }),
+                    Rect::new(title.x + width + t.px(8.), title.y, available, title.h),
+                    HAlign::Left,
+                );
+                self.header_pronunciation = Some(pronunciation.into());
             }
         }
-        if self.back.rect().w > 0 {
-            if !self.back.is_pressed() {
-                cx.canvas.stroke_rounded_rect(self.back.rect(), t.radius, t.border as f32, LINE);
-            }
+        cx.line(&label, style.gray(ink), title, HAlign::Left);
+
+        if edit {
+            cx.icon(Icon::SelectionHighlight, Rect::new(r.right() - t.px(44.), r.y, t.px(44.), r.h), t.px(16.), ink);
+        }
+        if !self.back.rect().is_empty() {
             self.back.draw(cx);
         }
-        if self.expand.rect().w > 0 {
+        if !self.expand.rect().is_empty() {
             self.expand.draw(cx);
         }
-        self.close.draw(cx);
     }
     fn draw_switcher(&mut self, cx: &mut DrawCx, status: &str) {
         let index = self.matches.iter().position(|m| Some(&m.dictionary) == self.selected.as_ref());
@@ -161,7 +174,16 @@ impl Lookup {
             .iter()
             .find(|d| Some(&d.id) == self.selected.as_ref())
             .map_or_else(|| "Dictionaries".into(), |d| self.title(d));
-        self.switcher.draw(cx, &name, status);
+        self.switcher.draw(cx, &name, "");
+        let _ = status;
+        let counter =
+            index.map_or_else(|| self.matches.len().to_string(), |i| format!("{} / {}", i + 1, self.matches.len()));
+        cx.line(
+            &counter,
+            cx.theme.text(crate::ui::theme::TypeRole::Secondary).size(cx.theme.px_f32(11.)),
+            self.hit_count,
+            HAlign::Center,
+        );
     }
     fn draw_wikipedia_row(&self, cx: &mut DrawCx) {
         let found = self.tabs.wikipedia();
@@ -169,30 +191,28 @@ impl Lookup {
         if let Some(hits) = found.listing() {
             let style = cx.theme.small.gray(INK2);
             let count = format!("{} {}", hits.len(), if hits.len() == 1 { "result" } else { "results" });
-            let full = format!("No exact match · {count}");
-            let fits = cx.text.width(&full, style) <= self.hit_count.w as f32;
-            cx.line(if fits { &full } else { &count }, style, self.hit_count, HAlign::Left);
+            cx.line(&count, style, self.hit_count, HAlign::Right);
         }
         self.edition.draw(cx, self.tabs.languages().wikipedia.name(), "");
     }
     fn draw_translate_row(&self, cx: &mut DrawCx) {
-        let (t, row) = (cx.theme, self.translate_row);
         let languages = self.tabs.languages();
-        let Some(target) = languages.target else {
-            return cx.line("Translate into which language?", t.button, row, HAlign::Left);
-        };
-        let (from, into) = (self.source.rect(), self.target.rect());
         let mut source = self.tabs.translate().source_label(languages);
-        // Beside the service button "Auto (Portuguese)" may not fit: the
-        // detected language is in the source list too.
-        let room = from.w - 2 * t.mm(2.2) - t.icon_small - t.mm(1.0);
-        if languages.source.is_none() && cx.text.width(&source, t.button) > room as f32 {
-            source = "Auto".into();
+        let mut target = languages.target.map_or("Choose", language_name).to_owned();
+        let style = cx.theme.text(crate::ui::theme::TypeRole::Value).size(cx.theme.px_f32(12.));
+        let room = |r: Rect| (r.w - cx.theme.px(14.)).max(1) as f32;
+        if cx.text.width(&source, style) > room(self.source.rect()) {
+            source = languages.source.map_or_else(|| "Auto".into(), str::to_uppercase);
         }
-        self.source.draw(cx, &source, "");
-        cx.line("→", t.body, Rect::new(from.right(), row.y, into.x - from.right(), row.h), HAlign::Center);
-        self.target.draw(cx, language_name(target), "");
-        self.service.draw(cx, languages.provider.short_name(), "");
+        if cx.text.width(&target, style) > room(self.target.rect())
+            && let Some(code) = languages.target
+        {
+            target = code.to_uppercase();
+        }
+        let provider = self.tabs.translate().answered_provider().unwrap_or(languages.provider);
+        self.source.draw_labeled(cx, "From", &source);
+        self.target.draw_labeled(cx, "To", &target);
+        self.service.draw_labeled(cx, "Provider", provider.short_name());
     }
     /// Lays out the first page. A definition that fits one page uses the
     /// pager's row too; a longer one gives that row back to the pager,
@@ -203,6 +223,8 @@ impl Lookup {
             let want = if self.paged { self.body_paged } else { self.body_full };
             if pages.size() != (want.w, want.h) {
                 // The card changed size (expanded, collapsed, or typing).
+                self.restore_origin = self.content_origin();
+                self.navigation.cancel();
                 self.pages = None;
             }
         }
@@ -212,14 +234,82 @@ impl Lookup {
         let started = std::time::Instant::now();
         // After Back, lay out as far as the page that was showing.
         let waiting = if self.on_dictionary() { self.pending } else { self.tabs.waiting() };
-        let target = if waiting { 0 } else { self.restore_page.take().unwrap_or(0) };
-        let (mut result, mut bytes);
-        loop {
+        let mut target = if waiting { 0 } else { self.restore_page.take().unwrap_or(0) };
+        let (mut result, bytes);
+        {
             let blocks = if self.on_dictionary() {
                 content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t)
             } else {
                 self.tabs.content(t)
             };
+            let mut blocks: Vec<StyledBlock> = if self.on_dictionary() {
+                blocks.into_iter().filter(|b| !matches!(b,StyledBlock::Paragraph(p) if content::same_query(&p.text,self.shown_query()) && p.base.size==t.dictionary_headword.size)).collect()
+            } else if self.on_wikipedia() {
+                blocks.into_iter().filter(|b| !matches!(b,StyledBlock::Paragraph(p) if content::same_query(&p.text,&self.query) && p.base.size==t.dictionary_headword.size)).collect()
+            } else {
+                blocks
+            };
+            if let Some(pronunciation) = &self.header_pronunciation {
+                for block in &mut blocks {
+                    if let StyledBlock::Paragraph(p) = block
+                        && p.text.starts_with(pronunciation)
+                        && p.spans.first().is_some_and(|s| s.bytes.start == 0 && s.style.contains(SpanStyle::PHONETIC))
+                    {
+                        let remaining = p.text[pronunciation.len()..].trim_start();
+                        let removed = p.text.len() - remaining.len();
+                        p.text = remaining.into();
+                        p.spans = p
+                            .spans
+                            .iter()
+                            .filter_map(|s| {
+                                let bytes = s.bytes.start.saturating_sub(removed)..s.bytes.end.saturating_sub(removed);
+                                (!bytes.is_empty()).then_some(StyledSpan { bytes, style: s.style })
+                            })
+                            .collect();
+                        break;
+                    }
+                }
+            }
+            let tab = self.tabs.current();
+            let valid = if self.on_dictionary() {
+                !self.pending && matches!(self.state, State::Definition { .. })
+            } else if tab == Tab::Translate {
+                self.tabs.translate().answered_provider().is_some() && !self.tabs.waiting()
+            } else {
+                self.tabs.wikipedia().opened().is_some() && !self.tabs.waiting() && self.tabs.error().is_none()
+            };
+            if valid {
+                let label = match tab {
+                    Tab::Dictionary => self
+                        .catalog
+                        .iter()
+                        .find(|d| Some(&d.id) == self.selected.as_ref())
+                        .map_or_else(|| "Dictionary".into(), |d| self.title(d)),
+                    Tab::Wikipedia => format!("{} Wikipedia", self.tabs.languages().wikipedia.name()),
+                    Tab::Translate => {
+                        let l = self.tabs.languages();
+                        format!(
+                            "{} → {} · {}",
+                            self.tabs.translate().source_label(l),
+                            l.target.map_or("Choose", language_name),
+                            self.tabs.translate().answered_provider().unwrap_or(l.provider).short_name()
+                        )
+                    }
+                };
+                self.previous_content = Some((tab, blocks.clone(), label));
+            } else if waiting
+                && let Some((old_tab, previous, label)) = &self.previous_content
+                && *old_tab == tab
+            {
+                blocks.push(content::plain(format!("Previous result · {label}"), t.small.gray(INK2), true));
+                blocks.push(StyledBlock::Gap(t.px_f32(8.)));
+                blocks.extend(previous.iter().cloned().map(|mut b| {
+                    if let StyledBlock::Paragraph(p) = &mut b {
+                        p.inert = true;
+                    }
+                    b
+                }));
+            }
             bytes =
                 blocks.iter().map(|b| if let StyledBlock::Paragraph(p) = b { p.text.len() } else { 0 }).sum::<usize>();
             let (full, paged_h) = (self.body_full, self.body_paged.h);
@@ -233,26 +323,20 @@ impl Lookup {
                     cx.text.paginate_styled_until(&mut pages, 1)?;
                 }
                 cx.text.paginate_styled_until(&mut pages, target + 1)?;
+                if !waiting && let Some(origin) = self.restore_origin.take() {
+                    while Self::origin_page(&pages, origin).is_none() && !pages.is_complete() {
+                        cx.text.paginate_styled_step(&mut pages)?;
+                    }
+                    if let Some(page) = Self::origin_page(&pages, origin) {
+                        target = page;
+                    }
+                }
                 Ok((pages, paged))
             });
-            // Long status text in a compact card with Manage and the query
-            // field: grow once to the expanded card rather than squeezing it.
-            if matches!(&result, Ok((_, true))) && !roomy && !self.landscape() && !self.tall() && !self.grew {
-                self.grew = true;
-                // As ⤢ does: Wikipedia's size isn't the card's.
-                if self.on_wikipedia() {
-                    self.folded = false;
-                } else {
-                    self.expanded = true;
-                }
-                self.place(t);
-                continue;
-            }
             // Otherwise pages turn by swipe alone.
             if let Ok((_, paged)) = &mut result {
                 *paged &= roomy;
             }
-            break;
         }
         match result {
             Ok((pages, paged)) => {
@@ -280,11 +364,43 @@ impl Lookup {
         );
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
+        let theme = self.reference_theme(cx.theme);
+        let mut hints = vec![];
+        self.draw_local(&mut DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints));
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
+        }
+    }
+    fn draw_local(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         self.place(t);
         // On the page the finger touched, before a reply replaces it.
         if self.resolve_word(cx) {
             self.place(t);
+        }
+        if self.keyboard.visible {
+            let editor = self.editor_bounds(t);
+            cx.fill(editor, PAPER);
+            cx.hline(editor.y, editor.x, editor.right(), t.hairline, LINE);
+            cx.line(
+                "Edit query",
+                t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(12.)),
+                self.heading,
+                HAlign::Left,
+            );
+            let field = self.field.rect();
+            cx.canvas.stroke_rounded_rect(field, 0., t.px(1.).max(1) as f32, INK);
+            self.field.draw_lookup_editor(cx);
+            if let Some(error) = &self.editor_error {
+                cx.line(
+                    error,
+                    t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(12.)),
+                    Rect::new(field.x, field.bottom() + t.px(4.), field.w, t.px(16.)),
+                    HAlign::Left,
+                );
+            }
+            self.keyboard.draw(cx);
+            return;
         }
         self.sheet.draw(cx);
         // Drawing the cached book page takes long enough that a warm lookup
@@ -298,16 +414,14 @@ impl Lookup {
         let status = self.status();
         log::debug!("dictionary status draw: {status}, set {}", self.active_set);
         self.draw_header(cx);
-        if !self.keyboard.visible {
-            self.tabs.draw(cx);
-        }
         let rule = |cx: &mut DrawCx, y: i32, r: Rect| cx.fill(Rect::new(r.x, y, r.w, t.hairline), LINE);
         if let Some(p) = &mut self.picker {
+            rule(cx, self.sheet.rect().y + t.px(44.), self.sheet.rect());
             p.draw(cx, &status);
             return;
         }
         if let Some((_, chooser)) = &mut self.chooser {
-            rule(cx, self.divider, self.body_full);
+            rule(cx, self.sheet.rect().y + t.px(44.), self.sheet.rect());
             chooser.draw(cx);
             return;
         }
@@ -325,16 +439,6 @@ impl Lookup {
             self.search.draw(cx);
         }
         rule(cx, self.divider, self.body_full);
-        if let Some(y) = self.actions_divider {
-            rule(cx, y, self.body_full);
-            if let Some(picker) = &self.style_picker {
-                picker.draw(cx);
-            } else {
-                for b in &self.actions {
-                    b.draw(cx);
-                }
-            }
-        }
         if self.manage_shown() {
             self.manage.draw(cx);
         }
@@ -356,7 +460,11 @@ impl Lookup {
             }
         }
         if let Some(list) = self.list.as_ref().filter(|l| l.fits()) {
-            list.draw(cx);
+            if self.on_wikipedia() {
+                list.draw_lookup_results(cx);
+            } else {
+                list.draw_lookup(cx);
+            }
         }
         if self.retry_shown() {
             self.retry.draw(cx);
@@ -371,8 +479,8 @@ impl Lookup {
             cx.text.draw(cx.canvas, error, t.body, self.body, HAlign::Left);
         }
         if self.paged {
-            self.pager.draw(cx);
+            self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         }
-        self.keyboard.draw(cx);
+        self.draw_toolbar(cx);
     }
 }

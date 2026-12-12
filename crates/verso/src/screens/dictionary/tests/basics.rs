@@ -115,13 +115,22 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
             dark: false,
         };
         let swipe = |dir| Gesture::Swipe { dir, from: screen.center(), to: screen.center() };
-        lookup.on_gesture(&swipe(Direction::Left), &mut cx);
+        {
+            lookup.on_gesture(&Gesture::Down(lookup.body.center()), &mut cx);
+            lookup.on_gesture(&swipe(Direction::Left), &mut cx)
+        };
         assert_eq!(lookup.pager.page, 1);
         let second = draw(&mut lookup, &mut canvas, &mut text, &mut icons);
         assert_ne!(first, second);
-        lookup.on_gesture(&swipe(Direction::Right), &mut cx);
+        {
+            lookup.on_gesture(&Gesture::Down(lookup.body.center()), &mut cx);
+            lookup.on_gesture(&swipe(Direction::Right), &mut cx)
+        };
         assert_eq!(first, draw(&mut lookup, &mut canvas, &mut text, &mut icons));
-        lookup.on_gesture(&swipe(Direction::Left), &mut cx);
+        {
+            lookup.on_gesture(&Gesture::Down(lookup.body.center()), &mut cx);
+            lookup.on_gesture(&swipe(Direction::Left), &mut cx)
+        };
         assert_eq!(second, draw(&mut lookup, &mut canvas, &mut text, &mut icons));
     }
     // The worker may still be writing its first reply's preferences.

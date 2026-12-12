@@ -8,7 +8,7 @@ use crate::{
         gesture::Gesture,
         theme::{INK, INK_FILL, INK2, PAPER, Theme},
         widget::{DrawCx, Press, PressEvent},
-        widgets::{Button, ButtonKind, List, ListEvent, Pager, Row, button::fit_label},
+        widgets::{Button, ButtonKind, List, ListEvent, Pager, Row},
     },
 };
 
@@ -45,10 +45,9 @@ impl DropDown {
             cx.hint(r, RefreshMode::Fast);
             (PAPER, PAPER)
         } else {
-            cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
             (INK, INK2)
         };
-        let (pad, icon) = (t.mm(2.2), t.icon_small);
+        let (pad, icon) = (t.px(16.), t.px(12.));
         let chevron = Rect::new(r.right() - pad - icon, r.y, icon, r.h);
         cx.icon(Icon::ChevronDown, chevron, icon, quiet);
         let mut right = chevron.x - t.mm(1.0);
@@ -61,9 +60,39 @@ impl DropDown {
         }
         let left = r.x + pad;
         let label_rect = Rect::new(left, r.y, (right - left).max(0), r.h);
-        // The label shrinks a little before it's cut short.
-        let (style, _) = fit_label(cx.text, label, t.button, label_rect.w + 2 * t.mm(1.0), t);
+        let style = t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(12.));
         cx.line(label, style.gray(fg), label_rect, HAlign::Left);
+    }
+    pub fn draw_labeled(&self, cx: &mut DrawCx, label: &str, value: &str) {
+        self.draw_labeled_with_inset(cx, label, value, 0);
+    }
+    pub fn draw_labeled_with_inset(&self, cx: &mut DrawCx, label: &str, value: &str, inset: i32) {
+        let t = cx.theme;
+        let r = self.rect.inset_xy(inset, 0);
+        if self.rect.is_empty() {
+            return;
+        }
+        let pressed = self.press.is_down();
+        if pressed {
+            cx.fill(self.rect, INK_FILL);
+            cx.hint(self.rect, RefreshMode::Fast);
+        }
+        let ink = if pressed { PAPER } else { INK };
+        let quiet = if pressed { PAPER } else { INK2 };
+        let text = Rect { w: (r.w - t.px(14.)).max(1), ..r };
+        cx.line(
+            label,
+            t.text(crate::ui::theme::TypeRole::Secondary).size(t.px_f32(10.)).gray(quiet),
+            Rect { h: r.h / 2, ..text },
+            HAlign::Left,
+        );
+        cx.line(
+            value,
+            t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(12.)).gray(ink),
+            Rect { y: r.y + r.h / 2, h: r.h / 2, ..text },
+            HAlign::Left,
+        );
+        cx.icon(Icon::ChevronDown, Rect::new(r.right() - t.px(12.), r.y, t.px(12.), r.h), t.px(12.), quiet);
     }
 }
 
@@ -76,44 +105,91 @@ pub enum Chosen {
 /// Choices in a paged list, with Back below.
 pub struct Chooser {
     list: List,
-    pager: Pager,
+    pub(super) pager: Pager,
     back: Button,
+    pub(super) navigation: super::pagination::Navigation,
+    pub(super) screen: Rect,
+    initial: bool,
+    restore_first: Option<usize>,
 }
 
 impl Chooser {
     pub fn new(rows: Vec<Row>) -> Self {
-        Self { list: List::new(rows), pager: Pager::new(1), back: Button::new("Back", ButtonKind::Secondary) }
+        Self {
+            list: List::new(
+                rows.into_iter()
+                    .map(|mut r| {
+                        r.mark |= r.value.as_deref() == Some("Chosen");
+                        r
+                    })
+                    .collect(),
+            ),
+            pager: Pager::new(1),
+            back: Button::new("Back", ButtonKind::Secondary),
+            navigation: Default::default(),
+            screen: Rect::default(),
+            initial: true,
+            restore_first: None,
+        }
     }
 
     pub fn place(&mut self, area: Rect, t: &Theme) {
         // Long lists of single lines are dense, so they take fewer pages.
-        let row = if self.list.rows.iter().any(|r| r.sub.is_some()) { t.row2 } else { t.target };
-        self.back.place(Rect::new(area.x, area.bottom() - t.target, area.w, t.target), t);
-        let full = Rect { h: self.back.rect().y - t.mm(1.0) - area.y, ..area };
+        let row = t.px(44.);
+        self.back.place_with_hit(Rect::default(), Rect::default());
+        let full = area;
         self.list.place(full, row, 0);
         if self.list.paging().pages() > 1 {
-            let pager = Rect::new(area.x, full.bottom() - t.mm(7.0), area.w, t.mm(7.0));
+            let pager = Rect::new(area.x, full.bottom() - t.px(44.), area.w, t.px(44.));
             self.pager.place(pager, t);
             self.list.place(Rect { h: pager.y - t.mm(1.0) - area.y, ..area }, row, 0);
+        }
+        if let Some(index) = self.restore_first.take() {
+            self.list.page = index / self.list.paging().per_page;
+        }
+        if self.initial && !self.list.rows.is_empty() {
+            if let Some(index) = self.list.rows.iter().position(|r| r.mark || r.value.as_deref() == Some("Chosen")) {
+                self.list.page = index / self.list.paging().per_page;
+            }
+            self.initial = false;
         }
         self.pager.set(self.list.page, self.list.paging().pages());
     }
 
+    #[cfg(feature = "desktop")]
+    pub fn capture(&self) -> serde_json::Value {
+        serde_json::json!({"body":[self.list.body_rect().x,self.list.body_rect().y,self.list.body_rect().w,self.list.body_rect().h],"page":self.pager.page,"pages":self.pager.pages,"rows":self.list.visible().map(|(i,r)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"selected":self.list.rows[i].mark,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),"pagination":self.navigation.capture()})
+    }
+    pub(super) fn sync_page(&mut self) {
+        self.list.page = self.pager.page;
+    }
+    pub(super) fn page(&self) -> usize {
+        self.list.paging().range(self.list.page).start
+    }
+    pub(super) fn set_page(&mut self, first: usize) {
+        self.restore_first = Some(first);
+        self.initial = false;
+    }
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        if self.navigation.editing() {
+            return false;
+        }
         let Some(page) = self.pager.on_key(key) else { return false };
         self.list.page = page;
         true
     }
 
-    pub fn on_gesture(&mut self, g: &Gesture) -> Option<Chosen> {
+    pub fn on_gesture(
+        &mut self,
+        g: &Gesture,
+        mode: crate::store::PaginationSwipe,
+        cx: &mut crate::screens::EventCx,
+    ) -> Option<Chosen> {
         if self.back.on_gesture(g) {
             return Some(Chosen::Back);
         }
-        if self.pager.visible() {
-            self.pager.on_gesture(g);
-        }
-        if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
+        if self.navigation.gesture(g, &mut self.pager, self.list.body_rect(), self.screen, mode, cx) {
+            self.list.cancel_press();
         }
         self.list.page = self.pager.page;
         match self.list.on_gesture(g) {
@@ -122,9 +198,14 @@ impl Chooser {
         }
     }
 
+    pub fn tick(&mut self, now: std::time::Instant) -> bool {
+        let moved = self.navigation.tick(&mut self.pager, now);
+        self.list.page = self.pager.page;
+        moved
+    }
     pub fn draw(&mut self, cx: &mut DrawCx) {
-        self.list.draw(cx);
-        self.pager.draw(cx);
+        self.list.draw_lookup(cx);
+        self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         self.back.draw(cx);
     }
 }
@@ -147,7 +228,9 @@ impl Chooser {
         if self.pager.visible() {
             targets.push(self.pager.rect());
         }
-        targets.push(self.back.rect());
+        if !self.back.rect().is_empty() {
+            targets.push(self.back.rect());
+        }
         targets
     }
 }

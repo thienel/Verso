@@ -5,17 +5,25 @@
 //! asking, the chain of words and choosing, `input.rs` touches and keys, and
 //! `draw.rs` drawing. `tabs.rs` holds the online tabs (`wikipedia.rs` and
 //! `translate.rs`), `pickers.rs` what they choose with, `picker.rs` the
-//! dictionary picker, `passage_bar.rs` the bar beside a passage and
+//! dictionary picker, `pagination.rs` adapts the shared collection controller,
+//! `resume.rs` keeps in-memory orientation state, `toolbar.rs` shares selection
+//! glyphs/action owners, `passage_bar.rs` the bar beside a passage and
 //! `style_picker.rs` the highlight style picker both open on a long-press on
 //! Highlight.
+#[cfg(feature = "desktop")]
+mod capture;
 mod content;
 mod draw;
 mod input;
 mod lookups;
+mod pagination;
 mod passage_bar;
 mod picker;
 mod pickers;
 mod placing;
+mod resume;
+mod toolbar;
+pub use resume::Resume;
 mod style_picker;
 mod tabs;
 mod translate;
@@ -39,7 +47,7 @@ use crate::{
         HAlign, Icon, SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit,
         TextRenderer, TextStyle, Weight,
     },
-    online::{Error, QUERY_LIMIT, translate::Provider, wikipedia::Edition},
+    online::{Error, translate::Provider, wikipedia::Edition},
     platform::{RefreshMode, TextInput},
     screens::EventCx,
     ui::{
@@ -47,7 +55,7 @@ use crate::{
         theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme},
         widget::{DrawCx, Press, PressEvent},
         widgets::{
-            Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Sheet, TextField,
+            Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Sheet, TextArea,
         },
     },
     update::file_size,
@@ -68,13 +76,17 @@ pub struct Lookup {
     screen: Rect,
     /// Where the looked-up text is on the book page: the card stands away
     /// from it.
-    word: Option<Rect>,
+    obstacles: Vec<Rect>,
+    fixed: bool,
+    original: bool,
+    toolbar: Rect,
+    navigation: pagination::Navigation,
+    pub pagination_swipe: crate::store::PaginationSwipe,
     /// Portrait only: the compact card was expanded to 80% height.
     expanded: bool,
     /// Wikipedia, which opens at 80%, was collapsed. Until the tab changes.
     folded: bool,
-    /// The card already grew once by itself for content that needed it.
-    grew: bool,
+
     sheet: Sheet,
     worker: Rc<Worker>,
     request: u64,
@@ -87,7 +99,7 @@ pub struct Lookup {
     /// The units around `query` when it is a long-pressed word, or one tapped
     /// in a definition, for a longer dictionary match (`shown_query`).
     context: Option<ContextWindow>,
-    /// U2: matching may find a phrase, but query/action ownership stays explicit until I4.5.
+    /// Production keeps the original explicit query/range. Only infrastructure tests opt into legacy match fitting.
     follow_match: bool,
     pending: bool,
     complete: bool,
@@ -111,6 +123,7 @@ pub struct Lookup {
     /// The page to show once the content is laid out, after Back or another
     /// tab.
     restore_page: Option<usize>,
+    restore_origin: Option<(usize, usize)>,
     /// The worker's session (which `open` reads) is this lookup's query.
     /// Not after Back restored a cached reply: switching dictionaries then
     /// asks again.
@@ -121,6 +134,8 @@ pub struct Lookup {
     /// The tappable query in the header row, which opens query editing.
     heading: Rect,
     heading_press: Press,
+    header_pronunciation: Option<String>,
+    editor_error: Option<String>,
     expand: IconButton,
     close: IconButton,
     previous: Button,
@@ -150,7 +165,7 @@ pub struct Lookup {
     /// strip while it shows.
     divider: i32,
     actions_divider: Option<i32>,
-    field: TextField,
+    field: TextArea,
     keyboard: Keyboard,
     search: Button,
     manage: Button,
@@ -172,6 +187,7 @@ pub struct Lookup {
     /// waits briefly for its reply.
     first_frame: bool,
     pages: Option<StyledPagination>,
+    previous_content: Option<(Tab, Vec<StyledBlock>, String)>,
     /// When the current pagination started and the layout time spent on it,
     /// for the completion debug log.
     layout_timing: (std::time::Instant, std::time::Duration),
@@ -221,23 +237,27 @@ impl Lookup {
         tabs: Tabs,
     ) -> Self {
         let context = context.filter(|c| c.selected() == Some(query));
-        let mut field = TextField::new("Word");
-        field.limit = Some(QUERY_LIMIT);
-        field.edit(&TextInput::Insert(one_line(query)));
+        let mut field = TextArea::new("Query", usize::MAX);
+        field.set_value(query);
         let asked = tabs.current() == Tab::Dictionary;
         let request =
             if asked { worker.lookup_context(query.into(), false, selection.clone(), context.clone()) } else { 0 };
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::reference(&[KeyboardLayout::En], Some(SUBMIT));
         keyboard.set_submit(SUBMIT);
         keyboard.place(screen, t);
         let revision = worker.revision();
-        let action = |label| Button::new(label, ButtonKind::Secondary);
+        let action = |label| Button::control(label, ButtonKind::Text);
         let mut lookup = Self {
             screen,
-            word,
+            obstacles: word.into_iter().collect(),
+            fixed: false,
+            original: true,
+            toolbar: Rect::default(),
+            navigation: pagination::Navigation::default(),
+            pagination_swipe: crate::store::PaginationSwipe::Both,
             expanded: false,
             folded: false,
-            grew: false,
+
             sheet: Sheet::panel(Rect::default(), screen),
             worker,
             request,
@@ -261,16 +281,19 @@ impl Lookup {
             list: None,
             history: Vec::new(),
             restore_page: None,
+            restore_origin: None,
             session_live: true,
             word_press: None,
-            back: IconButton::new(Icon::ArrowLeft),
+            back: IconButton::control(Icon::PaginationReturn),
             heading: Rect::default(),
             heading_press: Press::default(),
-            expand: IconButton::new(Icon::Expand),
+            header_pronunciation: None,
+            editor_error: None,
+            expand: IconButton::control(Icon::Expand),
             close: IconButton::new(Icon::Close),
-            previous: Button::new("‹", ButtonKind::Secondary),
+            previous: Button::control("", ButtonKind::Text).with_icon(Icon::PaginationPrevious),
             switcher: DropDown::default(),
-            next: Button::new("›", ButtonKind::Secondary),
+            next: Button::control("", ButtonKind::Text).with_icon(Icon::PaginationNext),
             other_matches: DropDown::default(),
             hit_count: Rect::default(),
             edition: DropDown::default(),
@@ -299,6 +322,7 @@ impl Lookup {
             pending_save_error: None,
             first_frame: true,
             pages: None,
+            previous_content: None,
             layout_timing: (std::time::Instant::now(), std::time::Duration::ZERO),
             layout_error: None,
             text_height: None,
@@ -312,12 +336,36 @@ impl Lookup {
         lookup.place(t);
         lookup
     }
+    /// A07/D06 retains the legacy Boolean: no new serialized schema.
+    pub fn with_placement(mut self, fixed: bool, obstacles: Vec<Rect>, t: &Theme) -> Self {
+        self.fixed = fixed;
+        self.obstacles = obstacles;
+        self.place(t);
+        self
+    }
+    fn reference_theme(&self, base: &Theme) -> Theme {
+        let mut t = base.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+        t.dictionary_headword = t.dictionary_headword.size(t.px_f32(19.)).weight(Weight::SemiBold).leading(26. / 19.);
+        let (size, line) = if self.tabs.current() == Tab::Translate {
+            if self.landscape() {
+                (14., 22.)
+            } else if self.tall() {
+                (15., 23.)
+            } else {
+                (13., 19.)
+            }
+        } else {
+            (13., if self.landscape() { 19. } else { 20. })
+        };
+        t.dictionary_body = t.dictionary_body.size(t.px_f32(size)).leading(line / size);
+        t
+    }
     /// The match the Dictionary tab shows.
     fn shown_match(&self) -> Option<&Match> {
         self.matches.iter().find(|m| Some(&m.dictionary) == self.selected.as_ref())
     }
     /// The explicit query owns the title, online tabs and actions. Matching
-    /// context cannot transfer ownership before the scoped I4.5 review.
+    /// context cannot transfer ownership or refit the original Reader range.
     pub(crate) fn shown_query(&self) -> &str {
         if self.follow_match { self.shown_match().map_or(&self.query, |m| &m.query) } else { &self.query }
     }
@@ -348,7 +396,7 @@ impl Lookup {
     /// Types in `layouts` (`Settings::keyboard_layouts`), not English alone.
     pub fn with_keyboard_layouts(mut self, layouts: &[KeyboardLayout], t: &Theme) -> Self {
         let visible = self.keyboard.visible;
-        self.keyboard = Keyboard::new(layouts);
+        self.keyboard = Keyboard::reference(layouts, Some(SUBMIT));
         self.keyboard.set_submit(SUBMIT);
         self.keyboard.visible = visible;
         self.keyboard.place(self.screen, t);
@@ -366,12 +414,18 @@ impl Lookup {
     /// The card's rectangle on screen. Touches outside it belong to the book
     /// page (a selection handle) or close the card.
     pub fn rect(&self, t: &Theme) -> Rect {
-        self.frame(t)
+        if self.keyboard.visible { self.editor_bounds(t) } else { self.frame(t) }
     }
     /// Whether the book selection's handles can be dragged beside the card:
     /// only on the plain card, not while picking a dictionary or typing.
+    pub fn editing(&self) -> bool {
+        self.keyboard.visible
+            || self.navigation.editing()
+            || self.picker.as_ref().is_some_and(|p| p.navigation.editing())
+            || self.chooser.as_ref().is_some_and(|(_, c)| c.navigation.editing())
+    }
     pub fn allows_handles(&self) -> bool {
-        !self.picking() && !self.keyboard.visible && self.history.is_empty()
+        !self.picking() && !self.keyboard.visible && !self.navigation.active() && self.original
     }
     /// How many looked-up words lead back to the book's word.
     #[cfg(test)]
@@ -395,7 +449,7 @@ impl Lookup {
     /// The middle of a tab.
     #[cfg(test)]
     pub(crate) fn tab_point(&self, tab: Tab) -> Point {
-        self.tabs.rect().columns(3, 0)[tab.index()].center()
+        self.tabs.point(tab)
     }
     /// The middle of Wikipedia's language button.
     #[cfg(test)]

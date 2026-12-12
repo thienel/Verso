@@ -20,7 +20,7 @@ use crate::{
     },
 };
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Translate(Slot<Translation>);
 
 impl Translate {
@@ -73,6 +73,9 @@ impl Translate {
     }
 
     /// The language the service found the text to be in.
+    pub fn answered_provider(&self) -> Option<Provider> {
+        if let Slot::Done(Ok(result)) = &self.0 { Some(result.provider) } else { None }
+    }
     pub fn detected(&self) -> Option<&str> {
         if let Slot::Done(Ok(translation)) = &self.0 { translation.detected.as_deref() } else { None }
     }
@@ -175,7 +178,8 @@ pub fn provider_rows(l: &Languages) -> Vec<Row> {
                     Some(Fallback::From(language)) => {
                         format!("Doesn’t translate from {}, so Google answers", language_name(language))
                     }
-                    Some(Fallback::NoKey) | None => "With your API key".into(),
+                    Some(Fallback::NoKey) => "No DeepL key saved; Google answers".into(),
+                    None => "Saved key; connection not verified".into(),
                 };
                 Row::new(name.trim_end()).sub(sub).value(chosen(provider))
             }
