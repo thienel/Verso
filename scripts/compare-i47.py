@@ -10,7 +10,7 @@ mod.sheet('A-overview-goal.png','A. Overview and immediate durable reading goal'
  ('63A / portrait - four native chart spans verified in structured receipts',st/'63A.png',n/'63A.png',360,480),
  ('63B / landscape - centered navigation rail and current-interval outline',st/'63B.png',n/'63B.png',480,360),
  ('63C / immediate goal editor - real failed-write and Retry tested separately',st/'63C.png',n/'63C.png',360,480)],
- ['Accepted references retain their illustrative 6 December clock; native uses 12 December 2026 journal fixtures.',
+ ['Accepted references retain their illustrative 6 December clock; native uses its actual local-date journal fixtures.',
   'Values are independent real journal aggregates. Native font shaping is retained; no Reader/Home recaptures.'])
 mod.sheet('B-calendar-sessions.png','B. Complete six-week month and recorded daily sessions',[
  ('64A / portrait - six-week November, month controls BELOW all date rows',st/'64A.png',n/'64A.png',360,480),
