@@ -195,6 +195,24 @@ pub(super) fn load(root: &Path, today: Option<Day>) -> (Vec<ReadingSession>, Boo
             Books::default()
         }
     };
+    // Relevant missing edge years are unknown too, including a new local year
+    // before its first session and older dated finishes retained by import.
+    let earliest = files
+        .first()
+        .map(|(year, _)| *year)
+        .into_iter()
+        .chain(
+            books.books.values().flat_map(|b| b.finished_dates.iter()).filter_map(|d| Day::parse(d).map(|d| d.year())),
+        )
+        .chain(today.map(|d| d.year()))
+        .min();
+    if let (Some(first), Some(today)) = (earliest, today) {
+        for year in first..=today.year() {
+            if !files.iter().any(|(y, _)| *y == year) {
+                p.issues.push(format!("missing relevant journal year {year}"));
+            }
+        }
+    }
     // Explicit valid empty collections prove an empty snapshot. Mere absence
     // of every yearly file does not prove that timing was never recorded.
     if files.is_empty() {

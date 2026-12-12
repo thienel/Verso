@@ -296,3 +296,19 @@ fn corrupt_counters_unreliable_dates_and_read_budgets_keep_source_bytes() {
     assert_eq!(h.provenance.health, Health::Partial);
     assert!(h.provenance.issues.iter().any(|s| s.contains("budget")));
 }
+
+#[test]
+fn missing_current_or_older_dated_finish_year_never_proves_zero() {
+    let (dir, _) = fixture();
+    let root = files::dir(dir.path());
+    let h = History::load(dir.path(), Some(day("2027-01-01")));
+    assert_eq!(h.provenance.health, Health::Partial);
+    assert!(h.provenance.issues.iter().any(|s| s.contains("year 2027")));
+    let mut books: Books = serde_json::from_slice(&std::fs::read(root.join("books.json")).unwrap()).unwrap();
+    books.books.get_mut("import").unwrap().finished_dates = vec!["2025-12-31".into()];
+    crate::store::atomic(&root.join("books.json"), &books).unwrap();
+    let h = History::load(dir.path(), Some(day("2026-12-01")));
+    assert_eq!(h.provenance.health, Health::Partial);
+    assert!(h.provenance.issues.iter().any(|s| s.contains("year 2025")));
+    assert_eq!(h.books(Filter::Finished).len(), 2);
+}
