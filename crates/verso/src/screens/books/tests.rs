@@ -166,7 +166,7 @@ fn wait_marking(books: &mut Books, cx: &mut EventCx) {
 }
 
 /// Passes on library replies until the recursive count or delete is applied.
-fn wait_deleting(books: &mut Books, cx: &mut EventCx) {
+pub(super) fn wait_deleting(books: &mut Books, cx: &mut EventCx) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !books.pending_deletes.is_empty() {
         assert!(std::time::Instant::now() < deadline, "delete worker never replied");

@@ -41,7 +41,12 @@ impl Background {
                 continue;
             }
             if let Some(request) = self.channel.take_delete_request() {
-                if matches!(&request.operation, DeleteOperation::Folder(_) | DeleteOperation::Selection(_)) {
+                if !matches!(
+                    &request.operation,
+                    DeleteOperation::Destination { .. }
+                        | DeleteOperation::CountFolder { .. }
+                        | DeleteOperation::CountSelection { .. }
+                ) {
                     // Deletes use the index to find reading states. Apply edits
                     // queued by renames, moves and earlier deletes before it.
                     let changes = {
@@ -200,24 +205,144 @@ impl Background {
 
     /// Walks and removes folder trees here; the UI only builds sheets and
     /// applies the returned index changes.
-    fn delete_files(&self, request: DeleteRequest) {
+    fn delete_files(&mut self, request: DeleteRequest) {
         let seq = request.seq;
+        if self.index_unread.is_some()
+            && !matches!(
+                request.operation,
+                DeleteOperation::Destination { .. }
+                    | DeleteOperation::CountFolder { .. }
+                    | DeleteOperation::CountSelection { .. }
+            )
+        {
+            self.channel.delete_finished(DeleteResult::Rejected {
+                seq,
+                error: "Library index is unavailable; no files changed. Resolve the Library error and retry.".into(),
+            });
+            return;
+        }
+        if matches!(request.operation, DeleteOperation::Folder(_) | DeleteOperation::Selection(_)) {
+            let validation = request
+                .receipt
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Confirm deletion again"))
+                .and_then(|receipt| receipt.validate(self.store.library_folders()));
+            if let Err(e) = validation {
+                self.channel.delete_finished(DeleteResult::Rejected { seq, error: format!("Nothing deleted: {e:#}") });
+                return;
+            }
+        }
         let result = match request.operation {
-            DeleteOperation::CountFolder { path, text_files } => {
-                DeleteResult::Contents { seq, result: files::count_contents(&path, &text_files) }
+            DeleteOperation::Destination { path, roots } => {
+                let result = (|| {
+                    anyhow::ensure!(self.store.library_folders() == roots, "Library roots changed");
+                    files::watched_path(&path, &roots, false)?;
+                    std::fs::read_dir(&path)?.next().transpose()?;
+                    anyhow::ensure!(!std::fs::metadata(&path)?.permissions().readonly(), "Destination is read only");
+                    files::Identity::read(&path)
+                })();
+                DeleteResult::Destination { seq, path, result }
             }
-            DeleteOperation::CountSelection { items, text_files } => {
-                DeleteResult::Contents { seq, result: files::selection_contents(&items, &text_files) }
+            DeleteOperation::Name { operation, name, identity } => {
+                let result = (|| {
+                    identity.validate()?;
+                    let roots = self.store.library_folders();
+                    match &operation {
+                        files::NameOperation::Create(parent) => {
+                            files::watched_path(parent, &roots, false)?;
+                            files::create_folder(parent, &name)
+                        }
+                        files::NameOperation::Rename(path) => {
+                            files::watched_path(path, &roots, true)?;
+                            files::rename_folder(path, &name)
+                        }
+                    }
+                })();
+                let edits = match (&operation, &result) {
+                    (files::NameOperation::Create(_), Ok(path)) => vec![PathChange::AddEmpty(path.clone())],
+                    (files::NameOperation::Rename(from), Ok(to)) if from != to => {
+                        vec![PathChange::Move(from.clone(), to.clone())]
+                    }
+                    (files::NameOperation::Rename(from), Err(e))
+                        if e.downcast_ref::<files::IncompleteMove>().is_some() =>
+                    {
+                        vec![PathChange::Move(
+                            from.clone(),
+                            e.downcast_ref::<files::IncompleteMove>().unwrap().target.clone(),
+                        )]
+                    }
+                    _ => Vec::new(),
+                };
+                let (changes, save_error) = self.commit_management(edits);
+                DeleteResult::Named { seq, result, changes, save_error }
             }
+            DeleteOperation::Move { item, destination, source, destination_identity, roots, choice } => {
+                let result = (|| {
+                    anyhow::ensure!(
+                        self.store.library_folders() == roots,
+                        "Library roots changed; choose the destination again"
+                    );
+                    source.validate()?;
+                    destination_identity.validate()?;
+                    files::watched_path(item.path(), &roots, true)?;
+                    files::watched_path(&destination, &roots, false)?;
+                    item.move_to(&destination, choice)
+                })();
+                let edits = match &result {
+                    Ok(files::MoveOutcome::Moved(to)) => vec![PathChange::Move(item.path().to_owned(), to.clone())],
+                    Err(e) if e.downcast_ref::<files::IncompleteMove>().is_some() => vec![PathChange::Move(
+                        item.path().to_owned(),
+                        e.downcast_ref::<files::IncompleteMove>().unwrap().target.clone(),
+                    )],
+                    _ => Vec::new(),
+                };
+                let (changes, save_error) = self.commit_management(edits);
+                DeleteResult::Moved { seq, result, changes, save_error }
+            }
+            DeleteOperation::CountFolder { path, text_files } => DeleteResult::Contents {
+                seq,
+                result: (|| {
+                    let receipt = files::DeleteReceipt::capture(
+                        vec![files::DeleteItem::Folder(path.clone())],
+                        self.store.library_folders(),
+                    )?;
+                    let contents = files::count_contents(&path, &text_files)?;
+                    receipt.validate(self.store.library_folders())?;
+                    Ok((contents, receipt))
+                })(),
+            },
+            DeleteOperation::CountSelection { items, text_files } => DeleteResult::Contents {
+                seq,
+                result: (|| {
+                    let receipt = files::DeleteReceipt::capture(items.clone(), self.store.library_folders())?;
+                    let contents = files::selection_contents(&items, &text_files)?;
+                    receipt.validate(self.store.library_folders())?;
+                    Ok((contents, receipt))
+                })(),
+            },
             DeleteOperation::Folder(path) => {
                 let deletion = files::delete_folder(&path, &self.index, &self.store);
                 let parent_empty = deletion.error.is_none() && path.parent().is_some_and(files::is_empty);
-                DeleteResult::Folder { seq, path, parent_empty, deletion }
+                let mut edits: Vec<_> = if deletion.error.is_none() {
+                    vec![PathChange::Remove(path.clone())]
+                } else {
+                    deletion.books.iter().map(|(_, p)| PathChange::Remove(p.clone())).collect()
+                };
+                if parent_empty && let Some(parent) = path.parent() {
+                    edits.push(PathChange::AddEmpty(parent.to_owned()));
+                }
+                let (changes, save_error) = self.commit_management(edits);
+                let save_error = save_error.or_else(|| {
+                    (!deletion.state_errors.is_empty()).then(|| {
+                        format!("Files removed, but reading-state cleanup failed: {}", deletion.state_errors.join("; "))
+                    })
+                });
+                DeleteResult::Folder { seq, path, deletion, changes, save_error }
             }
             DeleteOperation::Selection(items) => {
                 let started = Instant::now();
                 let count = items.len();
-                let result = files::delete_selection(&items, &self.index, &self.store);
+                let mut result = files::delete_selection(&items, &self.index, &self.store);
                 log::info!(
                     "selection delete: {} items, {} failed, {} sidecar errors in {:?}",
                     count,
@@ -225,10 +350,46 @@ impl Background {
                     result.sidecar_errors.len(),
                     started.elapsed()
                 );
-                DeleteResult::Selection { seq, item_count: count, result }
+                let (changes, save_error) = self.commit_management(std::mem::take(&mut result.changes));
+                let save_error = save_error.or_else(|| {
+                    (!result.state_errors.is_empty()).then(|| {
+                        format!("Files removed, but reading-state cleanup failed: {}", result.state_errors.join("; "))
+                    })
+                });
+                DeleteResult::Selection { seq, item_count: count, result, changes, save_error }
             }
         };
         self.channel.delete_finished(result);
+    }
+
+    /// Apply and persist through the existing mutation revision owner before
+    /// acknowledging a management operation. No second queue or journal.
+    fn commit_management(&mut self, edits: Vec<PathChange>) -> (Vec<(u64, PathChange)>, Option<String>) {
+        let (mut pending, changes) = {
+            let mut state = self.channel.lock();
+            // A transfer/rescan caller may have queued older path edits while
+            // this filesystem operation ran. Preserve the existing FIFO order
+            // before allocating/publishing this operation's later revision.
+            let pending = std::mem::take(&mut state.changes);
+            if pending.iter().any(|(_, _, rescan)| *rescan) {
+                state.requested = true;
+            }
+            let changes: Vec<_> = edits
+                .into_iter()
+                .map(|edit| {
+                    state.revision += 1;
+                    (state.revision, edit, false)
+                })
+                .collect();
+            (pending, changes)
+        };
+        pending.extend(changes.iter().cloned());
+        self.change_paths(&pending);
+        let error = (self.unsaved || self.index_unread.is_some()).then(|| {
+            "Files changed, but Library changes are not saved. Rescan Library to retry saving before restarting."
+                .to_owned()
+        });
+        (changes.into_iter().map(|(r, c, _)| (r, c)).collect(), error)
     }
 
     /// One scan, cover and identity pass. Returns false on shutdown.
@@ -560,7 +721,10 @@ impl Background {
             return;
         }
         match self.store.save_library(&self.index) {
-            Ok(()) => self.unsaved = false,
+            Ok(()) => {
+                self.unsaved = false;
+                self.channel.lock().persisted_revision = self.revision;
+            }
             Err(e) => push_error(errors, format!("Couldn't save {what}: {e}")),
         }
     }

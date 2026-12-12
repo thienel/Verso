@@ -4,11 +4,7 @@
 use super::text::reading_stats;
 use super::*;
 
-#[derive(Clone)]
-pub(super) enum NameOperation {
-    Create(PathBuf),
-    Rename(PathBuf),
-}
+pub(super) use files::NameOperation;
 pub(super) enum NameEvent {
     Submit,
     Cancel,
@@ -22,52 +18,145 @@ pub(super) struct NameSheet {
     pub(super) cancel: Button,
     pub(super) error: String,
     pub(super) error_rect: Rect,
+    title: String,
+    title_rect: Rect,
+    path_rect: Rect,
+    pub(super) identity: Option<files::Identity>,
+    pub(super) working: bool,
+    pub(super) pending_save: bool,
+    screen: Rect,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NameResume {
+    operation: NameOperation,
+    draft: crate::ui::widgets::text_field::EditState,
+    keyboard: bool,
+    error: String,
+    identity: Option<files::Identity>,
+    pending_save: bool,
 }
 impl NameSheet {
+    pub(super) fn resume(&self) -> NameResume {
+        NameResume {
+            operation: self.operation.clone(),
+            draft: self.field.state(),
+            keyboard: self.keyboard.visible,
+            error: self.error.clone(),
+            identity: self.identity.clone(),
+            pending_save: self.pending_save,
+        }
+    }
+    pub(super) fn restore(resume: &NameResume, t: &Theme, screen: Rect, layouts: &[KeyboardLayout]) -> Self {
+        let mut sheet = Self::new(t, screen, resume.operation.clone(), layouts);
+        sheet.field.restore(&resume.draft);
+        sheet.keyboard.visible = resume.keyboard;
+        sheet.field.focused = resume.keyboard;
+        sheet.error = resume.error.clone();
+        sheet.identity = resume.identity.clone();
+        sheet.pending_save = resume.pending_save;
+        if sheet.pending_save {
+            sheet.submit.label = "Retry saving".into();
+            sheet.submit.content_padding(0);
+        }
+        sheet
+    }
     pub(super) fn new(t: &Theme, screen: Rect, operation: NameOperation, layouts: &[KeyboardLayout]) -> Self {
         let (title, label, value) = match &operation {
             NameOperation::Create(_) => ("New folder", "Create", String::new()),
             NameOperation::Rename(path) => ("Rename folder", "Rename", collections::name(path)),
         };
-        let mut keyboard = Keyboard::new(layouts);
-        keyboard.set_submit(label);
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let mut keyboard = Keyboard::reference_action(layouts, None);
         keyboard.visible = true;
-        keyboard.place(screen, t);
-        // Reserve the tallest language keyboard, keeping the editor stationary
-        // while languages change and on the smaller simulator panels.
-        let height = (screen.bottom() - keyboard.rect().y + t.target + t.mm(50.0)).min(screen.h - t.top_bar);
-        let sheet = Sheet::open(title, height, screen, t);
-        let area = sheet.content(t);
+        keyboard.place(screen, &t);
+        let top = (keyboard.rect().y - t.px(190.)).max(screen.y);
+        let sheet = Sheet::contextual(Rect::new(screen.x, top, screen.w, screen.bottom() - top), screen, true).unwrap();
+        let title_rect = Rect::new(screen.x + t.px(16.), top + t.px(13.), screen.w - 2 * t.px(16.), t.px(24.));
         let mut field = TextField::new("Folder name");
         field.edit(&TextInput::Insert(value));
         field.focused = true;
-        let landscape = screen.w > screen.h;
-        let field_w = if landscape { area.w * 3 / 5 - t.mm(3.0) } else { area.w };
-        field.place(Rect::new(area.x, area.y, field_w, t.target));
-        let error_rect =
-            Rect::new(area.x, area.y + t.target + t.mm(1.0), area.w, t.mm(if landscape { 6.0 } else { 7.0 }));
-        let y = error_rect.bottom() + t.mm(1.0);
-        let width = (area.w - t.mm(3.0)) / 2;
-        let mut submit = Button::new(label, ButtonKind::Primary);
-        submit.place(Rect::new(area.right() - width, y, width, t.button_h), t);
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(area.x, y, width, t.button_h), t);
-        if landscape {
-            let width = (area.w - field_w - 2 * t.mm(3.0)) / 2;
-            cancel.place(Rect::new(area.x + field_w + t.mm(3.0), area.y, width, t.target), t);
-            submit.place(Rect::new(area.right() - width, area.y, width, t.target), t);
+        field.place(Rect::new(title_rect.x, title_rect.bottom() + t.px(16.), title_rect.w, t.px(44.)));
+        let path_rect = Rect::new(title_rect.x, field.rect().bottom() + t.px(7.), title_rect.w, t.px(16.));
+        let error_rect = Rect { y: path_rect.bottom(), h: t.px(16.), ..path_rect };
+        let y = error_rect.bottom() + t.px(4.);
+        let width = t.px(84.);
+        let mut submit = Button::control(label, ButtonKind::Primary);
+        submit.place(Rect::new(title_rect.right() - width, y, width, t.px(44.)), &t);
+        let mut cancel = Button::control("Cancel", ButtonKind::Text);
+        cancel.place(Rect::new(submit.rect().x - t.px(8.) - width, y, width, t.px(44.)), &t);
+        let path = match &operation {
+            NameOperation::Create(p) | NameOperation::Rename(p) => p,
+        };
+        let identity = files::Identity::read(path).ok();
+        Self {
+            sheet,
+            operation,
+            field,
+            keyboard,
+            submit,
+            cancel,
+            error: String::new(),
+            error_rect,
+            title: title.into(),
+            title_rect,
+            path_rect,
+            identity,
+            working: false,
+            pending_save: false,
+            screen,
         }
-        Self { sheet, operation, field, keyboard, submit, cancel, error: String::new(), error_rect }
+    }
+    fn layout_visibility(&mut self, t: &Theme) {
+        let top =
+            if self.keyboard.visible { self.keyboard.rect().y - t.px(190.) } else { self.screen.bottom() - t.px(190.) }
+                .max(self.screen.y);
+        let delta = top - self.sheet.rect().y;
+        if delta == 0 {
+            return;
+        }
+        self.sheet = Sheet::contextual(
+            Rect::new(self.screen.x, top, self.screen.w, self.screen.bottom() - top),
+            self.screen,
+            true,
+        )
+        .unwrap();
+        self.title_rect.y += delta;
+        self.path_rect.y += delta;
+        self.error_rect.y += delta;
+        self.field.place(Rect { y: self.field.rect().y + delta, ..self.field.rect() });
+        self.cancel.place(Rect { y: self.cancel.rect().y + delta, ..self.cancel.rect() }, t);
+        self.submit.place(Rect { y: self.submit.rect().y + delta, ..self.submit.rect() }, t);
     }
     pub(super) fn draw(&mut self, cx: &mut DrawCx) {
+        self.layout_visibility(cx.theme);
         self.sheet.draw(cx);
+        cx.line(
+            &self.title,
+            cx.theme.text(crate::ui::theme::TypeRole::ScreenTitle).size(cx.theme.px_f32(20.)),
+            self.title_rect,
+            HAlign::Left,
+        );
+        cx.line(
+            "Folder name",
+            cx.theme.small,
+            Rect { y: self.field.rect().y - cx.theme.px(16.), h: cx.theme.px(16.), ..self.path_rect },
+            HAlign::Left,
+        );
         self.field.draw(cx);
-        cx.paragraph(&self.error, cx.theme.caption, self.error_rect, HAlign::Left);
+        let path = match &self.operation {
+            NameOperation::Create(p) => p.as_path(),
+            NameOperation::Rename(p) => p.parent().unwrap_or(p),
+        };
+        cx.line(&path.display().to_string(), cx.theme.small.gray(INK2), self.path_rect, HAlign::Left);
+        cx.line(&self.error, cx.theme.caption, self.error_rect, HAlign::Left);
         self.submit.draw(cx);
         self.cancel.draw(cx);
         self.keyboard.draw(cx);
     }
     pub(super) fn edit(&mut self, input: &TextInput) -> Option<NameEvent> {
+        if self.working || self.pending_save {
+            return None;
+        }
         match input {
             TextInput::Submit => return Some(NameEvent::Submit),
             TextInput::Dismiss => {
@@ -80,12 +169,23 @@ impl NameSheet {
         None
     }
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<NameEvent> {
+        if self.working {
+            return None;
+        }
         if self.keyboard.visible
             && let Some(input) = self.keyboard.on_gesture_inside(g, t)
         {
             return input.and_then(|i| self.edit(&i));
         }
-        if self.sheet.on_gesture(g) || self.cancel.on_gesture(g) {
+        if self.cancel.on_gesture(g) {
+            return Some(NameEvent::Cancel);
+        }
+        if self.sheet.on_gesture(g) {
+            if self.keyboard.visible {
+                self.keyboard.visible = false;
+                self.field.focused = false;
+                return None;
+            }
             return Some(NameEvent::Cancel);
         }
         if self.submit.on_gesture(g) {
@@ -245,6 +345,9 @@ pub(crate) struct ConfirmDelete<T> {
     pub(crate) delete: Button,
     /// A count or confirmed operation is running; the sheet ignores touches.
     pub(super) working: bool,
+    pub(super) receipt: Option<files::DeleteReceipt>,
+    management_title: Option<String>,
+    pub(super) impact: Option<(usize, usize, usize, bool)>,
 }
 impl<T> ConfirmDelete<T> {
     pub(crate) fn new(t: &Theme, screen: Rect, target: T, title: &str, message: String) -> Self {
@@ -269,10 +372,92 @@ impl<T> ConfirmDelete<T> {
         cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
         let mut delete = Button::new(action, ButtonKind::Primary).with_icon(icon);
         delete.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
-        Self { target, sheet, message, text, cancel, delete, working: false }
+        Self {
+            target,
+            sheet,
+            message,
+            text,
+            cancel,
+            delete,
+            working: false,
+            receipt: None,
+            management_title: None,
+            impact: None,
+        }
+    }
+    /// Approved 61D prompt, scoped to Library destructive confirmations.
+    pub(super) fn management(t: &Theme, screen: Rect, target: T, title: &str, message: String) -> Self {
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let landscape = screen.w > screen.h;
+        let w = if landscape { t.px(288.) } else { screen.w };
+        let h = if landscape { screen.h } else { t.px(300.) };
+        let rect = Rect::new(screen.right() - w, screen.bottom() - h, w, h);
+        let mut confirm = Self::new(&t, screen, target, title, message);
+        confirm.sheet = Sheet::contextual(rect, screen, true).unwrap();
+        confirm.management_title = Some(title.into());
+        let x = rect.x + t.px(16.);
+        confirm.text = Rect::new(x, rect.y + t.px(48.), w - t.px(32.), h - t.px(108.));
+        let width = t.px(68.);
+        let y = rect.bottom() - t.px(54.);
+        confirm.delete = Button::control("Delete", ButtonKind::Primary);
+        confirm.delete.place(Rect::new(rect.right() - t.px(16.) - width, y, width, t.px(44.)), &t);
+        confirm.cancel = Button::control("Cancel", ButtonKind::Text);
+        confirm.cancel.place(Rect::new(confirm.delete.rect().x - t.px(8.) - t.px(72.), y, t.px(72.), t.px(44.)), &t);
+        confirm
     }
     pub(crate) fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
+        if let Some(title) = &self.management_title {
+            let t = cx.theme;
+            let r = self.sheet.rect();
+            cx.line(
+                title,
+                t.text(crate::ui::theme::TypeRole::ScreenTitle),
+                Rect::new(self.text.x, r.y + t.px(15.), self.text.w, t.px(24.)),
+                HAlign::Left,
+            );
+            if let Some((books, folders, other, has_folders)) = self.impact.filter(|_| !self.working) {
+                cx.line(
+                    "The confirmed items will be permanently deleted.",
+                    t.body.size(t.px_f32(12.)),
+                    Rect { h: t.px(30.), ..self.text },
+                    HAlign::Left,
+                );
+                let mut rows = vec![("Supported books", books)];
+                if has_folders {
+                    rows.extend([("Physical folders", folders), ("Other visible files", other)]);
+                }
+                let mut y = self.text.y + t.px(31.);
+                let table = Rect::new(self.text.x, y, self.text.w, rows.len() as i32 * t.px(36.));
+                cx.fill(table, crate::ui::theme::ROW);
+                cx.canvas.stroke_rounded_rect(table, t.px_f32(2.), t.px_f32(1.), crate::ui::theme::DIVIDER);
+                for (label, value) in rows {
+                    let r = Rect::new(self.text.x + t.px(10.), y, self.text.w - t.px(20.), t.px(36.));
+                    if y > table.y {
+                        cx.hline(y, table.x, table.right(), t.hairline, crate::ui::theme::DIVIDER);
+                    }
+                    cx.line(label, t.body.size(t.px_f32(12.)).gray(INK2), r, HAlign::Left);
+                    cx.line(&value.to_string(), t.body.size(t.px_f32(12.)), r, HAlign::Right);
+                    y += t.px(36.);
+                }
+                let effects = if has_folders && books == 0 {
+                    "This also removes hidden folder contents. Verso annotations are kept."
+                } else if has_folders {
+                    "Hidden folder contents are removed. Reading state and applicable KOReader sidecars are removed. Verso annotations are kept."
+                } else {
+                    "Reading state and applicable KOReader sidecars are removed. Verso annotations are kept."
+                };
+                cx.paragraph(
+                    effects,
+                    t.body.size(t.px_f32(12.)).leading(1.4),
+                    Rect::new(self.text.x, y + t.px(8.), self.text.w, self.cancel.rect().y - y - t.px(8.)),
+                    HAlign::Left,
+                );
+                self.cancel.draw(cx);
+                self.delete.draw(cx);
+                return;
+            }
+        }
         let height = cx.text.measure(&self.message, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
         cx.paragraph(&self.message, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
         self.cancel.draw(cx);
@@ -367,6 +552,7 @@ pub(in crate::screens) fn fit_samples(
     let confirm = ConfirmDelete::new(t, screen, (), "Delete 15 items?", message);
     let mut samples = vec![
         Parts::new("NameSheet", name.sheet.rect(), [name.cancel.rect(), name.submit.rect()])
+            .reference(16., 16., 44.)
             .body(name.error_rect, error)
             .keyboard(name.keyboard.rect()),
         Parts::new("CrashSheet", crash.sheet.rect(), [crash.ok.rect()])

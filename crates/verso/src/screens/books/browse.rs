@@ -179,6 +179,7 @@ impl Books {
         parts
     }
     /// The header's second line in a view of groups.
+    #[cfg(test)]
     pub(super) fn group_subtitle(&self) -> String {
         if self.status_waiting() {
             return "Loading reading states…".into();

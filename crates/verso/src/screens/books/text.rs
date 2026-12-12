@@ -99,13 +99,6 @@ pub(super) fn folder_subtitle(folder: &collections::Folder) -> String {
 /// Names what a folder delete would lose: books with their progress, and other
 /// files such as PDFs and Kindle books. An empty tree says so instead of "0 books".
 pub(super) fn folder_delete_message(name: &str, contents: &files::Contents) -> String {
-    if contents.books == 0 && contents.other_files == 0 {
-        return match contents.folders {
-            0 => format!("The empty folder “{name}” will be removed from this device."),
-            1 => format!("“{name}” and the empty folder in it will be removed from this device."),
-            n => format!("“{name}” and the {n} empty folders in it will be removed from this device."),
-        };
-    }
     let mut parts = Vec::new();
     if contents.books > 0 {
         let progress = if contents.books == 1 { "its" } else { "their" };
@@ -114,6 +107,7 @@ pub(super) fn folder_delete_message(name: &str, contents: &files::Contents) -> S
     if contents.other_files > 0 {
         parts.push(counted(contents.other_files, "other file"));
     }
+    parts.push(counted(contents.folders, "physical folder"));
     format!("“{name}” and everything in it will be removed from this device: {}.", parts.join(", "))
 }
 pub(super) fn counted(count: usize, noun: &str) -> String {

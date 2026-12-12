@@ -11,6 +11,7 @@ use crate::ui::widgets::pager::{
 
 pub(super) struct BookLayout {
     title: String,
+    folder: bool,
     theme: Theme,
     collection: Collection,
     pagination: UniversalPagination,
@@ -48,6 +49,7 @@ impl PopupMenu {
         let collection = Collection::new(0x424f4f4b, rows, Bounds::Known(menu.items.len().div_ceil(rows)), 1);
         menu.adaptive = Some(BookLayout {
             title,
+            folder: false,
             theme: t,
             collection,
             pagination: UniversalPagination::new(Variant::Standard),
@@ -64,15 +66,42 @@ impl PopupMenu {
         menu.place_book(&mut text);
         menu
     }
+    /// 60B reuses the same measured capacity and pagination owner as 60A.
+    pub fn folder(
+        items: Vec<(Option<Icon>, String)>,
+        title: String,
+        screen: Rect,
+        top: i32,
+        base: &Theme,
+        swipe: crate::store::PaginationSwipe,
+    ) -> Self {
+        let mut menu = Self::book(items, title, screen, top, base, swipe);
+        menu.adaptive.as_mut().unwrap().folder = true;
+        menu.place_book(&mut crate::gfx::TextRenderer::new());
+        menu
+    }
     fn place_book(&mut self, text: &mut crate::gfx::TextRenderer) {
         let Some(a) = &mut self.adaptive else {
             return;
         };
         let t = &a.theme;
-        let title_style =
-            crate::gfx::TextStyle::new(t.px_f32(17.), crate::gfx::Weight::Medium, crate::gfx::Family::SerifMedium)
-                .leading(22. / 17.)
-                .tracking(-0.015);
+        let title_style = context_title(t, a.folder);
+        let title_h = if a.folder { 24. } else { 22. };
+        let available = if a.landscape { a.screen.h - t.px(2.) } else { a.screen.bottom() - a.top - t.px(1.) };
+        let fixed = t.px(14. + title_h + 8.);
+        let rows = if fixed + self.items.len() as i32 * self.row_h <= available {
+            self.items.len().max(1)
+        } else {
+            ((available - fixed - t.px(44.)) / self.row_h).max(1) as usize
+        };
+        let first = (a.collection.displayed - 1) * self.rows;
+        self.rows = rows;
+        a.collection.reconfigure(0x424f4f4b, 1, rows, Bounds::Known(self.items.len().div_ceil(rows)));
+        if let Some(ticket) =
+            a.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(first / rows + 1))
+        {
+            a.collection.accept(ticket);
+        }
         let w = if a.landscape {
             (text.width(&a.title, title_style).ceil() as i32 + t.px(32.)).clamp(t.px(288.), t.px(336.))
         } else {
@@ -81,7 +110,7 @@ impl PopupMenu {
         let start = (a.collection.displayed - 1) * self.rows;
         let count = (self.items.len() - start).min(self.rows);
         let footer_h = if a.collection.bounds.available() > 1 { t.px(44.) } else { 0 };
-        let fixed = t.px(14. + 22. + 8.);
+        let fixed = t.px(14. + title_h + 8.);
         let h = if a.landscape {
             a.screen.h
         } else {
@@ -89,7 +118,7 @@ impl PopupMenu {
                 .min(a.screen.bottom() - a.top)
         };
         self.rect = Rect::new(a.screen.right() - w, a.screen.bottom() - h, w, h);
-        a.header = Rect::new(self.rect.x + t.px(16.), self.rect.y + t.px(14.), w - t.px(32.), t.px(22.));
+        a.header = Rect::new(self.rect.x + t.px(16.), self.rect.y + t.px(14.), w - t.px(32.), t.px(title_h));
         a.body = Rect::new(a.header.x, a.header.bottom() + t.px(8.), a.header.w, count as i32 * self.row_h);
         a.footer = Rect::new(self.rect.x + t.px(16.), self.rect.bottom() - footer_h, w - t.px(32.), footer_h);
         a.pagination.place(
@@ -176,14 +205,7 @@ impl PopupMenu {
         let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
         local.fill(self.rect, PAPER);
         local.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, DIVIDER);
-        local.line(
-            &a.title,
-            crate::gfx::TextStyle::new(t.px_f32(17.), crate::gfx::Weight::Medium, crate::gfx::Family::SerifMedium)
-                .leading(22. / 17.)
-                .tracking(-0.015),
-            a.header,
-            HAlign::Left,
-        );
+        local.line(&a.title, context_title(t, a.folder), a.header, HAlign::Left);
         let start = (a.collection.displayed - 1) * self.rows;
         for (row, k) in (start..self.items.len().min(start + self.rows)).enumerate() {
             let r = Rect::new(a.body.x, a.body.y + row as i32 * self.row_h, a.body.w, self.row_h);
@@ -195,7 +217,11 @@ impl PopupMenu {
             }
             local.line(
                 &self.items[k].1,
-                t.text(TypeRole::Body).size(t.px_f32(13.)).leading(18. / 13.),
+                t.text(TypeRole::Body).size(t.px_f32(13.)).leading(18. / 13.).gray(if self.enabled[k] {
+                    INK
+                } else {
+                    crate::ui::theme::DISABLED_TEXT
+                }),
                 r.inset_xy(t.px(10.), 0),
                 HAlign::Left,
             );
@@ -209,4 +235,14 @@ impl PopupMenu {
         }
         self.adaptive = Some(a);
     }
+}
+
+fn context_title(t: &Theme, folder: bool) -> crate::gfx::TextStyle {
+    crate::gfx::TextStyle::new(
+        t.px_f32(if folder { 19. } else { 17. }),
+        if folder { crate::gfx::Weight::SemiBold } else { crate::gfx::Weight::Medium },
+        if folder { crate::gfx::Family::Serif } else { crate::gfx::Family::SerifMedium },
+    )
+    .leading(if folder { 24. / 19. } else { 22. / 17. })
+    .tracking(-0.015)
 }

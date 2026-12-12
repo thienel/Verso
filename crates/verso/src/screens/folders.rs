@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::screens::books::ConfirmDelete;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
@@ -49,12 +50,18 @@ fn subfolders(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 /// What the picker does with the folder on screen.
 pub trait FolderTarget {
+    fn reference(&self) -> bool {
+        false
+    }
     /// Whether `folder` can be added, and the note shown above the button.
     fn check(&self, folder: &Path) -> (bool, String);
     /// Saves `folder`. `Ok` carries the toast and closes the picker; `Err`
     /// carries the toast and keeps it open.
     fn add(&mut self, folder: &Path) -> Result<String, String>;
     /// The button's label for `folder`.
+    fn confirmation(&self, _folder: &Path) -> Option<String> {
+        None
+    }
     fn action(&self, _folder: &Path) -> &'static str {
         "Add this folder"
     }
@@ -76,7 +83,7 @@ enum Change {
 impl LibraryFolders {
     /// None when `folder` is listed already (or `VERSO_BOOKS` sets them).
     fn change(&self, folder: &Path) -> Option<Change> {
-        if Store::library_folders_overridden() {
+        if Store::library_folders_overridden() || self.folders.iter().any(|f| f != folder && f.starts_with(folder)) {
             return None;
         }
         if let Some(folders) = with_folder(&self.folders, folder) {
@@ -88,7 +95,35 @@ impl LibraryFolders {
     }
 }
 impl FolderTarget for LibraryFolders {
+    fn reference(&self) -> bool {
+        true
+    }
     fn check(&self, folder: &Path) -> (bool, String) {
+        let reserved = folder.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with('.') || name.to_ascii_lowercase().ends_with(".sdr")
+        });
+        let app = crate::store::storage_root()
+            .and_then(|root| {
+                folder
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(|p| p.components().next())
+                    .map(|c| crate::library::discovery::is_app_folder(&c.as_os_str().to_string_lossy()))
+            })
+            .unwrap_or(false);
+        if reserved || app || folder.starts_with(self.store.root()) {
+            return (false, "Choose a folder outside protected application and reading data.".into());
+        }
+        if !folder.is_absolute()
+            || !std::fs::canonicalize(folder).is_ok_and(|p| p == folder)
+            || std::fs::read_dir(folder).is_err()
+        {
+            return (false, "Choose an accessible physical folder.".into());
+        }
+        if self.folders.iter().any(|f| f != folder && f.starts_with(folder)) {
+            return (false, "This parent contains folders already watched. Choose a separate folder.".into());
+        }
         match self.change(folder) {
             _ if Store::library_folders_overridden() => (false, "Library folders are set by VERSO_BOOKS.".into()),
             Some(Change::Add(_)) => {
@@ -101,19 +136,38 @@ impl FolderTarget for LibraryFolders {
             None => (false, "This folder is already in your library.".into()),
         }
     }
+    fn confirmation(&self, folder: &Path) -> Option<String> {
+        if let Some(Change::Narrow { outer, .. }) = self.change(folder) {
+            Some(format!(
+                "Watch {} instead of {}? Books outside {} will leave Library listings. Files and saved reading data stay on the device.",
+                folder.display(),
+                outer.display(),
+                folder.display()
+            ))
+        } else {
+            None
+        }
+    }
     fn action(&self, folder: &Path) -> &'static str {
         match self.change(folder) {
-            Some(Change::Narrow { .. }) => "Use this folder instead",
+            Some(Change::Narrow { .. }) => "Replace…",
             _ => "Add this folder",
         }
     }
     fn add(&mut self, folder: &Path) -> Result<String, String> {
+        if self.store.library_folders() != self.folders {
+            return Err("Library folders changed. Reopen the picker.".into());
+        }
+        let (eligible, reason) = self.check(folder);
+        if !eligible {
+            return Err(reason);
+        }
         let (folders, toast) = match self.change(folder) {
             Some(Change::Add(folders)) => (folders, format!("Added {}", display_folder(folder))),
             Some(Change::Narrow { folders, .. }) => (folders, format!("Library now uses {}", display_folder(folder))),
             None => return Err("This folder is already in your library.".into()),
         };
-        match self.store.save_library_folders(folders) {
+        match self.store.save_library_folders_checked(&self.folders, folders) {
             Ok(()) => Ok(toast),
             Err(e) => {
                 log::error!("saving library folders: {e:#}");
@@ -125,6 +179,8 @@ impl FolderTarget for LibraryFolders {
 
 pub struct FolderPicker {
     top: TopBar,
+    screen: Rect,
+    reference_back: crate::ui::widgets::IconButton,
     target: Box<dyn FolderTarget>,
     note_text: String,
     root: PathBuf,
@@ -139,12 +195,21 @@ pub struct FolderPicker {
     pager: Pager,
     note: Rect,
     add: Button,
+    confirmation: Option<ConfirmDelete<(PathBuf, crate::library::files::Identity)>>,
+    reference: Option<Theme>,
+    up_button: Button,
+    collection: crate::ui::widgets::pager::collection::Collection,
+    pagination: crate::ui::widgets::pager::universal::UniversalPagination,
+    gesture: crate::ui::widgets::pager::gesture::PaginationGesture,
 }
 
 impl FolderPicker {
     /// Adds a library folder.
     pub fn new(t: &Theme, screen: Rect, store: Store, folders: Vec<PathBuf>) -> Self {
-        Self::with_target(t, screen, Box::new(LibraryFolders { store, folders }))
+        let paths = crate::platform::storage::paths();
+        let root = paths.storage.clone().unwrap_or_else(|| paths.browse_root.clone());
+        let start = paths.storage.clone().unwrap_or_else(|| paths.browse_start.clone());
+        Self::at(t, screen, Box::new(LibraryFolders { store, folders }), root, start)
     }
 
     /// Adds the chosen folder through `target`.
@@ -154,8 +219,26 @@ impl FolderPicker {
     }
 
     pub(crate) fn at(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>, root: PathBuf, start: PathBuf) -> Self {
-        let mut top = TopBar::new("Add folder", true);
+        let reference = target.reference().then(|| {
+            let mut t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            t.top_bar = t.px(44.);
+            t.row = t.px(44.);
+            t.button_h = t.px(44.);
+            t.body = t.body.size(t.px_f32(13.));
+            t.small = t.small.size(t.px_f32(11.));
+            t.title = t.title.size(t.px_f32(20.));
+            t
+        });
+        let t = reference.as_ref().unwrap_or(t);
+        let mut top =
+            TopBar::new(if reference.is_some() { "Add Library folder" } else { "Add folder" }, reference.is_none());
+        if reference.is_some() {
+            top.trailing = t.px(50.);
+            top.border = false;
+        }
         top.place(screen, t);
+        let mut reference_back = crate::ui::widgets::IconButton::new(crate::gfx::Icon::ArrowLeft);
+        reference_back.place(Rect::new(screen.right() - t.px(50.), screen.y, t.px(44.), t.px(44.)));
         let content = screen.split_top(t.top_bar).1.inset_xy(t.margin, 0);
         let path = Rect::new(content.x, content.y + t.mm(2.0), content.w, t.mm(8.0));
         let mut add = Button::new("Add this folder", ButtonKind::Primary);
@@ -168,6 +251,8 @@ impl FolderPicker {
         let start = if start.starts_with(&root) { start } else { root.clone() };
         let mut this = Self {
             top,
+            screen,
+            reference_back,
             target,
             note_text: String::new(),
             root,
@@ -181,6 +266,19 @@ impl FolderPicker {
             pager,
             note,
             add,
+            confirmation: None,
+            reference: reference.clone(),
+            up_button: Button::control("Up", ButtonKind::Text),
+            collection: crate::ui::widgets::pager::collection::Collection::new(
+                0x623B,
+                1,
+                crate::ui::widgets::pager::collection::Bounds::Known(1),
+                1,
+            ),
+            pagination: crate::ui::widgets::pager::universal::UniversalPagination::new(
+                crate::ui::widgets::pager::universal::Variant::Compact,
+            ),
+            gesture: Default::default(),
         };
         this.open(this.current.clone(), t);
         this
@@ -200,18 +298,72 @@ impl FolderPicker {
         }
         self.current = dir;
         self.up = self.current != self.root;
+        if let Some(theme) = &self.reference {
+            let screen = self.screen;
+            let width = screen.w;
+            let bottom = screen.bottom();
+            self.up_button.label =
+                self.current.parent().map(|p| format!("Up to {}", display_folder(p))).unwrap_or_default();
+            self.up_button.place(
+                Rect::new(screen.x + theme.margin, screen.y + theme.px(44.), width - 2 * theme.margin, theme.px(44.)),
+                theme,
+            );
+            let y = screen.y + theme.px(44.) + if self.up { theme.px(44.) } else { 0 };
+            self.path = Rect::new(screen.x + theme.margin, y, width - 2 * theme.margin, theme.px(38.));
+            self.add = Button::control("Add this folder", ButtonKind::Primary);
+            self.add.place(
+                Rect::new(
+                    screen.right() - theme.margin - theme.px(120.),
+                    bottom - theme.px(48.),
+                    theme.px(120.),
+                    theme.px(38.),
+                ),
+                theme,
+            );
+            self.add.place_with_hit(
+                self.add.rect(),
+                Rect::new(self.add.rect().x, bottom - theme.px(54.), theme.px(120.), theme.px(44.)),
+            );
+            self.note = Rect::new(self.path.x, bottom - theme.px(94.), self.path.w, theme.px(34.));
+            let mut end = bottom - theme.px(60.);
+            let eligible = self.target.check(&self.current).0 && self.error.is_none();
+            if !eligible {
+                end = self.note.y;
+            }
+            let need_pager = self.entries.len() as i32 * theme.px(44.) > end - self.path.bottom();
+            let pager = Rect::new(
+                self.path.x,
+                end - if need_pager { theme.px(44.) } else { 0 },
+                self.path.w,
+                if need_pager { theme.px(44.) } else { 0 },
+            );
+            self.pager.place(pager, theme);
+            self.list_rect = Rect::new(screen.x, self.path.bottom(), width, (pager.y - self.path.bottom()).max(0));
+        }
         let mut rows = Vec::new();
-        if self.up {
+        if self.up && self.reference.is_none() {
             let parent = self.current.parent().unwrap_or(&self.root);
             rows.push(Row::new(format!("Up to {}", display_folder(parent))));
         }
-        rows.extend(
-            self.entries.iter().map(|p| Row::new(p.file_name().unwrap_or_default().to_string_lossy()).chevron()),
-        );
+        rows.extend(self.entries.iter().map(|p| {
+            let mut row = Row::new(p.file_name().unwrap_or_default().to_string_lossy());
+            if self.reference.is_some() {
+                row.icon = Some(crate::gfx::Icon::Folder);
+            } else {
+                row = row.chevron();
+            }
+            row
+        }));
         self.list = List::new(rows);
         self.list.place(self.list_rect, t.row, t.margin);
         let pages = self.list.paging().pages();
         self.pager.set(0, pages);
+        self.collection.reconfigure(
+            0x623B,
+            self.collection.displayed as u64 + 1,
+            self.list.paging().per_page,
+            crate::ui::widgets::pager::collection::Bounds::Known(pages),
+        );
         self.recheck();
     }
 }
@@ -220,15 +372,58 @@ impl FolderPicker {
     /// The button and note for the folder on screen.
     fn recheck(&mut self) {
         (self.add.enabled, self.note_text) = self.target.check(&self.current);
+        self.add.enabled &= self.error.is_none();
         self.add.label = self.target.action(&self.current).to_owned();
+    }
+}
+
+impl FolderPicker {
+    fn commit(&mut self, path: &Path, cx: &mut EventCx) -> Action {
+        match self.target.add(path) {
+            Ok(toast) => {
+                cx.toast(toast, None);
+                Action::Pop
+            }
+            Err(error) => {
+                cx.toast(error, None);
+                self.recheck();
+                Action::None
+            }
+        }
     }
 }
 
 impl Screen for FolderPicker {
     fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
+        let reference = self.reference.clone();
+        let t = reference.as_ref().unwrap_or(cx.theme);
+        let mut hints = Vec::new();
+        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+        let cx = &mut local;
         self.top.draw(cx);
-        cx.line(&display_folder(&self.current), t.body, self.path, HAlign::Left);
+        if self.reference.is_some() {
+            self.reference_back.draw(cx);
+            cx.hline(
+                self.top.rect().bottom(),
+                self.screen.x,
+                self.screen.right(),
+                t.hairline,
+                crate::ui::theme::DIVIDER,
+            );
+            if self.up {
+                cx.line(&self.up_button.label, t.body, self.up_button.rect(), HAlign::Left);
+            }
+        }
+        cx.line(
+            &if self.reference.is_some() { self.current.display().to_string() } else { display_folder(&self.current) },
+            if self.reference.is_some() {
+                t.body.size(t.px_f32(12.)).weight(crate::gfx::Weight::SemiBold)
+            } else {
+                t.body
+            },
+            self.path,
+            HAlign::Left,
+        );
         if let Some(error) = &self.error {
             let rect = Rect::new(self.path.x, self.list_rect.y + t.row, self.path.w, t.row);
             cx.line(error, t.body.gray(INK2), rect, HAlign::Left);
@@ -237,11 +432,65 @@ impl Screen for FolderPicker {
             cx.line("No subfolders", t.body.gray(INK2), rect, HAlign::Left);
         }
         self.list.draw(cx);
-        self.pager.draw(cx);
-        cx.paragraph(&self.note_text, t.small.gray(INK2), self.note, HAlign::Left);
+        if self.reference.is_some() {
+            self.pagination.place(
+                crate::ui::widgets::pager::universal::Placement {
+                    owner: self.pager.rect(),
+                    parent: self.list_rect,
+                    screen: self.screen,
+                    centered: false,
+                },
+                &self.collection,
+                t,
+                cx.text,
+            );
+            self.pagination.draw(cx, &self.collection);
+        } else {
+            self.pager.draw(cx);
+        }
+        if self.reference.is_none() || !self.add.enabled {
+            cx.paragraph(&self.note_text, t.small.gray(INK2), self.note, HAlign::Left);
+        }
+        if self.reference.is_some() {
+            cx.hline(
+                self.screen.bottom() - t.px(60.),
+                self.screen.x,
+                self.screen.right(),
+                t.hairline,
+                crate::ui::theme::DIVIDER,
+            );
+        }
         self.add.draw(cx);
+        if let Some(confirm) = &self.confirmation {
+            confirm.draw(cx);
+        }
     }
 
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        let rect = |r: Rect| [r.x, r.y, r.w, r.h];
+        serde_json::json!({"screen":"FolderPicker","path":self.current,"eligible":self.add.enabled,"note":self.note_text,"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
+    }
+    fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if self.reference.is_none() || !self.collection.expanded {
+            return false;
+        }
+        if let Some(intent) = self.pagination.input(input, &self.collection) {
+            match intent {
+                crate::ui::widgets::pager::universal::Intent::Navigate(n) => {
+                    if let Some(ticket) = self.collection.navigate(n) {
+                        self.collection.accept(ticket);
+                        self.list.page = self.collection.displayed - 1;
+                    }
+                }
+                crate::ui::widgets::pager::universal::Intent::Collapse => self.collection.collapse(),
+                crate::ui::widgets::pager::universal::Intent::Invalid(error) => cx.toast(error, None),
+                _ => {}
+            }
+        }
+        cx.redraw();
+        true
+    }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
         if let Some(page) = self.pager.on_key(key) {
             self.list.page = page;
@@ -252,22 +501,78 @@ impl Screen for FolderPicker {
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
-        if self.top.on_gesture(&g) {
+        if let Some(confirm) = &mut self.confirmation {
+            if let Some(accepted) = confirm.on_gesture(&g) {
+                let confirm = self.confirmation.take().unwrap();
+                if accepted {
+                    if let Err(e) = confirm.target.1.validate() {
+                        cx.toast(format!("Cannot replace: {e:#}"), None);
+                    } else {
+                        return self.commit(&confirm.target.0, cx);
+                    }
+                }
+            }
+            return Action::None;
+        }
+        if (self.reference.is_some() && self.reference_back.on_gesture(&g)) || self.top.on_gesture(&g) {
             return Action::Pop;
         }
-        if let Gesture::Swipe { dir, from, .. } = g
+        if let Some(theme) = self.reference.clone() {
+            if self.up && self.up_button.on_gesture(&g) {
+                let parent = self.current.parent().unwrap_or(&self.root).to_owned();
+                self.open(parent, &theme);
+                return Action::None;
+            }
+            let screen = self.screen;
+            let intent = self.pagination.on_gesture(&g, &self.collection, screen, &theme);
+            match intent {
+                Some(crate::ui::widgets::pager::universal::Intent::Open) => {
+                    self.collection.open();
+                    return Action::None;
+                }
+                Some(crate::ui::widgets::pager::universal::Intent::Collapse) => {
+                    self.collection.collapse();
+                    return Action::None;
+                }
+                Some(crate::ui::widgets::pager::universal::Intent::Consumed) => return Action::None,
+                _ => {}
+            }
+            let navigation = if let Some(crate::ui::widgets::pager::universal::Intent::Navigate(n)) = intent {
+                Some(n)
+            } else {
+                match self.gesture.on_gesture(
+                    &g,
+                    self.collection.gesture_owner(self.list_rect),
+                    crate::store::PaginationSwipe::Both,
+                ) {
+                    crate::ui::widgets::pager::gesture::Outcome::Navigate(s) => Some(s.into()),
+                    _ => None,
+                }
+            };
+            if let Some(n) = navigation {
+                if let Some(ticket) = self.collection.navigate(n) {
+                    self.collection.accept(ticket);
+                    self.list.page = self.collection.displayed - 1;
+                }
+                return Action::None;
+            }
+        }
+        if self.reference.is_none()
+            && let Gesture::Swipe { dir, from, .. } = g
             && self.list_rect.contains(from)
             && let Some(page) = self.pager.on_swipe(dir)
         {
             self.list.page = page;
             return Action::None;
         }
-        if let Some(PagerEvent::Changed(page)) = self.pager.on_gesture(&g) {
+        if self.reference.is_none()
+            && let Some(PagerEvent::Changed(page)) = self.pager.on_gesture(&g)
+        {
             self.list.page = page;
             return Action::None;
         }
         if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(&g) {
-            let next = match (self.up, i) {
+            let next = match (self.up && self.reference.is_none(), i) {
                 (true, 0) => self.current.parent().map_or_else(|| self.root.clone(), Path::to_path_buf),
                 (up, i) => self.entries[i - usize::from(up)].clone(),
             };
@@ -275,18 +580,24 @@ impl Screen for FolderPicker {
             return Action::None;
         }
         if self.add.on_gesture(&g) {
-            return match self.target.add(&self.current) {
-                Ok(toast) => {
-                    cx.toast(toast, None);
-                    Action::Pop
+            if let Some(message) = self.target.confirmation(&self.current) {
+                match crate::library::files::Identity::read(&self.current) {
+                    Ok(identity) => {
+                        self.confirmation = Some(ConfirmDelete::with_action(
+                            cx.theme,
+                            cx.screen,
+                            (self.current.clone(), identity),
+                            "Replace watched folder",
+                            message,
+                            "Replace",
+                            crate::gfx::Icon::Folder,
+                        ))
+                    }
+                    Err(e) => cx.toast(format!("Cannot replace: {e:#}"), None),
                 }
-                Err(toast) => {
-                    cx.toast(toast, None);
-                    // Show why, e.g. the folder was added meanwhile.
-                    self.recheck();
-                    Action::None
-                }
-            };
+            } else {
+                return self.commit(&self.current.clone(), cx);
+            }
         }
         Action::None
     }
@@ -327,28 +638,98 @@ mod tests {
         assert!(!picker.up);
         let names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
         assert_eq!(names, ["books", "documents"], "sorted, folders only, no hidden ones");
-        assert!(picker.add.enabled, "the root itself would absorb documents");
+        assert!(!picker.add.enabled, "Add cannot silently absorb watched children");
         picker.open(root.join("documents"), &t);
         let doc_names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
-        assert_eq!(doc_names.len(), 2, "up row and Tolkien only, no symlinked folder: {doc_names:?}");
-        assert_eq!(doc_names[1], "Tolkien");
+        assert_eq!(doc_names.len(), 1, "Tolkien only; Up has its own full target: {doc_names:?}");
+        assert_eq!(doc_names[0], "Tolkien");
         picker.open(root.join("documents"), &t);
         assert!(!picker.add.enabled, "a library folder");
         picker.open(root.join("documents/Tolkien"), &t);
-        assert!(picker.add.enabled && picker.add.label == "Use this folder instead", "inside a library folder");
+        assert!(picker.add.enabled && picker.add.label == "Replace…", "inside a library folder");
         assert!(
             matches!(library.change(&picker.current), Some(Change::Narrow { folders, .. }) if folders == [root.join("documents/Tolkien")])
         );
         picker.open(root.join("books"), &t);
         let names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
-        assert_eq!(names.len(), 3, "up row, then A and b: {names:?}");
-        assert!(names[0].starts_with("Up to ") && names[1] == "A" && names[2] == "b");
+        assert_eq!(names, ["A", "b"]);
         assert!(
             matches!(library.change(&picker.current), Some(Change::Add(f)) if f == [root.join("documents"), root.join("books")])
         );
         picker.open(root.join("missing"), &t);
         assert!(picker.error.is_some() && picker.entries.is_empty());
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    #[test]
+    fn confirmed_root_narrowing_is_atomic_stale_safe_and_preserves_files_and_data() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = std::fs::canonicalize(temp.path())?;
+        let parent = root.join("Books");
+        let child = parent.join("Fiction");
+        let other = root.join("Other");
+        std::fs::create_dir_all(&child)?;
+        std::fs::create_dir(&other)?;
+        std::fs::write(parent.join("outside.epub"), b"physical sentinel")?;
+        let store = Store::at(root.join("state"));
+        store.save_library_folders(vec![parent.clone(), other.clone()])?;
+        store.save_book("saved-id", &crate::store::BookState { progress: 6700, ..Default::default() })?;
+        let mut target = LibraryFolders { store: store.clone(), folders: store.library_folders() };
+        assert!(!target.check(&root).0);
+        assert!(!target.check(&parent).0);
+        assert!(target.check(&child).0);
+        let confirmation = target.confirmation(&child).unwrap();
+        assert!(
+            confirmation.contains(&parent.display().to_string()) && confirmation.contains(&child.display().to_string())
+        );
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648));
+        let mut picker = FolderPicker::at(
+            &t,
+            screen,
+            Box::new(LibraryFolders { store: store.clone(), folders: target.folders.clone() }),
+            root.clone(),
+            child.clone(),
+        );
+        let mut toast = None;
+        let mut forced = Vec::new();
+        let mut redraw = false;
+        let mut swipe = None;
+        let cx = &mut EventCx {
+            theme: &t,
+            screen,
+            now: std::time::Instant::now(),
+            toast: &mut toast,
+            forced: &mut forced,
+            needs_redraw: &mut redraw,
+            swipe: &mut swipe,
+            battery: None,
+            dark: false,
+        };
+        {
+            let p = picker.add.rect().center();
+            picker.on_gesture(Gesture::Down(p), cx);
+            picker.on_gesture(Gesture::Tap(p), cx);
+            assert!(picker.confirmation.is_some());
+            assert_eq!(store.library_folders(), [parent.clone(), other.clone()]);
+            let p = picker.confirmation.as_ref().unwrap().cancel.rect().center();
+            picker.on_gesture(Gesture::Down(p), cx);
+            picker.on_gesture(Gesture::Tap(p), cx);
+            assert_eq!(store.library_folders(), [parent.clone(), other.clone()]);
+        }
+        // A watch-list revision invalidates the old confirmation's target.
+        store.save_library_folders(vec![parent.clone()])?;
+        assert!(target.add(&child).is_err());
+        target.folders = store.library_folders();
+        target.add(&child).map_err(anyhow::Error::msg)?;
+        assert_eq!(store.library_folders().as_slice(), std::slice::from_ref(&child));
+        assert!(parent.join("outside.epub").exists());
+        assert_eq!(store.book("saved-id").progress, 6700);
+        // Failure to persist keeps the old list and all physical data.
+        std::fs::rename(store.root().join("settings.json"), store.root().join("settings.saved"))?;
+        std::fs::create_dir(store.root().join("settings.json"))?;
+        assert!(store.save_library_folders_checked(std::slice::from_ref(&child), vec![other]).is_err());
+        assert_eq!(store.library_folders(), [child]);
+        assert!(parent.join("outside.epub").exists());
         Ok(())
     }
 }

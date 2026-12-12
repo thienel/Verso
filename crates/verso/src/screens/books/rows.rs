@@ -124,9 +124,11 @@ impl Books {
             cx.hline(cell.bottom() - t.hairline, cell.x, cell.right(), t.hairline, LINE);
             (INK, INK2)
         };
-        let ticked = self.selection.as_ref().is_some_and(|s| !s.carrying);
-        let left = cell.x + if ticked { t.px(24.) } else { 0 };
-        let inner = Rect::new(left, cell.y, (cell.right() - left).max(0), cell.h);
+        let left = cell.x;
+        let selectable = self.selection.as_ref().is_some_and(|s| !s.carrying)
+            && self.folders.get(i).is_none_or(|p| !self.folder_protected(p));
+        let inner =
+            Rect::new(left, cell.y, (cell.right() - left - if selectable { t.px(24.) } else { 0 }).max(0), cell.h);
         let one_line = true;
         // Targets are built only while selecting, the only time ticks draw.
         let selecting = self.selection.is_some();
@@ -147,7 +149,12 @@ impl Books {
         let Some(target) = target else { return };
         // The tick's badge sits in the row's left, centred on it.
         let size = t.mm(4.4);
-        let front = Rect::new(cell.x + t.mm(PAD_MM) - t.mm(1.0), cell.center().y - size / 2 - t.mm(1.0), size, size);
+        let front = Rect::new(
+            cell.right() - size - t.mm(PAD_MM) - t.mm(1.0),
+            cell.center().y - size / 2 - t.mm(1.0),
+            size,
+            size,
+        );
         self.draw_tick(cx, target, cell, front);
     }
 

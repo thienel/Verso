@@ -6,6 +6,77 @@ use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
 
+/// Execution receipt for an existing physical entry. No symlink or changed
+/// inode may acquire the authority of a previously selected entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    path: PathBuf,
+    canonical: PathBuf,
+    directory: bool,
+    #[cfg(unix)]
+    key: (u64, u64),
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+}
+impl Identity {
+    pub fn read(path: &Path) -> Result<Self> {
+        let meta = std::fs::symlink_metadata(path).context("The source no longer exists")?;
+        ensure!(!meta.file_type().is_symlink(), "Symbolic links are not eligible");
+        let canonical = std::fs::canonicalize(path)?;
+        ensure!(canonical == path, "The physical path has changed");
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            path: path.to_owned(),
+            canonical,
+            directory: meta.is_dir(),
+            #[cfg(unix)]
+            key: (meta.dev(), meta.ino()),
+            size: if meta.is_dir() { 0 } else { meta.len() },
+            modified: if meta.is_dir() { None } else { meta.modified().ok() },
+        })
+    }
+    pub fn validate(&self) -> Result<()> {
+        ensure!(Self::read(&self.path)? == *self, "The selected entry has changed");
+        Ok(())
+    }
+}
+
+/// Reused by native management callers immediately before touching disk.
+/// Selection protects roots and ancestors; destinations may be a watched root.
+pub fn watched_path(path: &Path, roots: &[PathBuf], source: bool) -> Result<()> {
+    let identity = Identity::read(path)?;
+    ensure!(roots.iter().any(|root| path.starts_with(root)), "Choose a folder inside Library roots");
+    if source {
+        ensure!(!roots.iter().any(|root| root.starts_with(path)), "Library roots and ancestors are protected");
+    }
+    for root in roots.iter().filter(|root| path.starts_with(root)) {
+        ensure!(Identity::read(root)?.directory, "A Library root is unavailable");
+    }
+    ensure!(source || identity.directory, "Choose a destination folder");
+    Ok(())
+}
+
+/// Collapse overlapping selections without changing caller order.
+pub fn unique_items<T>(items: Vec<T>, path: impl Fn(&T) -> PathBuf, folder: impl Fn(&T) -> bool) -> Vec<T> {
+    let covered: Vec<_> = items.iter().filter(|item| folder(item)).map(|item| path(item).to_owned()).collect();
+    let mut seen = std::collections::HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| {
+            let p = path(item);
+            !covered.iter().any(|parent| &p != parent && p.starts_with(parent)) && seen.insert(p.to_owned())
+        })
+        .collect()
+}
+
+/// The existing folder naming operation, shared with the Library worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NameOperation {
+    Create(PathBuf),
+    Rename(PathBuf),
+}
+
 const WINDOWS_RESERVED: [char; 8] = ['\\', ':', '*', '?', '"', '<', '>', '|'];
 
 /// The longest name the Kindle's storage takes, in bytes.
@@ -30,7 +101,7 @@ fn folder_name(name: &str) -> Result<&str> {
     ensure!(!name.is_empty(), "Enter a folder name");
     ensure!(!name.starts_with('.'), "Names cannot begin with a dot");
     check_name(name)?;
-    ensure!(!name.ends_with(".sdr"), "Names ending in .sdr are reserved for reading data");
+    ensure!(!name.to_ascii_lowercase().ends_with(".sdr"), "Names ending in .sdr are reserved for reading data");
     Ok(name)
 }
 
@@ -59,9 +130,6 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf> {
 
 pub fn rename_folder(path: &Path, name: &str) -> Result<PathBuf> {
     let parent = path.parent().context("Cannot rename a library root")?;
-    if path.file_name().is_some_and(|old| old == name.trim()) {
-        return Ok(path.to_owned());
-    }
     let name = folder_name(name)?;
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -69,22 +137,32 @@ pub fn rename_folder(path: &Path, name: &str) -> Result<PathBuf> {
         Err(e) => return Err(e).context("Couldn't rename folder"),
     };
     ensure!(meta.is_dir(), "This is no longer a folder");
+    if path.file_name().is_some_and(|old| old == name) {
+        return Ok(path.to_owned());
+    }
     let target = parent.join(name);
     if same_entry(&meta, &target) {
         // Only the case changes, on case-insensitive storage (the Kindle's
         // FAT): the new name finds this folder, and renaming straight to it
         // leaves the name as it was. Go through a free name in between.
-        let between = parent.join(format!("{name}.renaming"));
-        ensure!(std::fs::symlink_metadata(&between).is_err(), "That name is already taken");
-        std::fs::rename(path, &between).context("Couldn't rename folder")?;
-        if let Err(e) = std::fs::rename(&between, &target) {
-            let _ = std::fs::rename(&between, path);
+        let between = next_free_name(parent, std::ffi::OsStr::new("Verso renaming"), false)?;
+        rename_free(path, &between).context("Couldn't rename folder")?;
+        if let Err(e) = rename_free(&between, &target) {
+            if let Err(rollback) = rename_free(&between, path) {
+                return Err(IncompleteMove {
+                    target: between,
+                    message: format!(
+                        "Couldn't finish the case-only rename: {e}; couldn't restore the original name: {rollback}"
+                    ),
+                }
+                .into());
+            }
             return Err(e).context("Couldn't rename folder");
         }
         return Ok(target);
     }
     let target = validate_name(parent, name)?;
-    std::fs::rename(path, &target).context("Couldn't rename folder")?;
+    rename_free(path, &target).context("Couldn't rename folder")?;
     Ok(target)
 }
 
@@ -140,6 +218,66 @@ pub fn count_contents(path: &Path, text_files: &TextFiles) -> Result<Contents> {
     Ok(result)
 }
 
+/// Confirmation captures every physical entry, including hidden entries and
+/// sidecars. Execution refuses changed contents and asks for a fresh preview.
+type PhysicalEntry = (PathBuf, bool, u64, Option<std::time::SystemTime>, u64, u64);
+#[derive(Clone, Debug)]
+pub struct DeleteReceipt {
+    roots: Vec<PathBuf>,
+    items: Vec<DeleteItem>,
+    entries: Vec<PhysicalEntry>,
+}
+impl DeleteReceipt {
+    pub fn capture(items: Vec<DeleteItem>, roots: Vec<PathBuf>) -> Result<Self> {
+        let mut receipt = Self { roots, items, entries: Vec::new() };
+        fn walk(path: &Path, entries: &mut Vec<PhysicalEntry>) -> Result<()> {
+            let meta = std::fs::symlink_metadata(path)?;
+            #[cfg(unix)]
+            let (device, inode) = {
+                use std::os::unix::fs::MetadataExt;
+                (meta.dev(), meta.ino())
+            };
+            #[cfg(not(unix))]
+            let (device, inode) = (0, 0);
+            entries.push((path.to_owned(), meta.is_dir(), meta.len(), meta.modified().ok(), device, inode));
+            if meta.is_dir() {
+                for entry in std::fs::read_dir(path)? {
+                    walk(&entry?.path(), entries)?;
+                }
+            }
+            Ok(())
+        }
+        for item in &receipt.items {
+            watched_path(item.path(), &receipt.roots, true)?;
+            match item {
+                DeleteItem::Book { .. } => ensure!(item.path().is_file(), "The book has changed"),
+                DeleteItem::Folder(_) => ensure!(item.path().is_dir(), "The folder has changed"),
+            }
+            walk(item.path(), &mut receipt.entries)?;
+            if let DeleteItem::Book { path, .. } = item
+                && let Some(data) = book_data(path)?
+            {
+                walk(&data.dir, &mut receipt.entries)?;
+                for entry in std::fs::read_dir(path.parent().context("Missing source parent")?)? {
+                    let sibling = entry?.path();
+                    if sibling != *path && sidecar(&sibling) == data.dir {
+                        walk(&sibling, &mut receipt.entries)?;
+                    }
+                }
+            }
+        }
+        receipt.entries.sort_by(|a, b| a.0.cmp(&b.0));
+        receipt.entries.dedup();
+        Ok(receipt)
+    }
+    pub fn validate(&self, roots: Vec<PathBuf>) -> Result<()> {
+        ensure!(roots == self.roots, "Library roots changed; confirm deletion again");
+        let fresh = Self::capture(self.items.clone(), roots)?;
+        ensure!(fresh.entries == self.entries, "Folder contents changed; confirm deletion again");
+        Ok(())
+    }
+}
+
 /// What a folder delete removed. `remove_dir_all` can stop partway, so a
 /// failed delete still lists the indexed books whose files are already gone.
 #[derive(Debug)]
@@ -147,6 +285,7 @@ pub struct Deletion {
     /// Ids and paths of the removed books; their reading state is gone too.
     pub books: Vec<(String, PathBuf)>,
     pub error: Option<anyhow::Error>,
+    pub state_errors: Vec<String>,
 }
 
 /// Result of deleting one book file, its KOReader sidecar and its reading state.
@@ -157,6 +296,7 @@ pub struct BookDeletion {
     pub changes: Vec<super::PathChange>,
     /// The book is gone, but removing its KOReader `.sdr` sidecar failed.
     pub sidecar_error: Option<anyhow::Error>,
+    pub state_error: Option<anyhow::Error>,
 }
 
 /// Deletes a book file, its KOReader sidecar and its reading state; annotations
@@ -175,14 +315,15 @@ pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion>
     if let Some(e) = &sidecar_error {
         log::warn!("deleting sidecar of {}: {e:#}", path.display());
     }
-    if let Err(e) = store.remove_book(id) {
+    let state_error = store.remove_book(id).err();
+    if let Some(e) = &state_error {
         log::warn!("removing reading state of {}: {e}", path.display());
     }
     let mut changes = vec![super::PathChange::Remove(path.to_owned())];
     if let Some(parent) = path.parent().filter(|p| is_empty(p)) {
         changes.push(super::PathChange::AddEmpty(parent.to_owned()));
     }
-    Ok(BookDeletion { changes, sidecar_error })
+    Ok(BookDeletion { changes, sidecar_error, state_error })
 }
 
 /// The caller removes the returned books from its view; covers belong to the
@@ -200,12 +341,11 @@ pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deleti
         })
         .map(|b| (b.id.clone(), b.path.clone()))
         .collect();
-    for (id, _) in &books {
-        if let Err(e) = store.remove_book(id) {
-            log::warn!("removing deleted book state {id}: {e}");
-        }
-    }
-    Deletion { books, error }
+    let state_errors = books
+        .iter()
+        .filter_map(|(id, _)| store.remove_book(id).err().map(|e| format!("Reading state {id}: {e:#}")))
+        .collect();
+    Deletion { books, error, state_errors }
 }
 
 /// A batch uses filesystem paths captured by the confirmation; it never deletes
@@ -228,8 +368,9 @@ impl DeleteItem {
 }
 
 pub fn selection_contents(items: &[DeleteItem], text_files: &TextFiles) -> Result<Contents> {
+    let items = unique_items(items.to_vec(), |i| i.path().to_owned(), |i| matches!(i, DeleteItem::Folder(_)));
     let mut total = Contents::default();
-    for item in items {
+    for item in &items {
         match item {
             DeleteItem::Book { .. } => total.books += 1,
             DeleteItem::Folder(path) => {
@@ -246,20 +387,23 @@ pub fn selection_contents(items: &[DeleteItem], text_files: &TextFiles) -> Resul
 #[derive(Default)]
 pub struct BatchDeletion {
     pub deleted: usize,
+    pub remaining: Vec<DeleteItem>,
     pub removed_books: Vec<String>,
     pub changes: Vec<super::PathChange>,
     pub errors: Vec<String>,
     /// Deleted books whose KOReader sidecar stayed behind. Like a single book
     /// delete, these count as deleted: the book itself is gone.
     pub sidecar_errors: Vec<String>,
+    pub state_errors: Vec<String>,
 }
 /// Continue after failures and return one index batch, including books already
 /// removed by a partially failed folder deletion. Parents are checked only after
 /// all items, so deleting their last children keeps them visible immediately.
 pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Store) -> BatchDeletion {
+    let items = unique_items(items.to_vec(), |i| i.path().to_owned(), |i| matches!(i, DeleteItem::Folder(_)));
     let mut result = BatchDeletion::default();
     let mut parents = std::collections::BTreeSet::new();
-    for item in items {
+    for item in &items {
         let path = item.path();
         if let Some(parent) = path.parent() {
             parents.insert(parent.to_owned());
@@ -276,13 +420,14 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
                     }
                     // The worker retries this for every removed book.
                     if let Err(e) = store.remove_book(id) {
-                        log::warn!("removing reading state of {}: {e:#}", path.display());
+                        result.state_errors.push(format!("Reading state {id}: {e:#}"));
                     }
                     None
                 }
             },
             DeleteItem::Folder(path) => {
                 let deletion = delete_folder(path, index, store);
+                result.state_errors.extend(deletion.state_errors);
                 result.removed_books.extend(deletion.books.iter().map(|(id, _)| id.clone()));
                 if deletion.error.is_none() {
                     result.changes.push(super::PathChange::Remove(path.clone()));
@@ -304,6 +449,9 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
             }
         };
         if let Some(error) = error {
+            if std::fs::symlink_metadata(path).is_ok() {
+                result.remaining.push(item.clone());
+            }
             result.errors.push(format!("{}: {error:#}", path.display()));
         } else {
             result.deleted += 1;
@@ -319,7 +467,7 @@ pub enum ClashChoice {
     Skip,
     KeepBoth,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MoveItem {
     Book(PathBuf),
     Folder(PathBuf),
@@ -462,6 +610,18 @@ fn rename_checked(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 /// Move the book and KOReader data together. Never copy across filesystems.
+#[derive(Debug)]
+pub struct IncompleteMove {
+    pub target: PathBuf,
+    pub message: String,
+}
+impl std::fmt::Display for IncompleteMove {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}. Current path: {}", self.message, self.target.display())
+    }
+}
+impl std::error::Error for IncompleteMove {}
+
 pub fn move_book(path: &Path, destination: &Path, choice: Option<ClashChoice>) -> Result<MoveOutcome> {
     move_book_with(path, destination, choice, rename_free)
 }
@@ -497,13 +657,16 @@ fn move_book_with(
             Ok(outcome)
         }
         // Keep the book with the files that did move rather than split them twice.
-        Err(DataError::Stranded(error)) => bail!("{error:#}. The book is at {}", target.display()),
+        Err(DataError::Stranded(error)) => {
+            Err(IncompleteMove { target: target.clone(), message: format!("{error:#}") }.into())
+        }
         Err(DataError::Restored(error)) => {
             if let Err(rollback) = rename(target, path) {
-                bail!(
-                    "Couldn't move KOReader data: {error:#}; couldn't restore book: {rollback}. Book is at {}",
-                    target.display()
-                );
+                return Err(IncompleteMove {
+                    target: target.clone(),
+                    message: format!("Couldn't move KOReader data: {error:#}; couldn't restore book: {rollback}"),
+                }
+                .into());
             }
             bail!("Couldn't move KOReader data; book restored: {error:#}");
         }
@@ -1042,7 +1205,7 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert!(error.to_string().contains("The book is at"), "{error:#}");
+        assert!(error.to_string().contains("Current path:"), "{error:#}");
         assert!(dest.join("Book.epub").is_file() && dest.join("Book.sdr/metadata.epub.lua").is_file());
 
         // An unreadable sidecar stops the move before anything changes.
@@ -1063,5 +1226,72 @@ mod tests {
         let mut names = std::fs::read_dir(dir)?.map(|e| Ok(e?.file_name())).collect::<Result<Vec<_>>>()?;
         names.sort();
         Ok(names)
+    }
+}
+
+#[cfg(test)]
+mod management_tests {
+    use super::*;
+
+    #[test]
+    fn execution_receipts_reject_replacements_roots_aliases_and_changed_hidden_contents() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("Library");
+        let source = root.join("Source");
+        std::fs::create_dir_all(&source)?;
+        std::fs::write(source.join("notes.bin"), b"not a supported book")?;
+        std::fs::create_dir(source.join("Only.sdr"))?;
+        std::fs::write(source.join(".hidden"), b"hidden")?;
+        let roots = vec![root.clone()];
+        assert!(watched_path(&root, &roots, true).is_err());
+        assert!(watched_path(temp.path(), &roots, true).is_err());
+        assert!(watched_path(&source, &roots, true).is_ok());
+        let items = vec![DeleteItem::Folder(source.clone())];
+        let receipt = DeleteReceipt::capture(items.clone(), roots.clone())?;
+        receipt.validate(roots.clone())?;
+        assert!(receipt.validate(vec![source.clone()]).is_err());
+        std::fs::write(source.join(".hidden"), b"changed hidden contents")?;
+        assert!(receipt.validate(roots.clone()).is_err());
+        assert!(source.join("notes.bin").exists(), "invalidating confirmation performs no deletion");
+        let source_id = Identity::read(&source)?;
+        std::fs::rename(&source, root.join("Original"))?;
+        std::fs::create_dir(&source)?;
+        assert!(source_id.validate().is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("Original"), root.join("Alias"))?;
+            assert!(watched_path(&root.join("Alias"), &roots, true).is_err());
+        }
+        let contents = count_contents(&root.join("Original"), &TextFiles::default())?;
+        assert_eq!(contents.books, 0);
+        assert_eq!(contents.other_files, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn overlapping_delete_counts_and_utf8_names_use_physical_entries() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let folder = root.join("Folder");
+        std::fs::create_dir(&folder)?;
+        let file = folder.join("Book.epub");
+        std::fs::write(&file, b"book")?;
+        let items = vec![
+            DeleteItem::Book { id: "id".into(), path: file },
+            DeleteItem::Folder(folder.clone()),
+            DeleteItem::Folder(folder),
+        ];
+        let contents = selection_contents(&items, &TextFiles::default())?;
+        assert_eq!((contents.books, contents.folders), (1, 1));
+        assert!(validate_name(root, &"é".repeat(128)).is_err());
+        assert!(validate_name(root, &("é".repeat(127) + "x")).is_ok());
+        for name in ["", "   ", ".dot", "reserved.SDR", "bad/name", "bad\\name", "bad\nname"] {
+            assert!(validate_name(root, name).is_err(), "{name:?}");
+        }
+        assert!(
+            rename_folder(&root.join("Vanished"), "Vanished").is_err(),
+            "unchanged names still require a real source"
+        );
+        Ok(())
     }
 }

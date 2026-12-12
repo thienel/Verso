@@ -107,6 +107,8 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
         // Cancel keeps everything.
         books.open_menu("0".into(), Point::new(600, 600), &t);
         tap_menu_action(&mut books, "Delete…", cx);
+        books.run_pending_work(cx);
+        wait_deleting(&mut books, cx);
         assert!(books.confirm().is_some());
         let cancel = books.confirm().unwrap().cancel.rect().center();
         tap(&mut books, cancel, cx);
@@ -114,8 +116,12 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
         // Delete removes the file and reading state, and the view updates at once.
         books.open_menu("0".into(), Point::new(600, 600), &t);
         tap_menu_action(&mut books, "Delete…", cx);
+        books.run_pending_work(cx);
+        wait_deleting(&mut books, cx);
         let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
+        books.run_pending_work(cx);
+        wait_deleting(&mut books, cx);
         assert!(books.confirm().is_none());
         assert!(!file.exists());
         assert_eq!(store.book("0").progress, 0);
@@ -176,16 +182,19 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.start_name(NameOperation::Create(parent.clone()), &t);
         books.on_text_input(&TextInput::Insert("Lost".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
+        wait_deleting(&mut books, cx);
         assert!(!parent.join("Lost").exists());
         books.overlay = None;
         books.start_name(NameOperation::Create(books.navigation.folder.clone().unwrap()), cx.theme);
         assert!(books.name_sheet().is_some());
         books.on_text_input(&TextInput::Insert(".hidden".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
+        wait_deleting(&mut books, cx);
         assert!(!books.name_sheet().unwrap().error.is_empty());
         books.on_text_input(&TextInput::Clear, cx);
         books.on_text_input(&TextInput::Insert("Old".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
+        wait_deleting(&mut books, cx);
         assert!(books.name_sheet().is_none());
         let old = library.join("Old");
         assert!(books.collections.folders.contains_key(&old), "new zero-book folder stays out of the main collection");
@@ -195,6 +204,7 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.on_text_input(&TextInput::Clear, cx);
         books.on_text_input(&TextInput::Insert("New".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
+        wait_deleting(&mut books, cx);
         let new = library.join("New");
         assert!(new.exists() && !old.exists());
         assert_eq!(books.navigation.folder, Some(new.clone()));
@@ -202,7 +212,7 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.apply_pending(cx);
         assert!(books.index.empty_folders.contains(&new));
         assert!(!books.index.empty_folders.contains(&old));
-        let revision = books.changes.last().unwrap().0;
+        let revision = books.index_revision;
         let acknowledged = books.index.clone();
         books.pending = Some(Snapshot { index: acknowledged, revision, ..Default::default() });
         books.apply_pending(cx);
@@ -211,12 +221,14 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         let queued = books.changes.len();
         books.start_name(NameOperation::Rename(new.clone()), &t);
         books.on_text_input(&TextInput::Submit, cx);
+        wait_deleting(&mut books, cx);
         assert!(books.name_sheet().is_none() && books.changes.len() == queued);
         // Reuse Old after rename. An acknowledged snapshot must keep it.
         books.start_name(NameOperation::Create(library.clone()), &t);
         books.on_text_input(&TextInput::Insert("Old".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
-        let revision = books.changes.last().unwrap().0;
+        wait_deleting(&mut books, cx);
+        let revision = books.index_revision;
         books.pending = Some(Snapshot { index: books.index.clone(), revision, ..Default::default() });
         books.apply_pending(cx);
         assert!(books.index.empty_folders.contains(&old));
@@ -247,7 +259,8 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         assert_eq!(books.navigation.folder, Some(library.clone()));
         assert!(books.collections.folders.contains_key(&old), "new zero-book folder stays out of the main collection");
         // Once the index and a worker Home both carry the edits, drop them.
-        let latest = books.changes.last().unwrap().0;
+        let latest = books.index_revision;
+        books.changes = vec![(latest, PathChange::AddEmpty(old.clone()))];
         books.worker_home_revision = latest - 1;
         books.pending = Some(Snapshot { index: books.index.clone(), revision: latest, ..Default::default() });
         books.apply_pending(cx);
@@ -343,19 +356,22 @@ fn delete_messages_and_folder_subtitles_name_what_is_inside() {
         selection::selection_delete_message(&files::Contents { books, folders, other_files }, has_folders)
     };
     for (message, expected) in [
-        (folder(0, 0, 0), "The empty folder “Tolkien” will be removed from this device."),
-        (folder(0, 1, 0), "“Tolkien” and the empty folder in it will be removed from this device."),
-        (folder(0, 3, 0), "“Tolkien” and the 3 empty folders in it will be removed from this device."),
+        (folder(0, 0, 0), "“Tolkien” and everything in it will be removed from this device: 0 physical folders."),
+        (folder(0, 1, 0), "“Tolkien” and everything in it will be removed from this device: 1 physical folder."),
+        (folder(0, 3, 0), "“Tolkien” and everything in it will be removed from this device: 3 physical folders."),
         (
             folder(1, 0, 0),
-            "“Tolkien” and everything in it will be removed from this device: 1 book and its reading progress.",
+            "“Tolkien” and everything in it will be removed from this device: 1 book and its reading progress, 0 physical folders.",
         ),
         (
             folder(12, 2, 3),
             "“Tolkien” and everything in it will be removed from this device: \
-                 12 books and their reading progress, 3 other files.",
+                 12 books and their reading progress, 3 other files, 2 physical folders.",
         ),
-        (folder(0, 1, 1), "“Tolkien” and everything in it will be removed from this device: 1 other file."),
+        (
+            folder(0, 1, 1),
+            "“Tolkien” and everything in it will be removed from this device: 1 other file, 1 physical folder.",
+        ),
         (selection(1, 0, 0, false), "1 book and its reading progress will be removed from this device."),
         (selection(3, 0, 0, false), "3 books and their reading progress will be removed from this device."),
         (

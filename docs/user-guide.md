@@ -150,18 +150,19 @@ also skips the folders of apps that live there (`extensions`, `koreader`,
 `verso`, `system`, `fonts` and a few more) so their files never show up as
 books.
 
-**Settings → Library → Library folders** lists these folders, along with any
-other folders where books were found. Each shows its number of books and a
-switch. Switching a folder off hides its books without deleting any files or
-reading progress. When a switched-on folder holds other listed folders, as the
-whole Kindle storage does, they show as on too. Switching one of them off
-switches the wider folder off and keeps the others on. To add another folder,
-tap **Add folder** and open the folder you want. You can also open a folder
-inside one of your library folders and tap **Use this folder instead**. The
-library then shows only that folder's books. This is how you narrow a library
-that was set to the whole Kindle storage. Books sitting loose at the top of the
-Kindle's storage, outside any folder, aren't shown; setup and Library folders
-tell you when there are some.
+**Settings → Library & Home** lists the watched Library folders. Removing a
+folder changes only Library coverage: physical files, reading data and annotations
+stay on the device. At least one accessible watched folder must remain.
+**Add Library folder** opens the shared physical folder picker. Duplicate roots
+are disabled. Choosing a child of a watched folder asks you to confirm **Replace**,
+naming both paths and the books that will leave Library listings. Other watched
+folders stay unchanged. Adding a parent of watched folders is blocked.
+
+The same page controls the Empty folders shelf, series badges, Solid or Dotted
+progress, progress by book length, the Home recent-books shelf and Home progress
+information. Show empty folders starts Off when no preference was saved.
+**Rescan Library** checks the filesystem; the top-bar Refresh action redraws the
+E-Ink screen.
 
 If a library folder is renamed, moved or deleted, for example from a
 computer, Verso can no longer find it. When that leaves your library empty,
@@ -285,20 +286,43 @@ Long-press a book or folder for its action menu:
   *Unpin from Home* (up to four books; *Mark finished* keeps a pin, while *Mark
   did not finish* and *Remove from Home* clear it), *Remove from Home*,
   *Select*, *Move* or *Delete…*. Deleting a book removes the file along with
-  its reading state, cached cover and KOReader `.sdr` folder.
+  its reading state and cached cover. Applicable KOReader sidecar data is removed;
+  data shared with another format of the same book is kept. Verso annotations stay.
 - **Folders:** view *Details*, search inside the folder, mark all its books
   finished or unfinished, create or rename folders, *Select*, *Move* or
   *Delete…*. Before deleting a folder, Verso tells you how many folders and
   books are inside. Your library's top-level folders can't be selected, moved,
   renamed or deleted.
 
-**Select** lets you tick several items, even on different pages, and then
-**Move** or **Delete…** them. **Select all** ticks everything.
+**Select** keeps the existing collection layout and lets you choose complete
+items across pages, including eligible Empty folders. **Select all** covers the
+whole collection; **Clear all** clears it. Main and Empty folders paging remain
+independent. Contextual Move, Delete and Cancel controls replace Home/Library
+navigation. Selecting an item never opens a book.
 
-**Move** carries items to another folder: go to that folder and tap **Paste**.
-If an item has the same name as one already there, choose **Skip** or **Keep
-both**; **Apply to all** uses the same answer for the rest. Moving keeps each
-book's reading position and its `.sdr` folder.
+**Move** carries the selection while you browse physical folders. Books stay
+visible with opening disabled, and empty destination folders remain available
+when their normal shelf is hidden. The header shows the carried count and current
+path. **Paste here** becomes available after the worker validates the destination;
+source parents, protected roots, missing folders and destinations inside a moving
+folder are excluded. Names never silently overwrite or merge an existing file.
+Choose **Skip** or **Keep both** for a collision. **Apply to all conflicts** starts
+Off for each operation. Keep both preserves the extension and chooses a free
+suffixed name. Cancel leaves completed moves in place. An incomplete operation
+reports its actual result and retains unresolved items for another explicit Paste.
+Supported moves preserve reading identity, metadata, bookmarks and annotations.
+
+Every deletion asks for confirmation. Folder and batch previews distinguish
+supported books, physical folders and other visible files; hidden folder contents
+and applicable sidecars are also included. Zero supported books does not establish
+an empty physical folder. Changed entries or watched roots invalidate confirmation.
+Partial results retain recoverable items and require a fresh confirmation to retry.
+
+New folder and Rename have one explicit panel action outside the shared keyboard.
+Names are trimmed, limited to 255 UTF-8 bytes, and checked for reserved names,
+invalid characters and real filesystem collisions. Only physical folders can be
+renamed. Recoverable errors keep the entered draft. A failed Library save offers
+Retry saving without repeating a filesystem operation that already completed.
 
 ---
 

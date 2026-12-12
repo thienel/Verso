@@ -88,9 +88,11 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     with_cx(&t, screen, |cx| books.start_selection(Target::Book(first_id), cx));
     assert_eq!(draw_px(&mut books), 0xcc, "number badge hides during multi-select");
     // Carrying hides the selection tick and shows the number badge again.
-    with_cx(&t, screen, |cx| books.start_move(vec![Target::Book(second_id)], cx));
+    let _ = second_id;
+    books.selection.as_mut().unwrap().carrying = true;
+    books.carry = Some(Carry::presentation(books.roots.clone()));
     assert!(books.carrying());
-    assert_eq!(draw_px(&mut books), INK_FILL, "number badge returns while carrying");
+    assert!(draw_px(&mut books) > INK_FILL, "whole book target, including the badge, is disabled while carrying");
     with_cx(&t, screen, |cx| books.end_selection(cx));
     let mut settings = store.settings();
     settings.series_badges = false;

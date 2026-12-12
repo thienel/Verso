@@ -412,23 +412,31 @@ impl Books {
             (Some(Icon::Info), "Details".into()),
             (Some(Icon::Search), "Search in this folder".into()),
             mark_all,
+            (Some(Icon::FolderPlus), "New folder…".into()),
             (Some(Icon::SquareCheck), "Select".into()),
             (Some(Icon::FolderInput), "Move".into()),
-            (Some(Icon::FolderPlus), "New folder…".into()),
             (Some(Icon::Pencil), "Rename…".into()),
             (Some(Icon::Trash), "Delete…".into()),
         ];
-        let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
-        let mut menu = PopupMenu::open(items, anchor, area, t);
+        let v = crate::ui::layout::ReferenceViewport::new(self.screen);
+        let mut menu = PopupMenu::folder(
+            items,
+            collections::name(&path),
+            self.screen,
+            v.rect(0., 92., 0., 0.).y,
+            t,
+            self.store.settings().pagination_swipe,
+        );
         let protected = self.folder_protected(&path);
         menu.set_enabled(3, !ids.is_empty());
-        menu.set_enabled(4, !protected);
+        menu.set_enabled(4, self.folder_creatable(&path));
         menu.set_enabled(5, !protected);
-        menu.set_enabled(6, self.folder_creatable(&path));
+        menu.set_enabled(6, !protected);
         menu.set_enabled(7, !protected);
         menu.set_enabled(8, !protected);
         self.overlay = Some(Overlay::Menu(Target::Folder(path), menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
+        self.browsing.empty_grid.on_gesture(&Gesture::Cancel(anchor));
     }
     pub(super) fn folder_details(&mut self, path: &std::path::Path, t: &Theme) {
         let count = self.collections.folders.get(path).map_or(0, |f| f.count);
@@ -450,44 +458,98 @@ impl Books {
     }
     pub(super) fn submit_name(&mut self, cx: &mut EventCx) {
         let Some(Overlay::Name(sheet)) = &self.overlay else { return };
-        let operation = sheet.operation.clone();
-        let name = sheet.field.value().to_owned();
-        let result = match &operation {
-            NameOperation::Create(parent) => {
-                if !self.folder_creatable(parent) {
-                    return;
-                }
-                files::create_folder(parent, &name)
+        if sheet.working {
+            return;
+        }
+        if sheet.pending_save {
+            self.library.rescan();
+            if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+                sheet.error = "Retrying Library save…".into();
             }
-            NameOperation::Rename(path) => {
-                if self.folder_protected(path) {
-                    return;
-                }
-                files::rename_folder(path, &name)
+            self.finish_name_save(cx);
+            cx.redraw();
+            return;
+        }
+        let Some(identity) = sheet.identity.clone() else {
+            if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+                sheet.error = "This folder no longer exists".into();
             }
+            cx.redraw();
+            return;
+        };
+        let request = DeleteOperation::Name {
+            operation: sheet.operation.clone(),
+            name: sheet.field.value().to_owned(),
+            identity,
+        };
+        if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+            sheet.working = true;
+            sheet.error = "Saving…".into();
+            sheet.submit.enabled = false;
+            sheet.cancel.enabled = false;
+        }
+        self.request_delete(request);
+        cx.redraw();
+    }
+    pub(super) fn apply_name(
+        &mut self,
+        result: anyhow::Result<PathBuf>,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+        cx: &mut EventCx,
+    ) {
+        let message = if matches!(&self.overlay, Some(Overlay::Name(s)) if matches!(s.operation, NameOperation::Create(_)))
+        {
+            "Folder created"
+        } else {
+            "Folder renamed"
         };
         match result {
-            // An unchanged name: nothing moved, so there is nothing to rescan.
-            Ok(path) if matches!(&operation, NameOperation::Rename(from) if *from == path) => {
-                self.overlay = None;
-                cx.redraw();
-            }
-            Ok(path) => {
-                let (changes, message) = match operation {
-                    NameOperation::Create(_) => (self.library.add_empty_folder(path), "Folder created"),
-                    NameOperation::Rename(from) => (self.library.move_paths(vec![(from, path)]), "Folder renamed"),
-                };
-                self.overlay = None;
+            Ok(_) => {
                 self.apply_changes(changes, cx);
-                cx.toast(message, None);
+                if let Some(error) = save_error {
+                    if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+                        sheet.pending_save = true;
+                        sheet.working = false;
+                        sheet.error = error;
+                        sheet.submit.label = "Retry saving".into();
+                        sheet.submit.content_padding(0);
+                        sheet.submit.enabled = true;
+                        sheet.cancel.enabled = true;
+                        sheet.keyboard.visible = false;
+                        sheet.field.focused = false;
+                    }
+                } else {
+                    self.overlay = None;
+                    cx.toast(message, None);
+                }
+                cx.redraw();
             }
             Err(e) => {
-                let Some(Overlay::Name(sheet)) = &mut self.overlay else { unreachable!() };
-                sheet.error = format!("{e:#}");
-                sheet.field.focused = true;
-                sheet.keyboard.visible = true;
+                if !changes.is_empty() {
+                    self.apply_changes(changes, cx);
+                }
+                if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+                    if let Some(incomplete) = e.downcast_ref::<files::IncompleteMove>() {
+                        sheet.operation = NameOperation::Rename(incomplete.target.clone());
+                        sheet.identity = files::Identity::read(&incomplete.target).ok();
+                    }
+                    sheet.working = false;
+                    sheet.error = format!("{e:#}");
+                    sheet.submit.enabled = true;
+                    sheet.cancel.enabled = true;
+                }
                 cx.redraw();
             }
+        }
+    }
+    pub(super) fn finish_name_save(&mut self, cx: &mut EventCx) {
+        if matches!(&self.overlay,Some(Overlay::Name(sheet)) if sheet.pending_save)
+            && self.library.check_mutations_saved().is_ok()
+        {
+            self.overlay = None;
+            cx.toast("Folder change saved", None);
+            cx.redraw();
         }
     }
     /// Applies queued edits to this view. A Home delete before browsing leaves
@@ -503,6 +565,11 @@ impl Books {
             if let PathChange::Move(from, to) = change {
                 self.navigation.move_path(from, to);
             }
+        }
+        if self.browsing_ready
+            && let Some(revision) = changes.iter().map(|(r, _)| *r).max()
+        {
+            self.index_revision = self.index_revision.max(revision);
         }
         self.changes.extend(changes);
         if self.browsing_ready {
@@ -528,7 +595,7 @@ impl Books {
         if self.folder_protected(&path) {
             return;
         }
-        let mut confirm = ConfirmDelete::new(
+        let mut confirm = ConfirmDelete::management(
             cx.theme,
             self.screen,
             ConfirmRequest::CountItem(Target::Folder(path)),
@@ -541,7 +608,11 @@ impl Books {
     pub(super) fn request_delete(&mut self, operation: DeleteOperation) {
         self.delete_seq = self.delete_seq.wrapping_add(1);
         self.pending_deletes.push_back(self.delete_seq);
-        self.library.delete_files(DeleteRequest { seq: self.delete_seq, operation });
+        let receipt = match &self.overlay {
+            Some(Overlay::Confirm(c)) => c.receipt.clone(),
+            _ => None,
+        };
+        self.library.delete_files(DeleteRequest { seq: self.delete_seq, operation, receipt });
     }
     pub(super) fn count_delete_target(&mut self, request: ConfirmRequest) {
         let text_files = self.store.settings().text_files();
@@ -561,14 +632,37 @@ impl Books {
         }
         self.pending_deletes.pop_front();
         match result {
-            DeleteResult::Contents { result, .. } => self.apply_delete_contents(result, cx),
-            DeleteResult::Folder { path, parent_empty, deletion, .. } => {
-                self.apply_folder_delete(path, parent_empty, deletion, cx)
+            DeleteResult::Destination { path, result, .. } => self.apply_destination(path, result, cx),
+            DeleteResult::Named { result, changes, save_error, .. } => self.apply_name(result, changes, save_error, cx),
+            DeleteResult::Moved { result, changes, save_error, .. } => self.apply_move(result, changes, save_error, cx),
+            DeleteResult::Rejected { error, .. } => {
+                if self.mutation_waiting() {
+                    self.apply_move(Err(anyhow::anyhow!(error)), Vec::new(), None, cx);
+                } else if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+                    sheet.working = false;
+                    sheet.submit.enabled = true;
+                    sheet.cancel.enabled = true;
+                    sheet.error = error;
+                } else {
+                    self.overlay = None;
+                    cx.toast(error, None);
+                }
+                cx.redraw();
             }
-            DeleteResult::Selection { item_count, result, .. } => self.apply_selection_delete(item_count, result, cx),
+            DeleteResult::Contents { result, .. } => self.apply_delete_contents(result, cx),
+            DeleteResult::Folder { path, deletion, changes, save_error, .. } => {
+                self.apply_folder_delete(path, deletion, changes, save_error, cx)
+            }
+            DeleteResult::Selection { item_count, result, changes, save_error, .. } => {
+                self.apply_selection_delete(item_count, result, changes, save_error, cx)
+            }
         }
     }
-    fn apply_delete_contents(&mut self, result: anyhow::Result<files::Contents>, cx: &mut EventCx) {
+    fn apply_delete_contents(
+        &mut self,
+        result: anyhow::Result<(files::Contents, files::DeleteReceipt)>,
+        cx: &mut EventCx,
+    ) {
         let request = match &self.overlay {
             Some(Overlay::Confirm(confirm))
                 if confirm.working
@@ -578,8 +672,8 @@ impl Books {
             }
             _ => return,
         };
-        let contents = match result {
-            Ok(contents) => contents,
+        let (contents, receipt) = match result {
+            Ok(preview) => preview,
             Err(e) => {
                 self.overlay = None;
                 cx.redraw();
@@ -600,6 +694,17 @@ impl Books {
             _ => unreachable!("only folders and selections have their contents counted"),
         };
         let Some(Overlay::Confirm(confirm)) = &mut self.overlay else { return };
+        let message = format!(
+            "{message}\n\nHidden folder contents and applicable KOReader sidecars are removed. Verso annotations are kept."
+        );
+        let has_folders = match &request {
+            ConfirmRequest::Item(Target::Folder(_)) => true,
+            ConfirmRequest::Selection(targets) => targets.iter().any(|t| matches!(t, Target::Folder(_))),
+            _ => false,
+        };
+        let folders = contents.folders + usize::from(matches!(&request, ConfirmRequest::Item(Target::Folder(_))));
+        confirm.impact = Some((contents.books, folders, contents.other_files, has_folders));
+        confirm.receipt = Some(receipt);
         confirm.finish_counting(request, message);
         cx.redraw();
     }
@@ -635,7 +740,14 @@ impl Books {
             }
         }
     }
-    fn apply_folder_delete(&mut self, path: PathBuf, parent_empty: bool, deletion: files::Deletion, cx: &mut EventCx) {
+    fn apply_folder_delete(
+        &mut self,
+        path: PathBuf,
+        deletion: files::Deletion,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+        cx: &mut EventCx,
+    ) {
         let closed = self
             .overlay
             .take_if(|o| {
@@ -647,11 +759,11 @@ impl Books {
         }
         match deletion.error {
             None => {
-                let mut changes = self.library.remove_paths(vec![path.clone()]);
-                if parent_empty && let Some(parent) = path.parent() {
-                    changes.extend(self.library.add_empty_folder(parent.to_owned()));
-                }
                 self.apply_changes(changes, cx);
+                if let Some(error) = save_error {
+                    cx.toast(error, None);
+                    return;
+                }
                 cx.toast(format!("Deleted “{}”", collections::name(&path)), None);
             }
             Some(e) => {
@@ -659,7 +771,6 @@ impl Books {
                 // gone now; the rescan settles subfolders and the rest.
                 let removed = deletion.books.len();
                 if removed > 0 {
-                    let changes = self.library.remove_paths(deletion.books.into_iter().map(|(_, p)| p).collect());
                     self.apply_changes(changes, cx);
                 } else if closed {
                     cx.redraw();
@@ -687,9 +798,15 @@ impl Books {
                 return;
             }
         };
+        if let Some(error) = &deletion.state_error {
+            cx.toast(format!("Book removed, but reading-state cleanup failed: {error:#}"), None);
+        }
         let changes = self.library.change_paths(deletion.changes);
         self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
+        if deletion.state_error.is_some() {
+            return;
+        }
         let title = crate::gfx::isolate_bidi(&book.metadata.title);
         cx.toast(
             match deletion.sidecar_error {
