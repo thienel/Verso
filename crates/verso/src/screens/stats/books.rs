@@ -363,26 +363,27 @@ impl BooksTab {
             metric_area.columns(3, 0)
         };
         for (i, ((value, label), r)) in cells.iter().zip(metric_slots).enumerate() {
+            let value_h = t.px(if wide && i > 0 { 24. } else { 30. });
             cx.line(
                 value,
                 serif(t, if wide && i > 0 { 18. } else { 22. }, Weight::Medium),
-                Rect { h: t.px(30.), ..r },
+                Rect { h: value_h, ..r },
                 if wide { HAlign::Left } else { HAlign::Center },
             );
             cx.line(
                 label,
                 sans(t, 10., Weight::Regular).gray(INK2),
-                Rect { y: r.y + t.px(30.), h: t.px(20.), ..r },
+                Rect { y: r.y + value_h, h: t.px(20.), ..r },
                 if wide { HAlign::Left } else { HAlign::Center },
             );
         }
         let dates = Rect::new(content.x, metric_area.bottom(), identity_w, t.px(if wide { 28. } else { 24. }));
         let first = b.first_read.map_or("—".into(), long_date);
-        let last = b.finished_dates.last().or(b.last_read.as_ref()).copied().map_or("—".into(), long_date);
-        let date_label = format!(
-            "First read {first} · {} {last}",
-            if b.finished_dates.is_empty() { "Last read" } else { "Last finished" }
-        );
+        let ever_finished = b.finished || !b.finished_dates.is_empty();
+        let last =
+            if ever_finished { b.finished_dates.last().copied() } else { b.last_read }.map_or("—".into(), long_date);
+        let date_label =
+            format!("First read {first} · {} {last}", if ever_finished { "Last finished" } else { "Last read" });
         if wide {
             cx.line(
                 &format!("First read {first}"),
@@ -391,7 +392,7 @@ impl BooksTab {
                 HAlign::Left,
             );
             cx.line(
-                &format!("{} {last}", if b.finished_dates.is_empty() { "Last read" } else { "Last finished" }),
+                &format!("{} {last}", if ever_finished { "Last finished" } else { "Last read" }),
                 sans(t, 10., Weight::Regular).gray(INK2),
                 Rect { y: dates.y + t.px(14.), h: t.px(14.), ..dates },
                 HAlign::Left,

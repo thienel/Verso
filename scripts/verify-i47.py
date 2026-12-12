@@ -92,7 +92,7 @@ for value in [0,480]:
 # Real malformed file -> partial; no user data touched.
 partial=clone('partial');(partial/'stats/2025.json').write_text('broken')
 r=run('partial',opening(),partial);assert r['health']=='Partial'and 'incomplete'in r['status']
-unavailable=clone('unavailable');(unavailable/'stats/2026.json').write_text('broken');(unavailable/'stats/books.json').write_text('broken')
+unavailable=clone('unavailable');shutil.rmtree(unavailable/'stats');(unavailable/'stats').write_text('Unreadable history directory fixture')
 r=run('unavailable',opening(),unavailable);assert r['health']=='Unavailable'
 empty=clone('empty');(empty/'stats/2026.json').write_text(json.dumps({'version':1,'sessions':[]}));(empty/'stats/books.json').write_text(json.dumps({'version':1,'seeded':True,'books':{}}))
 r=run('empty',opening(),empty);assert r['health']=='Complete'and r['overview']['secs']==0
