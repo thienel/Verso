@@ -116,9 +116,9 @@ assert turned['presented']['page']>origin['presented']['page']and turned['overla
 # Home and Library share the incumbent caller restoration owner.
 for library in [False,True]:
  suffix='library'if library else'home'
- home=run('caller-home')
+ home=run('caller-seed-'+suffix)
  before_steps=tap(home['navigation']['library'])if library else[]
- before=run('caller-'+suffix,before_steps)
+ before=run('caller-'+suffix,before_steps)if library else home
  drawer_steps=before_steps+['--swipe','600,10,600,700']
  drawer=run('caller-drawer-'+suffix,drawer_steps)
  settings=next(x['rect']for x in drawer['drawer']['tiles']if x['id']=='settings')
@@ -128,6 +128,7 @@ for library in [False,True]:
  restored=run('caller-close-'+suffix,enter+point(338/360,22/480))
  assert restored['screen']==before['screen']and restored['drawer']and not restored['settings_drawer_origin'],restored
  if library: assert restored['library']['page']==before['library']['page']and restored['library']['browse']==before['library']['browse']
+assert len({case['name']for case in REPORT['cases']})==len(REPORT['cases'])
 assert SHA==hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 (OUT/'evidence.json').write_text(json.dumps(REPORT,indent=2)+'\n')
 print('PASS',len(REPORT['cases']),'production scenarios',OUT)
