@@ -554,6 +554,46 @@ mod tests {
     }
 
     #[test]
+    fn home_progress_aliases_keep_real_owner_current_context_and_result_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(300);
+        for (mode, value) in ["Page position", "Pages left", "Time left"].iter().enumerate() {
+            store.update_settings(|s| s.home_progress_mode = mode).unwrap();
+            let entries = index(&t, SCREEN, &env(&store));
+            for query in ["page", "page position", "pages left", "time left"] {
+                let entry = find(&entries, query)
+                    .into_iter()
+                    .map(|i| &entries[i])
+                    .find(|e| e.name == "Home progress")
+                    .expect("semantic alias");
+                assert_eq!((entry.page, entry.row), (PageId::Library, Some("progress")));
+                assert!(entry.sub().contains(value));
+            }
+        }
+        // A later result collection survives opening its real owner, return and rotation.
+        let initial = SettingsSearch::restore(&t, SCREEN, env(&store), "p", 1);
+        let home = initial.results.iter().position(|&i| initial.index[i].name == "Home progress").unwrap();
+        let page = home / (initial.per * initial.columns.len()) + 1;
+        assert!(page > 1, "exercise a later result page");
+        let mut search = SettingsSearch::restore(&t, SCREEN, env(&store), "p", page);
+        let before = search.shown();
+        let target = search.result_rect(home - search.first());
+        let (Action::Push(owner), _) = tap(&mut search, &t, SCREEN, target) else {
+            panic!("visible result opens owner")
+        };
+        assert_eq!(owner.name(), "Library & Home");
+        let mut redraw = false;
+        with_cx(&t, SCREEN, &mut redraw, |cx| search.on_return(cx));
+        assert_eq!(search.query, "p");
+        assert_eq!(search.pages.collection.displayed, page);
+        assert_eq!(search.shown(), before);
+        let mut state = RelayoutState::default();
+        search.relayout_state(&mut state);
+        assert_eq!(state.settings, [SettingsScreen::SearchState { query: "p".into(), page }]);
+    }
+
+    #[test]
     fn hidden_rows_are_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
