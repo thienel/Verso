@@ -5,6 +5,7 @@ use super::*;
 
 impl Books {
     pub(super) fn open_library(&mut self, cx: &mut EventCx) {
+        self.restore_contextual_library(cx.theme);
         self.end_selection(cx);
         self.home_active = false;
         self.prepare_browsing();
@@ -27,6 +28,7 @@ impl Books {
         if let Some(saved) = self.browsing.saved_navigation.take() {
             self.navigation = saved;
         }
+        self.restore_contextual_library(cx.theme);
         self.home_active = true;
         self.reset_home_page();
         self.refresh(cx.theme);
@@ -502,4 +504,40 @@ pub(super) fn relayout_stack_from(
         screens.push(Box::new(setup.with_open_book(open)));
     }
     screens
+}
+
+impl Books {
+    pub(super) fn restore_contextual_library(&mut self, _t: &Theme) {
+        if let Some(choices) = self.browsing.contextual_choices.take() {
+            if let Some(saved) = self.browsing.saved_navigation.take() {
+                self.navigation = saved;
+            }
+            self.sort = choices.sort;
+            self.view = choices.view;
+            self.warm_seq = self.warm_seq.wrapping_add(1);
+            self.choices_unsaved = false;
+        }
+    }
+    pub(super) fn enter_contextual_library(
+        &mut self,
+        destination: library::collections::LibraryDestination,
+        cx: &mut EventCx,
+    ) {
+        self.restore_contextual_library(cx.theme);
+        self.end_selection(cx);
+        self.prepare_browsing();
+        self.browsing.saved_navigation = Some(self.navigation.clone());
+        self.browsing.contextual_choices = Some(Choices { sort: self.sort, view: self.view });
+        self.navigation = self
+            .navigation
+            .contextual(destination, self.collections.single_root(&self.roots).map(std::path::Path::to_owned));
+        self.home_active = false;
+        self.search = None;
+        self.search_action.icon = Icon::Search;
+        self.pager.page = 0;
+        self.reset_empty_page();
+        self.refresh(cx.theme);
+        self.sync_scanning_dots(cx.now);
+        cx.refresh(self.screen, RefreshMode::Clean);
+    }
 }

@@ -16,6 +16,7 @@ pub mod discovery;
 pub mod epub;
 pub mod fb2;
 pub mod files;
+pub mod finished;
 pub mod format;
 pub mod genres;
 pub mod groups;

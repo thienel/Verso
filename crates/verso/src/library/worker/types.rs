@@ -298,6 +298,14 @@ pub(super) enum SleepCoverRequest {
 
 #[derive(Default)]
 pub(super) struct Shared {
+    pub(super) finished_seq: u64,
+    pub(super) finished_request: Option<FinishedRequest>,
+    pub(super) finished_reply: Option<FinishedReply>,
+    pub(super) publication: u64,
+    pub(super) status_generation: u64,
+    pub(super) query_partial: bool,
+    pub(super) query_cached: bool,
+    pub(super) query_status: Status,
     pub(super) stop: bool,
     pub(super) requested: bool,
     /// Counts [`Worker::rescan`] calls; see [`Status::rescan`].
@@ -425,6 +433,7 @@ impl Channel {
             && state.changes.is_empty()
             && state.mark_finished_requests.is_empty()
             && state.delete_requests.is_empty()
+            && state.finished_request.is_none()
             && state.sleep_cover_request.is_none()
             && state.roots.is_none()
             && state.text_files.is_none()
@@ -434,6 +443,7 @@ impl Channel {
         if !state.changes.is_empty()
             || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
+            || state.finished_request.is_some()
             || state.sleep_cover_request.is_some()
             || state.roots.is_some()
             || state.text_files.is_some()
@@ -446,6 +456,7 @@ impl Channel {
             || !state.changes.is_empty()
             || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
+            || state.finished_request.is_some()
             || state.sleep_cover_request.is_some()
             || state.roots.is_some()
             || state.text_files.is_some()
@@ -460,6 +471,7 @@ impl Channel {
             && state.changes.is_empty()
             && state.mark_finished_requests.is_empty()
             && state.delete_requests.is_empty()
+            && state.finished_request.is_none()
             && state.sleep_cover_request.is_none()
             && state.stretch_covers.is_none()
         {
@@ -473,6 +485,7 @@ impl Channel {
             || !state.changes.is_empty()
             || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
+            || state.finished_request.is_some()
             || state.sleep_cover_request.is_some()
             || state.stretch_covers.is_some()
     }
@@ -483,6 +496,9 @@ impl Channel {
     pub(super) fn content(&self, snapshot: Snapshot) {
         let current = Arc::new(snapshot.index.clone());
         let mut state = self.lock();
+        state.publication = state.publication.wrapping_add(1);
+        state.query_partial = snapshot.partial;
+        state.query_cached = snapshot.cached;
         state.current = Some(current);
         // A replaced, unconsumed publication already has a pending wake.
         let wake = state.latest.replace(snapshot).is_none();
@@ -499,7 +515,14 @@ impl Channel {
         self.waker.wake();
     }
     pub(super) fn status(&self, status: Status) {
-        if self.lock().status.replace(status).is_none() {
+        let mut state = self.lock();
+        if state.query_status != status {
+            state.status_generation = state.status_generation.wrapping_add(1);
+        }
+        state.query_status = status.clone();
+        let wake = state.status.replace(status).is_none();
+        drop(state);
+        if wake {
             self.waker.wake();
         }
     }

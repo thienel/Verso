@@ -428,7 +428,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
 }
 
 #[test]
-fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
+fn finished_v2_retains_undo_dismissal_and_home_without_trusting_cached_next() {
     use crate::geom::Point;
     let theme = Theme::for_dpi(150);
     let name = "end-sheet";
@@ -476,7 +476,7 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     r.after_present();
     let Overlay::End(sheet) = &r.overlay else { panic!("the sheet opens") };
     let (undo, _, next) = sheet.buttons();
-    assert!(next.is_some(), "the folder has a next book");
+    assert!(next.is_none(), "legacy next-in-folder is not verified Finished V2 eligibility");
     assert_eq!(r.next_book.as_ref().map(|b| b.metadata.title.as_str()), Some("The Book 10"));
     let marked = saved_state(&mut r);
     assert!(marked.finished && marked.status_at > 0);
@@ -510,17 +510,13 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     });
     assert!(matches!(r.overlay, Overlay::None) && r.shown.as_ref().unwrap().number == 3);
     assert!(saved_state(&mut r).finished);
-    // Next closes the book and opens the next one in the folder.
+    // A cached next-in-folder cannot bypass the new checked Library query.
     place(&mut r, 4);
-    let (_, _, next) = open(&mut r);
-    let mut action = Action::None;
-    test_cx(&theme, |cx| {
-        r.on_gesture(Gesture::Down(next.unwrap().center()), cx);
-        action = r.on_gesture(Gesture::Tap(next.unwrap().center()), cx);
-    });
-    assert!(matches!(action, Action::Pop));
-    assert!(matches!(r.take_leave(), Leave::Next(book) if book.path == folder.join("Book 10.epub")));
-    assert!(matches!(r.take_leave(), Leave::Back), "asked once");
+    let (_, home, next) = open(&mut r);
+    assert!(next.is_none());
+    tap_at(&mut r, &theme, home.center());
+    assert!(matches!(r.take_leave(), Leave::Home));
+    assert!(r.store.book("book").finished);
     drop(r);
 
     // The last book in the folder: no Next, and Home goes home.
@@ -826,5 +822,142 @@ fn a_shared_lifecycle_retry_saves_without_inventing_an_application_exit() -> any
     assert!(r.shown.is_some());
     drop(r);
     std::fs::remove_dir_all(path.parent().unwrap())?;
+    Ok(())
+}
+
+#[test]
+fn finished_card_retry_retains_exact_destination_and_revalidates_before_closing() -> anyhow::Result<()> {
+    for deleted in [false, true] {
+        let name = if deleted { "finished-deleted-retry" } else { "finished-direct-retry" };
+        let (mut r, commands) = end_reader(name, 1, 0, BookState::default());
+        let library = r.store.root().join("Library");
+        std::fs::create_dir_all(&library)?;
+        for i in 0..2 {
+            std::fs::write(
+                library.join(format!("Book {i}.md")),
+                format!("# Book {i}\n\nOriginal lifecycle fixture {i}."),
+            )?;
+        }
+        r.store.save_library_folders(vec![library])?;
+        let worker = r.store.library_worker(crate::platform::Waker::new(|| {}));
+        let until = Instant::now() + Duration::from_secs(5);
+        while worker.scanned().is_none() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        worker.pause(true);
+        let current = worker.current().books[0].clone();
+        r.id = current.id.clone();
+        r.persistence = Writer::new(r.store.clone(), r.id.clone(), r.worker.waker());
+        r.book_path = Some(current.path.clone());
+        r.metadata.title = current.metadata.title.clone();
+        r.finished_session.current = Some(current);
+        let theme = Theme::for_dpi(150);
+        r.save_pending = true;
+        test_cx(&theme, |cx| r.step(1, cx));
+        r.after_present();
+        r.flush_position()?;
+        while r.finished_session.reply.as_ref().is_none_or(|v| v.selection.books.is_empty()) {
+            assert!(Instant::now() < until);
+            test_cx(&theme, |cx| {
+                r.on_tick(cx);
+            });
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(r.finished_session.reply.as_ref().unwrap().selection.books.len(), 1);
+        let destination = r.finished_session.reply.as_ref().unwrap().selection.books[0].clone();
+        draw_reader(&mut r, &theme);
+        let Overlay::End(sheet) = &r.overlay else { panic!("Finished") };
+        let tap = sheet.buttons().2.unwrap().center();
+        let block = settings_path(&r).with_extension("json.tmp");
+        std::fs::create_dir_all(&block)?;
+        r.settings.typography.size_pt = 17.;
+        r.settings_save_pending = true;
+        test_cx(&theme, |cx| {
+            r.on_gesture(Gesture::Down(tap), cx);
+            assert!(matches!(r.on_gesture(Gesture::Tap(tap), cx), Action::None));
+        });
+        assert!(
+            matches!(&r.recovery.as_ref().unwrap().intent,recovery::Intent::Close(Leave::Next(b)) if b.id==destination.id)
+        );
+        assert!(r.shown.is_some() && matches!(r.overlay, Overlay::End(_)));
+        assert!(!commands.try_iter().any(|c| matches!(c, Command::Close)));
+        if deleted {
+            std::fs::remove_file(&destination.path)?;
+        }
+        std::fs::remove_dir(&block)?;
+        draw_reader(&mut r, &theme);
+        let retry = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[1].rect().center();
+        test_cx(&theme, |cx| {
+            r.on_gesture(Gesture::Down(retry), cx);
+            assert!(matches!(r.on_gesture(Gesture::Tap(retry), cx), Action::None));
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut popped = false;
+        loop {
+            test_cx(&theme, |cx| {
+                popped |= matches!(r.on_tick(cx), Action::Pop);
+            });
+            if popped || (deleted && r.finished_session.reply.as_ref().is_some_and(|v| v.selection.books.is_empty())) {
+                break;
+            }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if deleted {
+            assert!(!popped && r.shown.is_some() && matches!(r.overlay, Overlay::End(_)));
+            assert!(!commands.try_iter().any(|c| matches!(c, Command::Close)));
+        } else {
+            assert!(matches!(r.take_leave(),Leave::Next(b) if b.id==destination.id));
+            assert_eq!(commands.try_iter().filter(|c| matches!(c, Command::Close)).count(), 1);
+        }
+        let reopened = Store::at(r.store.root());
+        assert!(reopened.book(&r.id).done());
+        assert_eq!(reopened.book(&r.id).position.0, "page-0");
+        assert_eq!(reopened.settings().typography.size_pt, 17.);
+        drop((r, worker));
+        remove_store(name);
+    }
+    Ok(())
+}
+
+#[test]
+fn contextual_finished_exits_keep_exact_typed_destination_through_required_save_failure() -> anyhow::Result<()> {
+    use crate::library::collections::LibraryDestination;
+    for (i, destination) in [
+        LibraryDestination::Root,
+        LibraryDestination::Series("saga".into()),
+        LibraryDestination::Author("author".into()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("finished-context-save-{i}");
+        let (mut r, commands) = end_reader(&name, 1, 0, BookState::default());
+        let theme = Theme::for_dpi(150);
+        test_cx(&theme, |cx| r.step(1, cx));
+        r.after_present();
+        let block = settings_path(&r);
+        std::fs::create_dir_all(&block)?;
+        r.settings_save_pending = true;
+        test_cx(&theme, |cx| {
+            assert!(matches!(r.leave_book(Leave::Library(destination.clone()), cx), Action::None));
+        });
+        assert!(
+            matches!(&r.recovery.as_ref().unwrap().intent,recovery::Intent::Close(Leave::Library(d)) if *d==destination)
+        );
+        assert!(!commands.try_iter().any(|c| matches!(c, Command::Close)));
+        std::fs::remove_dir(&block)?;
+        draw_reader(&mut r, &theme);
+        let retry = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[1].rect().center();
+        test_cx(&theme, |cx| {
+            r.on_gesture(Gesture::Down(retry), cx);
+            assert!(matches!(r.on_gesture(Gesture::Tap(retry), cx), Action::Pop));
+        });
+        assert!(matches!(r.take_leave(),Leave::Library(d) if d==destination));
+        assert!(r.store.book("book").done());
+        drop(r);
+        remove_store(&name);
+    }
     Ok(())
 }

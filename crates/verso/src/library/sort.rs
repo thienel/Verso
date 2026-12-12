@@ -122,7 +122,7 @@ impl Sort {
 
 /// The text a book's title sorts by: its metadata sort name (`Hobbit, The`)
 /// when it has one, else the title. Leading articles are never guessed.
-fn sort_title(m: &super::Metadata) -> &str {
+pub(super) fn sort_title(m: &super::Metadata) -> &str {
     if m.title_sort.trim().is_empty() { &m.title } else { &m.title_sort }
 }
 

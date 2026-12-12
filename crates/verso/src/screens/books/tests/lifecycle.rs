@@ -969,7 +969,7 @@ fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow:
 }
 
 #[test]
-fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyhow::Result<()> {
+fn complete_snapshot_keeps_prelayout_context_without_granting_finished_eligibility() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("next-book-snapshot")?;
     let index = store.library();
     let folder = PathBuf::from("/books/Fiction/Nested");
@@ -1010,7 +1010,10 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
         .as_mut()
         .unwrap()
         .restore_layout_tools(&RelayoutState { reader_finished: true, ..Default::default() }, &t);
-    assert!(books.reader.as_ref().unwrap().finished_next_visible());
+    assert!(
+        !books.reader.as_ref().unwrap().finished_next_visible(),
+        "a cached prelayout candidate is not a checked recommendation"
+    );
     // Rotating the screen from Home (without browsing_ready) preserves next_book
     // on the reopened reader via RelayoutState.
     let mut state = RelayoutState::default();
@@ -1024,8 +1027,8 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
     assert!(rebuilt.is_home() && !rebuilt.browsing_ready);
     assert_eq!(rebuilt.reader.as_ref().unwrap().cached_next_book(), Some(&expected_next));
     assert!(
-        rebuilt.reader.as_ref().unwrap().finished_next_visible(),
-        "restore next context before rebuilding Finished"
+        !rebuilt.reader.as_ref().unwrap().finished_next_visible(),
+        "rotation must query eligibility again instead of trusting cached folder context"
     );
 
     drop(rebuilt);

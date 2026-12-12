@@ -502,6 +502,10 @@ impl Books {
         match leave {
             // The old page stays up until the next book's first page.
             Leave::Next(book) => return self.open_book(*book, cx.theme),
+            Leave::Library(destination) => {
+                self.enter_contextual_library(destination, cx);
+                return;
+            }
             Leave::Home if !self.is_home() => {
                 self.open_home(cx);
                 if self.is_home() {
