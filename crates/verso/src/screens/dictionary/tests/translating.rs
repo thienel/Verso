@@ -20,9 +20,9 @@ fn translate_waits_for_a_language_and_translates_between_the_chosen_ones() {
     let mut text = TextRenderer::new();
     // First use: the choice is in the body, and nothing is sent until it's made.
     let mut lookup = translate_card("renard", &server, &link, None, &t, screen);
-    let compact = 1696 * 54 / 100;
+    let compact = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen)).px(266.);
     draw_hints(&mut lookup, &t, screen, &mut text);
-    assert!(!lookup.busy() && lookup.rect(&t).h == 1696 * 4 / 5);
+    assert!(!lookup.busy() && lookup.rect(&t).h == compact);
     submit(&mut lookup, "un renard", &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     let rows = &lookup.list.as_ref().unwrap().rows;
@@ -173,33 +173,47 @@ fn the_service_switches_on_the_card_once_a_deepl_key_is_saved() {
         };
         tap(&mut lookup, p, &t, screen);
         let row = |label: &str, note: &str| (label.to_string(), note.to_string());
-        assert_eq!(choices(&lookup), [row("Google Translate", "Chosen"), row("DeepL Free", "")]);
+        assert_eq!(
+            choices(&lookup),
+            [row("Google Translate", "Chosen"), row(if key.is_some() { "DeepL Free" } else { "DeepL" }, "")]
+        );
         capture(&mut lookup, &t, screen, "translate-services");
         // Chosen, it translates again at once and is saved for every book.
         let p = lookup.choice_point(1);
         assert!(matches!(tap(&mut lookup, p, &t, screen), Some(LookupEvent::Provider(Provider::DeepL))));
         answered(&mut lookup, &t, screen);
-        assert_eq!(online_text(&lookup, &t), "renard in EN-US by DeepL.\nDeepL");
-        assert!(server.requests.lock().unwrap().last().unwrap().path.starts_with("/deepl/free"));
+        if key.is_some() {
+            assert_eq!(online_text(&lookup, &t), "renard in EN-US by DeepL.\nDeepL");
+            assert!(server.requests.lock().unwrap().last().unwrap().path.starts_with("/deepl/free"));
+        } else {
+            assert_eq!(online_text(&lookup, &t), "renard in en.\nGoogle Translate · No DeepL key saved");
+        }
         capture(&mut lookup, &t, screen, "translate-deepl");
         // Its row says beforehand when Google answers instead.
         lookup.tabs.set_target("hy");
         let p = lookup.service_point().unwrap();
         tap(&mut lookup, p, &t, screen);
         let sub = lookup.chooser.as_ref().unwrap().1.rows()[1].sub.clone();
-        assert_eq!(sub.as_deref(), Some("Doesn’t translate into Armenian, so Google answers"));
+        assert_eq!(
+            sub.as_deref(),
+            Some(if key.is_some() {
+                "Doesn’t translate into Armenian, so Google answers"
+            } else {
+                "No DeepL key saved; Google answers"
+            })
+        );
     }
 }
 
 #[test]
-fn paragraphs_are_translated_apart_but_edited_as_one_line() {
+fn paragraphs_are_translated_and_edited_without_losing_hard_breaks() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let (server, link) = (translator(), Arc::new(AtomicU64::new(2)));
     let mut lookup = translate_card("Un renard.\nUn chat.", &server, &link, Some("de"), &t, screen);
     answered(&mut lookup, &t, screen);
     assert_eq!(server.requests.lock().unwrap()[0].param("q").as_deref(), Some("Un renard.\nUn chat."));
-    assert_eq!(lookup.field.value(), "Un renard. Un chat.");
+    assert_eq!(lookup.field.value(), "Un renard.\nUn chat.");
     // In a book of unknown language no source is the book's.
     let source = Some("fr");
     lookup.tabs.set_languages(Languages { source, ..Languages::for_test(None, Some("de")) });
@@ -215,7 +229,7 @@ fn paragraphs_are_translated_apart_but_edited_as_one_line() {
     submit(&mut lookup, "chat", &t, screen);
     let back = lookup.back.rect().center();
     tap(&mut lookup, back, &t, screen);
-    assert_eq!(lookup.field.value(), "Un renard. Un chat.");
+    assert_eq!(lookup.field.value(), "Un renard.\nUn chat.");
 }
 
 #[test]

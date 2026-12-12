@@ -43,7 +43,7 @@ fn long_text_reaches_the_dictionaries_and_is_never_cut() {
     };
     let found = |lookup: &Lookup| matches!(lookup.state, State::Definition { .. });
     // From the book, and from a definition; only Wikipedia has a limit.
-    for (word, wikipedia) in [(chemical, Tab::Wikipedia), (long.as_str(), Tab::Dictionary)] {
+    for (word, wikipedia) in [(chemical, Tab::Wikipedia), (long.as_str(), Tab::Wikipedia)] {
         let mut chained = card("boxes");
         chained.look_up_word(word.into(), None);
         wait(&mut chained, &t, screen);
@@ -58,18 +58,19 @@ fn long_text_reaches_the_dictionaries_and_is_never_cut() {
     }
     // A miss offers the field only for text that fits it whole.
     let mut lookup = card(&longest);
-    assert!(!found(&lookup) && lookup.edit_row());
+    assert!(!found(&lookup) && !lookup.edit_row());
     assert_eq!(lookup.field.value(), longest);
     cx(&t, screen, |cx| {
         lookup.start_editing();
         lookup.on_text_input(&TextInput::Insert("x".into()), cx);
     });
-    assert_eq!(lookup.field.value(), longest, "typing stops at the limit");
+    assert_eq!(lookup.field.value(), format!("{longest}x"), "the complete draft remains available for correction");
     let mut lookup = card(&format!("{long}x"));
     assert!(!found(&lookup) && !lookup.edit_row());
     let heading = lookup.heading.center();
     tap(&mut lookup, heading, &t, screen);
-    assert!(!lookup.keyboard.visible);
+    assert!(lookup.keyboard.visible);
+    cx(&t, screen, |cx| lookup.on_text_input(&TextInput::Dismiss, cx));
     capture(&mut lookup, &t, screen, "long-miss");
     go(&mut lookup, Tab::Translate);
     capture(&mut lookup, &t, screen, "long-passage");

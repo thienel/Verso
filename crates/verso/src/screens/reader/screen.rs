@@ -35,16 +35,20 @@ impl Screen for Reader {
                     | Overlay::End(_)
                     | Overlay::ImageViewer(_)
                     | Overlay::Highlights(_)
+                    | Overlay::Lookup(_)
             )
             && !matches!(&self.overlay,Overlay::Layout(v) if v.deadline().is_some())
             && !matches!(&self.overlay,Overlay::Highlights(v) if v.editing_note())
-            && self.selection.selected.is_none()
+            && !matches!(&self.overlay,Overlay::Lookup(l) if l.editing())
+            && (self.selection.selected.is_none() || matches!(self.overlay, Overlay::Lookup(_)))
             && !self.selection.extending
             && self.extension.is_none()
             && self.search_bar.is_none()
     }
     fn can_relayout(&self) -> bool {
-        self.recovery.is_none() && !matches!(&self.overlay,Overlay::Highlights(v) if v.editing_note())
+        self.recovery.is_none()
+            && !matches!(&self.overlay,Overlay::Highlights(v) if v.editing_note())
+            && !matches!(&self.overlay,Overlay::Lookup(v) if v.editing())
     }
     fn waiting_for_dark(&self) -> bool {
         self.error.is_none()
@@ -438,6 +442,7 @@ impl Screen for Reader {
             Overlay::Text(s) => s.deadline(),
             Overlay::PageView(s) => s.deadline(),
             Overlay::Layout(view) => view.deadline(),
+            Overlay::Lookup(view) => view.deadline(),
             Overlay::Contents(view) => view.deadline(),
             Overlay::Search(view) => view.deadline(),
             _ => None,
@@ -584,6 +589,9 @@ impl Screen for Reader {
             }
         }
         if let Overlay::Lookup(lookup) = &mut self.overlay {
+            if lookup.tick(cx.now) {
+                cx.redraw();
+            }
             lookup.receive(cx);
         }
         let bookmarked = self.page_bookmarked();
@@ -742,6 +750,7 @@ impl Screen for Reader {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let overlay = match &self.overlay {
+            Overlay::Lookup(_) => "lookup",
             Overlay::Layout(_) => "layout",
             Overlay::PageView(_) => "view",
             Overlay::End(_) => "finished",
@@ -764,7 +773,7 @@ impl Screen for Reader {
             recovery::Intent::Barrier => "barrier",
             recovery::Intent::Rebuild => "rebuild",
         });
-        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"menu_header":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_header()),_=>None},"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"font_pagination":match &self.overlay {Overlay::Text(t)=>t.capture_pagination(),_=>None},"image_viewer":match &self.overlay{Overlay::ImageViewer(v)=>Some(v.capture_state()),_=>None},"selection":self.selection.selected.as_ref().map(|s|serde_json::json!({"text":s.text,"range":s.range,"rects":s.rects.iter().map(|r|[r.x,r.y,r.w,r.h]).collect::<Vec<_>>() })),"passage_actions":match &self.overlay{Overlay::SelectionActions(v)=>Some(v.capture_state()),_=>None},"annotations":match &self.overlay {Overlay::Highlights(v)=>Some(v.capture_state()),_=>None},"annotation_count":self.annotations.collection.records.len(),"annotation_pending":self.annotations.pending,"annotation_error":self.annotations.save_error,"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
+        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"menu_header":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_header()),_=>None},"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"font_pagination":match &self.overlay {Overlay::Text(t)=>t.capture_pagination(),_=>None},"lookup":match &self.overlay{Overlay::Lookup(v)=>Some(v.capture_state(&Theme::for_dpi(300))),_=>None},"image_viewer":match &self.overlay{Overlay::ImageViewer(v)=>Some(v.capture_state()),_=>None},"selection":self.selection.selected.as_ref().map(|s|serde_json::json!({"text":s.text,"range":s.range,"rects":s.rects.iter().map(|r|[r.x,r.y,r.w,r.h]).collect::<Vec<_>>() })),"passage_actions":match &self.overlay{Overlay::SelectionActions(v)=>Some(v.capture_state()),_=>None},"annotations":match &self.overlay {Overlay::Highlights(v)=>Some(v.capture_state()),_=>None},"annotation_count":self.annotations.collection.records.len(),"annotation_pending":self.annotations.pending,"annotation_error":self.annotations.save_error,"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
     }
     fn on_relayout(&mut self) -> anyhow::Result<()> {
         // Rotation flushes applied state; the tool retains the unapplied draft.

@@ -6,8 +6,8 @@ use crate::screens::dictionary::content::content;
 
 /// The middle of the picker's visible row `i`.
 fn picker_row(lookup: &Lookup, i: i32, t: &Theme) -> crate::geom::Point {
-    let set = lookup.picker.as_ref().unwrap().set.rect();
-    crate::geom::Point::new(set.center().x, set.bottom() + t.mm(2.0) + t.row2 * i + t.row2 / 2)
+    let _ = t;
+    lookup.picker.as_ref().unwrap().list.row_rect(i as usize).center()
 }
 
 #[test]
@@ -65,7 +65,11 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         let p = lookup.picker.as_ref().unwrap();
         assert!(p.list.rows[0].sub.as_ref().unwrap().contains("(parts)"));
         let swipe = Gesture::Swipe { dir: Direction::Left, from: lookup.body.center(), to: lookup.body.center() };
-        cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
+        cx(&t, screen, |cx| {
+            let at = lookup.picker.as_ref().unwrap().list.body_rect().center();
+            lookup.on_gesture(&Gesture::Down(at), cx);
+            lookup.on_gesture(&swipe, cx)
+        });
         assert_eq!(lookup.picker.as_ref().unwrap().list.page, 1);
         capture(&mut lookup, &t, screen, "picker-second");
         let index = lookup.picker.as_ref().unwrap().list.paging().range(1).start;

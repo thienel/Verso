@@ -12,7 +12,7 @@ use crate::{
         gesture::Gesture,
         theme::{INK2, Theme},
         widget::DrawCx,
-        widgets::Segmented,
+        widget::{Press, PressEvent},
     },
 };
 use std::sync::Arc;
@@ -55,7 +55,7 @@ pub struct Languages {
 }
 
 /// One request and what came of it.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Slot<T> {
     #[default]
     Unasked,
@@ -84,7 +84,7 @@ impl<T> Slot<T> {
 }
 
 /// Both online tabs' replies for one word.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Replies {
     wikipedia: Wikipedia,
     translate: Translate,
@@ -108,7 +108,8 @@ impl Replies {
 
 pub struct Tabs {
     current: Tab,
-    bar: Segmented,
+    areas: [Rect; 3],
+    presses: [Press; 3],
     languages: Languages,
     service: Arc<Service>,
     wikipedia: Worker,
@@ -124,7 +125,8 @@ impl Tabs {
     pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages) -> Self {
         let mut tabs = Self {
             current,
-            bar: Segmented::texts(&["Dictionary", "Wikipedia", "Translate"], current.index()),
+            areas: [Rect::default(); 3],
+            presses: std::array::from_fn(|_| Press::default()),
             languages,
             service: service.clone(),
             wikipedia: Worker::new(service.clone(), waker.clone()),
@@ -159,19 +161,26 @@ impl Tabs {
         self.connecting && self.waiting() && self.service.wifi_joining()
     }
 
+    #[cfg(feature = "desktop")]
+    pub fn capture_targets(&self) -> Vec<[i32; 4]> {
+        self.areas.iter().map(|r| [r.x, r.y, r.w, r.h]).collect()
+    }
     pub fn current(&self) -> Tab {
         self.current
     }
 
     #[cfg(test)]
     pub fn rect(&self) -> Rect {
-        self.bar.rect()
+        self.areas[0].union(&self.areas[2])
     }
 
     /// Shows a tab; `ask` then asks what it needs.
     pub fn show(&mut self, tab: Tab) {
+        if self.current != tab {
+            self.replies = self.take_replies();
+        }
         self.current = tab;
-        self.bar.selected = tab.index();
+
         // A request on its way holds Wi-Fi too: back on the dictionaries,
         // it's cancelled and asked again if its tab shows again.
         if tab == Tab::Dictionary {
@@ -182,17 +191,39 @@ impl Tabs {
 
     /// Places the row (empty while it's hidden) for a query.
     pub fn place(&mut self, rect: Rect, query: &str) {
-        self.bar.place(rect);
-        self.bar.disabled = if too_long(query) { vec![Tab::Wikipedia.index()] } else { Vec::new() };
+        let _ = query;
+        self.areas = if rect.w < rect.h { rect.rows(3, 0) } else { rect.columns(3, 0) }.try_into().unwrap();
     }
-
-    /// The other tab, once it's tapped.
+    #[cfg(test)]
+    pub fn point(&self, tab: Tab) -> crate::geom::Point {
+        self.areas[tab.index()].center()
+    }
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<Tab> {
-        self.bar.on_gesture(g).map(|i| Tab::ALL[i])
+        self.presses.iter_mut().zip(self.areas).enumerate().find_map(|(i, (p, r))| {
+            matches!(p.on_gesture(g, r), Some(PressEvent::Tap | PressEvent::LongPressEnd)).then_some(Tab::ALL[i])
+        })
     }
-
     pub fn draw(&self, cx: &mut DrawCx) {
-        self.bar.draw(cx);
+        use crate::gfx::Icon;
+        let vertical = self.areas[0].x == self.areas[1].x;
+        for (i, (icon, label)) in [
+            (Icon::SelectionDictionary, "Dict"),
+            (Icon::SelectionWiki, "Wiki"),
+            (Icon::SelectionTranslate, "Translate"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            super::toolbar::cell(
+                cx,
+                self.areas[i],
+                icon,
+                label,
+                self.current.index() == i,
+                self.presses[i].is_down(),
+                vertical,
+            );
+        }
     }
 
     /// Asks for the current tab's answer unless it already did.
@@ -203,6 +234,10 @@ impl Tabs {
         }
         match self.current {
             Tab::Wikipedia => {
+                if too_long(query) {
+                    self.replies.wikipedia.reject(Error::QueryTooLong);
+                    return;
+                }
                 if let Some(request) = self.replies.wikipedia.wanted(self.languages.wikipedia, query) {
                     self.replies.wikipedia.asked(self.wikipedia.request(request));
                 }
@@ -230,6 +265,17 @@ impl Tabs {
     }
 
     /// What Wikipedia has for the word shown.
+    pub fn save_wikipedia_page(&mut self, page: usize) {
+        self.replies.wikipedia.save_page(page);
+    }
+    pub fn back_wikipedia_view(&mut self) -> bool {
+        self.wikipedia.cancel();
+        self.replies.wikipedia.back_view()
+    }
+    pub fn show_matches(&mut self) {
+        self.wikipedia.cancel();
+        self.replies.wikipedia.show_matches();
+    }
     pub fn wikipedia(&self) -> &Wikipedia {
         &self.replies.wikipedia
     }
@@ -283,11 +329,6 @@ impl Tabs {
         self.replies.forget_translation();
     }
 
-    /// A DeepL key is saved, so there is a service to switch to.
-    pub fn can_switch_provider(&self) -> bool {
-        self.languages.deepl_api_key.is_some()
-    }
-
     /// Translate shows, and what to translate into isn't chosen yet.
     pub fn needs_target(&self) -> bool {
         self.current == Tab::Translate && self.languages.target.is_none()
@@ -318,6 +359,10 @@ impl Tabs {
 
     /// Hands over the replies before the word changes, and cancels what's
     /// still on its way.
+    pub(super) fn snapshot(&self) -> Replies {
+        let replies = self.replies.clone();
+        Replies { wikipedia: replies.wikipedia.finished(), translate: replies.translate.finished() }
+    }
     pub fn take_replies(&mut self) -> Replies {
         self.wikipedia.cancel();
         self.translate.cancel();
@@ -325,6 +370,19 @@ impl Tabs {
         Replies { wikipedia: wikipedia.finished(), translate: translate.finished() }
     }
 
+    pub(super) fn restore_choices(
+        &mut self,
+        source: Option<&'static str>,
+        target: Option<&'static str>,
+        edition: Edition,
+        provider: Provider,
+    ) {
+        self.take_replies();
+        self.languages.source = source;
+        self.languages.target = target;
+        self.languages.wikipedia = edition;
+        self.languages.provider = provider;
+    }
     /// Goes back to an earlier word's tab and replies.
     pub fn restore(&mut self, tab: Tab, replies: Replies) {
         self.take_replies();

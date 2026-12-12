@@ -83,23 +83,16 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
     wait(&mut lookup, &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     // Depth 1: ← and the previous word in the header, no book actions.
-    assert!(lookup.back.rect().w > 0 && lookup.heading.x > lookup.back.rect().right());
+    assert!(lookup.back.rect().w > 0 && lookup.heading.x >= lookup.back.rect().right());
     assert!(lookup.actions_divider.is_none() && !lookup.allows_handles());
     capture(&mut lookup, &t, screen, "chained");
-    // Taps where they were at depth 0 reach the pager, with › and ‹ at its ends.
-    let [first, .., last] = actions;
-    let mut taps = actions.map(|r| (r.center(), 1)).to_vec();
-    taps.insert(0, (crate::geom::Point::new(last.right() - t.target / 2, last.center().y), 1));
-    taps.push((crate::geom::Point::new(first.x + t.target / 2, first.center().y), 0));
-    for (p, page) in taps {
-        assert!(tap(&mut lookup, p, &t, screen).is_none(), "a hidden action took the tap at {p:?}");
-        draw_hints(&mut lookup, &t, screen, &mut text);
-        assert_eq!((lookup.depth(), lookup.pager.page), (1, page), "{p:?}");
+    // Hidden passage slots have no targets and cannot page or annotate.
+    for r in actions {
+        assert!(tap(&mut lookup, r.center(), &t, screen).is_none());
     }
+    assert_eq!(lookup.pager.page, 0);
     // Tapping the word shown (its headword) is no new step.
-    let headword = find_word(&mut lookup, "crate", &mut text);
-    tap(&mut lookup, headword, &t, screen);
-    draw_hints(&mut lookup, &t, screen, &mut text);
+    lookup.look_up_word("crate".into(), None);
     assert_eq!(lookup.depth(), 1);
     // A long press released in place looks up too, once the word is found.
     let box_at = find_word(&mut lookup, "box", &mut text);
@@ -115,9 +108,10 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
     });
     assert_eq!((lookup.depth(), lookup.query.as_str()), (2, "box"));
     assert_eq!(lookup.history.last().unwrap().query, "crate");
-    // × closes straight to the book at any depth.
-    let close = lookup.close.rect().center();
-    assert!(matches!(tap(&mut lookup, close, &t, screen), Some(LookupEvent::Close)));
+    // An outside tap returns one visit, consuming the event.
+    let outside = crate::geom::Point::new(1, 1);
+    assert!(tap(&mut lookup, outside, &t, screen).is_none());
+    assert_eq!(lookup.depth(), 1);
     worker.flush().unwrap();
     drop(lookup);
     drop(worker);
@@ -211,7 +205,10 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     draw_hints(&mut lookup, &t, screen, &mut text);
     let swipe = Gesture::Swipe { dir: Direction::Left, from: screen.center(), to: screen.center() };
     for _ in 0..2 {
-        cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
+        cx(&t, screen, |cx| {
+            lookup.on_gesture(&Gesture::Down(lookup.body.center()), cx);
+            lookup.on_gesture(&swipe, cx)
+        });
         draw_hints(&mut lookup, &t, screen, &mut text);
     }
     assert_eq!(lookup.pager.page, 2);
@@ -230,8 +227,8 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     assert_eq!(lookup.depth(), 1);
     wait(&mut lookup, &t, screen);
     lookup.place(&t);
-    assert!(lookup.body_full.h > depth0_body + t.mm(8.0), "the hidden action strip gives the entry its room");
-    assert_eq!(lookup.rect(&t).h, (1696 * 54 / 100).max(t.mm(72.0)), "the card stays compact");
+    assert_eq!(lookup.body_full.h, depth0_body, "the toolbar retains its seven slots");
+    assert_eq!(lookup.rect(&t).h, t.with_reference(crate::ui::layout::ReferenceViewport::new(screen)).px(266.));
     // Back with the reply kept: shown at once, same dictionary and page.
     let request = lookup.request;
     let back = lookup.back.rect().center();
@@ -252,7 +249,10 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     assert_eq!(lookup.selected, chosen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     for _ in 0..2 {
-        cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
+        cx(&t, screen, |cx| {
+            lookup.on_gesture(&Gesture::Down(lookup.body.center()), cx);
+            lookup.on_gesture(&swipe, cx)
+        });
         draw_hints(&mut lookup, &t, screen, &mut text);
     }
     // After a dictionary change the kept reply is stale: Back asks again,
@@ -275,10 +275,12 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!(lookup.pager.page, 2);
     // Expanding keeps the page rather than starting over.
+    let before = lookup.content_origin().unwrap();
     let expand = lookup.expand.rect().center();
     tap(&mut lookup, expand, &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut text);
-    assert!(lookup.expanded && lookup.pager.page > 0);
+    assert!(lookup.expanded);
+    assert_eq!(Lookup::origin_page(lookup.pages.as_ref().unwrap(), before), Some(lookup.pager.page));
     worker.flush().unwrap();
     drop(lookup);
     drop(worker);

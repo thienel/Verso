@@ -75,6 +75,7 @@ impl Reader {
             Reply::Selection { request, result } => {
                 let context = self.selection_context();
                 self.selection.receive(request, result, context, &self.worker, cx);
+                self.refresh_lookup_placement(cx.theme);
                 self.selection_released(cx);
             }
             Reply::Jumped { jump, page }

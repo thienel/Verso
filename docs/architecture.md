@@ -389,9 +389,9 @@ opt in explicitly. This policy is separate from persisted user choices.
   languages or is the book's language) or forward phrases (other spaced
   languages); longest wins, ties prefer the tap. No hit falls back to the
   tapped word: exact, then base forms. Each match records its unit range and
-  query. U2 keeps `Lookup::follow_match` closed: results cannot change the
-  query/action/online ownership or refit the book selection before I4.5 review.
-  Dragged selections pass no context.
+  query. Production never follows matches into the original Reader range or
+  explicit query/action/online ownership. Dragged selections pass no context.
+  History and orientation snapshots retain original-range ownership and text origins.
 - Compound parts are a second pass after every dictionary has missed the
   exact word and its base forms, only for de, nl, sv, da, no, nb, nn, is, fi
   and af, capped per word (`forms/compound.rs`, `MAX_PROBES`).

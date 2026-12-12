@@ -30,10 +30,16 @@ pub struct DictionaryPicker {
     pub(super) sets: bool,
     pub(super) list: List,
     pub(super) pager: Pager,
-    pub(super) set: Button,
+    pub(super) set: super::pickers::DropDown,
+    set_name: String,
     pub(super) back: Button,
     pub(super) manage: Button,
     status: Rect,
+    pub(super) navigation: super::pagination::Navigation,
+    pub(super) screen: Rect,
+    initial: bool,
+    matches_page: usize,
+    restore_first: Option<usize>,
 }
 
 impl DictionaryPicker {
@@ -43,48 +49,99 @@ impl DictionaryPicker {
             sets: false,
             list: List::new(vec![]),
             pager: Pager::new(1),
-            set: button(""),
+            set: Default::default(),
+            set_name: String::new(),
             back: button("Back"),
-            manage: button("Manage dictionaries"),
+            manage: Button::control("Manage dictionaries", ButtonKind::Text),
             status: Rect::default(),
+            navigation: Default::default(),
+            screen: Rect::default(),
+            initial: true,
+            matches_page: 0,
+            restore_first: None,
         }
     }
 
     pub fn place(&mut self, area: Rect, t: &Theme) {
-        let gap = t.mm(2.0);
-        let footer = Rect::new(area.x, area.bottom() - t.target, area.w, t.target);
-        let back_w = t.mm(17.0);
-        self.back.place(Rect::new(area.x, footer.y, back_w, footer.h), t);
-        self.manage.place(Rect::new(area.x + back_w + gap, footer.y, area.w - back_w - gap, footer.h), t);
-        self.pager.place(Rect::new(area.x, footer.y - t.target - gap, area.w, t.target), t);
-        self.status = Rect::new(area.x, self.pager.rect().y - t.mm(6.5), area.w, t.mm(6.5));
-        self.set.place(Rect::new(area.x, area.y, area.w, t.target), t);
-        let list_y = area.y + t.target + gap;
-        self.list.place(Rect::new(area.x, list_y, area.w, self.status.y - list_y), t.row2, 0);
+        let footer = Rect::new(area.x, area.bottom() - t.px(44.), area.w, t.px(44.));
+        self.back.place_with_hit(Rect::default(), Rect::default());
+        self.manage.place(footer, t);
+        self.set.place(if self.sets { Rect::default() } else { Rect { h: t.px(44.), ..area } });
+        self.status = Rect::default();
+        self.pager.reference = true;
+        self.pager.compact = true;
+        let pager = Rect::new(area.x, footer.y - t.px(44.), area.w, t.px(44.));
+        self.pager.place(pager, t);
+        let top = area.y + if self.sets { 0 } else { t.px(44.) };
+        let full = Rect::new(area.x, top, area.w, footer.y - top);
+        self.list.place(full, t.px(44.), 0);
+        if self.list.paging().pages() > 1 {
+            self.list.place(Rect { h: (full.h - t.px(44.)).max(1), ..full }, t.px(44.), 0);
+        }
+        if !self.list.rows.is_empty()
+            && let Some(index) = self.restore_first.take()
+        {
+            self.list.page = index / self.list.paging().per_page;
+        }
+        if self.initial && !self.list.rows.is_empty() {
+            if let Some(i) = self.list.rows.iter().position(|r| r.mark) {
+                self.list.page = i / self.list.paging().per_page;
+            }
+            self.initial = false;
+        }
+        self.pager.set(self.list.page, self.list.paging().pages());
     }
 
     /// Shows `rows` (matches or sets, as `sets` says), keeping the page
     /// when it still exists. `set_name` is the set the matches are from.
     pub fn set_rows(&mut self, rows: Vec<Row>, set_name: &str) {
-        self.set.label = if self.sets {
-            "Choose a set for this book".into()
-        } else {
-            format!("Set: {} · Change", crate::gfx::isolate_bidi(set_name))
-        };
+        self.manage.label = if self.sets { "Manage sets" } else { "Manage dictionaries" }.into();
+        self.set_name = set_name.into();
+        if self
+            .list
+            .rows
+            .iter()
+            .map(|r| (&r.label, &r.sub, r.enabled))
+            .ne(rows.iter().map(|r| (&r.label, &r.sub, r.enabled)))
+        {
+            self.navigation.cancel();
+            self.list.cancel_press();
+        }
         self.list.rows = rows;
         self.pager.set(self.list.page, self.list.paging().pages());
         self.list.page = self.pager.page;
     }
 
+    #[cfg(feature = "desktop")]
+    pub fn capture(&self) -> serde_json::Value {
+        serde_json::json!({"body":[self.list.body_rect().x,self.list.body_rect().y,self.list.body_rect().w,self.list.body_rect().h],"page":self.pager.page,"pages":self.pager.pages,"rows":self.list.visible().map(|(i,r)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"selected":self.list.rows[i].mark,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),"pagination":self.navigation.capture()})
+    }
+    pub(super) fn restore_first(&mut self, index: usize) {
+        self.restore_first = Some(index);
+        self.initial = false;
+    }
+    pub fn return_to_matches(&mut self) {
+        self.sets = false;
+        self.list.page = self.matches_page;
+        self.navigation.cancel();
+    }
     /// A page button pages the list; true when it moved.
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        if self.navigation.editing() {
+            return false;
+        }
         let Some(page) = self.pager.on_key(key) else { return false };
         self.list.page = page;
         true
     }
 
     /// Every gesture is the picker's while it shows.
-    pub fn on_gesture(&mut self, g: &Gesture) -> Option<PickerEvent> {
+    pub fn on_gesture(
+        &mut self,
+        g: &Gesture,
+        mode: crate::store::PaginationSwipe,
+        cx: &mut crate::screens::EventCx,
+    ) -> Option<PickerEvent> {
         if self.manage.on_gesture(g) {
             return Some(PickerEvent::Manage);
         }
@@ -97,13 +154,17 @@ impl DictionaryPicker {
             return Some(PickerEvent::Rows);
         }
         if self.set.on_gesture(g) {
+            if self.sets {
+                self.list.page = self.matches_page;
+            } else {
+                self.matches_page = self.list.page;
+                self.list.page = 0;
+            }
             self.sets = !self.sets;
-            self.list.page = 0;
             return Some(PickerEvent::Rows);
         }
-        self.pager.on_gesture(g);
-        if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
+        if self.navigation.gesture(g, &mut self.pager, self.list.body_rect(), self.screen, mode, cx) {
+            self.list.cancel_press();
         }
         self.list.page = self.pager.page;
         match self.list.on_gesture(g) {
@@ -116,11 +177,31 @@ impl DictionaryPicker {
     /// `status` is the switcher's counter, shown above the pager.
     pub fn draw(&mut self, cx: &mut DrawCx, status: &str) {
         let t = cx.theme;
-        self.set.draw(cx);
-        self.list.draw(cx);
-        self.pager.draw(cx);
+        self.set.draw_labeled_with_inset(cx, "Active set", &self.set_name, t.px(16.));
+        self.list.draw_lookup(cx);
+        self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         self.back.draw(cx);
-        self.manage.draw(cx);
+        let r = self.manage.rect();
+        let ink = if self.manage.is_pressed() {
+            cx.fill(r, crate::ui::theme::INK_FILL);
+            crate::ui::theme::PAPER
+        } else {
+            crate::ui::theme::INK
+        };
+        let inner = r.inset_xy(t.px(16.), 0);
+        cx.hline(r.y, r.x, r.right(), t.hairline, crate::ui::theme::DIVIDER);
+        cx.line(
+            &self.manage.label,
+            t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(13.)).gray(ink),
+            inner,
+            HAlign::Left,
+        );
+        cx.icon(
+            crate::gfx::Icon::ChevronRight,
+            Rect::new(inner.right() - t.px(13.), inner.y, t.px(13.), inner.h),
+            t.px(13.),
+            ink,
+        );
         cx.line(status, t.small.gray(INK2), self.status, HAlign::Left);
     }
 }

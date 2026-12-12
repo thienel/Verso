@@ -100,6 +100,7 @@ pub struct RelayoutState {
     pub panels: Option<panels::Resume>,
     pub contents: Option<contents::Resume>,
     pub reader_notes: Option<reader::NotesResume>,
+    pub reader_lookup: Option<(dictionary::Resume, crate::document::Selection)>,
     pub reader_image: Option<reader::ImageResume>,
     pub reader_search: Option<reader::search::Resume>,
     /// Presentation only: rebuild the headerless Reader Menu after rotation/font change.

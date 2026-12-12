@@ -25,7 +25,10 @@ fn tabs_ask_when_first_shown_and_once_per_word() {
     let mut text = TextRenderer::new();
     draw_hints(&mut lookup, &t, screen, &mut text);
     let swipe = Gesture::Swipe { dir: Direction::Left, from: screen.center(), to: screen.center() };
-    cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
+    cx(&t, screen, |cx| {
+        lookup.on_gesture(&Gesture::Down(lookup.body.center()), cx);
+        lookup.on_gesture(&swipe, cx)
+    });
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!((lookup.pager.page, hits()), (1, 0), "Dictionary stays offline");
     let (compact, request) = (lookup.rect(&t), lookup.request);
@@ -33,7 +36,7 @@ fn tabs_ask_when_first_shown_and_once_per_word() {
     go(&mut lookup, Tab::Wikipedia);
     assert_eq!(hits(), 1);
     assert_eq!(online_text(&lookup, &t), "First match\nSecond match");
-    assert_eq!(lookup.rect(&t).h, 1696 * 4 / 5);
+    assert_eq!(lookup.rect(&t).h, t.with_reference(crate::ui::layout::ReferenceViewport::new(screen)).px(384.));
     capture(&mut lookup, &t, screen, "wikipedia");
     draw_hints(&mut lookup, &t, screen, &mut text);
     go(&mut lookup, Tab::Dictionary);
@@ -137,13 +140,23 @@ fn wikipedia_opens_a_clear_match_and_switches_matches_and_languages() {
     assert_eq!((lookup.depth(), hits()), (0, 2));
     // Another match opens on its first page; one seen before isn't asked for again.
     let swipe = Gesture::Swipe { dir: Direction::Left, from: screen.center(), to: screen.center() };
-    cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
+    cx(&t, screen, |cx| {
+        lookup.on_gesture(&Gesture::Down(lookup.body.center()), cx);
+        lookup.on_gesture(&swipe, cx)
+    });
     let other = |lookup: &mut Lookup, row: usize| {
         let p = lookup.other_matches.rect().center();
         tap(lookup, p, &t, screen);
-        let shown = choices(lookup);
+        let shown = lookup
+            .list
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .map(|r| (r.label.clone(), if r.mark { "Current".into() } else { String::new() }))
+            .collect::<Vec<_>>();
         capture(lookup, &t, screen, "wikipedia-matches");
-        let p = lookup.choice_point(row);
+        let p = lookup.list_point(row);
         tap(lookup, p, &t, screen);
         assert!(lookup.chooser.is_none());
         answered(lookup, &t, screen);
@@ -226,7 +239,10 @@ fn wikipedia_lists_matches_and_reports_misses_and_errors() {
         capture(&mut lookup, &t, screen, "wikipedia-list");
         // The list keeps its page while another tab shows.
         let swipe = Gesture::Swipe { dir: Direction::Left, from: screen.center(), to: screen.center() };
-        cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
+        cx(&t, screen, |cx| {
+            lookup.on_gesture(&Gesture::Down(lookup.body.center()), cx);
+            lookup.on_gesture(&swipe, cx)
+        });
         for tab in [Tab::Translate, Tab::Wikipedia] {
             let p = lookup.tab_point(tab);
             tap(&mut lookup, p, &t, screen);
@@ -242,18 +258,18 @@ fn wikipedia_lists_matches_and_reports_misses_and_errors() {
         // Back from it to the matches.
         let p = lookup.other_matches.rect().center();
         tap(&mut lookup, p, &t, screen);
-        assert_eq!(choices(&lookup)[per_page].1, "Current");
+        assert!(lookup.list.as_ref().unwrap().rows[per_page].mark);
         let divider = lookup.divider;
-        let p = lookup.choice_point(0);
+        let p = lookup.list_point(0);
         tap(&mut lookup, p, &t, screen);
         answered(&mut lookup, &t, screen);
-        assert!(online_text(&lookup, &t).starts_with("Mercury (0)"));
+        assert!(online_text(&lookup, &t).starts_with(&format!("Mercury ({per_page})")));
         // Nothing found: edit or pick another language, but no Retry.
         submit(&mut lookup, "nothing", &t, screen);
         answered(&mut lookup, &t, screen);
         draw_hints(&mut lookup, &t, screen, &mut TextRenderer::new());
         assert!(online_text(&lookup, &t).starts_with("No article found"));
-        assert!(lookup.edit_row() && !lookup.retry_shown());
+        assert!(!lookup.edit_row() && !lookup.retry_shown());
         capture(&mut lookup, &t, screen, "wikipedia-miss");
         // The languages take the query field's place.
         let p = lookup.edition_point();
@@ -299,7 +315,7 @@ fn a_late_wikipedia_reply_never_replaces_newer_words_or_languages() {
 }
 
 #[test]
-fn a_folded_wikipedia_grows_for_a_long_error_without_expanding_the_card() {
+fn a_folded_wikipedia_keeps_explicit_geometry_for_a_long_error() {
     let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
     let error = r#"{"error":{"code":"internal_api_error_Wikimedia\\RequestTimeout\\RequestTimeoutException"}}"#;
     let server = Server::answering(move |_| Http::Ok(error.into()));
@@ -309,5 +325,6 @@ fn a_folded_wikipedia_grows_for_a_long_error_without_expanding_the_card() {
     tap(&mut lookup, fold, &t, screen);
     answered(&mut lookup, &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut TextRenderer::new());
-    assert!(lookup.grew && !lookup.folded && !lookup.expanded);
+    assert!(lookup.folded && !lookup.expanded);
+    assert_eq!(lookup.rect(&t).h, t.with_reference(crate::ui::layout::ReferenceViewport::new(screen)).px(266.));
 }

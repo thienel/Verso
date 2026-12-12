@@ -219,6 +219,7 @@ impl Reader {
         }
         let mode = self.store.settings().pagination_swipe;
         match &mut self.overlay {
+            Overlay::Lookup(v) => v.pagination_swipe = mode,
             Overlay::Contents(v) => v.pagination_swipe = mode,
             Overlay::Search(v) => v.pagination_swipe = mode,
             Overlay::Footnote(v) => v.pagination_swipe = mode,
@@ -278,6 +279,14 @@ impl Reader {
                         let color = self.store.color_mode() == crate::gfx::ColorMode::Color32;
                         lookup.pick_style(cx.theme, self.store.settings().highlight, color);
                         return Action::None;
+                    }
+                    if let LookupEvent::GetDictionaries = event {
+                        return Action::Push(Box::new(crate::screens::get_dictionaries::GetDictionaries::new(
+                            cx.theme,
+                            self.screen,
+                            self.store.clone(),
+                            self.worker.waker(),
+                        )));
                     }
                     if let LookupEvent::Manage(set) = &event {
                         return Action::Push(Box::new(crate::screens::dictionaries::Dictionaries::new(

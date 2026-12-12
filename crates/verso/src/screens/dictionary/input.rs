@@ -5,14 +5,48 @@ use super::*;
 
 impl Lookup {
     pub fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        let (handled, error) = if let Some((_, c)) = &mut self.chooser {
+            let result = c.navigation.text(input, &mut c.pager, cx.now);
+            c.sync_page();
+            result
+        } else if let Some(p) = &mut self.picker {
+            let result = p.navigation.text(input, &mut p.pager, cx.now);
+            p.list.page = p.pager.page;
+            result
+        } else {
+            self.navigation.text(input, &mut self.pager, cx.now)
+        };
+        if handled {
+            if let Some(error) = error {
+                cx.toast(error, None);
+            }
+            cx.redraw();
+            return true;
+        }
         if !self.field.focused {
             return false;
         }
         match input {
-            TextInput::Submit => self.submit(false),
+            TextInput::Submit => {
+                let length = self.field.value().chars().count();
+                let limit = match self.tabs.current() {
+                    Tab::Dictionary => None,
+                    Tab::Wikipedia => Some(crate::online::QUERY_LIMIT),
+                    Tab::Translate => Some(crate::online::translate::TEXT_LIMIT),
+                };
+                self.editor_error = if self.field.value().trim().is_empty() {
+                    Some("Enter a query.".into())
+                } else {
+                    limit.filter(|n| length > *n).map(|n| format!("Enter up to {n} characters."))
+                };
+                if self.editor_error.is_none() {
+                    self.submit(false);
+                }
+            }
             TextInput::Dismiss => self.stop_typing(),
             _ => {
-                self.field.edit(input);
+                self.editor_error = None;
+                self.field.edit_multiline(input);
             }
         }
         self.place(cx.theme);
@@ -20,21 +54,26 @@ impl Lookup {
         true
     }
     pub(super) fn start_editing(&mut self) {
+        self.navigation.cancel();
+        self.editor_error = None;
+        self.word_press = None;
+        self.field.set_value(&self.query);
         self.field.focused = true;
         self.keyboard.visible = true;
     }
     fn manage_event(&mut self) -> LookupEvent {
+        let sets = self.picker.as_ref().is_some_and(|p| p.sets);
         self.picker = None;
         self.returning = true;
         if !self.complete {
             self.worker.cancel();
         }
-        LookupEvent::Manage(self.set_known.then(|| self.active_set.clone()))
+        LookupEvent::Manage((self.set_known && !sets).then(|| self.active_set.clone()))
     }
     /// Pages what a swipe on the card would: a chooser's or the picker's
     /// list, else the card's pages; not while typing.
     pub fn on_key(&mut self, key: crate::platform::KeyAction, t: &Theme) -> bool {
-        if self.keyboard.visible {
+        if self.keyboard.visible || self.navigation.editing() {
             return false;
         }
         self.place(t);
@@ -67,7 +106,8 @@ impl Lookup {
         event
     }
     fn gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Option<LookupEvent> {
-        let t = cx.theme;
+        let theme = self.reference_theme(cx.theme);
+        let t = &theme;
         if self.keyboard.visible {
             if let Some(input) = self.keyboard.on_gesture_inside(g, t) {
                 if let Some(input) = input {
@@ -81,10 +121,11 @@ impl Lookup {
                 return Some(LookupEvent::Close);
             }
             if self.search.on_gesture(g) {
-                self.submit(false);
+                self.on_text_input(&TextInput::Submit, cx);
                 return None;
             }
-            if !self.field.on_gesture(g) && matches!(g, Gesture::Tap(_)) {
+            self.field.on_gesture(g);
+            if matches!(g,Gesture::Tap(p) if !self.editor_bounds(t).contains(*p)) {
                 self.on_text_input(&TextInput::Dismiss, cx);
             }
             return None;
@@ -98,7 +139,52 @@ impl Lookup {
                 Picked::Close => None,
             };
         }
-        if self.sheet.on_gesture(g) || self.close.on_gesture(g) {
+        if let Some(p) = &mut self.picker
+            && p.navigation.active()
+            && p.navigation.gesture(g, &mut p.pager, Rect::default(), self.screen, self.pagination_swipe, cx)
+        {
+            p.list.page = p.pager.page;
+            return None;
+        }
+        if let Some((_, c)) = &mut self.chooser
+            && c.navigation.active()
+            && c.navigation.gesture(g, &mut c.pager, Rect::default(), self.screen, self.pagination_swipe, cx)
+        {
+            c.sync_page();
+            return None;
+        }
+        if self.navigation.active()
+            && !self.picking()
+            && self.navigation.gesture(g, &mut self.pager, Rect::default(), self.screen, self.pagination_swipe, cx)
+        {
+            return None;
+        }
+        if self.sheet.on_gesture(g) {
+            self.navigation.cancel();
+            if let Some(p) = &mut self.picker {
+                if p.sets {
+                    p.return_to_matches();
+                    self.refresh_picker(t);
+                } else {
+                    self.picker = None;
+                }
+                return None;
+            }
+            if self.chooser.take().is_some() {
+                return None;
+            }
+            if self.on_wikipedia() {
+                self.tabs.save_wikipedia_page(self.pager.page);
+                if self.tabs.back_wikipedia_view() {
+                    self.reset_online_layout();
+                    self.restore_page = Some(self.tabs.wikipedia().page());
+                    return None;
+                }
+            }
+            if !self.history.is_empty() {
+                self.go_back();
+                return None;
+            }
             return Some(LookupEvent::Close);
         }
         if self.back.on_gesture(g) {
@@ -122,7 +208,7 @@ impl Lookup {
             return None;
         }
         if let Some((_, chooser)) = &mut self.chooser {
-            let chosen = chooser.on_gesture(g)?;
+            let chosen = chooser.on_gesture(g, self.pagination_swipe, cx)?;
             let (choosing, _) = self.chooser.take()?;
             return match chosen {
                 Chosen::Back => None,
@@ -130,15 +216,23 @@ impl Lookup {
             };
         }
         if let Some(p) = &mut self.picker {
-            match p.on_gesture(g)? {
+            match p.on_gesture(g, self.pagination_swipe, cx)? {
                 PickerEvent::Manage => return Some(self.manage_event()),
                 PickerEvent::Close => self.picker = None,
                 PickerEvent::Rows => self.refresh_picker(t),
                 PickerEvent::Set(index) => {
                     let id = self.sets[index].id.clone();
                     self.selection.book_set = Some(id.clone());
+                    for visit in &mut self.history {
+                        visit.snapshot = None;
+                    }
                     self.picker = None;
+                    let selected = self.selected.clone();
                     self.repeat(false);
+                    if let Some(dictionary) = selected {
+                        self.worker.open(&dictionary);
+                        self.selected = Some(dictionary);
+                    }
                     return Some(LookupEvent::Set(id));
                 }
                 PickerEvent::Match(index) => {
@@ -151,7 +245,7 @@ impl Lookup {
         let tapped = |press: &mut Press, area: Rect| {
             matches!(press.on_gesture(g, area), Some(PressEvent::Tap | PressEvent::LongPressEnd))
         };
-        if !too_long(&self.query) && tapped(&mut self.heading_press, self.heading) {
+        if tapped(&mut self.heading_press, self.heading) {
             self.start_editing();
             return None;
         }
@@ -180,14 +274,22 @@ impl Lookup {
             return None;
         }
         if self.retry.on_gesture(g) {
-            self.tabs.retry();
-            self.show_new_reply();
+            if self.on_dictionary() {
+                self.repeat(true);
+            } else {
+                self.tabs.retry();
+                self.show_new_reply();
+            }
             return None;
         }
-        if self.download.on_gesture(g)
-            && let Some(module) = &self.forms_offer
-        {
-            return Some(LookupEvent::Install(module.clone()));
+        if self.download.on_gesture(g) {
+            if self.state == State::Missing {
+                self.returning = true;
+                return Some(LookupEvent::GetDictionaries);
+            }
+            if let Some(module) = &self.forms_offer {
+                return Some(LookupEvent::Install(module.clone()));
+            }
         }
         if self.manage.on_gesture(g) {
             return Some(self.manage_event());
@@ -226,12 +328,12 @@ impl Lookup {
         if self.on_dictionary() {
             self.word_gesture(g, t);
         }
-        if self.paged {
-            self.pager.on_gesture(g);
-        }
-        // Swipes turn pages even when the pager row had no room.
-        if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
+        let navigated = self.navigation.gesture(g, &mut self.pager, self.body, self.screen, self.pagination_swipe, cx);
+        if navigated {
+            self.word_press = None;
+            if let Some(list) = &mut self.list {
+                list.cancel_press();
+            }
         }
         if let Some(list) = &mut self.list {
             list.page = self.pager.page;
@@ -243,6 +345,28 @@ impl Lookup {
             }
         }
         None
+    }
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.picker
+            .as_ref()
+            .and_then(|p| p.navigation.deadline())
+            .or_else(|| self.chooser.as_ref().and_then(|(_, c)| c.navigation.deadline()))
+            .or_else(|| self.navigation.deadline())
+    }
+    pub fn tick(&mut self, now: std::time::Instant) -> bool {
+        if let Some(p) = &mut self.picker {
+            let moved = p.navigation.tick(&mut p.pager, now);
+            p.list.page = p.pager.page;
+            return moved;
+        }
+        if let Some((_, c)) = &mut self.chooser {
+            return c.tick(now);
+        }
+        let moved = self.navigation.tick(&mut self.pager, now);
+        if let Some(l) = &mut self.list {
+            l.page = self.pager.page;
+        }
+        moved
     }
     /// Touches on the definition: a tap, or a long press released in
     /// place, looks up the word under the finger, which shows inverted while
