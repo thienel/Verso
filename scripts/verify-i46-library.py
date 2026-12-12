@@ -83,16 +83,40 @@ land_search=run('search-list-landscape',['--settle','--tap',at(451,202),'--tap',
 assert land_search['library']['view']=='List' and land_search['library']['capacity']==8
 for v in land_search['library']['visible']:assert v['cell'][1]+v['cell'][3]<=round(315*S)+2
 settings['library_view']='tiles';(STATE/'settings.json').write_text(json.dumps(settings))
-tiles_search=run('search-tiles-keyboard',enter()+['--tap',at(200,23)])
-assert len(tiles_search['library']['visible'])==4
+tiles_search=run('search-tiles-keyboard',enter()+['--tap',at(200,23),'--text','science'])
+assert len(tiles_search['library']['visible'])==min(4,tiles_search['library']['search']['count'])
+assert tiles_search['library']['search']['query']=='science' and tiles_search['library']['search']['applied']=='science'
 assert all(abs(v['cover'][2]-round(64*S))<=1 and abs(v['cover'][3]-round(96*S))<=1 for v in tiles_search['library']['visible'])
 assert all(v['cell'][1]+v['cell'][3]<=tiles_search['library']['search']['keyboard_rect'][1] for v in tiles_search['library']['visible'])
 settings['library_view']='list';(STATE/'settings.json').write_text(json.dumps(settings))
+navigation(folder=str(LIB))
+no_match=run('search-no-match',enter()+['--tap',at(200,23),'--text','zzzz-i46c-no-match'])
+assert no_match['library']['search']['count']==0 and not no_match['library']['search']['pending']
+clear=run('search-clear',enter()+['--tap',at(200,23),'--text','zzzz-i46c-no-match','--tap',at(197,74),'--tap',at(197,74)])
+assert clear['library']['search']['query']=='' and clear['library']['search']['count']>0
+submitted=run('search-submit',enter()+['--tap',at(200,23),'--text','science','--edit','submit'])
+assert submitted['library']['search']['query']=='science' and not submitted['library']['search']['keyboard']
 # A production nested folder and semantic Back restore the parent collection.
 settings['library_view']='tiles';(STATE/'settings.json').write_text(json.dumps(settings))
 first=base['library']['visible'][0]['cell']
 nested=run('nested-folder',enter()+tap(first));assert nested['library']['folder']!=str(LIB)
 parent=run('nested-parent',enter()+tap(first)+['--tap',at(37,69)]);assert parent['library']['folder']==str(LIB)
+navigation(folder=str(LIB))
+empty_folder=run('empty-folder',enter()+tap(base['library']['empty']['visible'][0]['cell']))
+assert not empty_folder['library']['visible'] and empty_folder['library']['empty']['count']==0
+assert (Path(empty_folder['library']['folder'])/'unsupported.bin').is_file()
+nested_steps=enter()+tap(first)+['--tap',at(200,23)]
+navigation(folder=str(LIB))
+scoped=run('search-scoped-folder',nested_steps)
+assert scoped['library']['search']['scope'].startswith('Collection') and scoped['library']['search']['count']==3
+navigation(folder=str(LIB))
+all_scope=run('search-switch-all',nested_steps+['--tap',at(151,119),'--tap',at(151,119)])
+assert all_scope['library']['search']['scope']=='All' and all_scope['library']['search']['count']>3
+assert all_scope['library']['folder']==scoped['library']['folder']
+navigation(folder=str(LIB))
+closed_nested=run('search-nested-close',nested_steps+['--tap',at(235,74),'--tap',at(235,74)])
+assert closed_nested['library']['search'] is None and closed_nested['library']['folder']==scoped['library']['folder']
+navigation(folder=str(LIB))
 # Actual known counters open the shared expanded bar, outside tap collapses.
 expanded=run('main-expanded',enter()+tap(base['library']['pager']))
 assert expanded['library']['expanded'][2]>0

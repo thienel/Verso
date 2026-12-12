@@ -129,6 +129,10 @@ impl UniversalPagination {
         self.trailing_dots = true;
         self
     }
+    /// Hosts may share the widget across ordinary dock and temporary Search.
+    pub fn set_trailing_dots(&mut self, trailing: bool) {
+        self.trailing_dots = trailing;
+    }
     fn style(t: &Theme, size: f32, strong: bool) -> TextStyle {
         t.text(if strong { TypeRole::Value } else { TypeRole::Body })
             .size(t.px_f32(size))

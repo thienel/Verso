@@ -286,6 +286,7 @@ impl Books {
             if self.scanning { Bounds::Unknown { available: pages } } else { Bounds::Known(pages) },
         );
         self.sync_main_page();
+        self.browsing.main.pagination.set_trailing_dots(self.search.is_none() && !landscape);
         self.browsing.main.pagination.variant =
             if landscape && self.search.is_none() { Variant::Rail } else { Variant::Compact };
         self.pager.place(self.browsing.main.slot, &t);
