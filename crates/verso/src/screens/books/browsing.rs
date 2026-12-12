@@ -171,7 +171,8 @@ impl Books {
             let y = if shelf { if shelf_pager { 180. } else { 136. } } else { 92. };
             v.rect(15., y, 330., 435. - y)
         };
-        // One secondary-header action owner in normal Library and temporary Search.
+        // Ordinary Library keeps its accepted dock/rail header geometry.
+        // Temporary Search reclaims the full viewport in its own layout below.
         self.sort_button.place(v.rect(if landscape { 335. } else { 257. }, 47., 44., 44.));
         self.browsing.overflow.place(v.rect(if landscape { 379. } else { 301. }, 47., 44., 44.));
         if self.search.is_some() {
