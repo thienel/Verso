@@ -75,7 +75,10 @@ fn worker_probes_then_turns_wifi_off_after_stopping_ssh() {
     let state = worker.state();
     assert_eq!((state.wifi, state.ssh.running), (None, true), "SSH is read at once, Wi-Fi in the background");
     worker.probe();
-    assert!(worker.state().probing && worker.busy());
+    // The fake can finish before this thread reads the state. Both an
+    // outstanding probe and its completed reply establish that it was queued.
+    let probing = worker.state();
+    assert!(probing.probing || probing.finished > 0);
     woken(&rx);
     settle(&worker);
     let state = worker.state();
