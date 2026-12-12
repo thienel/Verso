@@ -338,11 +338,21 @@ impl Screen for StatsScreen {
                     HAlign::Center,
                 );
                 if selected {
+                    let underline_width = if wide {
+                        0
+                    } else {
+                        cx.text.width(Tab::LABELS[i], sans(&t, 12., Weight::SemiBold)).ceil() as i32
+                    };
                     cx.fill(
                         if wide {
-                            Rect::new(r.x, r.center().y - t.px(9.), t.px(2.), t.px(18.))
+                            Rect::new(r.right() - t.px(2.), r.center().y - t.px(12.), t.px(2.), t.px(24.))
                         } else {
-                            Rect::new(r.center().x - t.px(9.), r.bottom() - t.px(5.), t.px(18.), t.px(2.))
+                            Rect::new(
+                                r.center().x - underline_width / 2,
+                                r.bottom() - t.px(6.),
+                                underline_width,
+                                t.px(2.),
+                            )
                         },
                         INK,
                     );
