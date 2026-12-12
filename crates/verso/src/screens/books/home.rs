@@ -4,6 +4,7 @@
 use super::cover_draw::draw_cover_fit;
 use super::*;
 use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::SECONDARY;
 use crate::ui::theme::{DIVIDER, TypeRole};
 use crate::ui::widgets::pager::{
     collection::{Bounds, Collection},
@@ -518,35 +519,40 @@ impl Books {
         let stats = Rect::new(x, track_y + t.px(6.), width, t.px(14.));
         let pct_w = t.px(38.);
         let text_style = t.text(TypeRole::Body).size(t.px_f32(10.));
-        cx.line(&label, text_style, Rect { w: (width - pct_w - t.px(12.)).max(0), ..stats }, HAlign::Left);
+        let selector_style = text_style.gray(SECONDARY);
+        cx.line(&label, selector_style, Rect { w: (width - pct_w - t.px(12.)).max(0), ..stats }, HAlign::Left);
         let label_w = (cx.text.width(&label, text_style).ceil() as i32).min(width - pct_w - t.px(12.));
-        cx.icon(Icon::ChevronDown, Rect::new(x + label_w, stats.y, t.px(11.), stats.h), t.px(11.), INK);
+        cx.icon(
+            Icon::ChevronDown,
+            Rect::new(x + label_w + t.px(4.), stats.y, t.px(11.), stats.h),
+            t.px(11.),
+            SECONDARY,
+        );
         cx.line(&format!("{}%", progress / 100), text_style.weight(Weight::SemiBold), stats, HAlign::Right);
         self.home_view.progress_hit = Rect::new(x, stats.center().y - t.px(22.), (width - pct_w).max(0), t.px(44.));
     }
     pub(super) fn draw_primary_navigation(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let landscape = self.screen.w > self.screen.h;
-        for (icon, label, area) in
-            [(Icon::Home, "Home", self.home_view.home_tab), (Icon::BookOpen, "Library", self.home_view.library_card)]
-        {
+        for (icon, label, area) in [
+            (Icon::Home, "Home", self.home_view.home_tab),
+            (Icon::LibraryShelf, "Library", self.home_view.library_card),
+        ] {
             let size = t.px(15.);
+            let label_style = t
+                .text(TypeRole::Body)
+                .size(t.px_f32(11.))
+                .weight(if (label == "Home") == self.is_home() { Weight::Navigation } else { Weight::Regular });
             if landscape {
                 cx.icon(icon, Rect::new(area.x, area.y + t.px(5.), area.w, size), size, INK);
-                cx.line(
-                    label,
-                    t.text(TypeRole::Body).size(t.px_f32(11.)),
-                    Rect::new(area.x, area.y + t.px(23.), area.w, t.px(14.)),
-                    HAlign::Center,
-                );
+                cx.line(label, label_style, Rect::new(area.x, area.y + t.px(23.), area.w, t.px(14.)), HAlign::Center);
             } else {
-                let w =
-                    size + t.px(5.) + cx.text.width(label, t.text(TypeRole::Body).size(t.px_f32(11.))).ceil() as i32;
+                let w = size + t.px(5.) + cx.text.width(label, label_style).ceil() as i32;
                 let x = area.center().x - w / 2;
                 cx.icon(icon, Rect::new(x, area.y, size, area.h), size, INK);
                 cx.line(
                     label,
-                    t.text(TypeRole::Body).size(t.px_f32(11.)),
+                    label_style,
                     Rect::new(x + size + t.px(5.), area.y, w - size - t.px(5.), area.h),
                     HAlign::Left,
                 );

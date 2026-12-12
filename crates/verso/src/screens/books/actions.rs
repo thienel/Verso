@@ -90,7 +90,7 @@ impl Books {
         match library::read_synopsis(&book.path) {
             Ok(Some(text)) => {
                 let html = synopsis_html(&text);
-                let mut synopsis = Synopsis::new(cx.theme, self.screen, &html);
+                let mut synopsis = Synopsis::new(cx.theme, self.screen, &html, &book.metadata.title);
                 synopsis.swipe = self.store.settings().pagination_swipe;
                 self.overlay = Some(Overlay::Synopsis(synopsis));
                 log::debug!("synopsis read in {:?}", started.elapsed());

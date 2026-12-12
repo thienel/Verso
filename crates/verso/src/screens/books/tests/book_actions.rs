@@ -482,7 +482,9 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
     with_cx(&t, screen, |cx| {
         tap(&mut books, cx, "Synopsis");
         let sheet = books.synopsis().expect("the synopsis opens");
-        let crate::gfx::StyledBlock::Paragraph(p) = &sheet.text.blocks()[0] else { panic!() };
+        let crate::gfx::StyledBlock::Paragraph(heading) = &sheet.text.blocks()[0] else { panic!() };
+        assert_eq!(heading.text, "Title 0");
+        let crate::gfx::StyledBlock::Paragraph(p) = &sheet.text.blocks()[1] else { panic!() };
         assert_eq!(p.text, "A sweeping saga.");
         assert!(
             p.spans
@@ -501,7 +503,9 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
         books.open_menu("2".into(), Point::new(600, 800), &t);
         tap(&mut books, cx, "Synopsis");
         let sheet = books.synopsis().expect("markdown synopsis opens");
-        let crate::gfx::StyledBlock::Paragraph(p) = &sheet.text.blocks()[0] else { panic!() };
+        let crate::gfx::StyledBlock::Paragraph(heading) = &sheet.text.blocks()[0] else { panic!() };
+        assert_eq!(heading.text, "Field Notes");
+        let crate::gfx::StyledBlock::Paragraph(p) = &sheet.text.blocks()[1] else { panic!() };
         assert_eq!(p.text, "Plain Markdown synopsis.");
     });
     assert!(books.store.book("0").finished);
@@ -883,7 +887,7 @@ fn synopsis_shared_pagination_respects_axes_and_keeps_real_styled_text() {
         "<p><i>Original synopsis fixture.</i> {}</p>",
         "The harbour lights changed as the tide turned. ".repeat(500)
     );
-    let mut synopsis = Synopsis::new(&t, screen, &html);
+    let mut synopsis = Synopsis::new(&t, screen, &html, "Original synopsis fixture");
     let (mut canvas, mut text, mut icons) = renderers(360, 480);
     synopsis.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     assert!(synopsis.text.pager.pages > 3);

@@ -200,6 +200,9 @@ impl PopupMenu {
                 HAlign::Left,
             );
         }
+        if a.footer.h > 0 {
+            local.hline(a.footer.y, self.rect.x, self.rect.right(), t.hairline, DIVIDER);
+        }
         a.pagination.draw(&mut local, &a.collection);
         for h in hints {
             cx.hint(h.rect, h.mode);
