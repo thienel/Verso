@@ -44,6 +44,7 @@ pub struct PopupMenu {
     checked: Option<usize>,
     choice: Option<Choice>,
     reference: bool,
+    library_sort: bool,
     adaptive: Option<book::BookLayout>,
 }
 
@@ -117,6 +118,7 @@ impl PopupMenu {
             checked: None,
             choice,
             reference: false,
+            library_sort: false,
             adaptive: None,
         }
     }
@@ -136,6 +138,33 @@ impl PopupMenu {
         menu
     }
 
+    /// Approved six-row Library picker, anchored to the leading browse title.
+    pub fn browse(items: Vec<(Option<Icon>, String)>, anchor: Rect, screen: Rect, t: &Theme) -> Self {
+        let mut menu = Self::reference(items, anchor, screen, t);
+        menu.rect = Rect::new(screen.x + t.px(15.), anchor.bottom() + t.px(3.), t.px(176.), t.px(266.));
+        menu.rows = menu.items.len();
+        menu
+    }
+    /// Adaptive Sort & view. Changes stay live while this panel is open.
+    pub fn sort_view(items: Vec<(Option<Icon>, String)>, screen: Rect, t: &Theme, view: usize) -> Self {
+        let landscape = screen.w > screen.h;
+        let width = if landscape { t.px(288.) } else { screen.w };
+        let height = if landscape { screen.h } else { t.px(337.) };
+        let mut menu = Self::reference(items, Rect::default(), screen, t);
+        menu.library_sort = true;
+        menu.rect = Rect::new(screen.right() - width, screen.bottom() - height, width, height);
+        menu.rows = menu.items.len();
+        let r = Rect::new(
+            menu.rect.x + t.px(12.),
+            menu.rect.y + t.px(18. + 23. + 10. + 220. + 18.),
+            width - t.px(24.),
+            t.px(44.),
+        );
+        let mut control = Segmented::texts(&["Tiles", "List"], view);
+        control.place(r);
+        menu.choice = Some(Choice { label: String::new(), control, rect: r, touched: false });
+        menu
+    }
     /// Marks `item` as the current choice.
     pub fn set_checked(&mut self, item: Option<usize>) {
         self.checked = item;
@@ -190,7 +219,7 @@ impl PopupMenu {
         if self.reference {
             return Rect::new(
                 self.rect.x + theme.hairline,
-                self.rect.y + theme.px(4.) + k as i32 * self.row_h,
+                self.rect.y + theme.px(if self.library_sort { 51. } else { 1. }) + k as i32 * self.row_h,
                 self.rect.w - 2 * theme.hairline,
                 self.row_h,
             );
@@ -262,24 +291,45 @@ impl PopupMenu {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));
             cx.fill(self.rect, PAPER);
             cx.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, crate::ui::theme::DIVIDER);
+            if self.library_sort {
+                cx.line(
+                    "Sort & view",
+                    t.text(crate::ui::theme::TypeRole::ScreenTitle).size(t.px_f32(19.)),
+                    Rect::new(self.rect.x + t.px(12.), self.rect.y + t.px(18.), self.rect.w - t.px(24.), t.px(23.)),
+                    HAlign::Left,
+                );
+            }
             for (k, (_, label)) in self.items.iter().enumerate() {
                 let r = self.item_rect(k, &t);
                 if k > 0 {
                     cx.fill(Rect::new(r.x + t.px(16.), r.y, r.w - t.px(32.), t.hairline), crate::ui::theme::RULE);
                 }
-                if self.pressed == Some(k) && self.press.is_down() {
+                if self.checked == Some(k) || (self.pressed == Some(k) && self.press.is_down()) {
                     cx.fill(r, crate::ui::theme::ROW);
+                }
+                if self.checked == Some(k) {
+                    if self.library_sort {
+                        cx.fill(Rect::new(r.x, r.y, t.px(3.), r.h), INK);
+                    } else {
+                        cx.icon(Icon::Check, Rect::new(r.right() - t.px(28.), r.y, t.px(16.), r.h), t.px(14.), INK);
+                    }
                 }
                 cx.line(
                     label,
-                    t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.)).gray(if self.enabled[k] {
-                        INK
-                    } else {
-                        crate::ui::theme::DISABLED_TEXT
-                    }),
+                    t.text(crate::ui::theme::TypeRole::Label)
+                        .size(t.px_f32(12.))
+                        .weight(if self.checked == Some(k) {
+                            crate::gfx::Weight::SemiBold
+                        } else {
+                            crate::gfx::Weight::Regular
+                        })
+                        .gray(if self.enabled[k] { INK } else { crate::ui::theme::DISABLED_TEXT }),
                     r.inset_xy(t.px(16.), 0),
                     HAlign::Left,
                 );
+            }
+            if let Some(choice) = &self.choice {
+                choice.control.draw(cx);
             }
             return;
         }

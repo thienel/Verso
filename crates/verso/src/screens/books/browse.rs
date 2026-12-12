@@ -24,15 +24,6 @@ use super::opening::load_states;
 use super::*;
 use crate::library::groups::{self, Group, ReadingStatus};
 
-/// A view name's letters at most, in the button's style (Inter SemiBold,
-/// `small`): its slot is sized without text measurement, which layout
-/// doesn't have, and the outline drawn inside it fits the text.
-const BROWSE_LETTER_MM: f32 = 1.5;
-/// Inside the outline, at either side.
-const BROWSE_PAD_MM: f32 = 1.5;
-/// The button's outline, inside its touch target.
-const BROWSE_H_MM: f32 = 7.0;
-
 /// A group or series sub-folder shown as a tile or row.
 pub(super) struct GroupTile {
     /// Where tapping goes: a group's key, and a series sub-folder's.
@@ -229,12 +220,14 @@ impl Books {
         self.end_selection(cx);
         let old_grid = self.grid.rect();
         self.navigation.set_page(self.pager.page);
+        self.browsing.saved_navigation = None;
         self.navigation.browse = browse;
         (self.navigation.group, self.navigation.series) = (None, None);
         if browse == Browse::Folders {
             self.navigation.folder = self.collections.single_root(&self.roots).map(std::path::Path::to_owned);
         }
         self.navigation.reset_page();
+        self.reset_empty_page();
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
         self.sync_scanning_dots(cx.now);
@@ -287,6 +280,33 @@ impl Books {
         let name = self.breadcrumb().pop().unwrap_or_default();
         Some(Scope::Group(name, Arc::new(paths)))
     }
+    /// Refresh an explicit virtual Search scope after metadata/path publication.
+    /// A removed group stays an empty explicit scope, never silently All books.
+    pub(super) fn update_search_group_scope(&mut self) {
+        let Some(Scope::Group(name, _)) = self.search.as_ref().and_then(|s| s.here.clone()) else {
+            return;
+        };
+        let Some(groups) = self.view_groups() else {
+            return;
+        };
+        let nav = &self.navigation;
+        let paths = nav
+            .group
+            .as_deref()
+            .and_then(|key| groups.find(nav.browse, key, nav.series.as_deref()))
+            .into_iter()
+            .flat_map(|g| g.all_books())
+            .filter_map(|i| self.index.books.get(i))
+            .map(|b| b.path.clone())
+            .collect();
+        let scope = Scope::Group(name, Arc::new(paths));
+        if let Some(search) = &mut self.search {
+            search.here = Some(scope.clone());
+            if search.scope != Scope::All {
+                search.scope = scope;
+            }
+        }
+    }
     pub(super) fn tile_ids(&self, tile: &GroupTile) -> Vec<String> {
         tile.books.iter().filter_map(|&i| self.index.books.get(i)).map(|b| b.id.clone()).collect()
     }
@@ -335,65 +355,26 @@ impl Books {
     pub(super) fn show_browse(&self) -> bool {
         !self.is_home() && self.search.is_none() && self.selection.is_none()
     }
-    /// Right of the path, left of Sort, New folder or the pager, whichever
-    /// comes first; returns the room it leaves the path.
-    pub(super) fn place_browse(&mut self, controls_right: i32, t: &Theme) -> i32 {
-        if !self.show_browse() {
-            self.browse_rect = Rect::default();
-            return controls_right;
-        }
-        let letters = self.navigation.browse.label().chars().count() as f32;
-        let w = t.mm(letters * BROWSE_LETTER_MM + 1.0 + 2.0 * BROWSE_PAD_MM) + t.icon_small;
-        let cy = self.sort_button.rect().center().y;
-        self.browse_rect = Rect::new(controls_right - w, cy - t.target / 2, w, t.target);
-        self.browse_rect.x - t.mm(1.0)
-    }
     pub(super) fn draw_browse(&self, cx: &mut DrawCx) {
-        if !self.show_browse() || self.browse_rect.w == 0 {
+        if !self.show_browse() {
             return;
         }
         let t = cx.theme;
-        let label = self.navigation.browse.label();
-        let style = t.small.weight(Weight::SemiBold);
-        let chevron = t.icon_small;
-        let pad = t.mm(BROWSE_PAD_MM);
-        let (outline, text_w) = self.browse_outline(cx.text, t);
-        let h = outline.h;
-        let fg = if self.browse_press.is_down() {
-            cx.canvas.fill_rounded_rect(outline, t.radius, INK_FILL);
-            cx.hint(outline, RefreshMode::Fast);
-            PAPER
-        } else {
-            cx.canvas.stroke_rounded_rect(outline, t.radius, t.border as f32, INK);
-            INK
-        };
-        let text = Rect::new(outline.x + pad, outline.y, text_w, h);
-        cx.line(label, style.gray(fg), text, HAlign::Left);
-        let icon = Rect::new(outline.right() - pad - chevron, outline.y, chevron, h);
-        cx.icon(Icon::ChevronDown, icon, chevron, fg);
-    }
-    /// The button's outline at the right of its slot, and its label's width.
-    fn browse_outline(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> (Rect, i32) {
-        let style = t.small.weight(Weight::SemiBold);
-        let text_w = text.width(self.navigation.browse.label(), style).ceil() as i32 + 1;
-        let w = (text_w + t.mm(1.0) + t.icon_small + 2 * t.mm(BROWSE_PAD_MM)).min(self.browse_rect.w);
-        let (r, h) = (self.browse_rect, t.mm(BROWSE_H_MM));
-        (Rect::new(r.right() - w, r.center().y - h / 2, w, h), text_w)
-    }
-    /// The path's drawn width: up to the outline, which is often narrower
-    /// than the slot sized by letter count (`All books` on a 6" screen).
-    pub(super) fn path_text_width(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> i32 {
-        if !self.show_browse() || self.browse_rect.w == 0 {
-            return self.path_rect.w;
-        }
-        let outline = self.browse_outline(text, t).0;
-        (outline.x - t.mm(1.0) - self.path_rect.x).max(self.path_rect.w)
+        let title = self.browse_title();
+        let style = folder_title_style(t, self.screen);
+        let width = (cx.text.width(&title, style).ceil() as i32).min((self.path_rect.w - t.px(25.)).max(0));
+        cx.line(&title, style, Rect { w: width, ..self.path_rect }, HAlign::Left);
+        cx.icon(
+            Icon::ChevronDown,
+            Rect::new(self.path_rect.x + width + t.px(4.), self.path_rect.y, t.px(14.), self.path_rect.h),
+            t.px(14.),
+            INK,
+        );
     }
     pub(super) fn open_browse_menu(&mut self, t: &Theme) {
         let items = Browse::ALL.iter().map(|b| (None, b.label().to_owned())).collect();
-        let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
-        let anchor = Point::new(self.browse_rect.center().x, self.browse_rect.bottom());
-        let mut menu = PopupMenu::open_with_row(items, anchor, area, t, t.mm(SORT_ROW_MM));
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+        let mut menu = PopupMenu::browse(items, self.browse_rect, self.screen, &t);
         menu.set_checked(Browse::ALL.iter().position(|&b| b == self.navigation.browse));
         self.overlay = Some(Overlay::Browse(menu));
     }
@@ -426,25 +407,4 @@ impl Books {
         };
         folder_tile::draw_tile(cx, tile, &self.store, &mut self.thumbnails);
     }
-}
-
-/// `parts` joined by › in `width`; too wide, the middle goes, then the
-/// view's name (Browse by shows it), so the place itself stays readable.
-pub(super) fn fit_breadcrumb(
-    text: &mut crate::gfx::TextRenderer,
-    parts: &[String],
-    style: TextStyle,
-    width: i32,
-) -> String {
-    if parts.len() <= 1 {
-        return parts.first().cloned().unwrap_or_default();
-    }
-    let isolated: Vec<String> = parts.iter().map(|p| crate::gfx::isolate_bidi(p).into_owned()).collect();
-    let joined = isolated.join(" › ");
-    let [first, .., last] = isolated.as_slice() else { return joined };
-    if text.width(&joined, style) <= width as f32 {
-        return joined;
-    }
-    let middle = format!("{first} › … › {last}");
-    if parts.len() > 2 && text.width(&middle, style) <= width as f32 { middle } else { parts.last().unwrap().clone() }
 }

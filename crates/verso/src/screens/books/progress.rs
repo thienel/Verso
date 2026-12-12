@@ -11,8 +11,6 @@ use crate::store::ProgressStyle;
 use crate::ui::theme::{INK, INK3, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 
-/// The bar's height, and a read dot's side.
-const BAR_MM: f32 = 0.8;
 /// From one dot's left edge to the next.
 const PITCH_MM: f32 = 1.2;
 /// The shortest bar by length, so a short story still shows one.
@@ -26,7 +24,7 @@ pub(super) use crate::library::presentation::{ProgressFill as Fill, ProgressLook
 
 /// The bar's height in pixels: at least 2.
 pub(super) fn height(t: &Theme) -> i32 {
-    t.mm(BAR_MM).max(2)
+    t.px(2.).max(2)
 }
 
 /// The bar's width in a strip `strip` wide: the whole strip, or by length

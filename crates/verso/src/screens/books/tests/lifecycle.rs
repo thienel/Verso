@@ -40,12 +40,14 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
     with_cx(&t, portrait, |cx| {
         books.navigate(Some(nested.clone()), cx);
-        let next = books.pager.rect().split_right(t.target).0.center();
-        tap(&mut books, next, cx);
+        next_page(&mut books, cx);
         assert_eq!(books.pager.page, 1);
     });
     let state = snapshot(&[&books]);
-    assert_eq!(state, RelayoutState { library_open: true, ..Default::default() });
+    assert_eq!(
+        state,
+        RelayoutState { library_open: true, library_browsing: books.browsing_resume(), ..Default::default() }
+    );
     books.on_quit()?;
     let id = books.grid_book(books.grid.cells()[0].0).unwrap().id.clone();
     let books = rebuilt(&state, worker.clone());
@@ -82,6 +84,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
             open_book: Some(id.clone()),
             next_book: expected_next,
             library_open: true,
+            library_browsing: books.browsing_resume(),
             settings: Vec::new(),
             in_stats: None,
             setup: None,
@@ -134,7 +137,17 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let stack = relayout_stack_from(books, &state, &t, store.clone(), worker.waker(), net.clone(), None);
     assert_eq!(stack.len(), 5);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
-    assert_eq!(after, RelayoutState { book_generation: state.book_generation + 1, ..state });
+    // Orientation changes capacity (12→10); the page containing Book 12
+    // starts at Book 10. Keep every other Reader/Settings restoration field.
+    assert!(after.library_browsing.is_some());
+    assert_eq!(
+        after,
+        RelayoutState {
+            book_generation: state.book_generation + 1,
+            library_browsing: after.library_browsing.clone(),
+            ..state
+        }
+    );
     drop(stack);
 
     // An interface font change rebuilds onto the same Settings page and
@@ -347,6 +360,7 @@ fn opened_changed_reorders_recently_read_with_grid_flash_and_defers_for_touch_an
     run_cx(&mut books, &|b, cx| {
         b.navigate(Some(nested.clone()), cx);
         b.set_sort(Sort::RecentlyRead, cx);
+        b.go_to_page(0, cx);
     });
     assert_eq!(books.pager.pages, 2);
     let page2_first = books.books[12].id.clone();

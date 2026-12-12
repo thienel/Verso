@@ -28,18 +28,19 @@ def sheet(name,title,rows,notes):
     for line in notes: draw.text((20,y),line,fill='#444444',font=FONT);y+=23
     path=OUT/name;canvas.save(path);print(path)
 
-sheet('A-home-carousel.png','A. Home carousel - representative later pages',[
- ('Portrait, page two',DESIGN/'57A-page2.png',NATIVE/'home-portrait-page2.png',360,480),
- ('Landscape, page two',DESIGN/'57B-page2.png',NATIVE/'home-landscape-page2.png',480,360)],
- ['Native source books and saved anchors are real; fixture recency/progress differ.',
-  'Canonical partial pages preserve column pitch; native receipts prove 12/15 caps and 3 pages.'])
-sheet('B-home-fallback.png','B. Hidden shelf and source metadata variation',[
- ('57C hidden shelf',DESIGN/'57C.png',NATIVE/'home-hidden.png',360,480),
- ('Explicit subtitle, long title, missing author and artwork',DESIGN/'57C-metadata.png',NATIVE/'home-metadata.png',360,480)],
- ['The variation is an original native Markdown fixture; no missing metadata is fabricated.'])
-sheet('C-book-menu-details.png','C. Book menu, read-only Details and Synopsis',[
- ('Adaptive actions (Library canonical / Home native caller)',DESIGN/'60A.png',NATIVE/'book-menu.png',360,480),
- ('60C full identity and complete file path',DESIGN/'60C.png',NATIVE/'book-details.png',360,480),
- ('Synopsis, representative first page',DESIGN/'synopsis.png',NATIVE/'synopsis.png',360,480)],
- ['Menu row capacity follows caller height. Status, path and description reflect each source.',
-  'Native synopsis uses actual EPUB description; long-content receipts verify page two.'])
+if __name__ == "__main__":
+    sheet('A-home-carousel.png','A. Home carousel - representative later pages',[
+     ('Portrait, page two',DESIGN/'57A-page2.png',NATIVE/'home-portrait-page2.png',360,480),
+     ('Landscape, page two',DESIGN/'57B-page2.png',NATIVE/'home-landscape-page2.png',480,360)],
+     ['Native source books and saved anchors are real; fixture recency/progress differ.',
+      'Canonical partial pages preserve column pitch; native receipts prove 12/15 caps and 3 pages.'])
+    sheet('B-home-fallback.png','B. Hidden shelf and source metadata variation',[
+     ('57C hidden shelf',DESIGN/'57C.png',NATIVE/'home-hidden.png',360,480),
+     ('Explicit subtitle, long title, missing author and artwork',DESIGN/'57C-metadata.png',NATIVE/'home-metadata.png',360,480)],
+     ['The variation is an original native Markdown fixture; no missing metadata is fabricated.'])
+    sheet('C-book-menu-details.png','C. Book menu, read-only Details and Synopsis',[
+     ('Adaptive actions (Library canonical / Home native caller)',DESIGN/'60A.png',NATIVE/'book-menu.png',360,480),
+     ('60C full identity and complete file path',DESIGN/'60C.png',NATIVE/'book-details.png',360,480),
+     ('Synopsis, representative first page',DESIGN/'synopsis.png',NATIVE/'synopsis.png',360,480)],
+     ['Menu row capacity follows caller height. Status, path and description reflect each source.',
+      'Native synopsis uses actual EPUB description; long-content receipts verify page two.'])

@@ -125,6 +125,7 @@ impl Screen for Books {
         state.reader_menu = self.reader.as_ref().is_some_and(Reader::menu_open);
         state.next_book = self.reader.as_ref().and_then(Reader::cached_next_book).cloned();
         state.library_open = self.is_in_library();
+        state.library_browsing = self.browsing_resume();
         state.home_reading = self.home_view.reading.clone();
         if let Some(Overlay::Menu(Target::Book(id), menu)) = &self.overlay {
             state.book_menu = Some((id.clone(), menu.first_action()));
@@ -147,6 +148,11 @@ impl Screen for Books {
             reader.draw(cx);
             return;
         }
+        let theme = if self.is_home() { cx.theme.clone() } else { self.library_theme(cx.theme) };
+        let mut hints = Vec::new();
+        let original = cx;
+        let mut local = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        let cx = &mut local;
         let t = cx.theme;
         self.thumbnails.home = self.is_home();
         if self.is_home() {
@@ -161,8 +167,10 @@ impl Screen for Books {
             }
             if let Some(search) = &mut self.search {
                 search.field.draw(cx);
-                search.all.draw(cx);
-                search.current.draw(cx);
+                if search.here.is_some() {
+                    search.all.draw(cx);
+                    search.current.draw(cx);
+                }
                 let label = match &search.scope {
                     Scope::All => counted(self.books.len(), "result"),
                     Scope::Collection(folder) => {
@@ -176,49 +184,29 @@ impl Screen for Books {
                         format!("{} · {}", counted(self.books.len(), "result"), crate::gfx::isolate_bidi(name))
                     }
                 };
-                cx.line(&label, t.heading, self.header, HAlign::Left);
+                cx.line(&label, t.caption.gray(crate::ui::theme::SECONDARY), self.header, HAlign::Left);
                 if self.show_sort() {
                     self.sort_button.draw(cx);
                 }
-                self.pager.draw(cx);
+                self.search_action.draw(cx);
+                if self.carrying() {
+                    self.new_folder.draw(cx);
+                } else {
+                    self.browsing.overflow.draw(cx);
+                }
             }
             if !self.is_home() && self.search.is_none() {
                 if !self.is_top_level() {
                     self.back.draw(cx);
                 }
-                let title_w = self.path_text_width(cx.text, t);
-                let title = if self.in_groups() {
-                    browse::fit_breadcrumb(cx.text, &self.breadcrumb(), folder_title_style(t, self.screen), title_w)
-                } else {
-                    self.navigation.folder.as_deref().map(collections::name).unwrap_or_else(|| "Library".into())
-                };
-                cx.line(
-                    &title,
-                    folder_title_style(t, self.screen),
-                    Rect::new(self.path_rect.x, self.path_rect.y, title_w, t.mm(6.4)),
-                    HAlign::Left,
-                );
-                let subtitle = self.library_subtitle();
-                let sub_style =
-                    if self.paste_reason().is_some() && cx.text.width(&subtitle, t.small) > self.path_rect.w as f32 {
-                        t.caption.gray(INK2)
-                    } else {
-                        t.small.gray(INK2)
-                    };
-                cx.line(
-                    &subtitle,
-                    sub_style,
-                    Rect::new(self.path_rect.x, self.path_rect.y + t.mm(7.1), self.path_rect.w, t.mm(3.8)),
-                    HAlign::Left,
-                );
-                if self.show_new_folder() {
-                    self.new_folder.draw(cx);
+                self.draw_browse(cx);
+                if self.carrying() || self.selection.is_some() {
+                    cx.line(&self.library_subtitle(), t.small, self.path_rect, HAlign::Left);
                 }
                 if self.show_sort() {
                     self.sort_button.draw(cx);
                 }
-                self.draw_browse(cx);
-                self.pager.draw(cx);
+                self.browsing.overflow.draw(cx);
             }
             if self.is_home() {
                 self.draw_continue(cx);
@@ -292,10 +280,26 @@ impl Screen for Books {
                 let state = self.states.get(&book.id);
                 let home_entry =
                     self.is_home().then(|| self.home.books.iter().find(|e| e.book.id == book.id)).flatten();
-                let finished = state.map_or_else(|| home_entry.is_some_and(|e| e.status.finished), |s| s.finished);
+                let finished = state.map_or_else(|| home_entry.is_some_and(|e| e.status.finished), |s| s.done());
                 let did_not_finish = state.is_some_and(|s| s.did_not_finish);
                 if finished {
                     draw_finished_badge(cx, cover);
+                }
+                if !self.is_home() && state.is_some_and(|s| s.rereading) {
+                    cx.icon(
+                        Icon::Refresh,
+                        Rect::new(cover.right() - t.px(16.), cover.bottom() - t.px(16.), t.px(14.), t.px(14.)),
+                        t.px(12.),
+                        INK,
+                    );
+                }
+                if !self.is_home() && did_not_finish {
+                    cx.line(
+                        "DNF",
+                        t.caption.weight(Weight::SemiBold),
+                        Rect::new(cover.x, cover.bottom() - t.px(14.), cover.w, t.px(14.)),
+                        HAlign::Right,
+                    );
                 }
                 if home_entry.is_some_and(|e| e.is_pinned()) {
                     draw_pinned_badge(cx, cover);
@@ -320,10 +324,19 @@ impl Screen for Books {
                     let bar = Rect::new(cover.x, y, cover.w, progress::height(t));
                     progress::draw(cx, bar, book.metadata.length, fill, self.progress, false);
                 }
-                let y = cover.bottom() + t.mm(1.4);
-                let title_h = t.mm(3.4);
-                cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
-                let authors = Rect::new(cell.x, y + title_h, cell.w, t.mm(3.2));
+                let y = cover.bottom() + t.px(3.);
+                let title_h = t.px(if self.search.is_some() { 24. } else { 12. });
+                if self.search.is_some() {
+                    cx.paragraph(
+                        &book.metadata.title,
+                        title_style.leading(1.2),
+                        Rect::new(cell.x, y, cell.w, title_h),
+                        HAlign::Left,
+                    );
+                } else {
+                    cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
+                }
+                let authors = Rect::new(cell.x, y + title_h + t.px(1.), cell.w, t.px(11.));
                 cx.line(&book.metadata.authors, t.caption.gray(INK2), authors, HAlign::Left);
                 if !self.is_home() && self.selection.is_some() {
                     self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
@@ -357,6 +370,11 @@ impl Screen for Books {
                         } else {
                             "No matching books. Try another title, author or filename.".into()
                         }
+                    } else if !self.index.scan_complete
+                        || !self.index.uncertain_paths.is_empty()
+                        || !self.errors.is_empty()
+                    {
+                        "Library scan is incomplete. Some folders may be unavailable.".into()
                     } else if self.in_groups() {
                         self.groups_empty_message()
                     } else if !self.is_top_level() {
@@ -397,13 +415,16 @@ impl Screen for Books {
                 cx.hint(hint.rect, hint.mode);
             }
         }
-        if let Some(Overlay::Jump(jump)) = &self.overlay {
-            let start = self.page_start(jump.page());
-            jump.draw(cx, self.pager.pages, &start);
+        if !self.is_home() {
+            self.draw_browsing_panes(cx);
         }
         match &mut self.overlay {
             Some(
-                Overlay::Menu(_, menu) | Overlay::Sort(menu) | Overlay::Browse(menu) | Overlay::HomeProgress(menu),
+                Overlay::Menu(_, menu)
+                | Overlay::Sort(menu)
+                | Overlay::Browse(menu)
+                | Overlay::HomeProgress(menu)
+                | Overlay::LibraryOptions(menu),
             ) => menu.draw_adaptive(cx),
             Some(Overlay::Details(details)) => details.draw_book(cx, &self.store, &mut self.thumbnails),
             Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
@@ -412,7 +433,7 @@ impl Screen for Books {
             Some(Overlay::Name(sheet)) => sheet.draw(cx),
             Some(Overlay::Offer(offer)) => offer.draw(cx),
             Some(Overlay::Crash(sheet)) => sheet.draw(cx),
-            Some(Overlay::Jump(_)) | None => {}
+            None => {}
         }
         if !self.thumbnails.requests.is_empty() {
             self.library.repair(std::mem::take(&mut self.thumbnails.requests));
@@ -428,6 +449,9 @@ impl Screen for Books {
         if !self.is_home() && std::mem::take(&mut self.neighbours_due) {
             let neighbours = self.neighbour_covers(t);
             self.thumbnails.prefetch(neighbours);
+        }
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
         }
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
@@ -484,6 +508,10 @@ impl Screen for Books {
             return true;
         }
         if matches!(self.overlay, Some(Overlay::Confirm(_))) || self.carrying() {
+            return true;
+        }
+        if self.library_pager_active() {
+            self.pagination_input(input, cx);
             return true;
         }
         if self.search.is_none() {
@@ -543,10 +571,17 @@ impl Screen for Books {
             return reader.deadline();
         }
         let scanning_dots = self.showing_finding_notice().then(|| self.scanning_dots.deadline()).flatten();
-        [self.search.as_ref().and_then(|s| s.debounce_at), self.prelayout_at(), self.warm_at(), scanning_dots]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.search.as_ref().and_then(|s| s.debounce_at),
+            self.prelayout_at(),
+            self.warm_at(),
+            scanning_dots,
+            self.browsing.main.collection.deadline(),
+            self.browsing.empty.collection.deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     fn has_idle_work(&self) -> bool {
         self.reader.as_ref().is_some_and(Screen::has_idle_work)
@@ -560,6 +595,14 @@ impl Screen for Books {
         }
         if let Some(reader) = &mut self.reader {
             return reader.on_tick(cx);
+        }
+        for pane in [&mut self.browsing.main, &mut self.browsing.empty] {
+            if let Some(ticket) = pane.collection.on_tick(cx.now) {
+                pane.collection.accept(ticket);
+            }
+        }
+        if !self.is_home() {
+            self.apply_pane_pages(cx);
         }
         if self.search.as_ref().and_then(|s| s.debounce_at).is_some_and(|at| cx.now >= at) {
             self.apply_search(cx);
@@ -693,12 +736,17 @@ impl Screen for Books {
         }
         // Status only redraws when the displayed scanning label actually changes.
         if let Some(status) = status {
+            self.browsing.status = status.clone();
             let was_scanning = self.scanning;
             // An earlier pass ending doesn't end the asked rescan or a folder/text-file change.
             let asked = self.manual_rescan.filter(|&asked| status.rescan < asked);
             let waiting_roots = self.library_counts_scanning && self.scanned.as_ref() != Some(&self.roots);
             self.scanning = status.scanning || asked.is_some() || started_scan || waiting_roots;
             self.working = status.working || asked.is_some() || started_scan || waiting_roots;
+            if self.reader.is_none() && !self.is_home() && !self.touching && !self.overlay_open() {
+                self.refresh(cx.theme);
+                cx.redraw();
+            }
             if !self.scanning && self.pending_home.is_none() && self.scanned.as_ref() == Some(&self.roots) {
                 self.library_counts_scanning = false;
             }
@@ -854,6 +902,23 @@ impl Screen for Books {
         let mut state = serde_json::json!({"screen": self.name(), "viewport": [self.screen.w, self.screen.h],
             "library_page": self.pager.page + 1,
             "navigation": { "home": rect(self.home_view.home_tab), "library": rect(self.home_view.library_card), "clock": rect(self.battery_rect), "search": rect(self.search_action.rect()), "stats": rect(self.home_view.stats_card), "refresh": rect(self.rescan_action.rect()), "quit": rect(self.exit.rect()) }});
+        if !self.is_home() {
+            state["library"] = serde_json::json!({
+                "browse":self.navigation.browse.label(),"folder":self.navigation.folder,"group":self.navigation.group,"series":self.navigation.series,
+                "view":if self.list(){"List"}else{"Tiles"},"sort":self.sort.label(),"page":self.browsing.main.collection.displayed,"pages":self.browsing.main.collection.bounds.total(),"available":self.browsing.main.collection.bounds.available(),"capacity":self.grid.paging().per_page,
+                "body":rect(self.grid.rect()),"header":rect(self.path_rect),"sort_target":rect(self.sort_button.rect()),"overflow":rect(self.browsing.overflow.rect()),"pager":rect(self.browsing.main.pagination.geometry.counter),"expanded":rect(self.browsing.main.pagination.geometry.bar),"return":rect(self.browsing.main.pagination.geometry.return_hit),
+                "visible":self.grid.cells().iter().map(|(i,r)|serde_json::json!({"target":format!("{:?}",self.folders.get(*i).map(|p|Target::Folder(p.clone())).or_else(||self.tile(*i).map(|g|Target::Group(g.group.clone(),g.series.clone()))).or_else(||self.grid_book(*i).map(|b|Target::Book(b.id.clone())))),"id":self.grid_book(*i).map(|b|&b.id),"name":self.grid_book(*i).map(|b|b.metadata.title.clone()).or_else(||self.folders.get(*i).map(|p|collections::name(p))).or_else(||self.tile(*i).map(|g|g.name.clone())),"count":self.folders.get(*i).map(|p|self.collections.folders[p].count).or_else(||self.tile(*i).map(|g|g.books.len())),"cell":rect(*r),"cover":rect(self.cover_rect(*r,&self.library_theme(&t)))})).collect::<Vec<_>>(),
+                "empty":{"accessible_name":"Empty folders","page":self.browsing.empty.collection.displayed,"pages":self.browsing.empty.collection.bounds.total(),"count":self.browsing.empty_paths.len(),"body":rect(self.browsing.empty.body),"pager":rect(self.browsing.empty.pagination.geometry.counter),"visible":self.browsing.empty_grid.cells().iter().map(|(i,r)|serde_json::json!({"path":self.browsing.empty_paths[*i],"cell":rect(*r)})).collect::<Vec<_>>()},
+                "search":self.search.as_ref().map(|s|serde_json::json!({"query":s.field.value(),"applied":s.folded,"pending":s.debounce_at.is_some(),"scope":format!("{:?}",s.scope),"count":self.books.len(),"keyboard":s.keyboard.visible,"keyboard_rect":rect(s.keyboard.rect()),"field":rect(s.field.rect()),"all":rect(s.all.rect()),"current":rect(s.current.rect())})),
+                "temporary_reveal":self.browsing.saved_navigation.is_some(),"scanning":self.scanning,"fit_error":self.browsing.main.pagination.fit_error,
+            });
+        }
+        if let Some(Overlay::Browse(menu)) = &self.overlay {
+            state["browse_picker"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>()});
+        }
+        if let Some(Overlay::Sort(menu)) = &self.overlay {
+            state["sort_view"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>(),"view":menu.choice_rect().map(rect)});
+        }
         if self.is_home() {
             state["home"] = serde_json::json!({
                 "page": self.home_view.collection.displayed, "pages": self.home_view.collection.bounds.total(),

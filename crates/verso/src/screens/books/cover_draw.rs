@@ -1,45 +1,7 @@
-//! Library grid geometry and cover drawing: `library_grid_dims`,
-//! `library_grid_gaps`, `grid_cover_rect`, `grid_folder_rect`, the badges
+//! Library cover slots: `grid_cover_rect`, `grid_folder_rect`, the badges
 //! (`draw_finished_badge`, `draw_pinned_badge`, `draw_number_badge`), `cover_outline`, the title
 //! styles, and `draw_cover`/`draw_cover_fit` (a title card when there is no image).
 use super::*;
-
-const LIBRARY_BOOK_LABELS_MM: f32 = 8.0;
-pub(super) const LIBRARY_HEADER_TOP_MM: f32 = 2.2;
-pub(super) const LIBRARY_HEADER_H_MM: f32 = 11.0;
-pub(super) const LIBRARY_HEADER_GAP_MM: f32 = 2.9;
-
-/// Grid dimensions for Library and Search: 4 × 3 on Paperwhite portrait,
-/// 6 × 2 in landscape, and 3 × 3 on narrow 6" portrait screens (< 100 mm).
-/// Larger screens (10.2" Scribe) get more columns of about the same cover
-/// width and as many rows as fit at about the same cover height.
-pub(super) fn library_grid_dims(screen: Rect, t: &Theme) -> (usize, usize) {
-    let landscape = screen.w > screen.h;
-    let content_w = screen.w - 2 * t.margin;
-    let (cols, min_rows) = if landscape {
-        ((content_w / t.mm(22.0)).clamp(6, 8) as usize, 2)
-    } else if screen.w < t.mm(100.0) {
-        (3, 3)
-    } else {
-        ((content_w / t.mm(24.5)).clamp(4, 8) as usize, 3)
-    };
-    let (gap_x, gap_y) = library_grid_gaps(cols, t);
-    let cell_w = (content_w - gap_x * (cols as i32 - 1)) / cols as i32;
-    let cell_h = cell_w * 3 / 2 + t.mm(LIBRARY_BOOK_LABELS_MM) + gap_y;
-    let top = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM) + t.mm(LIBRARY_HEADER_H_MM) + t.mm(LIBRARY_HEADER_GAP_MM);
-    let grid_h = screen.h - top - t.margin + gap_y;
-    let rows = ((grid_h + cell_h / 2) / cell_h.max(1)).max(min_rows) as usize;
-    (cols, rows)
-}
-
-pub(super) fn library_grid_gaps(cols: usize, t: &Theme) -> (i32, i32) {
-    let gap_x = match cols {
-        3 => t.mm(2.8),
-        4 | 5 => t.mm(3.4),
-        _ => t.mm(2.6),
-    };
-    (gap_x, t.mm(2.0))
-}
 
 /// A finished book's title, a shade lighter than unread and in-progress ones.
 pub(super) const FINISHED_TITLE: u8 = 0x30;
@@ -101,20 +63,18 @@ pub(super) fn cover_outline(t: &Theme) -> i32 {
 /// on Paperwhite portrait 4 × 3), aligning with labels and folder front covers.
 pub(super) fn grid_cover_rect(grid: &Grid, cell: Rect, t: &Theme) -> Rect {
     let (w, h) = grid.base_cell_size();
-    let cover_h = (h - t.mm(LIBRARY_BOOK_LABELS_MM)).min(w * 3 / 2).max(1);
-    let cover_w = (cover_h * 2 / 3).max(1);
-    Rect::new(cell.x, cell.y, cover_w, cover_h)
+    let width = (w - t.px(10.)).min((h - t.px(31.)).max(1) * 2 / 3).max(1);
+    let height = width * 3 / 2;
+    Rect::new(cell.x, cell.y + t.px(10.), width, height)
 }
 
-pub(super) fn grid_folder_rect(grid: &Grid, cell: Rect, parent_line: bool, t: &Theme) -> Rect {
-    let (w, h) = grid.base_cell_size();
-    let labels = t.mm(if parent_line { 8.0 } else { 5.1 });
-    Rect::new(cell.x, cell.y, w, (h - labels).min(w * 3 / 2).max(1))
+pub(super) fn grid_folder_rect(grid: &Grid, cell: Rect, _parent_line: bool, t: &Theme) -> Rect {
+    let front = grid_cover_rect(grid, cell, t);
+    Rect::new(cell.x, cell.y, front.w + t.px(10.), front.h + t.px(10.))
 }
 
-/// Library / Subfolder header title style: Literata SemiBold (`56 px` at 300 dpi).
-pub(super) fn folder_title_style(t: &Theme, screen: Rect) -> TextStyle {
-    if screen.w < t.mm(100.0) { t.title } else { TextStyle::new(t.pt(13.4), Weight::SemiBold, Family::Serif) }
+pub(super) fn folder_title_style(t: &Theme, _screen: Rect) -> TextStyle {
+    t.text(crate::ui::theme::TypeRole::ScreenTitle).size(t.px_f32(20.))
 }
 
 /// The title style on a cover drawn without an image: 10 pt Literata, or
@@ -132,7 +92,7 @@ pub(super) fn cover_title_style(text: &mut crate::gfx::TextRenderer, title: &str
 }
 
 pub(super) fn draw_cover(cx: &mut DrawCx, book: &Book, rect: Rect, store: &Store, cache: &mut Thumbnails) {
-    draw_cover_fit(cx, book, rect, Fit::Cover, store, cache);
+    draw_cover_fit(cx, book, rect, if cache.home { Fit::Cover } else { Fit::Contain }, store, cache);
 }
 pub(super) fn draw_cover_fit(
     cx: &mut DrawCx,

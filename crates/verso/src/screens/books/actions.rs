@@ -4,27 +4,9 @@ use super::selection::selection_delete_message;
 use super::*;
 
 impl Books {
-    /// Home can select through the incumbent route only when its retained
-    /// collection already contains this book. Cross-collection reveal is C/D.
     fn can_select_in_library(&self, id: &str) -> bool {
-        if !self.is_home() {
-            return true;
-        }
-        let Some(book) = self.book(id) else {
-            return false;
-        };
-        match self.navigation.browse {
-            Browse::Books => true,
-            Browse::Folders => {
-                let folder = self
-                    .navigation
-                    .folder
-                    .as_deref()
-                    .or_else(|| if self.roots.len() == 1 { self.roots.first().map(|p| p.as_path()) } else { None });
-                folder == book.path.parent()
-            }
-            _ => false,
-        }
+        !self.is_home()
+            || self.full_book(id).is_some_and(|b| b.available && self.roots.iter().any(|root| b.path.starts_with(root)))
     }
     pub(super) fn open_menu(&mut self, id: String, anchor: Point, t: &Theme) {
         let state = match self.states.get(&id) {

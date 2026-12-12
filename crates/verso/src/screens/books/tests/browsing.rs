@@ -1,0 +1,186 @@
+//! Production Library owners: complete/partial snapshots, pane latching,
+//! temporary navigation and orientation, using the real Books screen.
+use super::*;
+use crate::ui::gesture::Direction;
+use crate::ui::widgets::pager::collection::Navigation as Page;
+
+fn hybrid(label: &str) -> anyhow::Result<(Books, Store, PathBuf, Theme, Rect)> {
+    let (store, root) = collection_fixture(label)?;
+    let mut index = store.library();
+    let source = index.books[0].clone();
+    index.books.clear();
+    for i in 0..52 {
+        let mut b = source.clone();
+        b.id = format!("hybrid-{i}");
+        b.path =
+            if i < 40 { format!("/books/book-{i}.epub").into() } else { format!("/books/Stack {i}/book.epub").into() };
+        b.metadata.title = format!("Book {i}");
+        index.books.push(b);
+    }
+    index.empty_folders = (0..16).map(|i| PathBuf::from(format!("/books/Empty {i}"))).collect();
+    store.update_settings(|s| s.show_empty_folders = true)?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1236, 1648);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    index.scan_complete = true;
+    index.scan_scope = Some(library::home::LibraryScope::new(&books.roots, store.settings().text_files()));
+    let tree = Arc::new(Collections::from_index(&index, &books.roots));
+    let publication = Snapshot { index, collections: Some((books.roots.clone(), tree)), ..Default::default() };
+    books.browsing.status.scanning = false;
+    books.scanning = false;
+    books.navigation.folder = Some("/books".into());
+    with_cx(&t, screen, |cx| books.receive(publication, cx));
+    Ok((books, store, root, t, screen))
+}
+fn draw(books: &mut Books, t: &Theme, screen: Rect) {
+    let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut Vec::new()));
+}
+#[test]
+fn hybrid_counts_default_visibility_reclamation_and_conservative_provenance() -> anyhow::Result<()> {
+    let (mut b, store, root, t, screen) = hybrid("hybrid-provenance")?;
+    assert_eq!(b.browsing.empty_paths.len(), 16);
+    assert_eq!(b.folders.len(), 12);
+    assert_eq!(b.books.len(), 40);
+    assert!(b.folders.iter().all(|p| b.collections.folders[p].count == 1));
+    assert_eq!(b.grid.paging().per_page, 8);
+    assert_eq!(b.browsing.empty_grid.paging().per_page, 3);
+    with_cx(&t, screen, |cx| b.go_to_page(2, cx));
+    let anchor = b.visible_target();
+    store.update_settings(|s| s.show_empty_folders = false)?;
+    b.refresh(&t);
+    if let Some(Target::Book(id)) = anchor {
+        assert!(b.visible_book_ids().contains(&id));
+    }
+    store.update_settings(|s| s.show_empty_folders = true)?;
+    b.refresh(&t);
+    for unavailable in [true, false] {
+        b.browsing.status.scanning = unavailable;
+        if !unavailable {
+            b.browsing.status.errors = vec!["unreadable directory".into()];
+        }
+        b.refresh(&t);
+        assert!(b.browsing.empty_paths.is_empty());
+        assert_eq!(b.browsing.empty.body, Rect::default());
+        assert_eq!(b.grid.paging().per_page, 12);
+    }
+    b.scanning = true;
+    b.refresh(&t);
+    draw(&mut b, &t, screen);
+    assert!(b.browsing.main.pagination.fit_error.is_none());
+    assert_eq!(b.browsing.main.collection.bounds.total(), None);
+    b.scanning = false;
+    b.browsing.status.errors.clear();
+    store.update_settings(|s| s.show_empty_folders = false)?;
+    b.refresh(&t);
+    assert_eq!(b.browsing.empty.body, Rect::default());
+    let unset: crate::store::Settings = serde_json::from_str("{}")?;
+    assert!(!unset.show_empty_folders);
+    for choice in [true, false] {
+        let s: crate::store::Settings = serde_json::from_str(&format!("{{\"show_empty_folders\":{choice}}}"))?;
+        assert_eq!(s.show_empty_folders, choice);
+    }
+    with_cx(&t, screen, |cx| {
+        for mode in Browse::ALL {
+            b.set_browse(mode, cx);
+            if mode != Browse::Folders {
+                assert!(b.browsing.empty_paths.is_empty());
+                assert!(b.folders.is_empty());
+            }
+        }
+    });
+    drop(b);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+#[test]
+fn main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls() -> anyhow::Result<()> {
+    let (mut b, store, root, t, screen) = hybrid("hybrid-swipes")?;
+    with_cx(&t, screen, |cx| {
+        for empty in [true, false] {
+            let from = if empty { b.browsing.empty.body.center() } else { b.grid.rect().center() };
+            let to = if empty { b.grid.rect().center() } else { b.browsing.empty.body.center() };
+            b.on_gesture(Gesture::Down(from), cx);
+            b.on_gesture(Gesture::Swipe { dir: Direction::Left, from, to }, cx);
+            assert_eq!(b.browsing.empty.collection.displayed, 2);
+            assert_eq!(b.browsing.main.collection.displayed, if empty { 1 } else { 2 });
+        }
+        store.update_settings(|s| s.pagination_swipe = crate::store::PaginationSwipe::Vertical).unwrap();
+        let from = b.grid.rect().center();
+        b.on_gesture(Gesture::Down(from), cx);
+        b.on_gesture(Gesture::Swipe { dir: Direction::Left, from, to: Point::new(0, from.y) }, cx);
+        assert_eq!(b.browsing.main.collection.displayed, 2, "disabled axis consumed");
+        b.on_gesture(Gesture::Down(from), cx);
+        b.on_gesture(Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) }, cx);
+        assert_eq!(b.browsing.main.collection.displayed, 3);
+        b.open_home(cx);
+        b.open_library(cx);
+        assert_eq!((b.browsing.main.collection.displayed, b.browsing.empty.collection.displayed), (1, 1));
+    });
+    with_cx(&t, screen, |cx| {
+        b.start_selection(Target::Book("hybrid-0".into()), cx);
+        let target = b.browsing.empty_grid.cells()[0].1.center();
+        tap(&mut b, target, cx);
+        assert!(b.selection.is_some());
+        assert_eq!(b.navigation.folder, Some("/books".into()));
+        b.end_selection(cx);
+    });
+    draw(&mut b, &t, screen);
+    let counter = b.browsing.empty.pagination.geometry.counter.center();
+    with_cx(&t, screen, |cx| tap(&mut b, counter, cx));
+    assert!(b.browsing.empty.collection.expanded);
+    assert!(!b.browsing.main.collection.expanded);
+    let ticket = b.browsing.empty.collection.navigate(Page::Last).unwrap();
+    assert!(b.browsing.empty.collection.accept(ticket));
+    assert!(b.browsing.empty.collection.return_enabled());
+    let ticket = b.browsing.empty.collection.navigate(Page::Return).unwrap();
+    assert!(b.browsing.empty.collection.accept(ticket));
+    assert_eq!(b.browsing.empty.collection.displayed, 1);
+    drop(b);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+#[test]
+fn search_draft_rotation_and_cross_collection_reveal_keep_saved_preference() -> anyhow::Result<()> {
+    let (mut b, store, root, t, screen) = hybrid("hybrid-caller")?;
+    with_cx(&t, screen, |cx| {
+        b.go_to_page(2, cx);
+        b.flush_navigation();
+        b.toggle_search(cx);
+        b.edit_search(&TextInput::Insert("Book".into()), cx);
+        b.edit_search(&TextInput::Submit, cx);
+        b.go_to_page(1, cx);
+    });
+    let saved = store.navigation();
+    let mut state = RelayoutState::default();
+    b.relayout_state(&mut state);
+    let wide = Rect::new(0, 0, 1648, 1236);
+    let mut rotated =
+        Books::with_library(&t, wide, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    // Use the same actual publication; orientation does not launch another scanner.
+    rotated.index = b.index.clone();
+    rotated.collections = b.collections.clone();
+    rotated.browsing_ready = true;
+    rotated.reopen_after_relayout(&state, &t, None);
+    assert_eq!(rotated.search.as_ref().unwrap().field.value(), "Book");
+    assert!(!rotated.search.as_ref().unwrap().keyboard.visible);
+    with_cx(&t, wide, |cx| rotated.toggle_search(cx));
+    assert_eq!(rotated.navigation, saved);
+    with_cx(&t, screen, |cx| {
+        b.toggle_search(cx);
+        b.open_home(cx);
+        assert!(b.reveal_book("hybrid-51", cx));
+        b.flush_navigation();
+        assert_eq!(store.navigation(), saved);
+        assert!(b.visible_book_ids().iter().any(|id| id == "hybrid-51"));
+        b.open_home(cx);
+        assert_eq!(b.navigation, saved);
+        b.roots = vec!["/unavailable-root".into()];
+        b.rebuild_collections();
+        assert!(!b.reveal_book("hybrid-51", cx));
+        assert_eq!(b.navigation, saved);
+    });
+    drop((b, rotated));
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

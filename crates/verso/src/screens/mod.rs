@@ -115,6 +115,7 @@ pub struct RelayoutState {
     pub next_book: Option<crate::library::Book>,
     /// Library (its saved folder and page) rather than Home.
     pub library_open: bool,
+    pub library_browsing: Option<books::browsing::Resume>,
     /// Transient Home carousel context across orientation changes only.
     pub home_carousel_book: Option<String>,
     pub home_reading: Option<reader::HomeReading>,

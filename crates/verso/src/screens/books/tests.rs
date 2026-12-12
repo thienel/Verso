@@ -7,6 +7,7 @@ use crate::library::selection_tests::book;
 use crate::platform::KeyAction;
 
 mod book_actions;
+mod browsing;
 mod covers_warm;
 mod fits;
 mod home;
@@ -65,12 +66,6 @@ impl Books {
             _ => None,
         }
     }
-    pub(super) fn jump(&self) -> Option<&PageJump> {
-        match &self.overlay {
-            Some(Overlay::Jump(it)) => Some(it),
-            _ => None,
-        }
-    }
 }
 
 fn browsing_books(t: &Theme, screen: Rect, worker: Rc<Worker>, store: Store) -> Books {
@@ -108,6 +103,15 @@ pub(super) fn with_cx(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx)) {
 pub(super) fn tap(books: &mut Books, p: Point, cx: &mut EventCx) {
     books.on_gesture(Gesture::Down(p), cx);
     books.on_gesture(Gesture::Tap(p), cx);
+}
+
+pub(super) fn next_page(books: &mut Books, cx: &mut EventCx) {
+    let from = books.grid.rect().center();
+    books.on_gesture(Gesture::Down(from), cx);
+    books.on_gesture(
+        Gesture::Swipe { dir: crate::ui::gesture::Direction::Left, from, to: Point::new(from.x - 200, from.y) },
+        cx,
+    );
 }
 
 /// A fresh folder under the system temp dir.

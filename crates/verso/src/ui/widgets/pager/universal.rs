@@ -87,6 +87,7 @@ pub struct UniversalPagination {
     dots: bool,
     can_expand: bool,
     wrap_compact: bool,
+    trailing_dots: bool,
 }
 impl Default for UniversalPagination {
     fn default() -> Self {
@@ -113,12 +114,19 @@ impl UniversalPagination {
             dots: false,
             can_expand: false,
             wrap_compact: false,
+            trailing_dots: false,
         }
     }
     /// Compact hosts with a fixed slot may reuse the rail's exact-number line wrapping.
     /// This does not move the collapsed owner or invoke expanded UP01 fallback.
     pub fn with_compact_wrap(mut self) -> Self {
         self.wrap_compact = true;
+        self
+    }
+    /// Home/Library portrait docks align passive ink to the content trailing inset.
+    /// Numeric targets keep centered text and the accepted intrinsic sizing.
+    pub fn with_trailing_dots(mut self) -> Self {
+        self.trailing_dots = true;
         self
     }
     fn style(t: &Theme, size: f32, strong: bool) -> TextStyle {
@@ -222,7 +230,10 @@ impl UniversalPagination {
         let max = total.unwrap_or(c.requested).max(c.requested);
         let label = format!("{max} / {}", total.map_or_else(|| "…".into(), |n| n.to_string()));
         let measured = text.width(&label, Self::style(t, 12.0, true)).ceil() as i32 + t.px(6.0);
-        let center_w = if compact {
+        let center_w = if self.variant == Variant::Compact && self.dots && self.trailing_dots {
+            let n = total.unwrap_or(2);
+            t.px(6. * n as f32 + 7. * (n - 1) as f32)
+        } else if compact {
             if self.variant == Variant::Rail {
                 t.px(46.0)
             } else {

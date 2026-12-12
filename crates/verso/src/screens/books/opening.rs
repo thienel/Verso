@@ -77,6 +77,9 @@ impl Books {
             self.pager.page = self.navigation.page();
             self.refresh(t);
         }
+        if let Some(resume) = &state.library_browsing {
+            self.restore_browsing(resume, t);
+        }
         if state.open_book.is_none()
             && let Some((id, action)) = &state.book_menu
             && self.book(id).is_some()
@@ -431,6 +434,7 @@ impl Books {
         if self.view == LibraryView::List {
             return Vec::new();
         }
+        let t = &self.library_theme(t);
         let grid = self.browsing_grid(warm.total_items, false, t);
         let mut specs = Vec::new();
         let mut add = |id: &str, cover: &Cover, rect: Rect, fit: Fit| specs.extend(CoverSpec::of(id, cover, rect, fit));
@@ -443,7 +447,7 @@ impl Books {
                         add(id, cover, rect, fit);
                     }
                 }
-                WarmTile::Book { id, cover } => add(id, cover, grid_cover_rect(&grid, cell, t), Fit::Cover),
+                WarmTile::Book { id, cover } => add(id, cover, grid_cover_rect(&grid, cell, t), Fit::Contain),
             }
         }
         specs

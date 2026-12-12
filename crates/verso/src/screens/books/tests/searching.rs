@@ -17,8 +17,7 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
         assert!(books.on_text_input(&TextInput::Submit, cx));
         assert_eq!(books.books.len(), 20, "folder search includes nested books");
         assert!(books.folders.is_empty());
-        let next = books.pager.rect().split_right(t.target).0.center();
-        tap(&mut books, next, cx);
+        next_page(&mut books, cx);
         assert_eq!(books.pager.page, 1);
         books.after_present();
         let id = books.grid_book(books.grid.cells()[0].0).unwrap().id.clone();

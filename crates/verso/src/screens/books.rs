@@ -44,8 +44,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{
-    BusyDots, Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, KeyboardLayout, MenuEvent, Pager, PagerEvent,
-    PopupMenu, Segmented, Sheet, Slider, SliderEvent, TextField,
+    BusyDots, Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, KeyboardLayout, MenuEvent, Pager, PopupMenu,
+    Sheet, TextField,
 };
 use crate::update::Job;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -57,6 +57,7 @@ use verso_update::check::Offer;
 
 mod actions;
 mod browse;
+pub(crate) mod browsing;
 mod cover_draw;
 mod details;
 mod folder_tile;
@@ -78,8 +79,8 @@ mod text;
 mod thumbnails;
 use browse::GroupTile;
 use cover_draw::{
-    FINISHED_TITLE, LIBRARY_HEADER_GAP_MM, LIBRARY_HEADER_H_MM, LIBRARY_HEADER_TOP_MM, cover_outline, draw_cover,
-    draw_finished_badge, draw_number_badge, draw_pinned_badge, folder_title_style, grid_cover_rect, grid_folder_rect,
+    FINISHED_TITLE, cover_outline, draw_cover, draw_finished_badge, draw_number_badge, draw_pinned_badge,
+    folder_title_style, grid_cover_rect, grid_folder_rect,
 };
 use home::{CrashSheet, HomeMessage, HomeView, home_recent_cover_rect};
 use moving::{Carry, ClashSheet, PasteEnd};
@@ -90,9 +91,7 @@ use selection::Selection;
 #[cfg(test)]
 pub(super) use sheets::fit_samples;
 pub(crate) use sheets::{ConfirmDelete, Details};
-use sheets::{
-    ConfirmRequest, JumpEvent, NameEvent, NameOperation, NameSheet, PageJump, refresh_sheet_page, synopsis_html,
-};
+use sheets::{ConfirmRequest, NameEvent, NameOperation, NameSheet, refresh_sheet_page, synopsis_html};
 use text::{counted, folder_delete_message, folder_subtitle, missing_message, path_tail, smart_counts, status};
 use thumbnails::{CoverSpec, Fit, Thumbnails};
 
@@ -103,10 +102,6 @@ const PRELAYOUT_IDLE: std::time::Duration = std::time::Duration::from_secs(5);
 const WARM_IDLE: std::time::Duration = std::time::Duration::from_secs(1);
 /// Below this charge, unless charging, nothing is laid out in the background.
 const PRELAYOUT_MIN_BATTERY: u8 = 20;
-/// Sort menu rows: tighter than the 9 mm touch target for a compact list; the
-/// rows touch, so every tap still lands on one.
-const SORT_ROW_MM: f32 = 6.0;
-
 struct SearchSession {
     field: TextField,
     folded: String,
@@ -144,6 +139,7 @@ struct NormalVisual {
     search: Option<(bool, bool, bool, bool, bool)>,
     pager: (usize, usize, bool, bool, bool),
     grid: Option<usize>,
+    empty_grid: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -164,7 +160,7 @@ enum Overlay {
     Sort(PopupMenu),
     HomeProgress(PopupMenu),
     Browse(PopupMenu),
-    Jump(PageJump),
+    LibraryOptions(PopupMenu),
     Details(Details),
     /// A book's synopsis, opened from its menu.
     Synopsis(Synopsis),
@@ -211,6 +207,7 @@ pub struct Books {
     /// Every book's key in `sort`; cleared with preview picks.
     sort_keys: sort::Keys,
     folders: Vec<PathBuf>,
+    browsing: browsing::Browsing,
     /// Names two top-level `folders` share; those tiles and rows show their
     /// parent. Set with `folders`. Folders inside a folder share its parent,
     /// already shown in the path row, so this is empty there.
@@ -456,6 +453,7 @@ impl Books {
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
+            browsing: browsing::Browsing::new(),
             shared_names: HashSet::new(),
             neighbours_due: false,
             groups: None,

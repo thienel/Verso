@@ -9,6 +9,7 @@ impl Books {
         self.home_active = false;
         self.prepare_browsing();
         self.navigation.reset_page();
+        self.reset_empty_page();
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
         self.sync_scanning_dots(cx.now);
@@ -22,6 +23,9 @@ impl Books {
         self.end_selection(cx);
         if self.search.is_none() {
             self.save_navigation();
+        }
+        if let Some(saved) = self.browsing.saved_navigation.take() {
+            self.navigation = saved;
         }
         self.home_active = true;
         self.reset_home_page();
@@ -65,6 +69,10 @@ impl Books {
         self.settings_seen = saves;
         self.prelayout_due = true;
         let settings = self.store.settings();
+        if settings.show_empty_folders != self.browsing.show_empty {
+            self.refresh(cx.theme);
+            cx.redraw();
+        }
         let mode = settings.folder_preview;
         if mode != self.folder_preview {
             log::info!("folder previews: {mode:?}");
@@ -113,21 +121,8 @@ impl Books {
         }
         if settings.library_sort != self.sort {
             log::info!("library sort: {:?}", settings.library_sort);
-            self.sort = settings.library_sort;
+            self.set_sort(settings.library_sort, cx);
             self.choices_unsaved = false;
-            self.warm_seq = self.warm_seq.wrapping_add(1);
-            self.pager.page = 0;
-            if !self.navigation.folder_pages.is_empty() || !self.navigation.group_pages.is_empty() {
-                self.navigation.folder_pages.clear();
-                self.navigation.group_pages.clear();
-                self.navigation_unsaved = true;
-            }
-            if self.is_home() {
-                self.warm_due = true;
-            } else {
-                self.refresh(cx.theme);
-                cx.refresh(self.screen, RefreshMode::Clean);
-            }
         }
         let roots = self.store.library_folders();
         if roots != self.roots {
@@ -189,6 +184,7 @@ impl Books {
             let next = crate::document::prelayout::next_in_folder(&snapshot.index, path).cloned();
             reader.next_book(next);
         }
+        self.browsing.publication = Some(snapshot.collection_receipt());
         self.pending = Some(snapshot);
         if self.is_home() && self.reader.is_none() {
             cx.redraw();
@@ -200,7 +196,7 @@ impl Books {
         self.overlay.is_some()
     }
     pub(super) fn apply_pending(&mut self, cx: &mut EventCx) {
-        if self.touching || self.overlay_open() || self.reader.is_some() {
+        if self.touching || self.overlay_open() || self.reader.is_some() || self.library_pager_active() {
             return;
         }
         self.apply_update_status(cx);
@@ -260,6 +256,9 @@ impl Books {
             self.use_collections(snapshot.collections.take(), snapshot.groups.take(), replayed);
             if let Some(search) = &mut self.search {
                 search.cache.sync(&self.index);
+            }
+            if !snapshot.partial {
+                self.update_search_group_scope();
             }
             let old_navigation = self.navigation.clone();
             let place = |n: &Navigation| (n.folder.clone(), n.group.clone(), n.series.clone());
@@ -338,10 +337,11 @@ impl Books {
             };
             let mut current = Button::new(label, ButtonKind::Secondary);
             current.enabled = here.is_some();
-            let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
+            let mut keyboard = Keyboard::reference(&self.store.settings().keyboard_layouts, Some("Search"));
             keyboard.visible = true;
-            keyboard.place(self.screen, cx.theme);
-            let mut field = TextField::new("Title, author, series or genre");
+            keyboard.place(self.screen, &self.library_theme(cx.theme));
+            let mut field = TextField::search();
+            field.placeholder = "Search library";
             field.focused = true;
             self.search = Some(SearchSession {
                 field,
@@ -378,11 +378,17 @@ impl Books {
     }
 
     pub(super) fn edit_search(&mut self, input: &TextInput, cx: &mut EventCx) {
+        let anchor = self.visible_target();
         let Some(search) = &mut self.search else { return };
         if matches!(input, TextInput::Submit | TextInput::Dismiss) {
+            let same_query = search::fold(search.field.value().trim()) == search.folded;
             search.keyboard.visible = false;
             search.field.focused = false;
             self.apply_search(cx);
+            self.refresh(cx.theme);
+            if same_query {
+                self.restore_visible_target(anchor, cx.theme);
+            }
         } else if search.field.edit(input) {
             let had_selection = self.selection.take().is_some();
             if matches!(input, TextInput::Clear) {

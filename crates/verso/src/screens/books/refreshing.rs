@@ -11,6 +11,9 @@ impl Books {
         // Usually the worker's first pass has published the index with its
         // hierarchy by now; reading and building them here is the fallback.
         let snapshot = self.pending.take();
+        if let Some(snapshot) = &snapshot {
+            self.browsing.publication = Some(snapshot.collection_receipt());
+        }
         let complete = snapshot.as_ref().is_none_or(|s| !s.partial);
         let (mut index, revision, built, groups) = snapshot
             .map_or_else(|| (self.store.library(), 0, None, None), |s| (s.index, s.revision, s.collections, s.groups));
@@ -47,6 +50,11 @@ impl Books {
             self.refresh_home(t);
             return;
         }
+        let old_capacity = self.grid.paging().per_page;
+        let anchor = (self.grid.rect() == self.browsing.main.body
+            && self.browsing.main.collection.gesture_owner(Rect::default()).key == self.collection_key())
+        .then(|| self.visible_target())
+        .flatten();
         self.pending_opened = false;
         self.prepare_browsing();
         let started = std::time::Instant::now();
@@ -60,6 +68,7 @@ impl Books {
         } else {
             Vec::new()
         };
+        self.partition_empty_folders();
         self.shared_names =
             if self.navigation.folder.is_none() { collections::shared_names(&self.folders) } else { HashSet::new() };
         if in_groups && self.navigation.browse == Browse::Status {
@@ -82,7 +91,8 @@ impl Books {
         } else {
             self.tiles = Vec::new();
             if let Some(search) = &self.search {
-                (0..books.len())
+                library::groups::members(&self.collections)
+                    .into_iter()
                     .filter(|&i| books[i].available && search.cache.matches(&books[i], &search.folded, &search.scope))
                     .collect()
             } else {
@@ -101,84 +111,9 @@ impl Books {
         self.home_view.continue_stacked = false;
         self.home_view.divider_y = None;
 
-        let landscape = self.screen.w > self.screen.h;
-        let v = crate::ui::layout::ReferenceViewport::new(self.screen);
-        let rail = if self.search.is_none() && landscape { t.with_reference(v).px(56.) } else { 0 };
-        let width = self.screen.w - 2 * t.margin - rail;
-        let pager_w = Pager::compact_width(t);
-        let pager_h = t.mm(4.1);
-        let grid_bottom = if self.search.is_none() && !landscape {
-            v.rect(0., 435., 0., 0.).y
-        } else {
-            self.screen.bottom() - t.margin
-        };
-        if let Some(search) = &mut self.search {
-            search.all.kind = if search.scope == Scope::All { ButtonKind::Primary } else { ButtonKind::Secondary };
-            search.current.kind = if search.scope == Scope::All { ButtonKind::Secondary } else { ButtonKind::Primary };
-            let y = t.top_bar + t.mm(2.0);
-            let gap = t.mm(2.0);
-            let header_y = if landscape {
-                // One row for the field and scope so the top row of results
-                // stays visible above the open keyboard.
-                let w = (width * 2 / 5 - gap) / 2;
-                let field_w = width - 2 * (w + gap);
-                search.field.place(Rect::new(t.margin, y, field_w, t.target));
-                search.all.place(Rect::new(t.margin + field_w + gap, y, w, t.target), t);
-                search.current.place(Rect::new(self.screen.right() - t.margin - w, y, w, t.target), t);
-                y + t.target + t.mm(1.8)
-            } else {
-                search.field.place(Rect::new(t.margin, y, width, t.target));
-                let scope_y = y + t.target + gap;
-                let w = (width - gap) / 2;
-                search.all.place(Rect::new(t.margin, scope_y, w, t.target), t);
-                search.current.place(Rect::new(t.margin + w + gap, scope_y, w, t.target), t);
-                scope_y + t.target + t.mm(1.7)
-            };
-            let header_h = t.mm(7.0);
-            let grid_top = header_y + header_h + t.mm(1.8);
-            let area = Rect::new(t.margin, grid_top, width, (grid_bottom - grid_top).max(t.target));
-            self.grid = library_grid(self.screen, area, self.books.len(), self.view, false, t);
-            self.pager.set(self.pager.page, self.grid.paging().pages());
-            self.grid.page = self.pager.page;
-            search.page = self.pager.page;
-            let header_cy = header_y + header_h / 2;
-            let pager_rect =
-                Rect::new(self.screen.right() - t.margin - pager_w, header_cy - pager_h / 2, pager_w, pager_h);
-            self.pager.place(pager_rect, t);
-            let sort_cx = if self.pager.visible() {
-                pager_rect.x - t.mm(6.0) - t.icon / 2
-            } else {
-                self.screen.right() - t.margin - t.icon / 2
-            };
-            self.sort_button.place_at(Point::new(sort_cx, header_cy), t);
-            self.header = Rect::new(t.margin, header_y, 0, header_h);
-            self.update_header_rect(t);
-            self.path_rect = Rect::default();
-        } else {
-            let header_y = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM);
-            let back_cy = header_y + t.mm(3.6);
-            // At the top level the controls center on the title and its
-            // subtitle together; inside a folder they share the title line
-            // with Back, where a long title runs up beside them.
-            let controls_cy = if self.is_top_level() { header_y + t.mm(5.7) } else { back_cy };
-            self.grid = self.browsing_grid(self.lead() + self.books.len(), self.folders_only(), t);
-            self.pager.set(self.pager.page, self.grid.paging().pages());
-            self.grid.page = self.pager.page;
-            let pager_rect =
-                Rect::new(self.screen.right() - t.margin - pager_w, controls_cy - pager_h / 2, pager_w, pager_h);
-            self.pager.place(pager_rect, t);
-            self.back.place_at(Point::new(t.margin + t.icon / 2, back_cy), t);
-            let new_folder_cx = if self.pager.visible() {
-                pager_rect.x - t.mm(6.0) - t.icon / 2
-            } else {
-                self.screen.right() - t.margin - t.icon / 2
-            };
-            self.new_folder.place_at(Point::new(new_folder_cx, controls_cy), t);
-            // No New folder in a view of groups: Sort takes its place.
-            let sort_cx = if self.in_groups() { new_folder_cx } else { new_folder_cx - t.target };
-            self.sort_button.place_at(Point::new(sort_cx, controls_cy), t);
-            self.update_header_rect(t);
-            self.header = Rect::default();
+        self.layout_browsing(t);
+        if self.grid.paging().per_page != old_capacity {
+            self.restore_visible_target(anchor, t);
         }
         if self.missing_shown() {
             // Under the message the empty state draws at the grid's top.
@@ -324,31 +259,33 @@ impl Books {
         folders_only: bool,
         t: &Theme,
     ) -> Grid {
-        let top = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM) + t.mm(LIBRARY_HEADER_H_MM) + t.mm(LIBRARY_HEADER_GAP_MM);
         let v = crate::ui::layout::ReferenceViewport::new(screen);
+        let t = t.with_reference(v);
         let landscape = screen.w > screen.h;
-        let bottom = if landscape { screen.bottom() - t.margin } else { v.rect(0., 435., 0., 0.).y };
-        let rail = if landscape { t.with_reference(v).px(56.) } else { 0 };
-        let area = Rect::new(t.margin, top, screen.w - 2 * t.margin - rail, (bottom - top).max(t.target));
-        library_grid(screen, area, count, view, folders_only, t)
+        let area = if landscape { v.rect(15., 92., 408., 267.) } else { v.rect(15., 92., 330., 343.) };
+        library_grid(screen, area, count, view, folders_only, &t)
     }
+
     /// A book's cover in grid cell `cell`. Every cell's cover has the size
     /// of the narrowest cell's, so a page draws one tile thumbnail size.
     pub(super) fn cover_rect(&self, cell: Rect, t: &Theme) -> Rect {
+        let library_theme = self.library_theme(t);
         if self.is_home() {
             home_recent_cover_rect(
                 &self.grid,
                 cell,
                 &t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen)),
             )
+        } else if self.search.is_some() {
+            Rect::new(cell.x, cell.y, library_theme.px(64.), library_theme.px(96.))
         } else {
-            grid_cover_rect(&self.grid, cell, t)
+            grid_cover_rect(&self.grid, cell, &library_theme)
         }
     }
     /// A folder tile's preview or icon area in `cell`, above its labels; the
     /// same size in every cell, like covers.
     pub(super) fn folder_rect(&self, cell: Rect, parent_line: bool, t: &Theme) -> Rect {
-        grid_folder_rect(&self.grid, cell, parent_line, t)
+        grid_folder_rect(&self.grid, cell, parent_line, &self.library_theme(t))
     }
     /// The covers on the pages either side of the current one, next page
     /// first, for the prefetcher to decode while this one is on screen.
@@ -361,6 +298,8 @@ impl Books {
     }
     /// The covers drawn on `pages` of the browsing grid, in that order.
     pub(super) fn page_covers(&self, t: &Theme, pages: impl IntoIterator<Item = usize>) -> Vec<CoverSpec> {
+        let theme = self.library_theme(t);
+        let t = &theme;
         let mut specs = Vec::new();
         let mut add = |book: &Book, rect: Rect, fit: Fit| specs.extend(CoverSpec::of(&book.id, &book.cover, rect, fit));
         for p in pages {
@@ -379,7 +318,7 @@ impl Books {
                         add(picks[k], rect, fit);
                     }
                 } else if let Some(book) = self.grid_book(i) {
-                    add(book, self.cover_rect(cell, t), Fit::Cover);
+                    add(book, self.cover_rect(cell, t), Fit::Contain);
                 }
             }
         }
@@ -400,7 +339,7 @@ impl Books {
             search.page = self.pager.page;
             return;
         }
-        if self.is_home() {
+        if self.is_home() || self.browsing.saved_navigation.is_some() {
             return;
         }
         self.navigation.set_page(self.pager.page);
@@ -411,7 +350,8 @@ impl Books {
     /// the UI thread it held back the frame, and later the next touch.
     pub(super) fn persist_navigation(&mut self) {
         if std::mem::take(&mut self.navigation_unsaved)
-            && let Err(e) = self.navigation_writer.save(self.navigation.clone())
+            && let Err(e) =
+                self.navigation_writer.save(self.browsing.saved_navigation.as_ref().unwrap_or(&self.navigation).clone())
         {
             self.navigation_failed(anyhow::anyhow!("Couldn't save library navigation: {e:#}"));
         }
@@ -465,37 +405,25 @@ impl Books {
     pub(super) fn go_to_page(&mut self, page: usize, cx: &mut EventCx) {
         self.pager.set(page, self.pager.pages);
         self.grid.page = self.pager.page;
+        self.sync_main_page();
         self.load_page_states();
         self.prioritize();
         self.save_navigation();
         self.refresh_grid(cx, self.grid.rect());
     }
-    /// What the jump sheet shows for `page`: the first folder's name, or the
-    /// first book's text in the current sort.
-    pub(super) fn page_start(&self, page: usize) -> String {
-        let i = page * self.grid.paging().per_page;
-        if let Some(path) = self.folders.get(i) {
-            return collections::name(path);
-        }
-        if let Some(tile) = self.tile(i) {
-            return tile.name.clone();
-        }
-        self.grid_book(i).map_or_else(String::new, |b| self.sort.page_label(b))
-    }
     pub(super) fn open_sort_menu(&mut self, t: &Theme) {
         let items = Sort::ALL.iter().map(|s| (None, s.label().to_owned())).collect();
-        let button = self.sort_button.rect();
-        let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
-        // Compact rows: five short words don't need full-height rows.
-        let anchor = Point::new(button.center().x, button.bottom());
-        let view =
-            Segmented::texts(&["Tiles", "List"], LibraryView::ALL.iter().position(|&v| v == self.view).unwrap_or(0));
-        let choice = Some(("View".to_owned(), view));
-        let mut menu = PopupMenu::open_with_choice(items, anchor, area, t, t.mm(SORT_ROW_MM), choice);
+        let t = self.library_theme(t);
+        let mut menu = PopupMenu::sort_view(
+            items,
+            self.screen,
+            &t,
+            LibraryView::ALL.iter().position(|&v| v == self.view).unwrap_or(0),
+        );
         menu.set_checked(Sort::ALL.iter().position(|&s| s == self.sort));
         self.overlay = Some(Overlay::Sort(menu));
     }
-    /// Switches to `sort` and shows page 1 in it; persistence goes to
+    /// Switches to `sort` while preserving the closest visible identity; persistence goes to
     /// `verso-navigation` after the frame presents. Only the grid flashes, as
     /// in paging; the pager and the menu's area take a `Ui` pass.
     pub(super) fn set_sort(&mut self, sort: Sort, cx: &mut EventCx) {
@@ -503,17 +431,14 @@ impl Books {
             return;
         }
         log::info!("library sort: {sort:?}");
+        let anchor = self.visible_target();
         self.sort = sort;
         self.choices_unsaved = true;
         self.warm_seq = self.warm_seq.wrapping_add(1);
         let previous = self.grid.rect();
         self.pager.page = 0;
-        if !self.navigation.folder_pages.is_empty() || !self.navigation.group_pages.is_empty() {
-            self.navigation.folder_pages.clear();
-            self.navigation.group_pages.clear();
-            self.navigation_unsaved = true;
-        }
         self.refresh(cx.theme);
+        self.restore_visible_target(anchor, cx.theme);
         self.refresh_grid(cx, previous);
     }
     /// Switches Library and Search to `view`; persistence goes to
@@ -540,44 +465,14 @@ impl Books {
         self.refresh(t);
         self.pager.set(first / self.grid.paging().per_page.max(1), self.pager.pages);
         self.grid.page = self.pager.page;
+        self.sync_main_page();
         self.load_page_states();
         self.save_navigation();
         self.prioritize();
     }
-    /// Updates the Library or Search header bounds when controls
-    /// (Back, Sort and `New folder`, compact pager) appear or hide.
     pub(super) fn update_header_rect(&mut self, t: &Theme) {
-        if self.is_home() {
-            return;
+        if !self.is_home() {
+            self.layout_browsing(t);
         }
-        if self.search.is_some() {
-            let right = if self.show_sort() {
-                self.sort_button.rect().x - t.mm(1.5)
-            } else if self.pager.visible() {
-                self.pager.rect().x - t.mm(3.0)
-            } else {
-                self.screen.right() - t.margin
-            };
-            self.header = Rect::new(t.margin, self.header.y, (right - t.margin).max(0), self.header.h);
-            return;
-        }
-        let header_y = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM);
-        let header_h = t.mm(LIBRARY_HEADER_H_MM);
-        let left = if self.is_top_level() {
-            t.margin
-        } else {
-            (t.margin + t.icon + t.mm(2.0)).max(self.back.rect().right() + t.mm(0.5))
-        };
-        let right = if self.show_sort() {
-            self.sort_button.rect().x - t.mm(1.5)
-        } else if self.show_new_folder() {
-            self.new_folder.rect().x - t.mm(1.5)
-        } else if self.pager.visible() {
-            self.pager.rect().x - t.mm(3.0)
-        } else {
-            self.screen.right() - t.margin
-        };
-        let right = self.place_browse(right, t);
-        self.path_rect = Rect::new(left, header_y, (right - left).max(0), header_h);
     }
 }

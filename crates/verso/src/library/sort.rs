@@ -64,6 +64,7 @@ impl Sort {
     /// What Go to page names a page starting with `book` by: the text this
     /// sort orders it by. Ungrouped books in Series sort go by title, and the
     /// two Recent sorts have no text to show.
+    #[cfg(test)]
     pub fn page_label(self, book: &Book) -> String {
         let m = &book.metadata;
         match self {

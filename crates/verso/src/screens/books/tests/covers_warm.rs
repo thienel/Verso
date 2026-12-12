@@ -17,10 +17,11 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
     let (small, large) = (Rect::new(0, 0, 100, 150), Rect::new(0, 0, 200, 300));
     let mut draw = |rect: Rect, cache: &mut Thumbnails| {
         cache.clear();
-        draw_cover(
+        cover_draw::draw_cover_fit(
             &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
             &book,
             rect,
+            Fit::Cover,
             &store,
             cache,
         );
@@ -332,8 +333,8 @@ fn folder_previews_decode_one_page_per_mode_and_icon_decodes_nothing() -> anyhow
     set_mode(&mut books, FolderPreview::Stack);
     assert_eq!(draw(&mut books), 12);
     assert_eq!(books.thumbnails.images.len(), 36);
-    assert_eq!(decoded(&books, false), [136; 12], "front covers decode the full file");
-    assert_eq!(decoded(&books, true), [51; 24], "covers behind decode small files");
+    assert_eq!(decoded(&books, false), [136; 36], "all stack layers contain cached artwork");
+    assert!(decoded(&books, true).is_empty(), "contained layers use the same full cached art");
     set_mode(&mut books, FolderPreview::Latest);
     assert_eq!(draw(&mut books), 12);
     assert_eq!(books.thumbnails.images.len(), 12);

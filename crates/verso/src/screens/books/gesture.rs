@@ -29,6 +29,7 @@ impl Books {
             search: self.search.as_ref().map(SearchSession::visual_state),
             pager: self.pager.visual_state(),
             grid: self.grid.pressed(),
+            empty_grid: self.browsing.empty_grid.pressed(),
         }
     }
 
@@ -84,10 +85,16 @@ impl Books {
             }
             return Action::None;
         }
+        let search_anchor = self.visible_target();
         if let Some(search) = &mut self.search {
             if search.field.on_gesture(g) {
                 search.keyboard.visible = true;
                 search.field.focused = true;
+                if search.field.value().is_empty() && !search.folded.is_empty() {
+                    self.apply_search(cx);
+                }
+                self.refresh(cx.theme);
+                self.restore_visible_target(search_anchor, cx.theme);
                 self.apply_pending(cx);
                 return Action::None;
             }
@@ -163,12 +170,30 @@ impl Books {
             self.open_browse_menu(cx.theme);
             return Action::None;
         }
+        if !self.is_home() && self.selection.is_none() && self.browsing.overflow.on_gesture(g) {
+            let t = self.library_theme(cx.theme);
+            let mut items = vec![(None, "Library preferences".into()), (None, "Rescan library".into())];
+            if self.search.is_none() && !self.in_groups() && self.navigation.folder.is_some() {
+                items.push((None, "Folder path".into()));
+                if self.new_folder.enabled {
+                    items.push((None, "New folder…".into()));
+                }
+            }
+            self.overlay = Some(Overlay::LibraryOptions(PopupMenu::reference(
+                items,
+                self.browsing.overflow.rect(),
+                self.screen,
+                &t,
+            )));
+            return Action::None;
+        }
         if self.show_sort() && self.sort_button.on_gesture(g) {
             self.open_sort_menu(cx.theme);
             return Action::None;
         }
         if !self.is_home() && self.search.is_none() {
-            if self.show_new_folder()
+            if self.selection.is_some()
+                && self.show_new_folder()
                 && let Some(path) = self.navigation.folder.clone()
                 && self.new_folder.on_gesture(g)
             {
@@ -195,7 +220,7 @@ impl Books {
                 self.apply_pending(cx);
                 return Action::None;
             }
-            if matches!(self.path_press.on_gesture(g, self.path_rect), Some(PressEvent::Tap | PressEvent::LongPress))
+            if matches!(self.path_press.on_gesture(g, self.path_rect), Some(PressEvent::LongPress))
                 && !self.in_groups()
                 && let Some(path) = &self.navigation.folder
             {
@@ -208,19 +233,11 @@ impl Books {
                 return Action::None;
             }
         }
-        if !self.is_home() {
-            let old_page = self.pager.page;
-            if self.pager.on_gesture(g) == Some(PagerEvent::Jump) {
-                self.overlay =
-                    Some(Overlay::Jump(PageJump::new(cx.theme, self.screen, self.pager.page, self.pager.pages)));
-                return Action::None;
-            }
-            if let Gesture::Swipe { dir, .. } = *g {
-                self.pager.on_swipe(dir);
-            }
-            if old_page != self.pager.page {
-                self.go_to_page(self.pager.page, cx);
-            }
+        if !self.is_home() && self.browsing_pagination_gesture(g, cx) {
+            return Action::None;
+        }
+        if !self.is_home() && matches!(g, Gesture::Swipe { .. }) {
+            return Action::None;
         }
         let mut selected = None;
         if let Some(event) = self.grid.on_gesture(g) {
@@ -294,6 +311,9 @@ impl Books {
         }
         if g.ends_touch() {
             self.touching = false;
+        }
+        if self.overlay_open() {
+            self.cancel_browsing_gestures();
         }
         if let Some(reader) = &mut self.reader {
             match reader.on_gesture(g, cx) {
@@ -428,6 +448,42 @@ impl Books {
             } else if (details.sheet.is_pressed(), details.pager.visual_state()) != before {
                 cx.redraw();
             }
+        } else if let Some(Overlay::LibraryOptions(menu)) = &mut self.overlay {
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+            if let Some(event) = menu.on_gesture(&g, &t) {
+                let label = if let MenuEvent::Chosen(i) = event { menu.items[i].1.clone() } else { String::new() };
+                self.overlay = None;
+                match label.as_str() {
+                    "Library preferences" => {
+                        self.flush_navigation();
+                        return Action::OpenSettings(Some(crate::screens::settings::PageId::Library));
+                    }
+                    "Rescan library" => {
+                        self.manual_rescan = Some(self.library.rescan());
+                        self.scanning = true;
+                        self.working = true;
+                        self.library_counts_scanning = true;
+                        self.refresh(cx.theme);
+                    }
+                    "Folder path" => {
+                        if let Some(path) = &self.navigation.folder {
+                            self.overlay = Some(Overlay::Details(Details::from_text(
+                                cx.theme,
+                                self.screen,
+                                "Folder path",
+                                path.display().to_string(),
+                            )));
+                        }
+                    }
+                    "New folder…" => {
+                        if let Some(path) = self.navigation.folder.clone() {
+                            self.start_name(NameOperation::Create(path), cx.theme);
+                        }
+                    }
+                    _ => {}
+                }
+                cx.redraw();
+            }
         } else if let Some(Overlay::Browse(menu)) = &mut self.overlay {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
@@ -454,19 +510,22 @@ impl Books {
                 cx.redraw();
             }
         } else if let Some(Overlay::Sort(menu)) = &mut self.overlay {
-            let before = menu.is_pressed();
-            let event = menu.on_gesture(&g, cx.theme);
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+            let event = menu.on_gesture(&g, &t);
             if let Some(event) = event {
-                self.overlay = None;
                 match event {
-                    MenuEvent::Chosen(i) => self.set_sort(Sort::ALL[i], cx),
-                    MenuEvent::Switched(i) => self.set_view(LibraryView::ALL[i], cx),
-                    MenuEvent::Dismissed => {}
+                    MenuEvent::Chosen(i) => {
+                        self.set_sort(Sort::ALL[i], cx);
+                        self.open_sort_menu(cx.theme);
+                    }
+                    MenuEvent::Switched(i) => {
+                        self.set_view(LibraryView::ALL[i], cx);
+                        self.open_sort_menu(cx.theme);
+                    }
+                    MenuEvent::Dismissed => self.overlay = None,
                 }
-                cx.redraw();
-            } else if menu.is_pressed() != before {
-                cx.redraw();
             }
+            cx.redraw();
         } else if let Some(Overlay::Menu(target, menu)) = &mut self.overlay {
             let before = (menu.is_pressed(), menu.page());
             let event = menu.on_gesture(&g, cx.theme);
@@ -485,8 +544,12 @@ impl Books {
             if let Some(event) = event {
                 self.overlay = None;
                 if matches!(event, MenuEvent::Chosen(i) if Some(i) == select_index) {
-                    if self.is_home() {
-                        self.open_library(cx);
+                    if self.is_home()
+                        && let Target::Book(id) = &target
+                        && !self.reveal_book(id, cx)
+                    {
+                        cx.toast("This book is no longer available in Library", None);
+                        return Action::None;
                     }
                     if let Target::Book(id) = &target
                         && let Some(i) = self.books.iter().position(|b| &b.id == id)
@@ -567,24 +630,12 @@ impl Books {
             } else if (menu.is_pressed(), menu.page()) != before {
                 cx.redraw();
             }
-        } else if let Some(Overlay::Jump(jump)) = &mut self.overlay {
-            let before = (jump.sheet.is_pressed(), jump.slider.value.to_bits());
-            let event = jump.on_gesture(&g);
-            let changed = event.is_some() || (jump.sheet.is_pressed(), jump.slider.value.to_bits()) != before;
-            match event {
-                Some(JumpEvent::Close) => self.overlay = None,
-                Some(JumpEvent::Go(page)) => {
-                    self.overlay = None;
-                    self.go_to_page(page, cx);
-                }
-                None => {}
-            }
-            if changed {
-                cx.redraw();
-            }
+        } else if !self.is_home() && self.library_pager_active() {
+            self.browsing_pagination_gesture(&g, cx);
         } else if self.search.as_ref().is_some_and(|s| s.keyboard.visible) {
             let before = self.search.as_ref().map(|s| (s.keyboard.rect(), s.keyboard.visual_state()));
-            let input = self.search.as_mut().and_then(|s| s.keyboard.on_gesture(&g, cx.theme));
+            let theme = self.library_theme(cx.theme);
+            let input = self.search.as_mut().and_then(|s| s.keyboard.on_gesture(&g, &theme));
             let after = self.search.as_ref().map(|s| (s.keyboard.rect(), s.keyboard.visual_state()));
             if after.as_ref().map(|a| a.0) != before.as_ref().map(|b| b.0) {
                 // Another language can add a row of keys.

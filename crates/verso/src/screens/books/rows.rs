@@ -4,12 +4,11 @@
 //! right; book rows add their progress bar below, from `progress`); views
 //! of only folders use one-line rows that touch, like the sort menu's. No covers or previews are drawn or requested, so pages refresh
 //! with `Ui` instead of `Clean`.
-use super::cover_draw::{library_grid_dims, library_grid_gaps};
 use super::progress::{self, Fill};
 use super::text::{counted, folder_subtitle, path_tail};
 use super::{Books, Target};
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Icon, Weight};
+use crate::gfx::{Family, HAlign, Icon, Weight};
 use crate::library::{self, Book, collections};
 use crate::platform::RefreshMode;
 use crate::store::LibraryView;
@@ -17,17 +16,8 @@ use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
 
-/// A row with a second line: a title over author and series, or a folder's
-/// name over its count.
-const TWO_LINE_MM: f32 = 11.0;
-/// A one-line row, in views of only folders.
-const ONE_LINE_MM: f32 = 7.0;
-/// Between the two columns of rows in landscape.
-const COLUMN_GAP_MM: f32 = 6.0;
-/// Text inset from the row's sides, clear of the pressed row's edge.
+/// Selection tick inset in the retained management row presentation.
 const PAD_MM: f32 = 1.5;
-/// Room at the row's left for the selection tick.
-const TICK_MM: f32 = 7.0;
 
 /// Library and Search's grid of `count` items in `area`: cover tiles, or
 /// rows of one height for the view in List. Shared by `refresh` and Home's
@@ -40,24 +30,40 @@ pub(super) fn library_grid(
     one_line: bool,
     t: &Theme,
 ) -> Grid {
-    match view {
+    let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+    let landscape = screen.w > screen.h;
+    let (cols, row_h, gap_x, gap_y) = match view {
         LibraryView::Tiles => {
-            let (cols, rows) = library_grid_dims(screen, t);
-            let (gap_x, gap_y) = library_grid_gaps(cols, t);
-            let mut grid = Grid::new(count, cols, rows);
-            grid.place(area, gap_x, gap_y);
-            grid
+            let hybrid = area.w < t.px(350.) && area.h < t.px(300.);
+            let cols =
+                crate::ui::layout::whole_capacity(area.w, t.px(if landscape { 70. } else { 76. }), t.px(8.)).max(1);
+            (
+                cols,
+                t.px(if hybrid {
+                    121.
+                } else if landscape {
+                    127.
+                } else {
+                    112.
+                }),
+                t.px(8.),
+                t.px(if hybrid || landscape { 8. } else { 2. }),
+            )
         }
         LibraryView::List => {
-            // One column of 120+ mm rows would waste a landscape screen.
-            let cols = if screen.w > screen.h { 2 } else { 1 };
-            let row_h = t.mm(if one_line { ONE_LINE_MM } else { TWO_LINE_MM });
-            let rows = (area.h / row_h).max(1);
-            let mut grid = Grid::new(count, cols, rows as usize);
-            grid.place(Rect { h: rows * row_h, ..area }, t.mm(COLUMN_GAP_MM), 0);
-            grid
+            let compact = !landscape && area.h < t.px(270.);
+            (if landscape { 2 } else { 1 }, t.px(if compact { 48. } else { 54. }), t.px(22.), 0)
         }
-    }
+    };
+    let rows = crate::ui::layout::whole_capacity(area.h, row_h, gap_y);
+    let mut grid = Grid::new(count, cols, rows.max(1));
+    grid.place(
+        if rows == 0 { Rect::default() } else { Rect { h: rows as i32 * row_h + (rows as i32 - 1) * gap_y, ..area } },
+        gap_x,
+        gap_y,
+    );
+    let _ = one_line;
+    grid
 }
 
 /// Author, series and number in a book row's second line:
@@ -98,11 +104,6 @@ impl Books {
         self.view == LibraryView::List && !self.is_home()
     }
 
-    /// The view holds only folders: one-line rows.
-    pub(super) fn folders_only(&self) -> bool {
-        self.books.is_empty() && (!self.folders.is_empty() || !self.tiles.is_empty())
-    }
-
     /// Item `i` as a row in `cell`: a hairline below, inverted while pressed,
     /// the selection tick at the left. `status` is `status_width`, measured
     /// once per draw.
@@ -118,9 +119,9 @@ impl Books {
             (INK, INK2)
         };
         let ticked = self.selection.as_ref().is_some_and(|s| !s.carrying);
-        let left = cell.x + t.mm(if ticked { TICK_MM } else { PAD_MM });
-        let inner = Rect::new(left, cell.y, (cell.right() - t.mm(PAD_MM) - left).max(0), cell.h);
-        let one_line = self.folders_only();
+        let left = cell.x + if ticked { t.px(24.) } else { 0 };
+        let inner = Rect::new(left, cell.y, (cell.right() - left).max(0), cell.h);
+        let one_line = true;
         // Targets are built only while selecting, the only time ticks draw.
         let selecting = self.selection.is_some();
         let target = if let Some(path) = self.folders.get(i) {
@@ -181,11 +182,11 @@ impl Books {
         sub: u8,
     ) -> (i32, i32) {
         let t = cx.theme;
-        let icon = t.icon;
+        let icon = t.px(17.);
         cx.icon(Icon::Folder, Rect::new(r.x, r.y, icon, r.h), icon, fg);
-        let x = r.x + icon + t.mm(2.5);
+        let x = r.x + icon + t.px(7.);
         let w = (r.right() - x).max(0);
-        let name_style = t.body.weight(Weight::SemiBold).gray(fg);
+        let name_style = t.body.size(t.px_f32(12.)).weight(Weight::Medium).gray(fg);
         let count_style = t.small.gray(sub);
         if one_line {
             let count_w = cx.text.width(count, count_style).ceil() as i32 + 1;
@@ -206,42 +207,41 @@ impl Books {
     fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, pressed: bool, status: i32, fg: u8, sub: u8) {
         let t = cx.theme;
         let state = self.states.get(&book.id);
-        // A check when finished, DNF when did not finish, the percent while reading, nothing unopened.
-        let mut right = r.right();
-        if state.is_some_and(|s| s.done()) {
-            let size = t.icon_small;
-            cx.icon(Icon::Check, Rect::new(r.right() - size, r.y, size, r.h), size, fg);
-            right -= size + t.mm(3.0);
-        } else if state.is_some_and(|s| s.did_not_finish) {
-            let style = t.small.gray(sub);
-            let w = cx.text.width("DNF", style).ceil() as i32 + 1;
-            cx.line("DNF", style, Rect::new(r.right() - w, r.y, w, r.h), HAlign::Right);
-            right -= w + t.mm(3.0);
-        } else if let Some(state) = state.filter(|s| !s.position.0.is_empty()) {
-            let percent = format!("{}%", state.progress.min(10000) / 100);
-            let style = t.small.gray(sub);
-            let w = cx.text.width(&percent, style).ceil() as i32 + 1;
-            cx.line(&percent, style, Rect::new(r.right() - w, r.y, w, r.h), HAlign::Right);
-            right -= w + t.mm(3.0);
-        }
-        let w = (right - r.x).max(0);
-        let (top, bottom, bar) = book_lines(r, t);
-        cx.line(&book.metadata.title, t.body.weight(Weight::SemiBold).gray(fg), Rect { w, ..top }, HAlign::Left);
-        cx.line(&byline(book), t.small.gray(sub), Rect { w, ..bottom }, HAlign::Left);
+        let landscape = self.screen.w > self.screen.h;
+        let title_h = t.px(if landscape { 18. } else { 19. });
+        let y = r.y + t.px(5.);
+        let title = Rect::new(r.x, y, r.w, title_h);
+        let meta = Rect::new(r.x, y + title_h, r.w, t.px(13.));
+        let title_style = t
+            .body
+            .family(Family::SerifMedium)
+            .size(t.px_f32(if landscape || self.search.is_some() { 13. } else { 14. }))
+            .weight(Weight::Medium)
+            .gray(fg);
+        cx.line(&book.metadata.title, title_style, title, HAlign::Left);
+        cx.line(&byline(book), t.small.gray(sub), meta, HAlign::Left);
+        let line = Rect::new(r.x, meta.bottom(), r.w, t.px(12.));
         if let Some(fill) = Fill::of(state, self.progress) {
-            let bar = Rect { w: (r.w - status - t.mm(3.0)).max(0), ..bar };
+            let bar = Rect::new(line.x, line.center().y, t.px(82.).min((r.w - status - t.px(8.)).max(0)), t.px(2.));
             progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);
         }
+        let label = if state.is_some_and(|s| s.done()) {
+            "Finished".into()
+        } else if state.is_some_and(|s| s.did_not_finish) {
+            "DNF".into()
+        } else if state.is_some_and(|s| s.rereading) {
+            "Rereading".into()
+        } else if let Some(s) = state.filter(|s| !s.position.0.is_empty()) {
+            format!("{}%", s.progress.min(10000) / 100)
+        } else {
+            String::new()
+        };
+        if state.is_some_and(|s| s.done()) {
+            cx.icon(Icon::Check, Rect::new(line.right() - t.px(12.), line.y, t.px(12.), line.h), t.px(12.), fg);
+        } else {
+            cx.line(&label, t.small.gray(sub), line, HAlign::Right);
+        }
     }
-}
-
-/// A book row's title, byline and progress bar, centred together in `r`.
-/// Every book row keeps this layout, bar or not, so rows line up.
-fn book_lines(r: Rect, t: &Theme) -> (Rect, Rect, Rect) {
-    let (title_h, sub_h, gap, bar_h) = (t.mm(4.6), t.mm(3.8), t.mm(0.6), progress::height(t));
-    let y = r.y + (r.h - title_h - sub_h - gap - bar_h) / 2;
-    let bar_y = y + title_h + sub_h + gap;
-    (Rect::new(r.x, y, r.w, title_h), Rect::new(r.x, y + title_h, r.w, sub_h), Rect::new(r.x, bar_y, r.w, bar_h))
 }
 
 /// A two-line row's title and second line, centred together in `r`.

@@ -86,7 +86,7 @@ impl HomeView {
             notice_rect: Rect::default(),
             notice_press: Press::default(),
             collection: Collection::new(0x484f4d45, 4, Bounds::Known(0), 1),
-            pagination: UniversalPagination::new(Variant::Compact),
+            pagination: UniversalPagination::new(Variant::Compact).with_trailing_dots(),
             gesture: PaginationGesture::default(),
             shelf_body: Rect::default(),
             pager_slot: Rect::default(),
@@ -254,7 +254,8 @@ impl Books {
             Rect::default()
         };
         self.header = Rect::default();
-        self.home_view.pager_slot = if landscape { v.rect(428., 315., 46., 44.) } else { v.rect(270., 435., 74., 44.) };
+        self.home_view.pager_slot =
+            super::browsing::dock_slot(self.screen, self.home_view.collection.bounds.total(), &t);
         self.place_books_shell(base);
         self.home_view.prompt = if landscape { v.rect(24., 70., 384., 210.) } else { v.rect(24., 70., 312., 320.) };
         self.home_view

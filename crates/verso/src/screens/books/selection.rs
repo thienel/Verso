@@ -28,10 +28,6 @@ impl Selection {
         let buttons = [&self.cancel, &self.paste, &self.move_items, &self.all, &self.delete];
         (self.carrying, self.items.len(), buttons.map(Button::is_pressed))
     }
-    #[cfg(test)]
-    pub(super) fn new_for_test(t: &Theme, screen: Rect) -> Self {
-        Self::new(t, screen, Target::Book("0".into()))
-    }
     fn new(t: &Theme, screen: Rect, target: Target) -> Self {
         let narrow = screen.w < t.mm(100.0);
         let gap = t.mm(if narrow { 1.4 } else { 1.7 });
