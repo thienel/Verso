@@ -476,6 +476,12 @@ mod tests {
         f.store.save_book(&f.books[0].id, &BookState::default()).unwrap();
         assert!(!f.worker.finished_is_current(&r, &f.store));
         let r = f.query(None);
+        f.store.set_finished(&[f.books[1].id.clone()], true, &|_| None);
+        assert!(!f.worker.finished_is_current(&r, &f.store), "management batches invalidate query states");
+        let r = f.query(None);
+        f.store.save_books(&[(f.books[2].id.clone(), BookState::default())], &mut |_, _| {});
+        assert!(!f.worker.finished_is_current(&r, &f.store), "bulk imports invalidate query states");
+        let r = f.query(None);
         f.worker.rescan();
         assert!(!f.worker.finished_is_current(&r, &f.store));
         let r = f.query(None);
