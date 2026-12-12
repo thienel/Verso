@@ -312,3 +312,22 @@ fn missing_current_or_older_dated_finish_year_never_proves_zero() {
     assert!(h.provenance.issues.iter().any(|s| s.contains("year 2025")));
     assert_eq!(h.books(Filter::Finished).len(), 2);
 }
+
+#[test]
+fn refinement_compact_periods_and_bounded_session_metrics() {
+    let base = Theme::for_dpi(300);
+    let t = stats_theme(&base, SCREEN);
+    let mut canvas = Canvas::new(1236, 1648);
+    let mut text = TextRenderer::new();
+    let mut icons = IconRenderer::default();
+    let mut hints = Vec::new();
+    let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+    let title = "Long authoritative title ".repeat(200);
+    assert_eq!(calendar::session_height(&mut cx, &title, t.px(300.), t.px(63.)), t.px(38.) + t.px(35.));
+    assert_eq!(title, "Long authoritative title ".repeat(200));
+    let cross = Period { span: Span::Week, first: day("2025-12-29"), last: day("2026-01-04") };
+    assert_eq!(overview::period_label(cross), "29 Dec – 4 Jan 2026");
+    assert_eq!(counted(1, "session", "sessions"), "1 session");
+    assert_eq!(counted(19, "session", "sessions"), "19 sessions");
+    assert_eq!(duration(15120), "4 h 12 min");
+}

@@ -96,5 +96,15 @@ unavailable=clone('unavailable');shutil.rmtree(unavailable/'stats');(unavailable
 r=run('unavailable',opening(),unavailable);assert r['health']=='Unavailable'
 empty=clone('empty');(empty/'stats/2026.json').write_text(json.dumps({'version':1,'sessions':[]}));(empty/'stats/books.json').write_text(json.dumps({'version':1,'seeded':True,'books':{}}))
 r=run('empty',opening(),empty);assert r['health']=='Complete'and r['overview']['secs']==0
+# ST-R07: ordinary rows stay bounded with real long retained metadata in both orientations.
+for wide in [False,True]:
+ state=clone('long-refinement-'+str(wide));title='Long retained title '*100;author='Long creator '*100
+ (state/'stats/books.json').write_text(json.dumps({'version':1,'seeded':True,'books':{'long':{'title':title,'authors':author,'finished':False,'finished_dates':[]}}}))
+ session=dict(sessions[0]);session['book_id']='long'
+ (state/'stats/2026.json').write_text(json.dumps({'version':1,'sessions':[session]}))
+ tab=logical(447,224,True)if wide else logical(262,457)
+ listed=run('long-list-'+str(wide),opening(wide)+tab,state,wide);assert listed['books']['books'][0]['title']==title;assert not listed['books']['list']['row_fit_error']
+ box=listed['books']['list']['list'];detail=run('long-detail-'+str(wide),opening(wide)+tab+['--tap',f'{box[0]+30},{box[1]+30}'],state,wide);assert detail['books']['selected']=='long'
+ assert json.loads((state/'stats/books.json').read_text())['books']['long']['authors']==author
 assert report['binary_sha256']==hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 (OUT/'evidence.json').write_text(json.dumps(report,indent=2));print('PASS',len(report['cases']),'production scenarios',OUT)

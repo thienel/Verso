@@ -147,12 +147,27 @@ impl Pages {
             return;
         }
         self.widget.place(
-            Placement { owner: self.slot, parent: self.slot, screen, centered: true },
+            Placement { owner: self.slot, parent: self.slot, screen, centered: false },
             &self.collection,
             cx.theme,
             cx.text,
         );
         self.widget.draw(cx, &self.collection);
+    }
+    pub fn draw_history(&mut self, screen: Rect, cx: &mut DrawCx, total: usize) {
+        if self.ranges.len() > 1 {
+            let t = cx.theme;
+            cx.fill(Rect { h: t.hairline, ..self.slot }, LINE);
+            let first = self.first();
+            let end = self.rows().last().map_or(first, |(i, _)| i + 1);
+            cx.line(
+                &format!("Sessions {}–{end} of {total}", first + 1),
+                sans(t, 10., Weight::Regular).gray(INK2),
+                Rect { w: self.slot.w - t.px(120.), ..self.slot },
+                HAlign::Left,
+            );
+        }
+        self.draw(screen, cx);
     }
     fn row_fit_error(&self) -> bool {
         self.ranges[self.collection.displayed - 1].clone().any(|i| self.heights[i] > self.list.h)
