@@ -234,7 +234,7 @@ fn home_reader_uses_authoritative_position_and_returns_to_home() -> anyhow::Resu
     assert!(books.home.books.iter().any(|entry| entry.book.id == book.id && entry.book.metadata.language.is_empty()));
     assert_eq!(books.reading_book(&book.id).unwrap().metadata.language, "ru");
     with_cx(&t, screen, |cx| {
-        let point = Point::new(t.margin + 10, books.home_view.continue_rect.y + 10);
+        let point = books.home_view.continue_cover.center();
         tap(&mut books, point, cx);
         assert!(books.reader.is_some());
         // Reader-owned overlays can push management through the outer
@@ -721,11 +721,13 @@ fn manual_refresh_triggers_rescan_and_toasts_on_completion() -> anyhow::Result<(
     // Let the initial startup scan settle without toasting.
     let toasts = wait_while(&mut books, &t, screen, |b| b.scanning || b.working);
     assert!(toasts.is_empty(), "startup scan never toasts: {toasts:?}");
-    // Tapping Refresh triggers a rescan and toasts once it finishes.
-    // An earlier pass ending meanwhile (held here) doesn't count.
-    books.library.pause(true);
+    // Screen Refresh never scans. Explicit Library rescan still owns completion.
     let btn = books.rescan_action.rect().center();
     with_cx(&t, screen, |cx| tap(&mut books, btn, cx));
+    assert!(books.manual_rescan.is_none() && !books.scanning);
+    books.library.pause(true);
+    books.manual_rescan = Some(books.library.rescan());
+    books.scanning = true;
     let asked = books.manual_rescan.expect("a rescan was asked");
     assert!(books.scanning);
     std::thread::sleep(std::time::Duration::from_millis(50));

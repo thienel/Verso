@@ -37,6 +37,9 @@ const INTER_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Regu
 const INTER_MEDIUM: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Medium.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../../assets/fonts/Inter-SemiBold.ttf");
 const LITERATA_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Literata-Regular.ttf");
+// Same upstream 3.103 / OFL release as the other bundled Literata faces.
+// https://github.com/googlefonts/literata/blob/0c2761b/fonts/ttf/Literata-Medium.ttf
+const LITERATA_MEDIUM: &[u8] = include_bytes!("../../../../assets/ui-fonts/Literata-Medium.ttf");
 const LITERATA_SEMIBOLD: &[u8] = include_bytes!("../../../../assets/fonts/Literata-SemiBold.ttf");
 const LITERATA_ITALIC: &[u8] = include_bytes!("../../../../assets/fonts/Literata-Italic.ttf");
 const LITERATA_SEMIBOLD_ITALIC: &[u8] = include_bytes!("../../../../assets/fonts/Literata-SemiBoldItalic.ttf");
@@ -77,6 +80,8 @@ pub enum Family {
     Sans,
     /// Literata: screen titles and book titles.
     Serif,
+    /// Opt-in Literata 500 for 60A, preserving incumbent medium-serif metrics.
+    SerifMedium,
     Book(u16),
 }
 
@@ -86,7 +91,7 @@ impl Family {
     fn cap_height(self) -> f32 {
         match self {
             Family::Sans => 0.727,
-            Family::Serif | Family::Book(_) => 0.700,
+            Family::Serif | Family::SerifMedium | Family::Book(_) => 0.700,
         }
     }
 }
@@ -285,6 +290,7 @@ impl Families {
         match family {
             Family::Sans => self.ui.as_ref().map_or("Inter", |ui| ui.family.as_str()),
             Family::Serif => "Literata",
+            Family::SerifMedium => "Literata Context",
             Family::Book(i) => self.books.get(i as usize).map_or("Literata", String::as_str),
         }
     }
@@ -365,6 +371,16 @@ impl TextRenderer {
             NOTO_IPA,
         ] {
             db.load_font_source(fontdb::Source::Binary(Arc::new(data)));
+        }
+        // This opt-in alias avoids changing accepted I4.1 medium-serif fallback
+        // metrics when 60A adopts a real 500-weight Literata face.
+        for id in db.load_font_source(fontdb::Source::Binary(Arc::new(LITERATA_MEDIUM))) {
+            let mut face = db.face(id).unwrap().clone();
+            db.remove_face(id);
+            for (family, _) in &mut face.families {
+                *family = "Literata Context".into();
+            }
+            db.push_face_info(face);
         }
         db.set_sans_serif_family("Inter");
         db.set_serif_family("Literata");
@@ -1154,6 +1170,18 @@ mod tests {
     use super::*;
 
     const STYLE: TextStyle = TextStyle::new(40.0, Weight::Regular, Family::Sans);
+
+    #[test]
+    fn book_context_heading_uses_literata_at_medium_weight() {
+        let mut text = TextRenderer::new();
+        let style = TextStyle::new(40., Weight::Medium, Family::SerifMedium);
+        let buffer = text.shape("Exercised: Native book menu", style, None, 0, HAlign::Left);
+        for glyph in buffer.layout_runs().flat_map(|run| run.glyphs.iter()) {
+            let face = text.fonts.db().face(glyph.font_id).unwrap();
+            assert_eq!(face.post_script_name, "Literata-Medium", "medium title must remain serif");
+            assert_eq!(face.weight, fontdb::Weight::MEDIUM);
+        }
+    }
 
     #[test]
     fn longest_word_is_the_widest_word_measured_alone() {

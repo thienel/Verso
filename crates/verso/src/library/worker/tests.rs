@@ -241,13 +241,13 @@ fn home_gets_its_covers_at_once_before_the_rest_of_the_library() -> Result<()> {
     std::fs::create_dir_all(&books)?;
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub");
     // The shelf is the newest books, the last ones by name.
-    for i in 0..10 {
+    for i in 0..super::super::home::SHELF + 2 {
         let path = books.join(format!("{i}.epub"));
         std::fs::copy(&fixture, &path)?;
         std::fs::File::options()
             .write(true)
             .open(&path)?
-            .set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000 + i))?;
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000 + i as u64))?;
     }
     let store = Store::at(dir.path().join("state"));
     // What Home could show at each wake: covers of the shelf, and in all.

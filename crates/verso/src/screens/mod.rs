@@ -32,7 +32,6 @@ pub mod release_notes;
 pub mod settings;
 pub mod setup;
 pub mod stats;
-pub mod styled_sheet;
 pub mod text_sheet;
 pub mod top_drawer;
 pub mod transfer;
@@ -116,6 +115,10 @@ pub struct RelayoutState {
     pub next_book: Option<crate::library::Book>,
     /// Library (its saved folder and page) rather than Home.
     pub library_open: bool,
+    /// Transient Home carousel context across orientation changes only.
+    pub home_carousel_book: Option<String>,
+    pub home_reading: Option<reader::HomeReading>,
+    pub book_menu: Option<(String, usize)>,
     /// The settings screens open over the other screens, bottom first.
     pub settings: Vec<settings::SettingsScreen>,
     /// Reading Stats was open over Home, showing this.

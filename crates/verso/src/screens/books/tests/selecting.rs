@@ -13,10 +13,7 @@ fn selection_across_pages_and_ending_rules() -> anyhow::Result<()> {
         books.navigate(Some("/books/Fiction/Nested".into()), cx);
         let first = Target::Book(books.books[0].id.clone());
         books.open_menu(books.books[0].id.clone(), Point::new(190, 650), &t);
-        let menu = &books.menu().unwrap();
-        let row = menu.items.iter().position(|(_, label)| label == "Select").unwrap();
-        let p = Point::new(menu.rect().center().x, menu.rect().y + t.mm(1.0) + row as i32 * t.row + t.row / 2);
-        tap(&mut books, p, cx);
+        tap_menu_action(&mut books, "Select", cx);
         assert!(books.selection.as_ref().unwrap().items.contains(&first));
         let all = books.selection.as_ref().unwrap().all.rect().center();
         tap(&mut books, all, cx);
@@ -190,8 +187,11 @@ fn multi_select_hides_new_folder_and_keeps_header_and_pager() -> anyhow::Result<
         // Tapping where New folder used to be does not open NameSheet.
         tap(&mut books, new_folder_pt, cx);
         assert!(books.name_sheet().is_none());
+        // The expanded path may show its read-only sheet at the old button's
+        // position. Dismiss that owner before checking primary navigation.
+        tap(&mut books, Point::new(1, 1), cx);
 
-        // Tapping the top-left Home icon position does not leave Library while selecting.
+        // Tapping the Home icon position does not leave Library while selecting.
         tap(&mut books, home_pt, cx);
         assert!(!books.is_home() && books.selection.is_some());
 

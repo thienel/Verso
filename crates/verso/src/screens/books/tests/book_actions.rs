@@ -44,11 +44,8 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
             let menu = &books.menu().unwrap();
             assert_eq!(menu.items.iter().any(|(_, label)| label == "Remove from Home"), can_remove);
             assert_eq!(menu.items.iter().any(|(_, label)| label == "Mark did not finish"), can_dnf);
-            assert_eq!(menu.items.len(), expected_len);
-            let rect = menu.rect();
-            let delete =
-                Point::new(rect.center().x, rect.y + t.mm(1.0) + (menu.items.len() as i32 - 1) * t.row + t.row / 2);
-            tap(&mut books, delete, cx);
+            assert_eq!(menu.items.len(), expected_len + 1);
+            tap_menu_action(&mut books, "Delete…", cx);
             assert!(books.confirm().is_some(), "the last row always asks to delete");
             assert_eq!(store.book("0").hidden_from_continue, hidden);
             books.overlay = None;
@@ -57,10 +54,7 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
         store.save_book("0", &state).unwrap();
         books.set_book_state("0".into(), state);
         books.open_menu("0".into(), Point::new(600, 600), &t);
-        let rect = books.menu().unwrap().rect();
-        // Row 3: Mark did not finish; Row 4: Pin to Home; Row 5: Remove from Home.
-        let remove = Point::new(rect.center().x, rect.y + t.mm(1.0) + 5 * t.row + t.row / 2);
-        tap(&mut books, remove, cx);
+        tap_menu_action(&mut books, "Remove from Home", cx);
         assert!(store.book("0").hidden_from_continue);
         assert!(books.confirm().is_none());
         // Marking did not finish persists and clears on Mark unfinished.
@@ -68,14 +62,10 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
         store.save_book("0", &state).unwrap();
         books.set_book_state("0".into(), state);
         books.open_menu("0".into(), Point::new(600, 600), &t);
-        let rect = books.menu().unwrap().rect();
-        let dnf = Point::new(rect.center().x, rect.y + t.mm(1.0) + 3 * t.row + t.row / 2);
-        tap(&mut books, dnf, cx);
+        tap_menu_action(&mut books, "Mark did not finish", cx);
         assert!(store.book("0").did_not_finish && !store.book("0").finished);
         books.open_menu("0".into(), Point::new(600, 600), &t);
-        let rect = books.menu().unwrap().rect();
-        let unmark = Point::new(rect.center().x, rect.y + t.mm(1.0) + 3 * t.row + t.row / 2);
-        tap(&mut books, unmark, cx);
+        tap_menu_action(&mut books, "Mark unfinished", cx);
         assert!(!store.book("0").did_not_finish && !store.book("0").finished);
     });
     drop(books);
@@ -112,27 +102,18 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
     let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
     books.navigation.folder = Some(library.clone());
     books.refresh(&t);
-    let item = |books: &Books| {
-        let menu = &books.menu().unwrap();
-        Point::new(
-            menu.rect().center().x,
-            menu.rect().y + t.mm(1.0) + (menu.items.len() as i32 - 1) * t.row + t.row / 2,
-        )
-    };
     with_cx(&t, screen, |cx| {
         assert!(books.books.iter().any(|b| b.id == "0"));
         // Cancel keeps everything.
         books.open_menu("0".into(), Point::new(600, 600), &t);
-        let p = item(&books);
-        tap(&mut books, p, cx);
+        tap_menu_action(&mut books, "Delete…", cx);
         assert!(books.confirm().is_some());
         let cancel = books.confirm().unwrap().cancel.rect().center();
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_none() && file.exists());
         // Delete removes the file and reading state, and the view updates at once.
         books.open_menu("0".into(), Point::new(600, 600), &t);
-        let p = item(&books);
-        tap(&mut books, p, cx);
+        tap_menu_action(&mut books, "Delete…", cx);
         let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
         assert!(books.confirm().is_none());
@@ -497,15 +478,7 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
     books.open_menu("0".into(), Point::new(600, 800), &t);
     let items = labels(&books);
     assert_eq!(items[..4], ["Open", "Details", "Synopsis", "Mark finished"]);
-    let tap = |books: &mut Books, cx: &mut EventCx, label: &str| {
-        let (menu_items, rects) = {
-            let menu = &books.menu().unwrap();
-            (labels(books), menu.item_rects(cx.theme))
-        };
-        let at = rects[menu_items.iter().position(|l| l == label).unwrap()].center();
-        books.on_gesture(Gesture::Down(at), cx);
-        books.on_gesture(Gesture::Tap(at), cx);
-    };
+    let tap = |books: &mut Books, cx: &mut EventCx, label: &str| tap_menu_action(books, label, cx);
     with_cx(&t, screen, |cx| {
         tap(&mut books, cx, "Synopsis");
         let sheet = books.synopsis().expect("the synopsis opens");
@@ -516,7 +489,8 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
                 .iter()
                 .any(|s| &p.text[s.bytes.clone()] == "sweeping" && s.style.contains(crate::gfx::SpanStyle::ITALIC))
         );
-        let outside = Point::new(1, 1);
+        let outside =
+            Point::new(screen.right() - (screen.w as f32 / 360. * 24.) as i32, (screen.h as f32 / 480. * 22.) as i32);
         books.on_gesture(Gesture::Down(outside), cx);
         books.on_gesture(Gesture::Tap(outside), cx);
         assert!(books.synopsis().is_none());
@@ -854,4 +828,75 @@ fn pinning_books_respects_limit_and_status_rules() -> anyhow::Result<()> {
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
+}
+
+#[test]
+fn full_book_details_keep_path_subtitle_and_reset_only_library_caller() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("details-full-overflow")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1236, 1648);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let mut book = store.library().books[0].clone();
+    book.path = format!("/books/{}/source.epub", "完整路徑/long-folder/".repeat(80)).into();
+    book.metadata.title = "A complete standalone title that needs adaptive wrapping across several lines".into();
+    book.metadata.subtitle =
+        "An explicit subtitle with enough words to require more than two complete lines in the approved Details column"
+            .into();
+    book.metadata.authors.clear();
+    let original = book.metadata.clone();
+    let (mut canvas, mut text, mut icons) = renderers(1236, 1648);
+    with_cx(&t, screen, |cx| {
+        books.navigate(Some("/books/Fiction/Nested".into()), cx);
+        books.go_to_page(1, cx);
+    });
+    books.overlay = Some(Overlay::Details(Details::new(&t, screen, &book, &BookState::default())));
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    let receipt = books.details().unwrap().capture_book();
+    assert!(receipt["pages"].as_u64().unwrap() > 1);
+    let path: String = receipt["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|page| page.as_array().unwrap())
+        .filter(|row| row[0] == "File path")
+        .map(|row| row[1].as_str().unwrap())
+        .collect();
+    assert_eq!(path, book.path.to_string_lossy());
+    assert_eq!(receipt["subtitle"], original.subtitle);
+    assert_eq!(books.details().unwrap().book.as_ref().unwrap().book.metadata, original);
+    let v = crate::ui::layout::ReferenceViewport::new(screen);
+    with_cx(&t, screen, |cx| tap(&mut books, v.rect(314., 0., 44., 44.).center(), cx));
+    assert!(books.details().is_none() && !books.is_home());
+    assert_eq!(books.pager.page, 0);
+    assert_eq!(books.navigation.folder.as_deref(), Some(std::path::Path::new("/books/Fiction/Nested")));
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn synopsis_shared_pagination_respects_axes_and_keeps_real_styled_text() {
+    use crate::ui::gesture::Direction;
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 360, 480);
+    let html = format!(
+        "<p><i>Original synopsis fixture.</i> {}</p>",
+        "The harbour lights changed as the tide turned. ".repeat(500)
+    );
+    let mut synopsis = Synopsis::new(&t, screen, &html);
+    let (mut canvas, mut text, mut icons) = renderers(360, 480);
+    synopsis.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    assert!(synopsis.text.pager.pages > 3);
+    synopsis.swipe = crate::store::PaginationSwipe::Vertical;
+    let from = synopsis.text.body().center();
+    synopsis.on_gesture(&Gesture::Down(from));
+    synopsis.on_gesture(&Gesture::Swipe { dir: Direction::Left, from, to: Point::new(0, from.y) });
+    assert_eq!(synopsis.text.pager.page, 0);
+    synopsis.on_gesture(&Gesture::Down(from));
+    synopsis.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) });
+    assert_eq!(synopsis.text.pager.page, 1);
+    for _ in 0..synopsis.text.pager.pages + 1 {
+        synopsis.on_key(KeyAction::PageNext);
+    }
+    assert_eq!(synopsis.text.pager.page, synopsis.text.pager.pages - 1);
 }

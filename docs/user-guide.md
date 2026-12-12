@@ -82,35 +82,48 @@ asleep.
 
 ## 2. Home and Library
 
-Verso opens on **Home**:
+Verso opens on **Home**. Tap the clock to open the Top Drawer. Search,
+Reading stats, screen Refresh and Quit follow on the right. Screen Refresh redraws
+the current surface; use Library preferences to rescan files. Settings and Wi-Fi
+transfer are available through the Top Drawer.
 
-- **Top bar:** the battery (tap it to open the Top Drawer), **Search**,
-  **Rescan** (picks up books you've added, moved or changed), **Wi-Fi
-  transfer**, **Settings** (a dot on it means an update is available) and
-  **Exit**.
-- **Continue reading** shows the book in progress (or being re-read) that you
-  opened last. **Recent books** shows up to four more (three in landscape). You
-  can pin up to four books from any book's action menu; pinned books come first
-  in **Recent books** (most recently pinned first), and unpinned recent books
-  fill any slots left. While a pinned book is in **Continue reading**, it shows
-  only there. In landscape, where **Recent books** has room for three, a fourth
-  pin waits until you rotate back or unpin another book. Did-not-finish books
-  can't be pinned, and pinning isn't offered while **Recent books** is off.
-  When nothing is in progress and no books are pinned, **Start
-  reading** offers up to eight books you haven't opened yet, newest first. You
-  can turn **Recent books** or **Reading stats** off in **Settings → Library →
-  Home**; your reading time is still recorded.
-- **No books yet:** when the first scan finds no books, Home offers **Send
-  books over Wi-Fi** and **Choose folders**.
-- **Notice bar:** a bar above the bottom cards tells you when an update is
-  available, or when Verso saved a crash report after an unexpected exit.
-- **Library card:** returns to the saved browsing location on its first page.
-  Back inside a collection restores the parent's page; changing Browse by starts
-  the new view on its first page.
+The featured book is the available unfinished or rereading book you opened most
+recently. Its title and subtitle use source metadata without changing the Library
+name. Tap the progress label to choose Page position, Pages left or Time left and
+Book or Chapter scope. Missing page totals, chapter context or a measured reading
+speed use a neutral Reading label. Accurate current-layout chapter and page context
+is available after returning from Reader during the current session.
+
+The lower shelf shows Recent books, or eligible unopened books under Start reading
+when there are no recents. Swipe within this shelf to replace a whole page. Portrait
+shows four books per page, up to twelve; landscape shows five, up to fifteen. The
+shelf has at most three pages and never wraps. Two or three passive dots show the
+current page beside the portrait tabs or at the bottom of the landscape rail. Your
+Pagination swipe setting controls which swipe axes turn pages. Returning from Reader
+starts the shelf on page one; rotation keeps the visible book context where possible.
+
+You can pin up to four books using a book's action menu. Pins come first, newest pin
+first, followed by native recency order. The featured book appears only once. Finished
+books can be pinned; did-not-finish, unavailable and removed books are excluded. Remove
+from Home retains the Library entry and reading state. Opening that book again restores
+normal eligibility. Recent books can be hidden in Library preferences; its space is
+then reclaimed by the larger featured-book composition.
+
+Home and Library tabs retain their positions independently of the shelf dots. Library
+returns to the saved browsing location on page one. Back inside a collection restores
+the parent page; changing Browse by starts the new view on page one. Book Details is
+read-only, shows available source metadata and the full path, and paginates overflow.
+Closing book Details from ordinary Library browsing resets that collection to page one.
+A long synopsis uses the shared page controls and owning-body swipe preference.
+
+During discovery Home retains known content or shows processing feedback. Only a
+completed empty scan presents an empty Library and offers Send books over Wi-Fi and
+Choose folders. Update and crash-report indicators remain available through the clock
+and their existing Settings destinations.
 
 ### Reading stats
 
-The **Reading stats** card shows how long you've read today or this week. Time
+The **Reading stats** top-bar action opens the reading overview. Time
 counts only while a page is on screen with no menu or card over it, and only
 for pages you stay on for between 2 seconds and 5 minutes; a page left longer
 than that means you stepped away, so it doesn't count at all.

@@ -3,6 +3,15 @@
 use super::*;
 
 impl Books {
+    /// Full worker metadata, matched to the visible identity and path.
+    pub(super) fn full_book(&self, id: &str) -> Option<&Book> {
+        let shown = self.book(id)?;
+        self.pending
+            .as_ref()
+            .and_then(|s| s.index.books.iter().find(|b| b.id == id && b.path == shown.path && !b.metadata_pending))
+            .or_else(|| self.index.books.iter().find(|b| b.id == id && b.path == shown.path && !b.metadata_pending))
+    }
+
     pub(super) fn book(&self, id: &str) -> Option<&Book> {
         self.books
             .iter()
@@ -50,12 +59,32 @@ impl Books {
     /// A reader `kept` from before (`Screen::take_reader`, same screen
     /// size) is adopted as it is when it shows that book: no reopen.
     pub fn reopen_after_relayout(&mut self, state: &RelayoutState, t: &Theme, kept: Option<KeptReader>) {
+        self.home_view.reading = state.home_reading.clone();
+        if let Some(id) = &state.home_carousel_book
+            && let Some(i) = self.books.iter().position(|b| &b.id == id)
+            && let Some(ticket) = self
+                .home_view
+                .collection
+                .navigate(crate::ui::widgets::pager::collection::Navigation::Page(i / self.home_view.columns + 1))
+        {
+            self.home_view.collection.accept(ticket);
+            self.grid.page = self.home_view.collection.displayed - 1;
+        }
         self.generation = self.generation.max(state.book_generation);
         if state.library_open {
             self.home_active = false;
             self.prepare_browsing();
             self.pager.page = self.navigation.page();
             self.refresh(t);
+        }
+        if state.open_book.is_none()
+            && let Some((id, action)) = &state.book_menu
+            && self.book(id).is_some()
+        {
+            self.open_menu(id.clone(), self.screen.center(), t);
+            if let Some(Overlay::Menu(_, menu)) = &mut self.overlay {
+                menu.restore_action(*action);
+            }
         }
         let Some(id) = &state.open_book else { return };
         if let Some(KeptReader { mut reader, path }) = kept.filter(|k| k.reader.book_id() == id) {
@@ -435,6 +464,7 @@ impl Books {
         r.receive(reply, cx);
     }
     pub(super) fn returned(&mut self, cx: &mut EventCx) {
+        self.reset_home_page();
         let leave = self.reader.as_mut().map_or(Leave::Back, Reader::take_leave);
         self.library.pause(false);
         self.prelayout_due = true;
@@ -449,6 +479,7 @@ impl Books {
         // is the only cached state that can be stale.
         self.reader_path = None;
         if let Some(r) = self.reader.take() {
+            self.home_view.reading = r.home_reading();
             self.generation = r.generation();
             let id = r.book_id();
             self.set_book_state(id.to_owned(), self.store.book(id));

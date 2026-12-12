@@ -1,12 +1,15 @@
-//! Home: Continue reading, Recent books, the update or crash notice, and the
-//! Library and Reading stats cards. `HomeView` keeps where they are and
-//! what is pressed; the books come from `Books::home`, the summary.
+//! Frozen 57A–C Home composition and bounded, transient shelf carousel.
+//! Summary eligibility/order remains in library::home. Full featured metadata
+//! comes from the existing worker snapshot, never filesystem reads in draw/layout.
 use super::cover_draw::draw_cover_fit;
 use super::*;
-
-pub(super) const HOME_RECENT_LABELS_MM: f32 = 8.0;
-/// The no-books line above its buttons, which it is centred over.
-pub(super) const HOME_PROMPT_MM: f32 = 16.0;
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{DIVIDER, TypeRole};
+use crate::ui::widgets::pager::{
+    collection::{Bounds, Collection},
+    gesture::{Outcome, PaginationGesture},
+    universal::{Placement, UniversalPagination, Variant},
+};
 
 /// Home's layout and touch state.
 pub(super) struct HomeView {
@@ -36,6 +39,19 @@ pub(super) struct HomeView {
     /// The notice's spot, kept free on Home whether or not there is one.
     pub notice_rect: Rect,
     pub notice_press: Press,
+    pub collection: Collection,
+    pub pagination: UniversalPagination,
+    pub gesture: PaginationGesture,
+    pub shelf_body: Rect,
+    pub pager_slot: Rect,
+    pub home_tab: Rect,
+    pub progress_hit: Rect,
+    pub progress_press: Press,
+    pub progress_mode: usize,
+    pub chapter_scope: bool,
+    pub reading: Option<crate::screens::reader::HomeReading>,
+    pub columns: usize,
+    pub membership: Vec<String>,
 }
 impl HomeView {
     /// Its cards, notice and buttons, pressed, for `NormalVisual`.
@@ -68,6 +84,19 @@ impl HomeView {
             drawn: None,
             notice_rect: Rect::default(),
             notice_press: Press::default(),
+            collection: Collection::new(0x484f4d45, 4, Bounds::Known(0), 1),
+            pagination: UniversalPagination::new(Variant::Compact),
+            gesture: PaginationGesture::default(),
+            shelf_body: Rect::default(),
+            pager_slot: Rect::default(),
+            home_tab: Rect::default(),
+            progress_hit: Rect::default(),
+            progress_press: Press::default(),
+            progress_mode: 0,
+            chapter_scope: false,
+            reading: None,
+            columns: 4,
+            membership: Vec::new(),
         }
     }
 }
@@ -98,7 +127,7 @@ impl Books {
         }
         // Building Home failed: nothing is known either way.
         if !self.home.complete && !self.scanning {
-            return Some(HomeMessage::OpenLibrary);
+            return Some(HomeMessage::Finding);
         }
         let scanned = !self.scanning && self.scanned.as_ref() == Some(&self.roots);
         let unapplied = self.changes.last().is_some_and(|(revision, _)| *revision > self.worker_home_revision);
@@ -108,15 +137,9 @@ impl Books {
             HomeMessage::Finding
         })
     }
-    /// The Library subtitle where the whole one doesn't fit: books only.
+    #[cfg(test)]
     pub(super) fn library_card_fallback(&self) -> String {
-        if self.library_counts_scanning {
-            return "Scanning…".into();
-        }
-        match self.home.library_books {
-            0 => self.library_card_subtitle(),
-            books => counted(books, "book"),
-        }
+        self.library_card_subtitle()
     }
     /// Reads `stats/summary.json` again for the Reading stats card, at
     /// startup, back on Home and on waking (today may have changed). Not
@@ -149,166 +172,135 @@ impl Books {
         }
         entries.iter().map(|e| e.book.clone()).collect()
     }
-    pub(super) fn refresh_home(&mut self, t: &Theme) {
-        let width = self.screen.w - 2 * t.margin;
+    pub(super) fn refresh_home(&mut self, base: &Theme) {
+        let v = ReferenceViewport::new(self.screen);
+        let t = base.with_reference(v);
         let landscape = self.screen.w > self.screen.h;
-        let narrow = self.screen.w < t.mm(100.0);
-        let short = self.screen.h < t.mm(100.0);
-        let card_h = t.mm(13.2).min(self.screen.h / 8).max(t.target);
-        let cards = Rect::new(t.margin, self.screen.bottom() - t.margin - card_h, width, card_h);
-        if self.home_reading_stats {
-            let card_w = (width - t.mm(HOME_CARD_GAP_MM)) / 2;
-            self.home_view.library_card = Rect { w: card_w, ..cards };
-            self.home_view.stats_card = Rect { x: cards.right() - card_w, w: card_w, ..cards };
+        let columns = if landscape { 5 } else { 4 };
+        let anchor = self.books.get(self.grid.page * self.home_view.columns).map(|b| b.id.clone());
+        let old_page = self.home_view.collection.displayed;
+        self.books = if self.home_recent_books { self.home_grid_books(columns * 3, columns * 3) } else { Vec::new() };
+        let membership: Vec<_> = self.books.iter().map(|b| b.id.clone()).collect();
+        let page = if columns != self.home_view.columns {
+            anchor.and_then(|id| membership.iter().position(|x| x == &id)).map_or(old_page, |i| i / columns + 1)
         } else {
-            // Centered at the empty-state button width so the full subtitle
-            // fits even on a 6" screen without stretching across landscape.
-            let card_w = width.min(t.mm(70.0));
-            self.home_view.library_card = Rect { x: self.screen.w / 2 - card_w / 2, w: card_w, ..cards };
-            self.home_view.stats_card = Rect::default();
-            self.home_view.stats_card_press = Press::default();
+            old_page
+        };
+        if membership != self.home_view.membership || columns != self.home_view.columns {
+            self.home_view.collection.reconfigure(
+                0x484f4d45,
+                self.home_view.collection.gesture_owner(Rect::default()).revision + 1,
+                columns,
+                Bounds::Known(self.books.len().div_ceil(columns)),
+            );
+            self.home_view.membership = membership;
+            self.home_view.columns = columns;
+        }
+        if let Some(ticket) =
+            self.home_view.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(
+                page.min(self.books.len().div_ceil(columns).max(1)),
+            ))
+        {
+            self.home_view.collection.accept(ticket);
         }
         self.folders.clear();
         self.shared_names.clear();
         self.tiles.clear();
         self.home_view.continue_id = self.home.resume().map(|e| e.book.id.clone());
-        self.home_view.continue_cover = Rect::default();
-        self.home_view.continue_stacked = false;
-        self.home_view.divider_y = None;
-
-        // The update notice's spot stays reserved inside the gap above the
-        // bottom cards (or under Recent books in landscape), so a check
-        // finishing never moves anything.
-        let notice_h = t.mm(8.2);
-        let notice_y = self.home_view.library_card.y - t.mm(1.5) - notice_h;
-        let content_top = t.top_bar + t.mm(if narrow || short { 2.5 } else { 3.5 });
-        let content_bottom = notice_y - t.mm(1.4);
-        let header_h = t.mm(4.5);
-        let header_gap = t.mm(if narrow || short { 2.0 } else { 2.7 });
-        let recent_labels_h = t.mm(HOME_RECENT_LABELS_MM);
-
-        let prompt_top = t.top_bar + t.mm(4.0);
-        self.home_view.prompt = Rect::new(t.margin, prompt_top, width, (notice_y - prompt_top).max(t.target));
-        let button_w = width.min(t.mm(70.0));
-        let button = Rect::new(self.screen.w / 2 - button_w / 2, 0, button_w, t.button_h);
-        let block_h = t.mm(HOME_PROMPT_MM) + 2 * t.button_h + t.mm(2.0);
-        let button_y = self.home_view.prompt.center().y - block_h / 2 + t.mm(HOME_PROMPT_MM);
-        self.home_view.transfer.place(Rect { y: button_y, ..button }, t);
-        self.home_view.folders.place(Rect { y: button_y + t.button_h + t.mm(2.0), ..button }, t);
-
-        if !self.home_recent_books {
-            // Continue reading alone: vertical showcase in portrait (title
-            // above, large centered cover, progress below) and a taller
-            // side-by-side card in landscape, with the full-width notice below.
-            self.books.clear();
-            self.grid = Grid::new(0, 1, 1);
-            self.header = Rect::default();
-            self.home_view.notice_rect = Rect::new(t.margin, notice_y, width, notice_h);
-            if self.home_view.continue_id.is_some() {
-                let band_h = (content_bottom - content_top).max(t.target);
-                if !landscape {
-                    let m = StackedMetrics::for_theme(t, narrow);
-                    let card_w = width.min(t.mm(90.0));
-                    let card_x = self.screen.w / 2 - card_w / 2;
-                    let inner_w = (card_w - 2 * m.pad_x).max(t.target);
-                    let max_cover_w = (inner_w * 72 / 100).max(t.target).min(inner_w);
-                    let cover_h =
-                        (band_h - m.chrome_h).min(t.mm(88.0)).min(max_cover_w * 3 / 2).max(t.target.min(band_h));
-                    let cover_w = (cover_h * 2 / 3).min(inner_w).max(1);
-                    let continue_h = (cover_h + m.chrome_h).min(band_h);
-                    let continue_y = content_top + (band_h - continue_h) / 2;
-                    self.home_view.continue_rect = Rect::new(card_x, continue_y, card_w, continue_h);
-                    self.home_view.continue_cover =
-                        Rect::new(self.screen.w / 2 - cover_w / 2, continue_y + m.header_reserve, cover_w, cover_h);
-                    self.home_view.continue_stacked = true;
-                } else {
-                    let card_w = width.min(t.mm(105.0));
-                    let card_x = self.screen.w / 2 - card_w / 2;
-                    let max_h_from_w = (card_w * 42 / 100) * 3 / 2;
-                    let continue_h = t.mm(58.0).min(max_h_from_w).min(band_h).max(t.target.min(band_h));
-                    let continue_y = content_top + (band_h - continue_h) / 2;
-                    self.home_view.continue_rect = Rect::new(card_x, continue_y, card_w, continue_h);
-                    self.home_view.continue_cover = continue_cover_rect(self.home_view.continue_rect);
-                }
-            } else {
-                self.home_view.continue_rect = Rect::default();
-            }
-        } else if landscape && self.home_view.continue_id.is_some() {
-            // Continue reading on the left, Recent books + reserved notice on
-            // the right, the Library and Reading stats cards along the bottom.
-            let col_gap = t.mm(if short { 4.5 } else { 5.0 });
-            let left_w = (width - col_gap) / 2;
-            let right_x = t.margin + left_w + col_gap;
-            let right_w = width - left_w - col_gap;
-            let max_cover_w = left_w * 42 / 100;
-            let max_h_from_w = max_cover_w * 3 / 2;
-            let max_h_from_band = (self.home_view.library_card.y - t.mm(3.0) - content_top).max(t.target);
-            let continue_h = t.mm(39.6).min(max_h_from_w).min(max_h_from_band);
-            self.home_view.continue_rect = Rect::new(t.margin, content_top, left_w, continue_h);
-            self.home_view.continue_cover = continue_cover_rect(self.home_view.continue_rect);
-
-            self.header = Rect::new(right_x, content_top, right_w, header_h);
-            let cols = (right_w / t.mm(17.0)).clamp(1, 3) as usize;
-            let gap_x = t.mm(if right_w < t.mm(60.0) { 2.4 } else { 3.0 });
-            let cell_w = (right_w - gap_x * (cols as i32 - 1)).max(1) / cols as i32;
-            let ideal_grid_h = cell_w * 3 / 2 + recent_labels_h;
-            self.books = self.home_grid_books(cols, cols);
-            self.grid = Grid::new(self.books.len(), cols, 1);
-            let grid_y = self.header.bottom() + header_gap;
-            let grid_h = (content_bottom - grid_y).min(ideal_grid_h).max(t.target);
-            self.grid.place(Rect::new(right_x, grid_y, right_w, grid_h), gap_x, 0);
-            self.home_view.notice_rect = Rect::new(right_x, notice_y, right_w, notice_h);
+        let featured = self.home_view.continue_id.is_some();
+        let shelf = !self.books.is_empty();
+        let solo = featured && !shelf;
+        self.home_view.continue_stacked = solo && !landscape;
+        self.home_view.continue_cover = if !featured {
+            Rect::default()
+        } else if solo && !landscape {
+            v.rect(105., 71.3, 150., 225.)
+        } else if solo {
+            v.rect(15., 99., 148., 222.)
+        } else if landscape {
+            v.rect(15., 61.5, 91., 136.5)
         } else {
-            let cols = if width >= t.mm(75.0) { 4 } else { (width / t.mm(19.0)).clamp(1, 4) as usize };
-            let gap_x = t.mm(if narrow { 2.6 } else { 3.4 });
-            let cell_w = (width - gap_x * (cols as i32 - 1)).max(1) / cols as i32;
-            let ideal_grid_h = cell_w * 3 / 2 + recent_labels_h;
-            // A shelf alone on Home takes two rows where they fit, with
-            // covers a little smaller on a short screen.
-            let gap_y = t.mm(3.4);
-            let alone_h = content_bottom - content_top - header_h - header_gap;
-            let two_rows = self.home_view.continue_id.is_none()
-                && self.home.recents(1).is_empty()
-                && (alone_h - gap_y) / 2 >= ideal_grid_h * 85 / 100;
-            let rows = if two_rows { 2 } else { 1 };
-            self.books = self.home_grid_books(cols, cols * rows);
-            self.grid = Grid::new(self.books.len(), cols, rows);
-            let ideal_grid_h = if two_rows { 2 * ideal_grid_h + gap_y } else { ideal_grid_h };
-
-            if self.home_view.continue_id.is_some() {
-                let div_gap_top = t.mm(if narrow { 3.2 } else { 5.2 });
-                let div_gap_bot = t.mm(if narrow { 2.6 } else { 3.8 });
-                let overhead = div_gap_top + div_gap_bot + header_h + header_gap;
-                let max_continue_h = t.mm(39.6);
-                let spare = content_bottom - content_top - overhead - ideal_grid_h;
-                let continue_h =
-                    spare.clamp(t.mm(28.0), max_continue_h).min((content_bottom - content_top).max(t.target));
-                self.home_view.continue_rect = Rect::new(t.margin, content_top, width, continue_h);
-                self.home_view.continue_cover = continue_cover_rect(self.home_view.continue_rect);
-                let div_y = self.home_view.continue_rect.bottom() + div_gap_top;
-                if !self.books.is_empty() {
-                    self.home_view.divider_y = Some(div_y);
-                }
-                self.header = Rect::new(t.margin, div_y + div_gap_bot, width, header_h);
-            } else {
-                self.home_view.continue_rect = Rect::default();
-                self.header = Rect::new(t.margin, content_top, width, header_h);
-            }
-            let grid_y = self.header.bottom() + header_gap;
-            let grid_h = (content_bottom - grid_y).min(ideal_grid_h).max(t.target);
-            self.grid.place(Rect::new(t.margin, grid_y, width, grid_h), gap_x, gap_y);
-            self.home_view.notice_rect = Rect::new(t.margin, notice_y, width, notice_h);
-        }
+            v.rect(15., 58., 131., 196.5)
+        };
+        self.home_view.continue_rect = if !featured {
+            Rect::default()
+        } else if solo && !landscape {
+            v.rect(24., 51., 312., 383.)
+        } else if solo {
+            v.rect(15., 46., 393., 313.)
+        } else if landscape {
+            v.rect(15., 54., 393., 151.5)
+        } else {
+            v.rect(15., 58., 328., 196.5)
+        };
+        let shelf_y = if !featured {
+            if landscape { 54. } else { 58. }
+        } else if landscape {
+            217.5
+        } else {
+            283.5
+        };
+        self.home_view.divider_y =
+            (shelf && featured).then(|| v.rect(0., shelf_y - if landscape { 6. } else { 12. }, 0., 0.).y);
+        let shelf_rect = if landscape { v.rect(15., shelf_y, 393., 137.) } else { v.rect(15., shelf_y, 328., 146.) };
+        self.grid = Grid::new(self.books.len(), columns, 1);
+        self.grid.place(if shelf { shelf_rect } else { Rect::default() }, t.px(if landscape { 10. } else { 8. }), 0);
+        self.grid.page = self.home_view.collection.displayed - 1;
+        self.home_view.shelf_body = if shelf {
+            let floor = if landscape { v.rect(0., 359., 0., 0.).y } else { v.rect(0., 435., 0., 0.).y };
+            Rect { h: (floor - shelf_rect.y).max(0), ..shelf_rect }
+        } else {
+            Rect::default()
+        };
+        self.header = Rect::default();
+        self.home_view.pager_slot = if landscape { v.rect(428., 315., 46., 44.) } else { v.rect(270., 435., 74., 44.) };
+        self.place_books_shell(base);
+        self.home_view.prompt = if landscape { v.rect(24., 70., 384., 210.) } else { v.rect(24., 70., 312., 320.) };
+        self.home_view
+            .transfer
+            .place(if landscape { v.rect(64., 240., 280., 44.) } else { v.rect(40., 300., 280., 44.) }, &t);
+        self.home_view
+            .folders
+            .place(if landscape { v.rect(64., 288., 280., 44.) } else { v.rect(40., 348., 280., 44.) }, &t);
         self.prioritize();
     }
-    /// The covers Home's first draw will load: the resume card first, then
-    /// the Recent books row. Shared geometry with `draw` guarantees cache hits.
+    pub(super) fn place_books_shell(&mut self, _base: &Theme) {
+        let v = ReferenceViewport::new(self.screen);
+        let landscape = self.screen.w > self.screen.h;
+        self.home_view.home_tab = if landscape { v.rect(428., 136., 46., 44.) } else { v.rect(109., 435., 70., 44.) };
+        self.home_view.library_card =
+            if landscape { v.rect(428., 180., 46., 44.) } else { v.rect(181., 435., 70., 44.) };
+        self.home_action.place(self.home_view.home_tab);
+        self.home_view.stats_card = if landscape { v.rect(342., 1., 44., 44.) } else { v.rect(222., 1., 44., 44.) };
+        self.home_view.notice_rect =
+            v.rect(15., if landscape { 45. } else { 435. }, if landscape { 393. } else { 90. }, 0.);
+        self.battery_rect = v.rect(15., 1., 68., 44.);
+        self.search_action.place(if landscape { v.rect(298., 1., 44., 44.) } else { v.rect(178., 1., 44., 44.) });
+        self.rescan_action.place(if landscape { v.rect(386., 1., 44., 44.) } else { v.rect(266., 1., 44., 44.) });
+        self.exit.place(if landscape { v.rect(430., 1., 44., 44.) } else { v.rect(310., 1., 44., 44.) });
+        self.transfer_action.place(Rect::default());
+        self.settings_action.place(Rect::default());
+    }
+    pub(super) fn reset_home_page(&mut self) {
+        if let Some(ticket) =
+            self.home_view.collection.navigate(crate::ui::widgets::pager::collection::Navigation::First)
+        {
+            self.home_view.collection.accept(ticket);
+        }
+        self.grid.page = 0;
+        self.home_view.gesture.cancel();
+    }
+    /// Full metadata is borrowed from the existing published index. No IO here.
+    pub(super) fn featured_book(&self) -> Option<&Book> {
+        let id = self.home_view.continue_id.as_deref()?;
+        self.full_book(id).or_else(|| self.book(id))
+    }
     pub(super) fn home_covers(&self, t: &Theme) -> Vec<CoverSpec> {
         if !self.is_home() {
             return Vec::new();
         }
         let mut specs = Vec::new();
-        if let Some(book) = self.home_view.continue_id.as_ref().and_then(|id| self.book(id)) {
+        if let Some(book) = self.featured_book() {
             let cover = self.home_view.continue_cover;
             specs.extend(CoverSpec::of(&book.id, &book.cover, cover, continue_cover_fit(cover)));
         }
@@ -319,186 +311,286 @@ impl Books {
         }
         specs
     }
-    /// Home's Continue reading card: the cover, title, author and progress.
-    pub(super) fn draw_continue(&mut self, cx: &mut DrawCx) {
-        let Some(book) = self.home_view.continue_id.as_ref().and_then(|id| self.book(id)).cloned() else { return };
-        if self.home_view.continue_stacked {
-            self.draw_continue_stacked(cx, &book);
-            return;
+    pub(super) fn home_controls(&mut self, g: &Gesture, cx: &mut EventCx) -> Option<Action> {
+        if !self.is_home() {
+            return None;
         }
+        if self.rescan_action.on_gesture(g) {
+            cx.refresh(self.screen, RefreshMode::Clean);
+            return Some(Action::None);
+        }
+        if self.home_view.progress_press.on_gesture(g, self.home_view.progress_hit) == Some(PressEvent::Tap) {
+            let t = cx.theme.with_reference(ReferenceViewport::new(self.screen));
+            let items = ["Page position", "Pages left", "Time left", "Chapter scope", "Book scope"]
+                .into_iter()
+                .map(|s| (None, s.into()))
+                .collect();
+            let hit = self.home_view.progress_hit;
+            let menu_h = t.px(228.);
+            let top = if hit.bottom() + menu_h > self.screen.bottom() { hit.y - menu_h } else { hit.bottom() };
+            let anchor = Rect { y: top - hit.h, ..hit };
+            let mut menu = PopupMenu::reference(items, anchor, self.screen, &t);
+            menu.set_checked(Some(self.home_view.progress_mode));
+            self.overlay = Some(Overlay::HomeProgress(menu));
+            self.home_view.gesture.cancel();
+            self.home_view.continue_press = Press::default();
+            return Some(Action::None);
+        }
+        let outcome = self.home_view.gesture.on_gesture(
+            g,
+            self.home_view.collection.gesture_owner(self.home_view.shelf_body),
+            self.store.settings().pagination_swipe,
+        );
+        if outcome != Outcome::Ignored {
+            self.grid.on_gesture(&Gesture::Cancel(g.pos()));
+            self.home_view.continue_press = Press::default();
+            if let Outcome::Navigate(step) = outcome
+                && let Some(ticket) = self.home_view.collection.navigate(step.into())
+            {
+                self.home_view.collection.accept(ticket);
+                self.grid.page = self.home_view.collection.displayed - 1;
+                self.prioritize();
+                cx.refresh(self.grid.rect(), RefreshMode::Ui);
+                cx.redraw();
+            }
+            return Some(Action::None);
+        }
+        None
+    }
+    pub(super) fn draw_home(&mut self, cx: &mut DrawCx) {
+        let v = ReferenceViewport::new(self.screen);
+        let t = cx.theme.with_reference(v);
+        let mut hints = Vec::new();
+        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        self.draw_home_reference(&mut local);
+        for hint in hints {
+            cx.hint(hint.rect, hint.mode);
+        }
+    }
+    fn draw_home_reference(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let r = self.home_view.continue_rect;
+        let landscape = self.screen.w > self.screen.h;
+        self.draw_books_top(cx);
+        self.draw_continue(cx);
+        if let Some(y) = self.home_view.divider_y {
+            cx.hline(y, self.grid.rect().x, self.grid.rect().right(), t.hairline, DIVIDER);
+        }
+        for (i, cell) in self.grid.cells() {
+            let book = self.books[i].clone();
+            let cover = self.cover_rect(cell, t);
+            draw_cover_fit(cx, &book, cover, Fit::Cover, &self.store, &mut self.thumbnails);
+            if self.grid.pressed() == Some(i) {
+                cx.canvas.stroke_rounded_rect(cover, 0., t.hairline as f32, INK);
+            }
+            if self.home.books.iter().any(|e| e.book.id == book.id && e.is_pinned()) {
+                draw_pinned_badge(cx, cover);
+            }
+            if self.home.books.iter().any(|e| e.book.id == book.id && e.status.finished && !e.status.rereading) {
+                draw_finished_badge(cx, cover);
+            }
+            let y = cover.bottom() + t.px(5.);
+            cx.line(
+                &book.metadata.title,
+                t.text(TypeRole::Body).size(t.px_f32(10.)).weight(Weight::SemiBold),
+                Rect::new(cell.x, y, cell.w, t.px(13.)),
+                HAlign::Left,
+            );
+            cx.line(
+                &book.metadata.authors,
+                t.text(TypeRole::Metadata).size(t.px_f32(9.)),
+                Rect::new(cell.x, y + t.px(15.), cell.w, t.px(12.)),
+                HAlign::Left,
+            );
+            cx.hint(cover, RefreshMode::Ui);
+        }
+        self.draw_home_footer(cx);
+        self.home_view.pagination.variant = if landscape { Variant::Rail } else { Variant::Compact };
+        self.home_view.pagination.place(
+            Placement {
+                owner: self.home_view.pager_slot,
+                parent: self.screen,
+                screen: self.screen,
+                centered: landscape,
+            },
+            &self.home_view.collection,
+            t,
+            cx.text,
+        );
+        self.home_view.pagination.draw(cx, &self.home_view.collection);
+    }
+    pub(super) fn draw_books_top(&self, cx: &mut DrawCx) {
+        let v = ReferenceViewport::new(self.screen);
+        let t = cx.theme.with_reference(v);
+        let style = t.text(TypeRole::Body).size(t.px_f32(13.));
+        let clock = crate::clock::LocalTime::now().map_or_else(|| "--:--".into(), |time| time.h24());
+        cx.line(&clock, style, self.battery_rect, HAlign::Left);
+        if self.update_dot || self.crash_notice.is_some() {
+            super::screen::draw_dot(cx, self.battery_rect);
+        }
+        for (icon, rect) in [
+            (self.search_action.icon, self.search_action.rect()),
+            (Icon::BarChart, self.home_view.stats_card),
+            (Icon::Refresh, self.rescan_action.rect()),
+            (Icon::Exit, self.exit.rect()),
+        ] {
+            cx.icon(icon, rect, t.px(17.), INK);
+        }
+        cx.hline(v.rect(0., 45., 0., 0.).y, self.screen.x, self.screen.right(), t.hairline, DIVIDER);
+    }
+    pub(super) fn draw_continue(&mut self, cx: &mut DrawCx) {
+        let Some(book) = self.featured_book().cloned() else {
+            self.home_view.progress_hit = Rect::default();
+            return;
+        };
+        let t = cx.theme;
+        let v = ReferenceViewport::new(self.screen);
+        let landscape = self.screen.w > self.screen.h;
+        let solo = self.books.is_empty();
+        let cover = self.home_view.continue_cover;
+        let (x, width, room) = if solo && !landscape {
+            (v.rect(24., 0., 0., 0.).x, t.px(312.), t.px(116.) - t.px(26.))
+        } else {
+            (
+                cover.right() + t.px(if landscape { 16. } else { 15. }),
+                self.home_view.continue_rect.right() - cover.right() - t.px(if landscape { 16. } else { 15. }),
+                cover.h - t.px(31.),
+            )
+        };
+        let reading = self.home_view.reading.as_ref().filter(|r| {
+            r.id == book.id
+                && self.home.resume().is_some_and(|e| e.status.page == r.page && e.status.progress == r.progress)
+        });
+        let chapter = reading.and_then(|r| r.chapter.as_deref()).filter(|_| landscape);
+        let chapter_h = if chapter.is_some() { t.px(24.) } else { 0 };
+        let identity = super::identity::Identity::measure(
+            cx.text,
+            &book,
+            t,
+            width,
+            room - chapter_h,
+            super::identity::Context::Home { landscape, solo },
+        );
+        let block_h = identity.height + chapter_h + t.px(26.);
+        let y = if solo && !landscape {
+            let total = cover.h + t.px(8.) + block_h;
+            let top = v.rect(0., 46. + (389. - total as f32 / v.scale) / 2. + 5., 0., 0.).y;
+            self.home_view.continue_cover.y = top;
+            top + cover.h + t.px(8.)
+        } else {
+            cover.center().y - (block_h + t.px(5.)) / 2
+        };
         let cover = self.home_view.continue_cover;
         draw_cover_fit(cx, &book, cover, continue_cover_fit(cover), &self.store, &mut self.thumbnails);
         cx.hint(cover, RefreshMode::Ui);
-        if self.home_view.continue_press.is_down() {
-            cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
-            cx.hint(r, RefreshMode::Fast);
+        let align = if solo && !landscape { HAlign::Center } else { HAlign::Left };
+        identity.draw(cx, Rect::new(x, y, width, identity.height), align);
+        if let Some(chapter) = chapter {
+            cx.line(
+                chapter,
+                t.text(TypeRole::Body).size(t.px_f32(12.)),
+                Rect::new(x, y + identity.height + t.px(5.), width, t.px(15.)),
+                HAlign::Left,
+            );
         }
-        let compact = r.w < t.mm(88.0);
-        let text_gap = t.mm(if compact { 3.2 } else { 3.7 });
-        let x = cover.right() + text_gap;
-        let w = (r.right() - x).max(1);
-        let bar_h = t.mm(0.5).max(2);
-        let pct_style = t.small.gray(INK2);
+        let track_y = y + identity.height + chapter_h + t.px(8.);
         let progress = self.home.resume().map_or(0, |e| e.status.progress).min(10000);
-        let pct_text = format!("{}%", progress / 100);
-        let pct_w = cx.text.width(&pct_text, pct_style).ceil() as i32 + 2;
-        let pct_gap = t.mm(2.0);
-        let bar_cy = r.bottom() - t.mm(2.4);
-        let bar = Rect::new(x, bar_cy - bar_h / 2, (w - pct_w - pct_gap).max(1), bar_h);
-        cx.fill(bar, LINE);
-        cx.fill(Rect { w: (bar.w as i64 * progress as i64 / 10000) as i32, ..bar }, INK);
-        let pct_h = t.mm(3.6);
-        let progress_top = bar_cy - pct_h / 2;
-        cx.line(&pct_text, pct_style, Rect::new(r.right() - pct_w, progress_top, pct_w, pct_h), HAlign::Right);
-
-        let section_y = r.y + t.mm(0.9);
-        let section_h = t.mm(2.8);
-        cx.section_label("Continue reading", Rect::new(x, section_y, w, section_h));
-        let title_style = if compact { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
-        let title_y = section_y + section_h + t.mm(1.0);
-        let lh = title_style.line_height().round() as i32;
-        let author_style = if compact { t.small.gray(INK2) } else { t.body.gray(INK2) };
-        let author_gap = t.mm(1.2);
-        let author_h = t.mm(3.8);
-        let (_, measured_h) = cx.text.measure(&book.metadata.title, title_style, Some(w as f32));
-        let needed_lines = ((measured_h / title_style.line_height()).round() as i32).clamp(1, 2);
-        let max_lines =
-            if title_y + 2 * lh + author_gap + author_h <= progress_top - t.mm(1.0) { needed_lines } else { 1 };
-        let title_rect = Rect::new(x, title_y, w, max_lines * lh);
-        cx.text.draw_lines(cx.canvas, &book.metadata.title, title_style, title_rect, HAlign::Left, max_lines as usize);
-        let author_y = title_rect.bottom() + author_gap;
-        cx.line(&book.metadata.authors, author_style, Rect::new(x, author_y, w, author_h), HAlign::Left);
-        if let Some(div_y) = self.home_view.divider_y {
-            cx.hline(div_y, r.x, r.right(), t.hairline, INK);
-        }
-    }
-    /// Portrait solo Continue reading showcase: centered title and author above
-    /// a large 2:3 cover, with the progress bar and percentage below.
-    fn draw_continue_stacked(&mut self, cx: &mut DrawCx, book: &Book) {
-        let t = cx.theme;
-        let r = self.home_view.continue_rect;
-        let cover = self.home_view.continue_cover;
-        let narrow = self.screen.w < t.mm(100.0);
-        let m = StackedMetrics::for_theme(t, narrow);
-        draw_cover_fit(cx, book, cover, continue_cover_fit(cover), &self.store, &mut self.thumbnails);
-        cx.hint(cover, RefreshMode::Ui);
-
-        let text_x = r.x + m.pad_x;
-        let text_w = (r.w - 2 * m.pad_x).max(1);
-        let (_, measured_h) = cx.text.measure(&book.metadata.title, m.title_style, Some(text_w as f32));
-        let lines = ((measured_h / m.title_style.line_height()).round() as i32).clamp(1, 2);
-        let title_h = lines * m.lh;
-        let has_author = !book.metadata.authors.trim().is_empty();
-        let header_bottom = cover.y - m.cover_top_gap;
-        let (title_y, author_y) = if has_author {
-            let ay = header_bottom - m.author_h;
-            (ay - m.author_gap - title_h, Some(ay))
-        } else {
-            (header_bottom - title_h, None)
+        cx.fill(Rect::new(x, track_y, width, t.px(2.)), LINE);
+        cx.fill(Rect::new(x, track_y, (width as i64 * progress as i64 / 10000) as i32, t.px(2.)), INK);
+        let stat = self.home.resume().map(|e| &e.status);
+        let label = match (self.home_view.progress_mode, stat) {
+            (0, Some(s)) if s.has_position => format!("Page {}", s.page + 1),
+            (2, Some(s)) if s.seconds_left.is_some() => {
+                format!("~{} left in book", crate::reader::speed::format_duration(s.seconds_left.unwrap() as f32))
+            }
+            _ => "Reading".into(),
         };
-        let section_y = (title_y - m.title_gap - m.section_h).max(r.y + m.pad_y);
-        if self.home_view.continue_press.is_down() {
-            let top = (section_y - m.pad_y).max(r.y);
-            let press_rect = Rect::new(r.x, top, r.w, (r.bottom() - top).max(1));
-            cx.canvas.stroke_rounded_rect(press_rect, t.radius, t.border as f32, INK);
-            cx.hint(press_rect, RefreshMode::Fast);
-        }
-        cx.line("CONTINUE READING", t.section, Rect::new(text_x, section_y, text_w, m.section_h), HAlign::Center);
-        cx.text.draw_lines(
-            cx.canvas,
-            &book.metadata.title,
-            m.title_style,
-            Rect::new(text_x, title_y, text_w, title_h),
-            HAlign::Center,
-            lines as usize,
-        );
-        if let Some(ay) = author_y {
-            cx.line(&book.metadata.authors, m.author_style, Rect::new(text_x, ay, text_w, m.author_h), HAlign::Center);
-        }
-
-        let prog_w = cover.w.max(t.mm(42.0)).min(text_w);
-        let prog_x = cover.center().x - prog_w / 2;
-        let bar_h = t.mm(0.5).max(2);
-        let pct_style = t.small.gray(INK2);
-        let progress = self.home.resume().map_or(0, |e| e.status.progress).min(10000);
-        let pct_text = format!("{}%", progress / 100);
-        let pct_w = cx.text.width(&pct_text, pct_style).ceil() as i32 + 2;
-        let pct_gap = t.mm(2.0);
-        let progress_top = cover.bottom() + m.cover_bot_gap;
-        let bar_cy = progress_top + m.progress_h / 2;
-        let bar = Rect::new(prog_x, bar_cy - bar_h / 2, (prog_w - pct_w - pct_gap).max(1), bar_h);
-        cx.fill(bar, LINE);
-        cx.fill(Rect { w: (bar.w as i64 * progress as i64 / 10000) as i32, ..bar }, INK);
-        cx.line(
-            &pct_text,
-            pct_style,
-            Rect::new(prog_x + prog_w - pct_w, progress_top, pct_w, m.progress_h),
-            HAlign::Right,
-        );
+        let label = reading
+            .and_then(|r| {
+                if self.home_view.chapter_scope {
+                    r.chapter.as_ref()?;
+                    r.chapter_values[self.home_view.progress_mode].as_ref()
+                } else {
+                    r.book[self.home_view.progress_mode].as_ref()
+                }
+            })
+            .cloned()
+            .unwrap_or(label);
+        let stats = Rect::new(x, track_y + t.px(6.), width, t.px(14.));
+        let pct_w = t.px(38.);
+        let text_style = t.text(TypeRole::Body).size(t.px_f32(10.));
+        cx.line(&label, text_style, Rect { w: (width - pct_w - t.px(12.)).max(0), ..stats }, HAlign::Left);
+        let label_w = (cx.text.width(&label, text_style).ceil() as i32).min(width - pct_w - t.px(12.));
+        cx.icon(Icon::ChevronDown, Rect::new(x + label_w, stats.y, t.px(11.), stats.h), t.px(11.), INK);
+        cx.line(&format!("{}%", progress / 100), text_style.weight(Weight::SemiBold), stats, HAlign::Right);
+        self.home_view.progress_hit = Rect::new(x, stats.center().y - t.px(22.), (width - pct_w).max(0), t.px(44.));
     }
-    /// Home's message, the notice in its spot and the bottom cards.
-    pub(super) fn draw_home_footer(&mut self, cx: &mut DrawCx) {
+    pub(super) fn draw_primary_navigation(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let status = self.home_status();
-        if let Some(message) = status.0 {
-            let h = t.mm(HOME_PROMPT_MM);
-            let area = match message {
-                HomeMessage::NoBooks => {
-                    self.home_view.transfer.enabled = true;
-                    self.home_view.folders.enabled = !Store::library_folders_overridden();
-                    self.home_view.transfer.draw(cx);
-                    self.home_view.folders.draw(cx);
-                    Rect { y: self.home_view.transfer.rect().y - h, h, ..self.home_view.prompt }
-                }
-                // Books can't be sent to a folder that isn't there.
-                HomeMessage::FolderMissing => {
-                    self.home_view.folders.enabled = !Store::library_folders_overridden();
-                    self.home_view.folders.draw(cx);
-                    Rect { y: self.home_view.folders.rect().y - h, h, ..self.home_view.prompt }
-                }
-                HomeMessage::Finding | HomeMessage::OpenLibrary => self.home_view.prompt,
-            };
-            if message == HomeMessage::Finding {
-                self.scanning_dots.draw_notice(cx, "Finding your books", area);
-            } else {
-                cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
-            }
-        }
-        if self.selection.is_none() {
-            if self.crash_notice.is_some() {
-                draw_notice_bar(
-                    cx,
-                    "Verso closed unexpectedly. A report was saved.",
-                    "Details",
-                    self.home_view.notice_rect,
-                    self.home_view.notice_press.is_down(),
+        let landscape = self.screen.w > self.screen.h;
+        for (icon, label, area) in
+            [(Icon::Home, "Home", self.home_view.home_tab), (Icon::BookOpen, "Library", self.home_view.library_card)]
+        {
+            let size = t.px(15.);
+            if landscape {
+                cx.icon(icon, Rect::new(area.x, area.y + t.px(5.), area.w, size), size, INK);
+                cx.line(
+                    label,
+                    t.text(TypeRole::Body).size(t.px_f32(11.)),
+                    Rect::new(area.x, area.y + t.px(23.), area.w, t.px(14.)),
+                    HAlign::Center,
                 );
-            } else if let Some(offer) = &self.notice {
-                draw_notice(cx, offer, self.home_view.notice_rect, self.home_view.notice_press.is_down());
+            } else {
+                let w =
+                    size + t.px(5.) + cx.text.width(label, t.text(TypeRole::Body).size(t.px_f32(11.))).ceil() as i32;
+                let x = area.center().x - w / 2;
+                cx.icon(icon, Rect::new(x, area.y, size, area.h), size, INK);
+                cx.line(
+                    label,
+                    t.text(TypeRole::Body).size(t.px_f32(11.)),
+                    Rect::new(x + size + t.px(5.), area.y, w - size - t.px(5.), area.h),
+                    HAlign::Left,
+                );
             }
         }
-        let library = (status.1.as_str(), self.library_card_fallback());
-        let pressed = self.home_view.library_card_press.is_down();
-        draw_home_card(cx, self.home_view.library_card, Icon::Folder, ("Library", "Library"), library, pressed);
-        if self.home_reading_stats {
-            let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle.clone());
-            let pressed = self.home_view.stats_card_press.is_down();
-            draw_home_card(cx, self.home_view.stats_card, Icon::BarChart, ("Reading stats", "Stats"), stats, pressed);
+        let active = if self.is_home() { self.home_view.home_tab } else { self.home_view.library_card };
+        if landscape {
+            cx.fill(
+                Rect::new(self.screen.right() - t.px(4.), active.y + t.px(5.), t.px(2.), active.h - t.px(10.)),
+                INK,
+            );
+        } else {
+            cx.fill(Rect::new(active.x + t.px(15.), active.bottom() - t.px(7.), active.w - t.px(30.), t.px(2.)), INK);
         }
-        self.home_view.drawn = Some(status);
+    }
+    pub(super) fn draw_home_footer(&mut self, cx: &mut DrawCx) {
+        self.draw_primary_navigation(cx);
+        let t = cx.theme;
+        if let Some(message) = self.home_message() {
+            let area = self.home_view.prompt;
+            let text = Rect { h: area.h / 2, ..area };
+            if message == HomeMessage::Finding {
+                self.scanning_dots.draw_notice(cx, "Finding your books", text);
+            } else {
+                cx.paragraph(message.text(), t.text(TypeRole::Body), text, HAlign::Center);
+            }
+            if message == HomeMessage::NoBooks {
+                self.home_view.transfer.enabled = true;
+                self.home_view.transfer.draw(cx);
+            }
+            if matches!(message, HomeMessage::NoBooks | HomeMessage::FolderMissing) {
+                self.home_view.folders.enabled = !Store::library_folders_overridden();
+                self.home_view.folders.draw(cx);
+            }
+        }
+        self.home_view.drawn = Some(self.home_status());
     }
 }
 
 /// What Home says in place of books.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HomeMessage {
-    /// No book known yet, and a scan is due or running.
     Finding,
-    /// A finished scan found nothing.
     NoBooks,
-    /// A finished scan found nothing, and a library folder is missing.
     FolderMissing,
     OpenLibrary,
 }
@@ -506,141 +598,21 @@ impl HomeMessage {
     pub(super) fn text(self) -> &'static str {
         match self {
             Self::Finding => "Finding your books…",
-            Self::NoBooks => "No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.",
+            Self::NoBooks => "Your library is empty.",
             Self::FolderMissing => "Verso can't find your library folder. It may have been renamed, moved or deleted.",
-            Self::OpenLibrary => "Open a book from Library to start reading",
+            Self::OpenLibrary => "Open Library to find a book.",
         }
     }
 }
-
-pub(super) fn continue_cover_rect(r: Rect) -> Rect {
-    Rect::new(r.x, r.y, r.h * 2 / 3, r.h)
-}
-
 pub(super) fn continue_cover_fit(rect: Rect) -> Fit {
     if crate::library::covers::needs_hero(rect.w.max(1) as u32, rect.h.max(1) as u32) { Fit::Hero } else { Fit::Cover }
 }
-
-/// Shared vertical rhythm for the portrait solo Continue reading showcase,
-/// keeping `refresh_home` and `draw_continue_stacked` in lockstep.
-struct StackedMetrics {
-    pad_x: i32,
-    pad_y: i32,
-    section_h: i32,
-    title_gap: i32,
-    title_style: TextStyle,
-    lh: i32,
-    author_gap: i32,
-    author_h: i32,
-    author_style: TextStyle,
-    cover_top_gap: i32,
-    cover_bot_gap: i32,
-    progress_h: i32,
-    header_reserve: i32,
-    chrome_h: i32,
-}
-impl StackedMetrics {
-    fn for_theme(t: &Theme, narrow: bool) -> Self {
-        let pad_x = t.mm(if narrow { 2.0 } else { 3.0 });
-        let pad_y = t.mm(if narrow { 1.2 } else { 1.5 });
-        let section_h = t.mm(2.6);
-        let title_gap = t.mm(0.8);
-        let title_style = if narrow { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
-        let lh = title_style.line_height().round() as i32;
-        let author_gap = t.mm(0.6);
-        let author_h = t.mm(3.6);
-        let author_style = if narrow { t.small.gray(INK2) } else { t.body.gray(INK2) };
-        let cover_top_gap = t.mm(if narrow { 2.6 } else { 3.2 });
-        let cover_bot_gap = t.mm(if narrow { 2.6 } else { 3.2 });
-        let progress_h = t.mm(3.6);
-        let header_reserve = pad_y + section_h + title_gap + 2 * lh + author_gap + author_h + cover_top_gap;
-        let chrome_h = header_reserve + cover_bot_gap + progress_h + pad_y;
-        Self {
-            pad_x,
-            pad_y,
-            section_h,
-            title_gap,
-            title_style,
-            lh,
-            author_gap,
-            author_h,
-            author_style,
-            cover_top_gap,
-            cover_bot_gap,
-            progress_h,
-            header_reserve,
-            chrome_h,
-        }
-    }
-}
-
-/// Home's Recent books row and shelf fill each column flush with the margins
-/// (2:3 cover with 1-line title + 1-line author below).
-pub(super) fn home_recent_cover_rect(grid: &Grid, cell: Rect, t: &Theme) -> Rect {
-    let (w, h) = grid.base_cell_size();
-    let cover_h = (h - t.mm(HOME_RECENT_LABELS_MM)).min(w * 3 / 2).max(1);
-    let cover_w = (cover_h * 2 / 3).max(1);
-    Rect::new(cell.x, cell.y, cover_w, cover_h)
-}
-
-/// The gap between Home's two bottom cards.
-pub(super) const HOME_CARD_GAP_MM: f32 = 3.0;
-/// A bottom card narrower than this (a 6" Kindle upright) shows its short
-/// title, a little smaller.
-pub(super) const HOME_CARD_NARROW_MM: f32 = 46.0;
-
-/// Where a bottom card's icon and lines go, and its title's style.
-pub(super) struct HomeCard {
-    pub icon: Rect,
-    pub title: Rect,
-    pub subtitle: Rect,
-    pub title_style: TextStyle,
-    pub narrow: bool,
-}
-impl HomeCard {
-    pub(super) fn at(t: &Theme, r: Rect) -> Self {
-        let narrow = r.w < t.mm(HOME_CARD_NARROW_MM);
-        let size = t.mm(5.2).min(r.h - t.mm(3.0));
-        let icon = Rect::new(r.x + t.mm(2.8), r.y + (r.h - size) / 2, size, size);
-        let text_x = icon.right() + t.mm(2.4);
-        let text_w = (r.right() - t.mm(2.4) - text_x).max(0);
-        let (title_h, gap, sub_h) = (t.mm(4.8), t.mm(0.45), t.mm(3.8));
-        let y = r.y + (r.h - title_h - gap - sub_h) / 2;
-        Self {
-            icon,
-            title: Rect::new(text_x, y, text_w, title_h),
-            subtitle: Rect::new(text_x, y + title_h + gap, text_w, sub_h),
-            title_style: TextStyle::new(t.pt(if narrow { 9.2 } else { 10.0 }), Weight::SemiBold, Family::Sans),
-            narrow,
-        }
-    }
-}
-
-/// A card in Home's bottom row: icon, title and subtitle. No chevron, so two
-/// fit side by side on a 6" Kindle: a narrow card shows the short title, and
-/// a subtitle too long for the card gives way to `fallback`.
-pub(super) fn draw_home_card(
-    cx: &mut DrawCx,
-    r: Rect,
-    icon: Icon,
-    (title, short): (&str, &str),
-    (subtitle, fallback): (&str, String),
-    pressed: bool,
-) {
-    let t = cx.theme;
-    let (fg, sub_fg) = if pressed {
-        cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
-        cx.hint(r, RefreshMode::Fast);
-        (PAPER, PAPER)
-    } else {
-        cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
-        (INK, INK2)
-    };
-    let card = HomeCard::at(t, r);
-    cx.icon(icon, card.icon, card.icon.w, fg);
-    cx.line(if card.narrow { short } else { title }, card.title_style.gray(fg), card.title, HAlign::Left);
-    let fits = cx.text.width(subtitle, t.small) <= card.subtitle.w as f32;
-    cx.line(if fits { subtitle } else { &fallback }, t.small.gray(sub_fg), card.subtitle, HAlign::Left);
+pub(super) fn home_recent_cover_rect(grid: &Grid, cell: Rect, base: &Theme) -> Rect {
+    // The grid is already in reference coordinates; derive scale from its pitch.
+    let (width, _) = grid.base_cell_size();
+    let landscape = grid.paging().per_page == 5;
+    let cover_w = if landscape { width.min(base.px(70.)) } else { width };
+    Rect::new(cell.x, cell.y, cover_w, cover_w * 3 / 2)
 }
 
 /// The Reading stats card's subtitle as of `today`: today's time, else this
@@ -660,36 +632,6 @@ pub(super) fn stats_subtitle(
     } else {
         "None this week".into()
     }
-}
-
-/// One-line notice bar in Home's reserved spot (crash notice or update notice).
-pub(super) fn draw_notice_bar(cx: &mut DrawCx, message_text: &str, action: &str, r: Rect, pressed: bool) {
-    let t = cx.theme;
-    let (text, accent) = if pressed {
-        cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
-        cx.hint(r, RefreshMode::Fast);
-        (crate::ui::theme::PAPER, crate::ui::theme::PAPER)
-    } else {
-        cx.canvas.stroke_rounded_rect(r, t.radius, t.hairline as f32, LINE);
-        cx.hint(r, RefreshMode::Ui);
-        (INK2, INK)
-    };
-    let tight = r.w < t.mm(60.0);
-    let inner = r.inset_xy(t.mm(if tight { 2.0 } else { 3.0 }), 0);
-    let (msg_style, act_style) = if tight { (t.small, t.small.weight(Weight::SemiBold)) } else { (t.body, t.button) };
-    let action_w = cx.text.width(action, act_style).ceil() as i32;
-    let chevron = Rect::new(inner.right() - t.icon_small, inner.y, t.icon_small, inner.h);
-    let label = Rect::new(chevron.x - t.mm(1.0) - action_w, inner.y, action_w + 1, inner.h);
-    cx.line(action, act_style.gray(accent), label, HAlign::Left);
-    cx.icon(Icon::ChevronRight, chevron, t.icon_small, accent);
-    let gap = t.mm(if tight { 1.5 } else { 3.0 });
-    let message = Rect { w: (label.x - gap - inner.x).max(0), ..inner };
-    cx.line(message_text, msg_style.gray(text), message, HAlign::Left);
-}
-
-/// "Verso 0.3.0 is available · Update ›": one line in its reserved spot.
-pub(super) fn draw_notice(cx: &mut DrawCx, offer: &Offer, r: Rect, pressed: bool) {
-    draw_notice_bar(cx, &format!("Verso {} is available", offer.version), "Update", r, pressed);
 }
 
 /// Explanation sheet shown when tapping Home's crash notice.

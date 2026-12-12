@@ -766,6 +766,7 @@ mod tests {
                         did_not_finish: false,
                         hidden_from_continue: false,
                         pinned_at: 0,
+                        ..Default::default()
                     },
                 })
                 .collect(),

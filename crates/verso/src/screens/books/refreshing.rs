@@ -42,6 +42,7 @@ impl Books {
         self.browsing_ready = true;
     }
     pub(super) fn refresh(&mut self, t: &Theme) {
+        self.place_books_shell(t);
         if self.is_home() {
             self.refresh_home(t);
             return;
@@ -99,13 +100,18 @@ impl Books {
         self.home_view.continue_cover = Rect::default();
         self.home_view.continue_stacked = false;
         self.home_view.divider_y = None;
-        self.home_view.library_card = Rect::default();
-        self.home_view.stats_card = Rect::default();
+
         let landscape = self.screen.w > self.screen.h;
-        let width = self.screen.w - 2 * t.margin;
+        let v = crate::ui::layout::ReferenceViewport::new(self.screen);
+        let rail = if self.search.is_none() && landscape { t.with_reference(v).px(56.) } else { 0 };
+        let width = self.screen.w - 2 * t.margin - rail;
         let pager_w = Pager::compact_width(t);
         let pager_h = t.mm(4.1);
-        let grid_bottom = self.screen.bottom() - t.margin;
+        let grid_bottom = if self.search.is_none() && !landscape {
+            v.rect(0., 435., 0., 0.).y
+        } else {
+            self.screen.bottom() - t.margin
+        };
         if let Some(search) = &mut self.search {
             search.all.kind = if search.scope == Scope::All { ButtonKind::Primary } else { ButtonKind::Secondary };
             search.current.kind = if search.scope == Scope::All { ButtonKind::Secondary } else { ButtonKind::Primary };
@@ -319,14 +325,25 @@ impl Books {
         t: &Theme,
     ) -> Grid {
         let top = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM) + t.mm(LIBRARY_HEADER_H_MM) + t.mm(LIBRARY_HEADER_GAP_MM);
-        let bottom = screen.bottom() - t.margin;
-        let area = Rect::new(t.margin, top, screen.w - 2 * t.margin, (bottom - top).max(t.target));
+        let v = crate::ui::layout::ReferenceViewport::new(screen);
+        let landscape = screen.w > screen.h;
+        let bottom = if landscape { screen.bottom() - t.margin } else { v.rect(0., 435., 0., 0.).y };
+        let rail = if landscape { t.with_reference(v).px(56.) } else { 0 };
+        let area = Rect::new(t.margin, top, screen.w - 2 * t.margin - rail, (bottom - top).max(t.target));
         library_grid(screen, area, count, view, folders_only, t)
     }
     /// A book's cover in grid cell `cell`. Every cell's cover has the size
     /// of the narrowest cell's, so a page draws one tile thumbnail size.
     pub(super) fn cover_rect(&self, cell: Rect, t: &Theme) -> Rect {
-        if self.is_home() { home_recent_cover_rect(&self.grid, cell, t) } else { grid_cover_rect(&self.grid, cell, t) }
+        if self.is_home() {
+            home_recent_cover_rect(
+                &self.grid,
+                cell,
+                &t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen)),
+            )
+        } else {
+            grid_cover_rect(&self.grid, cell, t)
+        }
     }
     /// A folder tile's preview or icon area in `cell`, above its labels; the
     /// same size in every cell, like covers.

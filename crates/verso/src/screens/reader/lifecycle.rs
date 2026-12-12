@@ -153,6 +153,9 @@ impl Reader {
         let saved = self.save_all_and_dictionary();
         self.sync_closed();
         saved?;
+        // Retain only already-presented context after the required durable gate.
+        // Home must not keep the page buffers or infer context from a saved index.
+        self.closed_home = self.home_reading();
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
         self.last_presented = None;

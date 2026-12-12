@@ -4,6 +4,28 @@ use super::selection::selection_delete_message;
 use super::*;
 
 impl Books {
+    /// Home can select through the incumbent route only when its retained
+    /// collection already contains this book. Cross-collection reveal is C/D.
+    fn can_select_in_library(&self, id: &str) -> bool {
+        if !self.is_home() {
+            return true;
+        }
+        let Some(book) = self.book(id) else {
+            return false;
+        };
+        match self.navigation.browse {
+            Browse::Books => true,
+            Browse::Folders => {
+                let folder = self
+                    .navigation
+                    .folder
+                    .as_deref()
+                    .or_else(|| if self.roots.len() == 1 { self.roots.first().map(|p| p.as_path()) } else { None });
+                folder == book.path.parent()
+            }
+            _ => false,
+        }
+    }
     pub(super) fn open_menu(&mut self, id: String, anchor: Point, t: &Theme) {
         let state = match self.states.get(&id) {
             Some(state) => state.clone(),
@@ -34,6 +56,7 @@ impl Books {
         }
         if self.is_home()
             && (state.continues()
+                || state.pinned()
                 || (state.last_opened > 0
                     && !state.hidden_from_continue
                     && !state.did_not_finish
@@ -41,8 +64,8 @@ impl Books {
         {
             items.push((Some(Icon::Close), "Remove from Home".into()));
         }
-        if !self.is_home() {
-            items.push((Some(Icon::SquareCheck), "Select".into()));
+        if self.can_select_in_library(&id) {
+            items.push((Some(Icon::SquareCheck), if self.is_home() { "Select in Library" } else { "Select" }.into()));
         }
         // Moving is about folders: not in Search's or Browse by's groups.
         if !self.is_home() && !(self.search.is_none() && self.in_groups()) {
@@ -50,9 +73,13 @@ impl Books {
         }
         items.push((Some(Icon::Trash), "Delete…".into()));
         // Keep the top bar readable; on a short screen the menu opens beside the book.
-        let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
-        let menu = PopupMenu::open(items, anchor, area, t);
+        let v = crate::ui::layout::ReferenceViewport::new(self.screen);
+        let top = if self.is_home() { v.rect(0., 46., 0., 0.).y } else { self.path_rect.bottom() };
+        let title =
+            self.full_book(&id).or_else(|| self.book(&id)).map(|b| b.metadata.title.clone()).unwrap_or_default();
+        let menu = PopupMenu::book(items, title, self.screen, top, t, self.store.settings().pagination_swipe);
         self.overlay = Some(Overlay::Menu(Target::Book(id), menu));
+        self.home_view.gesture.cancel();
         self.home_view.continue_press = Press::default();
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
@@ -62,16 +89,10 @@ impl Books {
         let started = std::time::Instant::now();
         match library::read_synopsis(&book.path) {
             Ok(Some(text)) => {
-                let sheet = Sheet::open("Synopsis", self.screen.h * 3 / 4, self.screen, cx.theme);
                 let html = synopsis_html(&text);
-                self.overlay = Some(Overlay::Synopsis(StyledSheet::new(
-                    sheet,
-                    self.screen,
-                    &html,
-                    "This book has no synopsis.",
-                    "synopsis",
-                    cx.theme,
-                )));
+                let mut synopsis = Synopsis::new(cx.theme, self.screen, &html);
+                synopsis.swipe = self.store.settings().pagination_swipe;
+                self.overlay = Some(Overlay::Synopsis(synopsis));
                 log::debug!("synopsis read in {:?}", started.elapsed());
             }
             Ok(None) => cx.toast("This book has no synopsis", None),

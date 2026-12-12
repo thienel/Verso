@@ -293,7 +293,7 @@ JSON; book records retain unknown fields.
 <data>/
   settings.json                Global Settings (field-by-field fallback on parse error)
   library.json                 LibraryIndex (v1): book paths, ids, stamps, metadata (v7), covers, scan scope/completeness/uncertain paths
-  home.json, opened.json       Derived Home summary (v8, ≤64 KiB) and folder-preview ranks (≤256 KiB)
+  home.json, opened.json       Derived Home summary (v9, ≤256 KiB) and folder-preview ranks (≤256 KiB)
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,

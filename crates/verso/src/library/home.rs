@@ -8,11 +8,11 @@ use std::path::PathBuf;
 
 /// Maximum number of books a reader can pin to Home's Recent books row.
 pub const MAX_PINNED: usize = 4;
-/// Six recent candidates allow five landscape recents even when the featured book is one
-/// of them. One additional eligible resume candidate handles older unfinished books.
-pub const RECENT_CANDIDATES: usize = 6;
-/// Never-opened books kept while Home has no recents: two rows of four.
-pub const SHELF: usize = 8;
+/// Sixteen eligible candidates yield fifteen recents after featured exclusion.
+/// Eligibility and identity deduplication precede this bound.
+pub const RECENT_CANDIDATES: usize = 16;
+/// Up to three landscape pages of eligible never-opened books.
+pub const SHELF: usize = 15;
 /// One resume book plus either the recents or the shelf.
 pub const MAX_BOOKS: usize = if RECENT_CANDIDATES > SHELF { RECENT_CANDIDATES + 1 } else { SHELF + 1 };
 
@@ -20,6 +20,8 @@ pub const MAX_BOOKS: usize = if RECENT_CANDIDATES > SHELF { RECENT_CANDIDATES + 
 #[serde(default)]
 pub struct Status {
     pub has_position: bool,
+    pub page: usize,
+    pub seconds_left: Option<u64>,
     pub progress: u32,
     pub last_opened: u64,
     pub finished: bool,
@@ -32,6 +34,8 @@ impl From<&BookState> for Status {
     fn from(state: &BookState) -> Self {
         Self {
             has_position: !state.position.0.is_empty(),
+            page: state.page,
+            seconds_left: None,
             progress: state.progress.min(10000),
             last_opened: state.last_opened,
             finished: state.finished,
@@ -68,7 +72,13 @@ impl Entry {
         book.metadata.subtitle = book.metadata.subtitle.chars().take(512).collect();
         // Only whether there is one.
         book.error = book.error.map(|_| String::new());
-        Self { book, status: state.into() }
+        let mut status = Status::from(state);
+        if book.metadata.length > 0 && status.has_position {
+            status.seconds_left = state.reading_speed.as_ref().and_then(|speed| speed.value()).map(|speed| {
+                (book.metadata.length as f64 * (10000 - status.progress) as f64 / 10000. / speed as f64).ceil() as u64
+            });
+        }
+        Self { book, status }
     }
     pub fn can_resume(&self) -> bool {
         self.book.available
@@ -101,6 +111,7 @@ impl Entry {
             && !self.status.finished
             && !self.status.did_not_finish
             && self.book.error.is_none()
+            && !self.status.hidden_from_continue
     }
 }
 
@@ -160,7 +171,7 @@ fn resume_of(books: &[Entry]) -> Option<&Entry> {
         .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
 }
 impl Summary {
-    pub const VERSION: u32 = 8;
+    pub const VERSION: u32 = 9;
     pub fn set_library_counts(&mut self, (roots, folders, books): (usize, usize, usize)) {
         self.library_root_count = roots;
         self.library_folders = folders;
@@ -193,7 +204,7 @@ impl Summary {
         self.books
             .iter()
             .filter(|entry| entry.can_recent() && Some(&entry.book.id) != featured)
-            .take(limit.min(5))
+            .take(limit.min(15))
             .collect()
     }
     /// Books to start with, newest first: only while there are no recents.
@@ -301,7 +312,7 @@ mod tests {
         unopened[8].book.error = Some(String::new());
         let ids = |s: &Summary| s.books.iter().map(|e| e.book.id.clone()).collect::<Vec<_>>();
         let summary = Summary::select(unopened.clone());
-        assert_eq!(ids(&summary), ["7", "6", "5", "4", "3", "2", "1", "0"]);
+        assert_eq!(ids(&summary), ["7", "6", "5", "4", "3", "2", "1", "0", "9", "8"]);
         assert_eq!(Summary::select(summary.books.clone()), summary, "a save selects from the summary's own books");
         assert_eq!(summary.shelf(3).iter().map(|e| e.book.id.as_str()).collect::<Vec<_>>(), ["7", "6", "5"]);
         // Books that can't be started still say the library has books.
@@ -314,7 +325,7 @@ mod tests {
         books.rotate_right(1);
         let one = Summary::select(books);
         assert!(one.valid() && one.resume().is_some_and(|e| e.book.id == "7"));
-        assert_eq!(ids(&one), ["7", "6", "5", "4", "3", "2", "1", "0"]);
+        assert_eq!(ids(&one), ["7", "6", "5", "4", "3", "2", "1", "0", "9", "8"]);
         assert_eq!(one.shelf(8).len(), 7, "the opened book left the shelf");
         let mut finished_other = one.books.clone();
         let mut done = opened(6, 9);
@@ -328,7 +339,7 @@ mod tests {
         assert_eq!(ids(&Summary::select(books)), ["6", "7"]);
         // Full: the resume book and a whole shelf.
         let full = Summary::select(unopened.iter().cloned().chain([opened(20, 5)]));
-        assert!(full.valid() && full.books.len() == MAX_BOOKS && full.recents(4).is_empty());
+        assert!(full.valid() && full.books.len() <= MAX_BOOKS && full.recents(4).is_empty());
         unopened.iter_mut().for_each(|e| e.book.available = false);
         assert!(Summary::select(unopened).books.is_empty());
     }

@@ -17,7 +17,7 @@ use std::sync::Mutex;
 // The value changes on every cache mutation, under the lock, so a rebuild can
 // detect writes that landed while it read records without holding the lock.
 static SUMMARY_WRITE: Mutex<u64> = Mutex::new(0);
-const MAX_BYTES: u64 = 64 * 1024;
+const MAX_BYTES: u64 = 256 * 1024;
 /// 1,000 entries of the longest generated ids take about 70 KiB.
 const MAX_OPENED_BYTES: u64 = 256 * 1024;
 
@@ -329,9 +329,9 @@ mod tests {
         assert!(store.home_summary().is_none());
         store.rebuild_home_summary(&index)?;
         let mut old = store.home_summary().unwrap();
-        old.version = 7;
+        old.version = 8;
         atomic(&root.join("home.json"), &old)?;
-        assert!(store.home_summary().is_none(), "old four-recent summaries rebuild from authoritative states");
+        assert!(store.home_summary().is_none(), "old single-page summaries rebuild from authoritative states");
         store.rebuild_home_summary(&index)?;
         let mut old = store.home_summary().unwrap();
         old.version += 1;

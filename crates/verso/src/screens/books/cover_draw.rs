@@ -112,11 +112,6 @@ pub(super) fn grid_folder_rect(grid: &Grid, cell: Rect, parent_line: bool, t: &T
     Rect::new(cell.x, cell.y, w, (h - labels).min(w * 3 / 2).max(1))
 }
 
-/// Top-bar title style (`"Home"` / `"Search"`): Literata SemiBold, scaled on narrow panels.
-pub(super) fn top_title_style(t: &Theme, screen: Rect) -> TextStyle {
-    if screen.w < t.mm(100.0) { t.title } else { TextStyle::new(t.pt(15.4), Weight::SemiBold, Family::Serif) }
-}
-
 /// Library / Subfolder header title style: Literata SemiBold (`56 px` at 300 dpi).
 pub(super) fn folder_title_style(t: &Theme, screen: Rect) -> TextStyle {
     if screen.w < t.mm(100.0) { t.title } else { TextStyle::new(t.pt(13.4), Weight::SemiBold, Family::Serif) }

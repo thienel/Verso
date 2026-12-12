@@ -32,7 +32,6 @@ use crate::library::{
 use crate::page_layout::PageLayout;
 use crate::platform::{RefreshMode, TextInput};
 use crate::screens::reader::{Leave, Reader};
-use crate::screens::styled_sheet::StyledSheet;
 use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
 use crate::screens::{
     Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction,
@@ -53,14 +52,17 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use synopsis::Synopsis;
 use verso_update::check::Offer;
 
 mod actions;
 mod browse;
 mod cover_draw;
+mod details;
 mod folder_tile;
 mod gesture;
 mod home;
+mod identity;
 mod moving;
 mod navigation;
 mod opening;
@@ -71,13 +73,13 @@ mod rows;
 mod screen;
 mod selection;
 mod sheets;
+mod synopsis;
 mod text;
 mod thumbnails;
 use browse::GroupTile;
 use cover_draw::{
     FINISHED_TITLE, LIBRARY_HEADER_GAP_MM, LIBRARY_HEADER_H_MM, LIBRARY_HEADER_TOP_MM, cover_outline, draw_cover,
     draw_finished_badge, draw_number_badge, draw_pinned_badge, folder_title_style, grid_cover_rect, grid_folder_rect,
-    top_title_style,
 };
 use home::{CrashSheet, HomeMessage, HomeView, home_recent_cover_rect};
 use moving::{Carry, ClashSheet, PasteEnd};
@@ -160,11 +162,12 @@ enum Overlay {
     /// A book's, folder's or group's menu.
     Menu(Target, PopupMenu),
     Sort(PopupMenu),
+    HomeProgress(PopupMenu),
     Browse(PopupMenu),
     Jump(PageJump),
     Details(Details),
     /// A book's synopsis, opened from its menu.
-    Synopsis(StyledSheet),
+    Synopsis(Synopsis),
     Confirm(ConfirmDelete<ConfirmRequest>),
     Clash(ClashSheet),
     Name(NameSheet),
@@ -252,7 +255,6 @@ pub struct Books {
     /// KOReader import in Settings writes many states at once.
     bulk_saves_seen: u64,
     fonts: Vec<FontFace>,
-    title_rect: Rect,
     battery_rect: Rect,
     /// Tapping the battery opens the Top Drawer.
     battery_press: Press,
@@ -415,7 +417,6 @@ impl Books {
             let w = (search_left - x - t.mm(1.5)).max(0);
             Rect::new(x, 0, w, t.top_bar)
         };
-        let title_rect = Rect::new(t.margin, 0, (battery_rect.x - t.margin - t.mm(2.0)).max(0), t.top_bar);
         let mut pager = Pager::new(1);
         pager.jump = true;
         pager.compact = true;
@@ -478,7 +479,6 @@ impl Books {
             states_loaded: false,
             bulk_saves_seen,
             fonts,
-            title_rect,
             battery_rect,
             battery_press: Press::default(),
             exit,

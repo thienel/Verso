@@ -2,6 +2,8 @@
 //! a black border and a flat gray offset. Tap an item, or tap outside to close.
 //! A menu can end with a labelled segmented choice (the sort menu's View).
 
+mod book;
+
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
@@ -42,6 +44,7 @@ pub struct PopupMenu {
     checked: Option<usize>,
     choice: Option<Choice>,
     reference: bool,
+    adaptive: Option<book::BookLayout>,
 }
 
 impl PopupMenu {
@@ -114,6 +117,7 @@ impl PopupMenu {
             checked: None,
             choice,
             reference: false,
+            adaptive: None,
         }
     }
 
@@ -180,6 +184,9 @@ impl PopupMenu {
 
     /// Where item `k` is.
     fn item_rect(&self, k: usize, theme: &Theme) -> Rect {
+        if self.adaptive.is_some() {
+            return self.book_item_rect(k);
+        }
         if self.reference {
             return Rect::new(
                 self.rect.x + theme.hairline,
@@ -203,6 +210,9 @@ impl PopupMenu {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture, theme: &Theme) -> Option<MenuEvent> {
+        if self.adaptive.is_some() {
+            return self.book_gesture(g);
+        }
         if let Gesture::Down(p) = *g {
             self.outside = !self.rect.contains(p);
             self.pressed = (0..self.items.len()).find(|&k| self.item_rect(k, theme).contains(p));
@@ -240,6 +250,13 @@ impl PopupMenu {
         event
     }
 
+    pub fn draw_adaptive(&mut self, cx: &mut DrawCx) {
+        if self.adaptive.is_some() {
+            self.draw_book(cx);
+        } else {
+            self.draw(cx);
+        }
+    }
     pub fn draw(&self, cx: &mut DrawCx) {
         if self.reference {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));

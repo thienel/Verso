@@ -33,7 +33,22 @@ impl Books {
     }
 
     fn normal_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
+        if self.selection.is_none()
+            && self.home_view.stats_card_press.on_gesture(g, self.home_view.stats_card) == Some(PressEvent::Tap)
+        {
+            self.flush_navigation();
+            return Action::Push(Box::new(crate::screens::stats::StatsScreen::new(
+                cx.theme,
+                self.screen,
+                self.store.clone(),
+                self.worker.waker(),
+            )));
+        }
+        if let Some(action) = self.home_controls(g, cx) {
+            return action;
+        }
         if self.allows_top_drawer() && self.battery_press.on_gesture(g, self.battery_rect) == Some(PressEvent::Tap) {
+            self.flush_navigation();
             return Action::OpenTopDrawer;
         }
         if self.selection_controls(g, cx) {
@@ -98,13 +113,7 @@ impl Books {
             return Action::Pop;
         }
         if self.selection.is_none() && self.rescan_action.on_gesture(g) {
-            // The completion toast waits for this rescan's pass, not one
-            // that ends meanwhile.
-            self.errors.clear();
-            self.manual_rescan = Some(self.library.rescan());
-            self.scanning = true;
-            self.working = true;
-            self.library_counts_scanning = true;
+            cx.refresh(self.screen, RefreshMode::Clean);
             return Action::None;
         }
         if !self.is_home() && self.search.is_none() && self.selection.is_none() && self.home_action.on_gesture(g) {
@@ -403,8 +412,18 @@ impl Books {
             }
         } else if let Some(Overlay::Details(details)) = &mut self.overlay {
             let before = (details.sheet.is_pressed(), details.pager.visual_state());
+            if let Some(book) = &mut details.book {
+                book.swipe = self.store.settings().pagination_swipe;
+            }
             if details.on_gesture(&g, cx) {
+                let reset = details.book.is_some() && !self.home_active && self.search.is_none();
                 self.overlay = None;
+                if reset {
+                    self.navigation.reset_page();
+                    self.pager.page = 0;
+                    self.refresh(cx.theme);
+                    self.save_navigation();
+                }
                 cx.redraw();
             } else if (details.sheet.is_pressed(), details.pager.visual_state()) != before {
                 cx.redraw();
@@ -419,6 +438,19 @@ impl Books {
                 }
                 cx.redraw();
             } else if menu.is_pressed() != before {
+                cx.redraw();
+            }
+        } else if let Some(Overlay::HomeProgress(menu)) = &mut self.overlay {
+            if let Some(event) = menu.on_gesture(&g, cx.theme) {
+                if let MenuEvent::Chosen(i) = event {
+                    match i {
+                        0..=2 => self.home_view.progress_mode = i,
+                        3 => self.home_view.chapter_scope = true,
+                        4 => self.home_view.chapter_scope = false,
+                        _ => {}
+                    }
+                }
+                self.overlay = None;
                 cx.redraw();
             }
         } else if let Some(Overlay::Sort(menu)) = &mut self.overlay {
@@ -436,10 +468,11 @@ impl Books {
                 cx.redraw();
             }
         } else if let Some(Overlay::Menu(target, menu)) = &mut self.overlay {
-            let before = menu.is_pressed();
+            let before = (menu.is_pressed(), menu.page());
             let event = menu.on_gesture(&g, cx.theme);
             let delete_index = menu.items.len() - 1;
-            let select_index = menu.items.iter().position(|(_, label)| label == "Select");
+            let select_index =
+                menu.items.iter().position(|(_, label)| label == "Select" || label == "Select in Library");
             let move_index = menu.items.iter().position(|(_, label)| label == "Move");
             let chosen = match &event {
                 Some(MenuEvent::Chosen(i)) => menu.items.get(*i).map(|(_, label)| label.clone()),
@@ -452,6 +485,14 @@ impl Books {
             if let Some(event) = event {
                 self.overlay = None;
                 if matches!(event, MenuEvent::Chosen(i) if Some(i) == select_index) {
+                    if self.is_home() {
+                        self.open_library(cx);
+                    }
+                    if let Target::Book(id) = &target
+                        && let Some(i) = self.books.iter().position(|b| &b.id == id)
+                    {
+                        self.go_to_page(i / self.grid.paging().per_page, cx);
+                    }
                     self.start_selection(target, cx);
                     return Action::None;
                 }
@@ -465,13 +506,16 @@ impl Books {
                         "Open" => self.open(id, cx),
                         "Details" => {
                             // Home entries are stripped summaries; show the full record.
-                            if let Some(book) = self.reading_book(&id) {
+                            if let Some(book) = self.full_book(&id).cloned() {
                                 self.overlay = Some(Overlay::Details(Details::new(
                                     cx.theme,
                                     self.screen,
                                     &book,
                                     &self.store.book(&id),
                                 )));
+                            } else {
+                                self.library.refresh_home();
+                                cx.toast("Book details are still loading. Try again shortly.", None);
                             }
                         }
                         "Synopsis" => self.show_synopsis(&id, cx),
@@ -520,7 +564,7 @@ impl Books {
                 if self.reader.is_none() {
                     cx.redraw();
                 }
-            } else if menu.is_pressed() != before {
+            } else if (menu.is_pressed(), menu.page()) != before {
                 cx.redraw();
             }
         } else if let Some(Overlay::Jump(jump)) = &mut self.overlay {
