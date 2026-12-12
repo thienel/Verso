@@ -346,7 +346,7 @@ impl Settings {
         if self.text_files_min_kb > TextFiles::MAX_MIN_KB {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
-        self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(MAX_DAILY_GOAL_MINS);
+        // R07: exact legacy/off-grid goals survive reads and unrelated writes.
     }
 }
 /// The longest daily reading goal, in minutes: 8 hours. A longer saved one
@@ -972,7 +972,7 @@ mod tests {
             s.normalize();
             Ok(s.daily_reading_goal_mins)
         };
-        assert_eq!([goal(45)?, goal(20)?, goal(480)?, goal(500)?], [45, 20, 480, 480]);
+        assert_eq!([goal(45)?, goal(20)?, goal(480)?, goal(500)?], [45, 20, 480, 500]);
         Ok(())
     }
     #[test]

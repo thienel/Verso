@@ -10,6 +10,7 @@
 //! `stats/books.json` and `stats/summary.json`. Statistics are best effort:
 //! a failed write never blocks closing a book or exiting.
 pub mod aggregate;
+pub mod health;
 pub mod store;
 pub mod tracker;
 

@@ -214,3 +214,13 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
   but keep existing users' books, settings, reading state and annotations
   working across updates (migrate or fall back cleanly when changing persisted
   formats).
+
+## I4.7 Statistics — implementation checkpoint, owner review pending
+
+The owner accepts I4.6.F `5045e24c` against specs `67ca88b`, closing I4.6.
+I4.7 adopts the nine frozen Statistics frames through the existing journal,
+aggregate, Store preferences and position FIFO. Read-health stays read-only and
+bounded; never acquire the statistics writer lock for a screen query. Preserve
+last-valid provenance and exact failed goal intent. Exactly 166 canonical IDs
+remain. I4.7 is not owner-accepted; I4.8 is unstarted. I5 grayscale concurrency
+and all I4.9/I6 gates remain open. No push, deployment or packaging.

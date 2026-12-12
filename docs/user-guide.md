@@ -123,18 +123,36 @@ and their existing Settings destinations.
 
 ### Reading stats
 
-The **Reading stats** top-bar action opens the reading overview. Time
-counts only while a page is on screen with no menu or card over it, and only
-for pages you stay on for between 2 seconds and 5 minutes; a page left longer
-than that means you stepped away, so it doesn't count at all.
+The **Reading stats** top-bar action opens **Statistics**. Time counts only
+while a page is on screen with no menu, selection, Search or Lookup over it,
+including folded Search and Lookup. A page dwell must last between 2 seconds and
+5 minutes; longer dwells are discarded. Sessions under 10 seconds are discarded.
 
-The stats have three tabs:
+The three tabs keep their place while you switch between them:
 
-- **Overview:** totals from this week up to all time, a chart, your streaks and
-  an optional daily **goal** of up to 8 hours, set in steps of 15 minutes.
-- **Calendar:** swipe between months, and tap a day to see its reading
-  sessions.
-- **Books:** **All** or **Finished** books, including books you've deleted.
+- **Overview** shows Week, Month, Year or All-time totals. The average divides
+  recorded time by days with reading. Pages include revisits. The outlined chart
+  interval is still in progress. Today's goal and whole-history streaks keep their
+  current scope while you browse older periods.
+- **Calendar** shows the whole month. Its month arrows and legend sit below the
+  dates. Select a day, then **View day** for recorded sessions, optionally grouped
+  by book. Times use the local date and offset recorded during reading.
+- **Books** lists All or Finished history, including removed books. A row opens
+  its lifetime reading history. Finished includes earlier completions of a book
+  being read again; an unknown finish date contributes only to All-time counts.
+
+**Change goal** applies and saves each explicit 15-minute step, from Off to eight
+hours. **Done** exits the editor. Your current goal also applies to past days and
+streaks; there is no history of earlier goal settings. Rounded minutes determine
+qualification, and Off requires one rounded minute for a streak. Existing exact
+goals are preserved until you step them. If saving fails, the editor retains your
+choice and offers **Retry**; the choice is durable only after the write succeeds.
+
+Missing or unreadable history is different from confirmed empty history. Incomplete
+history shows recorded values with unknown gaps and withholds goal/streak claims.
+A failed refresh keeps an earlier usable snapshot with an explanation and **Retry**.
+Set the device date when Statistics cannot trust dated history. Imported or earlier
+finishes without recorded reading time keep their known dates without invented time.
 
 A book's *Details* also show its stats, and the **Finished** sheet shows how
 long you spent reading the book.

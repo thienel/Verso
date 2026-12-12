@@ -795,6 +795,22 @@ impl TextRenderer {
         self.paint(canvas, key, style, rect, align, 0.0);
     }
 
+    /// Full wrapped metadata at an explicit top offset, clipped to its bounded
+    /// identity viewport. The caller owns scrolling; no text is truncated.
+    pub fn draw_scrolled(&mut self, canvas: &mut Canvas, text: &str, style: TextStyle, clip: Rect, top: i32) {
+        if clip.is_empty() || text.is_empty() {
+            return;
+        }
+        let key = self.ensure_layout(text, style, Some(clip.w as f32), 0, HAlign::Left);
+        let Self { layouts, fonts, glyphs, .. } = self;
+        for run in layouts[&key].buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let phys = glyph.physical((clip.x as f32, top as f32 + run.line_y), 1.0);
+                draw_glyph(glyphs, fonts, canvas, phys, style.gray, clip);
+            }
+        }
+    }
+
     /// Draws sample book paragraphs top-aligned inside `rect`, clipped strictly
     /// to `rect`, with explicit `line_height`, optional first-line `indent`,
     /// `para_gap` between paragraphs, and `justify` alignment. Lines that would
