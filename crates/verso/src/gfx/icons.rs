@@ -58,6 +58,7 @@ pub enum Icon {
     Moon,
     Close,
     Check,
+    Finished,
     LibraryShelf,
     BookOpen,
     Info,
@@ -139,7 +140,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 105] = [
+    pub const ALL: [Icon; 106] = [
         Icon::PaginationPrevious,
         Icon::PaginationNext,
         Icon::PaginationFirst,
@@ -187,6 +188,7 @@ impl Icon {
         Icon::Moon,
         Icon::Close,
         Icon::Check,
+        Icon::Finished,
         Icon::LibraryShelf,
         Icon::BookOpen,
         Icon::Info,
@@ -296,6 +298,7 @@ impl Icon {
             Icon::Sun => include_str!("../../../../assets/icons/sun.svg"),
             Icon::Moon => include_str!("../../../../assets/icons/moon.svg"),
             Icon::Close => include_str!("../../../../assets/icons/x.svg"),
+            Icon::Finished => include_str!("../../../../assets/icons/finished.svg"),
             Icon::Check => include_str!("../../../../assets/icons/check.svg"),
             Icon::LibraryShelf => include_str!("../../../../assets/icons/library-shelf.svg"),
             Icon::BookOpen => include_str!("../../../../assets/icons/book-open.svg"),

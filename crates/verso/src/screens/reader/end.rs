@@ -275,7 +275,7 @@ impl EndSheet {
         let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
         let p = self.sheet.rect();
         self.sheet.draw(&mut c);
-        c.icon(Icon::Check, Rect::new(p.x + t.px(16.), p.y + t.px(10.), t.px(18.), t.px(20.)), t.px(18.), INK);
+        c.icon(Icon::Finished, Rect::new(p.x + t.px(16.), p.y + t.px(10.), t.px(18.), t.px(20.)), t.px(18.), INK);
         c.line(
             "Finished",
             t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(20.)),
@@ -311,7 +311,7 @@ impl EndSheet {
         if !self.books.is_empty() {
             c.line(
                 if self.incomplete { "Read next · Partial results" } else { "Read next" },
-                t.text(TypeRole::Label).size(t.px_f32(13.)),
+                t.text(TypeRole::Label).size(t.px_f32(13.)).weight(Weight::SemiBold),
                 self.read_next,
                 HAlign::Left,
             );
@@ -352,7 +352,7 @@ impl EndSheet {
             c.paragraph(message, t.caption.size(t.px_f32(12.)).gray(SECONDARY), self.message, HAlign::Left);
         }
         if let Some((_, b)) = self.shortcuts.first() {
-            c.hline(b.rect().y, self.summary.x, self.summary.right(), t.hairline, RULE);
+            c.hline(b.rect().y, p.x, p.right(), t.hairline, RULE);
         }
         for (destination, b) in &self.shortcuts {
             let label = match destination {
@@ -367,7 +367,7 @@ impl EndSheet {
             c.line(label, t.text(TypeRole::Label).size(t.px_f32(13.)), Rect { w: r.w - t.px(14.), ..r }, HAlign::Left);
             c.icon(Icon::ChevronRight, Rect { x: r.right() - t.px(12.), w: t.px(12.), ..r }, t.px(12.), INK);
         }
-        c.hline(self.footer.y, self.summary.x, self.summary.right(), t.hairline, RULE);
+        c.hline(self.footer.y, p.x, p.right(), t.hairline, RULE);
         self.undo.draw(&mut c);
         c.line(
             "Mark unfinished",

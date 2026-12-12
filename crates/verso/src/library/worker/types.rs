@@ -298,10 +298,16 @@ pub(super) enum SleepCoverRequest {
 
 #[derive(Default)]
 pub(super) struct Shared {
+    #[cfg(test)]
+    pub(super) finished_started_override: Option<Instant>,
     pub(super) finished_seq: u64,
     pub(super) finished_request: Option<FinishedRequest>,
     pub(super) finished_reply: Option<FinishedReply>,
     pub(super) publication: u64,
+    pub(super) finished_groups: Option<Arc<Groups>>,
+    pub(super) finished_collections: Option<Arc<Collections>>,
+    pub(super) finished_series: HashMap<String, usize>,
+    pub(super) finished_authors: HashMap<String, usize>,
     pub(super) status_generation: u64,
     pub(super) query_partial: bool,
     pub(super) query_cached: bool,
@@ -495,10 +501,25 @@ impl Channel {
     }
     pub(super) fn content(&self, snapshot: Snapshot) {
         let current = Arc::new(snapshot.index.clone());
+        let series = snapshot
+            .groups
+            .as_ref()
+            .map(|g| g.series.iter().enumerate().map(|(i, g)| (g.key.clone(), i)).collect())
+            .unwrap_or_default();
+        let authors = snapshot
+            .groups
+            .as_ref()
+            .map(|g| g.authors.iter().enumerate().map(|(i, g)| (g.key.clone(), i)).collect())
+            .unwrap_or_default();
+
         let mut state = self.lock();
         state.publication = state.publication.wrapping_add(1);
         state.query_partial = snapshot.partial;
         state.query_cached = snapshot.cached;
+        state.finished_series = series;
+        state.finished_authors = authors;
+        state.finished_groups = snapshot.groups.clone();
+        state.finished_collections = snapshot.collections.as_ref().map(|(_, c)| c.clone());
         state.current = Some(current);
         // A replaced, unconsumed publication already has a pending wake.
         let wake = state.latest.replace(snapshot).is_none();
