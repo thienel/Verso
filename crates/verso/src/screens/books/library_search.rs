@@ -1,5 +1,6 @@
 //! Temporary Library Search composition. Scope filtering/cache/debounce remain
-//! native-owned; header controls share Library slots and the keyboard owns body
+//! native-owned; Search header actions use the full viewport trailing inset while
+//! ordinary Library retains its rail. The keyboard owns body
 //! contacts. Scope overlays preserve the editing session and original caller.
 use super::*;
 use crate::ui::layout::ReferenceViewport;
@@ -24,7 +25,10 @@ impl Books {
     pub(super) fn layout_library_search(&mut self, t: &Theme) -> Grid {
         let v = ReferenceViewport::new(self.screen);
         let wide = self.screen.w > self.screen.h;
-        let end = if wide { 335. } else { 257. };
+        let trailing = if wide { 465. } else { 345. };
+        let end = trailing - 88.;
+        self.sort_button.place(v.rect(end, 47., 44., 44.));
+        self.browsing.overflow.place(v.rect(end + 44., 47., 44., 44.));
         let complete = self.search_results_complete();
         let search = self.search.as_mut().unwrap();
         let scoped = search.here.is_some();

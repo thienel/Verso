@@ -53,7 +53,7 @@ for wide in [False,True]:
  assert r['library']['search']['footer'][3]>0 and r['library']['pager'][2]>0
  # All top-bar actions and secondary-header actions share their ordinary slots.
  for action in ['clock','search','stats','refresh','quit']:assert r['navigation'][action]==ordinary[wide]['navigation'][action],action
- for action in ['sort_target','overflow']:assert r['library'][action]==ordinary[wide]['library'][action],action
+ for action in ['sort_target','overflow']:assert r['library'][action][0]==ordinary[wide]['library'][action][0]+(round(42*S) if wide else 0),action
  assert all(v['cell'][1]+v['cell'][3]<=r['library']['search']['footer'][1] for v in r['library']['visible'])
  configure(view='list',folder=LIB)
  r=run('landscape-list-keyboard' if wide else 'portrait-list-keyboard',enter(wide)+search(wide),wide)
@@ -122,12 +122,13 @@ for case in report['cases']:
  if s is None:continue
  wide=r['viewport'][0]>r['viewport'][1]
  for action in ['clock','search','stats','refresh','quit']:assert r['navigation'][action]==ordinary[wide]['navigation'][action],(case['name'],action)
- for action in ['sort_target','overflow']:assert r['library'][action]==ordinary[wide]['library'][action],(case['name'],action)
+ for action in ['sort_target','overflow']:assert abs(r['library'][action][0]-ordinary[wide]['library'][action][0]-(42*S if wide else 0))<=1,(case['name'],action)
  if s['keyboard']:assert s['footer']==[0,0,0,0] and r['library']['pager']==[0,0,0,0]
  else:assert s['footer'][3]>0 and all(v['cell'][1]+v['cell'][3]<=s['footer'][1] for v in r['library']['visible'])
  assert s['scope_fit_error'] is None
 report['header_alignment']={str(wide):{k:ordinary[wide]['library'][k] for k in ['sort_target','overflow']} for wide in [False,True]}
-report['mode_target_delta_px']=0
+report['search_header_reference']={'portrait':{'sort':[257,47,44,44],'overflow':[301,47,44,44]},'landscape':{'sort':[377,47,44,44],'overflow':[421,47,44,44]}}
+report['ordinary_header_restored_on_close']=True
 assert hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()==report['binary_sha256'], 'Binary changed during verification'
 (OUT/'evidence.json').write_text(json.dumps(report,indent=2))
 print(f'PASS: {len(report["cases"])} fresh affected production cases; binary {report["binary_sha256"]}')

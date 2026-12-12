@@ -249,16 +249,17 @@ fn refined_search_shares_header_targets_hides_footer_and_keeps_transient_scope()
                     b.exit.rect(),
                 );
                 b.toggle_search(cx);
+                assert_eq!(actions.0, b.search_action.rect());
+                assert_eq!(actions.3, b.home_view.stats_card);
+                assert_eq!(actions.4, b.rescan_action.rect());
+                assert_eq!(actions.5, b.exit.rect());
+                let reference = crate::ui::layout::ReferenceViewport::new(screen);
+                assert_eq!(b.sort_button.rect(), reference.rect(if wide { 377. } else { 257. }, 47., 44., 44.));
+                assert_eq!(b.browsing.overflow.rect(), reference.rect(if wide { 421. } else { 301. }, 47., 44., 44.));
+                assert_eq!(b.search.as_ref().unwrap().scope_button.rect().right(), b.sort_button.rect().x);
                 assert_eq!(
-                    actions,
-                    (
-                        b.search_action.rect(),
-                        b.sort_button.rect(),
-                        b.browsing.overflow.rect(),
-                        b.home_view.stats_card,
-                        b.rescan_action.rect(),
-                        b.exit.rect()
-                    )
+                    b.search.as_ref().unwrap().field.rect().right(),
+                    b.search.as_ref().unwrap().scope_button.rect().x
                 );
                 assert_eq!(b.search_action.icon, Icon::Close);
                 assert!(b.search.as_ref().unwrap().keyboard.visible);
@@ -345,6 +346,8 @@ fn refined_search_shares_header_targets_hides_footer_and_keeps_transient_scope()
                 assert!(b.search.is_none());
                 assert_eq!(b.search_action.icon, Icon::Search);
                 assert_eq!(b.navigation, original);
+                assert_eq!(b.sort_button.rect(), actions.1, "leaving Search restores ordinary Sort");
+                assert_eq!(b.browsing.overflow.rect(), actions.2, "leaving Search restores ordinary Overflow");
                 b.flush_navigation();
                 assert_eq!(store.navigation(), original);
             });

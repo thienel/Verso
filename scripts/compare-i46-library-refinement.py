@@ -16,7 +16,7 @@ c.sheet('B-search-portrait.png','B. C02 / C05 / C06 / C07 - Search portrait',[
  ('59C List / keyboard hidden - bottom scope, count and pagination',D/'portrait-hidden.png',N/'portrait-hidden.png',360,480),
  ('59C originating folder scope picker / keyboard retained',D/'portrait-scope-picker.png',N/'portrait-scope-picker.png',360,480)],
  ['Actual source titles, memberships and result counts are preserved, not copied from mockups.',
-  'Native Sort/Overflow stay in their accepted ordinary slots; mode-to-mode target delta is zero.'])
+  'Search actions use the full viewport trailing inset; ordinary Library/rail geometry is restored on close.'])
 c.sheet('C-search-landscape.png','C. C02 / C05 / C06 / C07 - Search landscape',[
  ('59B List / hidden keyboard - full-width results and bottom footer',D/'landscape-hidden.png',N/'landscape-hidden.png',480,360),
  ('59B group scope / keyboard visible - complete List rows',D/'landscape-keyboard.png',N/'landscape-keyboard.png',480,360)],
