@@ -79,14 +79,14 @@ impl Overview {
         self.selector_rect = Rect { w: t.px(70.), h: t.px(44.), ..area };
         self.choices_rect = Rect::new(area.x, area.y + t.px(45.), area.w, t.px(44.));
         if self.wide {
-            self.total = Rect::new(area.x, self.nav.bottom(), t.px(140.), t.px(64.));
+            self.total = Rect::new(area.x, self.nav.bottom(), t.px(140.), t.px(62.));
             self.metrics = Rect::new(area.x, self.total.bottom(), t.px(140.), t.px(94.));
-            self.chart = Rect::new(area.x + t.px(158.), self.nav.bottom(), area.w - t.px(158.), t.px(158.));
+            self.chart = Rect::new(area.x + t.px(158.), self.nav.bottom(), area.w - t.px(158.), t.px(150.));
             self.daily = Rect::new(
                 area.x,
-                self.metrics.bottom() + t.px(8.),
+                self.metrics.bottom() + t.px(4.),
                 area.w,
-                (area.bottom() - self.metrics.bottom() - t.px(8.)).max(t.px(90.)),
+                (area.bottom() - self.metrics.bottom() - t.px(4.)).max(t.px(90.)),
             );
         } else {
             self.total = Rect::new(area.x, self.nav.bottom(), area.w, t.px(64.));
@@ -100,8 +100,8 @@ impl Overview {
             );
         }
         self.change_rect = Rect::new(self.daily.right() - t.px(88.), self.daily.y, t.px(88.), t.px(44.));
-        self.done_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y, t.px(44.), t.px(30.));
-        self.retry_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y + t.px(35.), t.px(44.), t.px(44.));
+        self.done_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y, t.px(44.), t.px(44.));
+        self.retry_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y + t.px(44.), t.px(44.), t.px(44.));
         self.stepper = Stepper::control("", t);
         self.stepper.place_control(Rect::new(self.daily.x, self.daily.y + t.px(27.), t.px(140.), t.px(44.)), t);
     }
