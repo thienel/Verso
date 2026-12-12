@@ -279,7 +279,7 @@ impl BooksTab {
             HAlign::Right,
         );
         let content = Rect::new(area.x, area.y + t.px(44.), area.w, area.h - t.px(44.));
-        let identity_w = if wide { t.px(172.) } else { content.w };
+        let identity_w = if wide { t.px(162.) } else { content.w };
         self.identity_rect = Rect::new(content.x, content.y, identity_w, t.px(if wide { 92. } else { 90. }));
         let identity = identity_text(b, &self.metadata);
         let mut title_style = serif(t, if wide { 25. } else { 28. }, Weight::SemiBold).tracking(-0.025).leading(1.12);
@@ -318,7 +318,8 @@ impl BooksTab {
             );
         }
 
-        let metric_area = Rect::new(content.x, self.identity_rect.bottom(), identity_w, t.px(50.));
+        let metric_area =
+            Rect::new(content.x, self.identity_rect.bottom(), identity_w, t.px(if wide { 94. } else { 50. }));
         let available = self.available(&b.id);
         let state = if !available { "Removed from library" } else { status(b) };
         cx.line(
@@ -352,31 +353,60 @@ impl BooksTab {
             (if unknown { "—".into() } else { grouped(b.totals.pages) }, "Pages read"),
             (if unknown { "—".into() } else { b.days_read.to_string() }, "Reading days"),
         ];
-        for ((value, label), r) in cells.iter().zip(metric_area.columns(3, 0)) {
-            cx.line(value, serif(t, 22., Weight::Medium), Rect { h: t.px(30.), ..r }, HAlign::Center);
+        let metric_slots = if wide {
+            vec![
+                Rect { h: t.px(50.), ..metric_area },
+                Rect::new(metric_area.x, metric_area.y + t.px(50.), metric_area.w / 2, t.px(44.)),
+                Rect::new(metric_area.x + metric_area.w / 2, metric_area.y + t.px(50.), metric_area.w / 2, t.px(44.)),
+            ]
+        } else {
+            metric_area.columns(3, 0)
+        };
+        for (i, ((value, label), r)) in cells.iter().zip(metric_slots).enumerate() {
+            cx.line(
+                value,
+                serif(t, if wide && i > 0 { 18. } else { 22. }, Weight::Medium),
+                Rect { h: t.px(30.), ..r },
+                if wide { HAlign::Left } else { HAlign::Center },
+            );
             cx.line(
                 label,
                 sans(t, 10., Weight::Regular).gray(INK2),
                 Rect { y: r.y + t.px(30.), h: t.px(20.), ..r },
-                HAlign::Center,
+                if wide { HAlign::Left } else { HAlign::Center },
             );
         }
-        let dates = Rect::new(content.x, metric_area.bottom(), identity_w, t.px(24.));
+        let dates = Rect::new(content.x, metric_area.bottom(), identity_w, t.px(if wide { 28. } else { 24. }));
         let first = b.first_read.map_or("—".into(), long_date);
         let last = b.finished_dates.last().or(b.last_read.as_ref()).copied().map_or("—".into(), long_date);
         let date_label = format!(
             "First read {first} · {} {last}",
             if b.finished_dates.is_empty() { "Last read" } else { "Last finished" }
         );
-        cx.paragraph(&date_label, sans(t, 10., Weight::Regular).gray(INK2), dates, HAlign::Left);
+        if wide {
+            cx.line(
+                &format!("First read {first}"),
+                sans(t, 10., Weight::Regular).gray(INK2),
+                Rect { h: t.px(14.), ..dates },
+                HAlign::Left,
+            );
+            cx.line(
+                &format!("{} {last}", if b.finished_dates.is_empty() { "Last read" } else { "Last finished" }),
+                sans(t, 10., Weight::Regular).gray(INK2),
+                Rect { y: dates.y + t.px(14.), h: t.px(14.), ..dates },
+                HAlign::Left,
+            );
+        } else {
+            cx.paragraph(&date_label, sans(t, 10., Weight::Regular).gray(INK2), dates, HAlign::Left);
+        }
         let sessions = h.sessions_of(&b.id);
         let history_area = if wide {
-            Rect::new(content.x + t.px(190.), content.y, content.w - t.px(190.), content.h)
+            Rect::new(content.x + t.px(182.), content.y, content.w - t.px(182.), content.h)
         } else {
             Rect::new(content.x, dates.bottom(), content.w, content.bottom() - dates.bottom())
         };
-        let heading = Rect { h: t.px(24.), ..history_area };
-        cx.line("Reading history", sans(t, 12., Weight::SemiBold), heading, HAlign::Left);
+        let heading = Rect { h: t.px(if wide { 31. } else { 24. }), ..history_area };
+        cx.line("Reading history", serif(t, 15., Weight::Medium), heading, HAlign::Left);
         cx.line(&sessions.len().to_string(), sans(t, 11., Weight::Regular).gray(INK2), heading, HAlign::Right);
         let list =
             Rect::new(history_area.x, heading.bottom(), history_area.w, history_area.bottom() - heading.bottom());
