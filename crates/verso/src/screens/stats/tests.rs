@@ -236,6 +236,9 @@ fn shared_pagination_keeps_independent_pages_modes_and_boundary_consumption() {
         assert_eq!(p.collection.displayed, if moved { 2 } else { 1 });
         assert_eq!(other.collection.displayed, 1);
     }
+    p.collection.open();
+    with_cx(|cx| p.text(&TextInput::Dismiss, cx));
+    assert!(!p.collection.expanded, "Escape consumes the expanded bar before child Back");
     p.show_first(0);
     with_cx(|cx| {
         let from = p.list.center();
