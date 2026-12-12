@@ -163,7 +163,7 @@ impl StatsScreen {
         } else {
             [v.rect(64., 435., 86., 44.), v.rect(150., 435., 78., 44.), v.rect(228., 435., 68., 44.)]
         };
-        self.retry_rect = Rect::new(self.body.right() - t.px(50.), self.body.y, t.px(50.), t.px(44.));
+        self.retry_rect = v.rect(if wide { 392. } else { 272. }, 0., 44., 44.);
         self.overview.place(&t, self.body, self.screen);
     }
     fn start_loading(&mut self, today: Option<Day>) {
