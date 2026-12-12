@@ -132,6 +132,11 @@ impl PagedText {
 
     /// Lays the text out first if it isn't yet.
     pub fn draw(&mut self, cx: &mut DrawCx) {
+        self.draw_content(cx);
+        self.pager.draw(cx);
+    }
+    /// Content-only painting for adopted hosts with a Universal Pagination owner.
+    pub(crate) fn draw_content(&mut self, cx: &mut DrawCx) {
         self.lay_out(cx.text);
         let t = cx.theme;
         if let Some(pages) = &mut self.pages
@@ -146,7 +151,6 @@ impl PagedText {
         if let Some(error) = &self.error {
             cx.text.draw(cx.canvas, error, t.body, self.body, HAlign::Left);
         }
-        self.pager.draw(cx);
     }
 }
 

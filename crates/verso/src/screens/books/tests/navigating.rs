@@ -248,9 +248,9 @@ fn sort_save_avoids_prelayout_flushes_for_settings_and_toasts_on_error() -> anyh
         // Opening Settings flushes a pending sort write before Settings reads settings.
         books.set_sort(Sort::Series, cx);
         assert_eq!(store.settings().library_sort, Sort::Author);
-        let settings_btn = books.settings_action.rect().center();
+        let settings_btn = books.battery_rect.center();
         books.on_gesture(Gesture::Down(settings_btn), cx);
-        assert!(matches!(books.on_gesture(Gesture::Tap(settings_btn), cx), Action::OpenSettings(None)));
+        assert!(matches!(books.on_gesture(Gesture::Tap(settings_btn), cx), Action::OpenTopDrawer));
         assert_eq!(store.settings().library_sort, Sort::Series);
         books.on_background(cx);
         assert!(!books.prelayout_due);
@@ -258,9 +258,9 @@ fn sort_save_avoids_prelayout_flushes_for_settings_and_toasts_on_error() -> anyh
         // Opening Transfer flushes a pending sort write too.
         books.set_sort(Sort::RecentlyRead, cx);
         assert_eq!(store.settings().library_sort, Sort::Series);
-        let transfer_btn = books.transfer_action.rect().center();
+        let transfer_btn = books.battery_rect.center();
         books.on_gesture(Gesture::Down(transfer_btn), cx);
-        assert!(matches!(books.on_gesture(Gesture::Tap(transfer_btn), cx), Action::Push(_)));
+        assert!(matches!(books.on_gesture(Gesture::Tap(transfer_btn), cx), Action::OpenTopDrawer));
         assert_eq!(store.settings().library_sort, Sort::RecentlyRead);
         books.on_background(cx);
         assert!(!books.prelayout_due);

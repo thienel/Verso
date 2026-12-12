@@ -24,6 +24,7 @@ impl Books {
             self.save_navigation();
         }
         self.home_active = true;
+        self.reset_home_page();
         self.refresh(cx.theme);
         self.sync_scanning_dots(cx.now);
         cx.refresh(self.screen, RefreshMode::Clean);
@@ -189,6 +190,9 @@ impl Books {
             reader.next_book(next);
         }
         self.pending = Some(snapshot);
+        if self.is_home() && self.reader.is_none() {
+            cx.redraw();
+        }
         self.apply_pending(cx);
     }
     /// A menu, sheet or dialog is open over the screen.

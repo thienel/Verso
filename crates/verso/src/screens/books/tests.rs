@@ -1,7 +1,7 @@
 //! Shared helpers and fixtures for the Books tests: the test `impl Books`
 //! accessors, `with_cx`, `tap`, `wait_warm` and the `*_fixture` libraries.
 //! The tests are in `tests/`.
-use super::home::{HOME_CARD_GAP_MM, HomeCard, continue_cover_rect, stats_subtitle};
+use super::home::stats_subtitle;
 use super::*;
 use crate::library::selection_tests::book;
 use crate::platform::KeyAction;
@@ -47,7 +47,7 @@ impl Books {
             _ => None,
         }
     }
-    pub(super) fn synopsis(&self) -> Option<&StyledSheet> {
+    pub(super) fn synopsis(&self) -> Option<&Synopsis> {
         match &self.overlay {
             Some(Overlay::Synopsis(it)) => Some(it),
             _ => None,
@@ -299,4 +299,28 @@ fn browse_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
         .collect();
     store.save_library(&LibraryIndex { books, ..Default::default() })?;
     Ok((store, root))
+}
+
+fn tap_menu_action(books: &mut Books, label: &str, cx: &mut EventCx) {
+    for _ in 0..4 {
+        let menu = books.menu().expect("action menu");
+        let index = menu.items.iter().position(|(_, l)| l == label).expect(label);
+        let r = menu.item_rects(cx.theme)[index];
+        if !r.is_empty() {
+            tap(books, r.center(), cx);
+            return;
+        }
+        let body = menu.rect();
+        let from = Point::new(body.right() - 20, body.center().y);
+        books.on_gesture(Gesture::Down(from), cx);
+        books.on_gesture(
+            Gesture::Swipe {
+                dir: crate::ui::gesture::Direction::Left,
+                from,
+                to: Point::new(body.x + 20, body.center().y),
+            },
+            cx,
+        );
+    }
+    panic!("action never visible: {label}");
 }

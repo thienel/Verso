@@ -26,7 +26,7 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
     assert!(!books.browsing_ready);
     assert!(books.index.books.is_empty() && books.states.is_empty() && books.collections.folders.is_empty());
     assert_eq!(books.home_view.continue_id.as_deref(), Some("5"));
-    assert_eq!(books.books.len(), 4);
+    assert_eq!(books.books.len(), 5);
     with_cx(&t, screen, |cx| {
         let point = books.home_view.continue_rect.center();
         books.on_gesture(Gesture::Down(point), cx);
@@ -57,100 +57,6 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
         assert!(books.is_home());
     });
     drop(books);
-    std::fs::remove_dir_all(root)?;
-    Ok(())
-}
-
-#[test]
-fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow::Result<()> {
-    let (store, root) = collection_fixture("home-portrait-spec")?;
-    let mut index = store.library();
-    for (i, b) in index.books.iter_mut().take(5).enumerate() {
-        b.metadata.title = if i == 0 {
-            "A Very Long Book Title That Should Wrap Cleanly Across Two Lines Without Overflowing".into()
-        } else {
-            format!("Recent Title {i}")
-        };
-        store.save_book(
-            &b.id,
-            &BookState {
-                position: if i == 0 { crate::document::Position("p1".into()) } else { Default::default() },
-                progress: if i == 0 { 3400 } else { 0 },
-                last_opened: 100 - i as u64,
-                ..Default::default()
-            },
-        )?;
-    }
-    store.save_library(&index)?;
-    store.rebuild_home_summary(&index)?;
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books =
-        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-    // Continue reading cover matches 312 × 468 at 300 dpi.
-    let continue_cover = continue_cover_rect(books.home_view.continue_rect);
-    assert_eq!((continue_cover.w, continue_cover.h), (312, 468));
-    assert_eq!(continue_cover.x, t.margin);
-    // Divider separates Continue reading from Recent books.
-    let div_y = books.home_view.divider_y.expect("divider between Continue and Recent");
-    assert!(div_y > books.home_view.continue_rect.bottom() && div_y < books.header.y);
-    // 4-column flush Recent books row with 258 × 387 covers.
-    let cells = books.grid.cells();
-    assert_eq!(cells[0].1.x, t.margin);
-    assert_eq!(cells[3].1.right(), screen.right() - t.margin);
-    for (_, cell) in &cells {
-        let cover = books.cover_rect(*cell, &t);
-        assert_eq!((cover.w, cover.h), (258, 387));
-    }
-    assert_eq!(books.home_view.library_card.h, 156);
-    // Drawing paints a 3 px black divider.
-    let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
-    let mut hints = Vec::new();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-    let px = |canvas: &crate::gfx::Canvas, x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
-    assert_eq!(px(&canvas, t.margin + 100, div_y), INK);
-    // Pressing the Library card inverts it with a Fast hint.
-    let card_pt = books.home_view.library_card.center();
-    with_cx(&t, screen, |cx| {
-        books.on_gesture(Gesture::Down(card_pt), cx);
-    });
-    hints.clear();
-    canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-    assert!(hints.iter().any(|h| h.rect == books.home_view.library_card && h.mode == RefreshMode::Fast));
-    assert_eq!(px(&canvas, books.home_view.library_card.x + 20, books.home_view.library_card.y + 20), INK_FILL);
-    drop(books);
-    std::fs::remove_dir_all(root)?;
-    Ok(())
-}
-
-#[test]
-fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<()> {
-    let (store, root) = collection_fixture("home-cards")?;
-    let mut text = crate::gfx::TextRenderer::new();
-    for (w, h, dpi) in crate::ui::fit::SCREENS {
-        let t = Theme::for_dpi(dpi);
-        let screen = Rect::new(0, 0, w, h);
-        let mut books =
-            Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-        // Where the cards go: books_layout_fits_six_screens.
-        let stats = books.home_view.stats_card;
-        let card = HomeCard::at(&t, stats);
-        assert_eq!(card.narrow, (w, h) == (600, 800), "only a 6\" Kindle upright shortens the title");
-        for title in [if card.narrow { "Stats" } else { "Reading stats" }, "Library"] {
-            assert!(text.width(title, card.title_style) <= card.title.w as f32, "{title} at {w}x{h}");
-        }
-        for subtitle in ["38 min today", "12h 45m this week", "No reading yet", "None this week", "345 books"] {
-            assert!(text.width(subtitle, t.small) <= card.subtitle.w as f32, "{subtitle} at {w}x{h}");
-        }
-        // Tapping the card opens Reading Stats.
-        let mut pushed = false;
-        with_cx(&t, screen, |cx| {
-            books.on_gesture(Gesture::Down(stats.center()), cx);
-            pushed = matches!(books.on_gesture(Gesture::Tap(stats.center()), cx), Action::Push(_));
-        });
-        assert!(pushed, "{w}x{h}");
-    }
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -207,7 +113,10 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     assert!(books.home_view.divider_y.is_none());
     assert_eq!(books.library_card_subtitle(), "Scanning…");
     assert_eq!(books.home_message(), Some(HomeMessage::Finding));
-    assert_eq!(books.home_view.library_card.bottom(), screen.bottom() - t.margin);
+    assert_eq!(
+        books.home_view.library_card,
+        crate::ui::layout::ReferenceViewport::new(screen).rect(181., 435., 70., 44.)
+    );
     let empty_card = books.home_view.library_card;
     let empty_notice = books.home_view.notice_rect;
     // Prompt draws inside the empty region above notice_rect.
@@ -271,7 +180,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     // The shelf: two rows while nothing was opened, one under the first
     // book opened, gone with the second.
     let index = store.library();
-    for (opened, continues, shown) in [(0, false, 8), (1, true, 4), (2, true, 1)] {
+    for (opened, continues, shown) in [(0, false, 12), (1, true, 12), (2, true, 1)] {
         if opened > 0 {
             let state = BookState {
                 position: crate::document::Position("p".into()),
@@ -309,102 +218,6 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     assert!(books.home_view.divider_y.is_none(), "no divider without Recent books below");
     assert_eq!(books.home_view.library_card, empty_card);
     assert_eq!(books.home_view.notice_rect, empty_notice);
-    drop(books);
-    std::fs::remove_dir_all(root)?;
-    Ok(())
-}
-
-#[test]
-fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
-    let (store, root) = collection_fixture("home-settings")?;
-    let mut index = store.library();
-    for (i, b) in index.books.iter_mut().take(5).enumerate() {
-        b.cover = library::Cover::Ready(format!("cover-{i}.png"));
-        store.save_book(
-            &b.id,
-            &BookState {
-                position: if i == 0 { crate::document::Position("p1".into()) } else { Default::default() },
-                progress: 4500,
-                last_opened: 50 - i as u64,
-                ..Default::default()
-            },
-        )?;
-    }
-    store.rebuild_home_summary(&index)?;
-    let (_, mut text, mut icons) = renderers(1, 1);
-
-    // Every screen fits with both hidden: centered Library card (never narrow)
-    // and a centered solo Continue reading card spanning full-width notice.
-    store.update_settings(|s| (s.home_recent_books, s.home_reading_stats) = (false, false))?;
-    for (w, h, dpi) in crate::ui::fit::SCREENS {
-        let t = Theme::for_dpi(dpi);
-        let screen = Rect::new(0, 0, w, h);
-        let mut books =
-            Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-        assert!(books.home_view.continue_id.is_some(), "{w}x{h}");
-        assert!(books.books.is_empty(), "{w}x{h}: Recent books hidden");
-        assert!(books.home_view.divider_y.is_none(), "{w}x{h}");
-        assert_eq!(books.home_covers(&t).len(), 1, "{w}x{h}: only Continue cover prefetched");
-        assert!(books.home_view.stats_card.is_empty(), "{w}x{h}: Reading stats hidden");
-        let lib = books.home_view.library_card;
-        assert!((lib.center().x - w / 2).abs() <= 1, "{w}x{h}: Library card centered");
-        assert!(!HomeCard::at(&t, lib).narrow, "{w}x{h}: centered Library card has room for full subtitle");
-        assert_eq!(books.home_view.notice_rect.x, t.margin, "{w}x{h}: notice full width");
-        assert_eq!(books.home_view.notice_rect.right(), w - t.margin, "{w}x{h}");
-        let cont = books.home_view.continue_rect;
-        let cover = books.home_view.continue_cover;
-        assert!(cont.y >= t.top_bar && cont.bottom() < books.home_view.notice_rect.y, "{w}x{h}");
-        assert!((cont.center().x - w / 2).abs() <= 1, "{w}x{h}: solo Continue centered horizontally");
-        if h > w {
-            assert!(books.home_view.continue_stacked, "{w}x{h}: portrait solo stacks vertically");
-            assert!((cover.center().x - w / 2).abs() <= 1, "{w}x{h}: stacked cover centered");
-            assert!(cover.y > cont.y && cover.bottom() < cont.bottom(), "{w}x{h}: room above and below cover");
-        } else {
-            assert!(!books.home_view.continue_stacked, "{w}x{h}: landscape solo stays side-by-side");
-            assert_eq!(cover, continue_cover_rect(cont), "{w}x{h}");
-        }
-        let expected_fit = if covers::needs_hero(cover.w as u32, cover.h as u32) { Fit::Hero } else { Fit::Cover };
-        assert_eq!(books.home_covers(&t)[0].fit, expected_fit, "{w}x{h}");
-        // Tapping where the stats card would be does nothing.
-        let old_stats = Point::new(w - t.margin - lib.w / 4, lib.center().y);
-        with_cx(&t, screen, |cx| {
-            books.on_gesture(Gesture::Down(old_stats), cx);
-            assert!(matches!(books.on_gesture(Gesture::Tap(old_stats), cx), Action::None), "{w}x{h}");
-        });
-        let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
-    }
-
-    // With nothing in progress and Recent books off, Start reading stays hidden
-    // and Home asks to open a book from Library.
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books =
-        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-    let unopened = index.books.iter().map(|b| library::home::Entry::new(b, &BookState::default()));
-    books.home = Summary::select(unopened);
-    books.refresh(&t);
-    assert!(books.home_view.continue_id.is_none() && books.books.is_empty());
-    assert_eq!(books.home_message(), Some(HomeMessage::OpenLibrary));
-
-    // Turning the switches back on in Settings refreshes Home and reloads stats.
-    let today = crate::stats::Day::today().unwrap();
-    let written = crate::stats::store::StatsSummary {
-        version: 1,
-        date: today.to_string(),
-        today_secs: 15 * 60,
-        week_start: today.monday().to_string(),
-        week_secs: 15 * 60,
-    };
-    std::fs::create_dir_all(crate::stats::store::dir(&root))?;
-    crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
-    assert!(books.home_view.stats_subtitle.is_empty(), "stats file not read while hidden");
-    store.update_settings(|s| (s.home_recent_books, s.home_reading_stats) = (true, true))?;
-    with_cx(&t, screen, |cx| books.on_background(cx));
-    assert!(!books.home_view.stats_card.is_empty());
-    assert_eq!(books.home_view.stats_subtitle, "15 min today");
-    assert!(!books.books.is_empty(), "Start reading returns when Recent books is turned back on");
-
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -570,8 +383,142 @@ fn changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_f
     books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });
     with_cx(&t, screen, |cx| books.on_background(cx));
     assert_eq!(books.library_card_subtitle(), "2 folders · 9 books");
-    assert_eq!(books.library_card_fallback(), "9 books");
+    assert_eq!(books.library_card_fallback(), books.library_card_subtitle());
 
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn carousel_capacity_gestures_context_and_navigation_are_independent() -> anyhow::Result<()> {
+    use crate::store::PaginationSwipe;
+    use crate::ui::gesture::Direction;
+    use crate::ui::layout::ReferenceViewport;
+    let (store, root) = collection_fixture("home-carousel")?;
+    let index = store.library();
+    for (i, b) in index.books.iter().enumerate() {
+        store.save_book(
+            &b.id,
+            &BookState {
+                position: crate::document::Position("saved".into()),
+                last_opened: i as u64 + 1,
+                pinned_at: if i < 4 { 100 + i as u64 } else { 0 },
+                ..Default::default()
+            },
+        )?;
+    }
+    store.rebuild_home_summary(&index)?;
+    let t = Theme::for_dpi(300);
+    for (w, h, count, capacity) in [(1236, 1648, 12, 4), (1648, 1236, 15, 5)] {
+        let screen = Rect::new(0, 0, w, h);
+        let mut books =
+            Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+        assert_eq!(books.books.len(), count);
+        assert_eq!(books.home_view.collection.bounds.total(), Some(3));
+        let featured = books.home_view.continue_id.clone();
+        assert!(!books.books.iter().any(|b| Some(&b.id) == featured.as_ref()));
+        assert_eq!(&books.books[..4].iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), &["3", "2", "1", "0"]);
+        let nav = (books.home_view.home_tab, books.home_view.library_card);
+        let mut all = HashSet::new();
+        let swipe = |books: &mut Books, direction, mode| {
+            store.update_settings(|s| s.pagination_swipe = mode).unwrap();
+            let from = books.home_view.shelf_body.center();
+            with_cx(&t, screen, |cx| {
+                books.on_gesture(Gesture::Down(from), cx);
+                books.on_gesture(
+                    Gesture::Swipe { dir: direction, from, to: Point::new(from.x - 200, from.y - 200) },
+                    cx,
+                );
+            });
+        };
+        for p in 0..3 {
+            assert_eq!(books.grid.page, p);
+            assert_eq!(books.grid.cells().len(), capacity);
+            for (i, _) in books.grid.cells() {
+                assert!(all.insert(books.books[i].id.clone()));
+            }
+            assert_eq!(nav, (books.home_view.home_tab, books.home_view.library_card));
+            swipe(&mut books, Direction::Left, PaginationSwipe::Both);
+        }
+        assert_eq!(books.grid.page, 2, "last-page swipe is consumed without wrapping");
+        swipe(&mut books, Direction::Down, PaginationSwipe::Horizontal);
+        assert_eq!(books.grid.page, 2, "disabled vertical axis is consumed");
+        swipe(&mut books, Direction::Right, PaginationSwipe::Vertical);
+        assert_eq!(books.grid.page, 2, "disabled horizontal axis is consumed");
+        swipe(&mut books, Direction::Down, PaginationSwipe::Vertical);
+        assert_eq!(books.grid.page, 1);
+        assert!(books.reader.is_none() && books.is_home());
+        let point = books.grid.cells()[0].1.center();
+        with_cx(&t, screen, |cx| {
+            books.on_gesture(Gesture::Down(point), cx);
+            books.on_gesture(Gesture::LongPress(point), cx);
+            books.on_gesture(Gesture::End(point), cx);
+        });
+        assert!(books.menu().is_some() && books.reader.is_none());
+        books.overlay = None;
+        let anchor = books.books[books.grid.page * capacity].id.clone();
+        let mut state = RelayoutState::default();
+        books.relayout_state(&mut state);
+        let turned = Rect::new(0, 0, h, w);
+        let mut rotated =
+            Books::with_library(&t, turned, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+        rotated.reopen_after_relayout(&state, &t, None);
+        assert!(rotated.grid.cells().iter().any(|(i, _)| rotated.books[*i].id == anchor));
+        books.reset_home_page();
+        books.refresh(&t);
+        assert_eq!(books.grid.page, 0);
+        if w < h {
+            let v = ReferenceViewport::new(screen);
+            assert_eq!(books.home_view.home_tab, v.rect(109., 435., 70., 44.));
+        }
+        // Partial last pages preserve the normal column pitch and cover size.
+        books.home.books.retain(|e| {
+            !e.can_recent()
+                || e.book.id == "3"
+                || e.book.id == "2"
+                || e.book.id == "1"
+                || e.book.id == "0"
+                || Some(&e.book.id) == featured.as_ref()
+                || e.book.id == "4"
+        });
+        books.refresh(&t);
+        let first_width = books.grid.base_cell_size().0;
+        swipe(&mut books, Direction::Left, PaginationSwipe::Both);
+        assert_eq!(books.grid.base_cell_size().0, first_width);
+        assert!(books.grid.cells().len() <= capacity);
+        books.home_recent_books = false;
+        books.refresh(&t);
+        assert!(books.books.is_empty());
+        assert_eq!(books.home_view.collection.bounds.total(), Some(0));
+        assert_eq!(nav, (books.home_view.home_tab, books.home_view.library_card));
+    }
+    drop(store);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn featured_full_metadata_hydrates_from_snapshot_without_loading_browsing() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("home-full-metadata")?;
+    let mut index = store.library();
+    let book = &mut index.books[0];
+    book.metadata.title = "Complete source title ".repeat(60);
+    book.metadata.subtitle = "Explicit subtitle".into();
+    book.metadata_pending = false;
+    store.save_book(
+        &book.id,
+        &BookState { position: crate::document::Position("a".into()), last_opened: 99, ..Default::default() },
+    )?;
+    store.rebuild_home_summary(&index)?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1236, 1648);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    assert_eq!(books.featured_book().unwrap().metadata.title.chars().count(), 512);
+    with_cx(&t, screen, |cx| books.receive(Snapshot { index: index.clone(), ..Default::default() }, cx));
+    assert_eq!(books.featured_book().unwrap().metadata, index.books[0].metadata);
+    assert!(!books.browsing_ready && books.index.books.is_empty());
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())

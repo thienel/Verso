@@ -50,3 +50,68 @@ pub(super) fn bar_data<'a>(
         unsaved: false,
     }
 }
+
+/// Actual presented context carried back to Home after the durable exit gate.
+/// This is session-only; an unopened/stale layout never supplies page estimates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HomeReading {
+    pub id: String,
+    pub page: usize,
+    pub progress: u32,
+    pub chapter: Option<String>,
+    pub book: [Option<String>; 3],
+    pub chapter_values: [Option<String>; 3],
+}
+impl Reader {
+    pub(crate) fn home_reading(&self) -> Option<HomeReading> {
+        if let Some(closed) = &self.closed_home {
+            return Some(closed.clone());
+        }
+        let page = self.shown.as_ref().filter(|p| p.generation == self.cache.generation)?;
+        if self.bars.pages_stale || self.layout.busy() || self.error.is_some() {
+            return None;
+        }
+        let mut data =
+            bar_data(&self.toc, &self.metadata, &self.page_map, Some(page), self.target, self.pages, &self.bars);
+        // Home never invents a typical-speed estimate.
+        if data.speed_estimated {
+            data.speed = None;
+        }
+        let value = |item| {
+            data.text(item).map(|text| {
+                if text.head.is_empty() {
+                    text.tail
+                } else if text.tail.is_empty() {
+                    text.head
+                } else {
+                    format!("{} · {}", text.head, text.tail)
+                }
+            })
+        };
+        let chapter =
+            reader::chapter(&self.toc, page.number).map(|i| self.toc[i].title.clone()).filter(|s| !s.trim().is_empty());
+        use crate::page_layout::BarItem;
+        Some(HomeReading {
+            id: self.id.clone(),
+            page: page.number,
+            progress: self.bars.progress(page),
+            chapter,
+            book: [
+                value(BarItem::PageTotal),
+                Some(format!(
+                    "{} pages left in book",
+                    self.bars
+                        .hidden
+                        .main_before(self.pages)
+                        .saturating_sub(self.bars.hidden.main_before(page.number + 1))
+                )),
+                value(BarItem::TimeLeftBook),
+            ],
+            chapter_values: [
+                value(BarItem::PageInChapter),
+                value(BarItem::PagesLeft).map(|s| format!("{s} in chapter")),
+                value(BarItem::TimeLeftChapter),
+            ],
+        })
+    }
+}

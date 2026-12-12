@@ -12,6 +12,7 @@ pub use annotations::Resume as NotesResume;
 mod bars;
 mod book_language;
 mod draw;
+pub(crate) use draw::HomeReading;
 mod end;
 mod gesture;
 mod image_viewer;
@@ -222,6 +223,8 @@ pub struct Reader {
     /// snapshot arrives.
     next_book: Option<crate::library::Book>,
     /// What to show once the book closes (`take_leave`).
+    /// Presented Home context retained only after a successful close barrier.
+    closed_home: Option<HomeReading>,
     leave: Leave,
     /// Reading time for the statistics, written at barriers and checkpoints.
     stats: ReadingTracker,
@@ -543,6 +546,7 @@ impl Reader {
             page_status: None,
             next_book: None,
             leave: Leave::Back,
+            closed_home: None,
             stats: ReadingTracker::default(),
             stats_saved: Default::default(),
             stats_turn: Turn::Jump,

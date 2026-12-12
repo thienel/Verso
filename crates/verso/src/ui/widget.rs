@@ -123,6 +123,7 @@ impl<'a> DrawCx<'a> {
 
     /// Dynamic battery icon (proportional fill or charging bolt) + `"82%"`,
     /// left-aligned inside `rect` and clipped to it so it never overflows.
+    #[cfg(test)]
     pub fn battery_indicator(&mut self, rect: Rect) {
         let Some(battery) = self.battery else { return };
         self.battery_with_label(rect, battery, &battery_label(battery));

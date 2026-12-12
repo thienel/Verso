@@ -127,6 +127,7 @@ pub(super) fn synopsis_html(text: &str) -> String {
 
 /// A sheet of paged plain text, e.g. book details or a full folder path.
 pub(crate) struct Details {
+    pub(super) book: Option<super::details::BookDetails>,
     pub(super) sheet: Sheet,
     pub(super) pager: Pager,
     pub(super) pages: Vec<String>,
@@ -152,7 +153,9 @@ impl Details {
             book.path.display(),
             book.error.as_ref().map(|e| format!("\n\nMetadata error: {e}")).unwrap_or_default()
         ) + &reading_stats(state).map(|stats| format!("\n\n{stats}")).unwrap_or_default();
-        Self::from_text(t, screen, "Book details", content)
+        let mut details = Self::from_text(t, screen, "Book details", content);
+        details.book = Some(super::details::BookDetails::new(book, state, screen, t));
+        details
     }
     pub(crate) fn from_text(t: &Theme, screen: Rect, title: &str, content: String) -> Self {
         let sheet = Sheet::open(title, screen.h * 3 / 4, screen, t);
@@ -160,7 +163,7 @@ impl Details {
         let mut pager = Pager::new(1);
         pager.place(Rect::new(area.x, area.bottom() - t.mm(11.0), area.w, t.mm(11.0)), t);
         let text = Rect { h: area.h - t.mm(13.0), ..area };
-        Self { sheet, pager, pages: Vec::new(), content, text }
+        Self { sheet, pager, pages: Vec::new(), content, text, book: None }
     }
     pub(crate) fn draw(&mut self, cx: &mut DrawCx) {
         if self.pages.is_empty() {
@@ -176,6 +179,9 @@ impl Details {
     }
     /// True when the sheet should close.
     pub(crate) fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
+        if self.book.is_some() {
+            return self.book_gesture(g, cx);
+        }
         if self.sheet.on_gesture(g) {
             return true;
         }
@@ -190,6 +196,18 @@ impl Details {
         false
     }
     pub(crate) fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        if let Some(book) = &mut self.book {
+            let action = if key.step() > 0 {
+                crate::ui::widgets::pager::collection::Navigation::Next
+            } else {
+                crate::ui::widgets::pager::collection::Navigation::Previous
+            };
+            if let Some(ticket) = book.collection.navigate(action) {
+                book.collection.accept(ticket);
+                cx.redraw();
+            }
+            return;
+        }
         if self.pager.on_key(key).is_some() {
             refresh_sheet_page(self.sheet.rect(), cx);
         }
