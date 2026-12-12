@@ -109,7 +109,9 @@ fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Resul
     r.pages = 40;
     r.layout = LayoutState::Idle { trying: false };
     let start = Instant::now();
-    let unix = crate::update::unix_now();
+    // This scenario tests eligibility, not midnight splitting (covered by the
+    // tracker tests). A virtual 120 seconds must not cross the host's midnight.
+    let unix = crate::stats::Day::parse("2026-12-01").unwrap().start(0) + 9 * 3600;
     let moment = |secs: u64| Moment { mono: start + Duration::from_secs(secs), unix: unix + secs };
     let close_menu = |r: &mut Reader| r.overlay = Overlay::None;
     at(start, &theme, |cx| r.receive(Reply::Page(text_page(0)), cx));
