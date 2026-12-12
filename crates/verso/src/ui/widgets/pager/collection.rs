@@ -209,6 +209,47 @@ impl Collection {
 mod tests {
     use super::*;
     #[test]
+    fn home_library_shelf_nested_and_picker_owners_keep_independent_pages_and_tickets() {
+        use super::super::gesture::{Outcome, PaginationGesture, Step};
+        use crate::{
+            geom::{Point, Rect},
+            store::PaginationSwipe,
+            ui::gesture::{Direction, Gesture},
+        };
+        // Recent books, main Library, Empty folders, nested collection, picker.
+        let mut panes: Vec<_> = (1..=5).map(|key| Collection::new(key, 4, Bounds::Known(8), 2)).collect();
+        panes[0].open();
+        let main_ticket = panes[1].navigate(Navigation::Next).unwrap();
+        assert!(!panes[2].accept(main_ticket), "one pane cannot accept another pane's work");
+        assert!(panes[1].accept(main_ticket));
+        let mut gesture = PaginationGesture::default();
+        let body = Rect::new(0, 0, 100, 100);
+        let owner = panes[2].gesture_owner(body);
+        let point = Point::new(50, 50);
+        gesture.on_gesture(&Gesture::Down(point), owner, PaginationSwipe::Both);
+        let action = gesture.on_gesture(
+            &Gesture::Swipe { dir: Direction::Up, from: point, to: Point::new(50, -10) },
+            owner,
+            PaginationSwipe::Both,
+        );
+        assert_eq!(action, Outcome::Navigate(Step::Next));
+        let ticket = panes[2].navigate(Navigation::Next).unwrap();
+        assert!(panes[2].accept(ticket));
+        assert_eq!(panes.iter().map(|p| p.displayed).collect::<Vec<_>>(), [2, 3, 3, 2, 2]);
+        assert_eq!(panes[0].origin, Some(2));
+        // A modal or expanded pagination control takes precedence over bodies.
+        gesture.on_gesture(&Gesture::Down(point), owner, PaginationSwipe::Both);
+        gesture.cancel();
+        assert_eq!(
+            gesture.on_gesture(
+                &Gesture::Swipe { dir: Direction::Left, from: point, to: point },
+                owner,
+                PaginationSwipe::Both
+            ),
+            Outcome::Ignored
+        );
+    }
+    #[test]
     fn slider_stops_and_stale_async_replies_use_virtual_time() {
         let now = Instant::now();
         let mut c = Collection::new(1, 6, Bounds::Known(1200), 12);

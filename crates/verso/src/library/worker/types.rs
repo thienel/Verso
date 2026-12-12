@@ -17,11 +17,14 @@ pub struct Status {
     /// The newest [`Worker::rescan`] the current or last pass covers: a pass
     /// that ends before an asked rescan starts doesn't announce it.
     pub rescan: u64,
+    /// Mutation revision belonging to this status. Match with Snapshot before
+    /// claiming complete knowledge across the independent mailboxes.
+    pub revision: u64,
 }
 impl Default for Status {
     /// Matches the UI's initial state: a launch always starts with a pass.
     fn default() -> Self {
-        Self { scanning: true, working: true, errors: Vec::new(), missing: Vec::new(), rescan: 0 }
+        Self { scanning: true, working: true, errors: Vec::new(), missing: Vec::new(), rescan: 0, revision: 0 }
     }
 }
 /// A changed library index. `partial` marks a scan checkpoint whose metadata or
@@ -31,6 +34,8 @@ pub struct Snapshot {
     pub index: LibraryIndex,
     pub partial: bool,
     pub revision: u64,
+    /// Completed/requested rescan represented by this publication.
+    pub rescan: u64,
     /// The Collections hierarchy of `index`, built here instead of on the UI
     /// thread, with the folder list it was built for.
     pub collections: Option<(Vec<PathBuf>, Arc<Collections>)>,
@@ -40,6 +45,54 @@ pub struct Snapshot {
     /// The index as saved before this launch, unchanged. The first pass
     /// publishes it so browsing needn't read `library.json` on the UI thread.
     pub cached: bool,
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // I4.6.B/C/F consumers
+impl Snapshot {
+    /// Evaluate with the consumer's current roots/rules and scan status.
+    /// Cover failures remain available separately in Status::errors; callers
+    /// making an all-finished claim must also verify every reading-state read.
+    pub fn knowledge(&self, roots: &[PathBuf], text: TextFiles, status: &Status) -> Knowledge {
+        if self.cached || self.index.scan_scope.as_ref() != Some(&super::super::home::LibraryScope::new(roots, text)) {
+            return Knowledge::Cached;
+        }
+        if self.partial
+            || !self.index.scan_complete
+            || status.scanning
+            || self.revision != status.revision
+            || self.rescan != status.rescan
+        {
+            return Knowledge::Partial;
+        }
+        if !self.index.uncertain_paths.is_empty()
+            || !status.missing.is_empty()
+            || !status.errors.is_empty()
+            || self.index.books.iter().any(|b| b.available && (b.metadata_pending || b.error.is_some()))
+        {
+            return Knowledge::Unavailable;
+        }
+        Knowledge::Complete
+    }
+
+    /// Direct physical children with verified zero recursive supported books.
+    /// Use only a hierarchy shipped with this snapshot, never one from another
+    /// index revision. Partial/cached knowledge cannot establish emptiness.
+    pub fn empty_children(
+        &self,
+        folder: Option<&Path>,
+        roots: &[PathBuf],
+        text: TextFiles,
+        status: &Status,
+    ) -> Vec<PathBuf> {
+        if self.knowledge(roots, text, status) != Knowledge::Complete {
+            return Vec::new();
+        }
+        let Some((built_for, tree)) = &self.collections else { return Vec::new() };
+        if built_for != roots {
+            return Vec::new();
+        }
+        tree.children(folder).into_iter().filter(|p| tree.folders[p].count == 0).collect()
+    }
 }
 /// Above this many uncached books, one directory listing replaces failed opens
 /// of books never read; below it, single reads are cheaper.

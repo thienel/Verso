@@ -104,7 +104,9 @@ Verso opens on **Home**:
   books over Wi-Fi** and **Choose folders**.
 - **Notice bar:** a bar above the bottom cards tells you when an update is
   available, or when Verso saved a crash report after an unexpected exit.
-- **Library card:** opens the folder browser.
+- **Library card:** returns to the saved browsing location on its first page.
+  Back inside a collection restores the parent's page; changing Browse by starts
+  the new view on its first page.
 
 ### Reading stats
 
@@ -157,8 +159,9 @@ time the Kindle wakes.
 
 A library folder without any books in it still shows in Library, marked
 **No books**. This happens when it's empty or holds only files Verso doesn't
-read, such as Kindle books. Inside a library folder, a subfolder that holds
-only such files is hidden.
+read, such as Kindle books. Subfolders containing only such files also remain
+available in the folder browser. Their supported-book count does not mean they
+contain no files.
 
 - **Ordering:** subfolders come first, by name, including empty ones. Books
   follow. The **Sort** button, here and in Search, offers:

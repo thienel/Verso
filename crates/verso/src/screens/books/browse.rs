@@ -220,7 +220,7 @@ impl Books {
             _ => "No books.".into(),
         }
     }
-    /// Goes to the top of `browse`, keeping each place's page.
+    /// Goes to the top of `browse` on page one; nested parent pages stay independent.
     pub(super) fn set_browse(&mut self, browse: Browse, cx: &mut EventCx) {
         if browse == self.navigation.browse && self.is_top_level() {
             return;
@@ -234,6 +234,7 @@ impl Books {
         if browse == Browse::Folders {
             self.navigation.folder = self.collections.single_root(&self.roots).map(std::path::Path::to_owned);
         }
+        self.navigation.reset_page();
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
         self.sync_scanning_dots(cx.now);

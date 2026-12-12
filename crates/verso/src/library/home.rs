@@ -8,9 +8,9 @@ use std::path::PathBuf;
 
 /// Maximum number of books a reader can pin to Home's Recent books row.
 pub const MAX_PINNED: usize = 4;
-/// Five recent candidates allow four recents even when the featured book is one
+/// Six recent candidates allow five landscape recents even when the featured book is one
 /// of them. One additional eligible resume candidate handles older unfinished books.
-pub const RECENT_CANDIDATES: usize = 5;
+pub const RECENT_CANDIDATES: usize = 6;
 /// Never-opened books kept while Home has no recents: two rows of four.
 pub const SHELF: usize = 8;
 /// One resume book plus either the recents or the shelf.
@@ -65,6 +65,7 @@ impl Entry {
         book.metadata.subjects.clear();
         book.metadata.title = book.metadata.title.chars().take(512).collect();
         book.metadata.authors = book.metadata.authors.chars().take(512).collect();
+        book.metadata.subtitle = book.metadata.subtitle.chars().take(512).collect();
         // Only whether there is one.
         book.error = book.error.map(|_| String::new());
         Self { book, status: state.into() }
@@ -159,7 +160,7 @@ fn resume_of(books: &[Entry]) -> Option<&Entry> {
         .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
 }
 impl Summary {
-    pub const VERSION: u32 = 7;
+    pub const VERSION: u32 = 8;
     pub fn set_library_counts(&mut self, (roots, folders, books): (usize, usize, usize)) {
         self.library_root_count = roots;
         self.library_folders = folders;
@@ -192,7 +193,7 @@ impl Summary {
         self.books
             .iter()
             .filter(|entry| entry.can_recent() && Some(&entry.book.id) != featured)
-            .take(limit.min(4))
+            .take(limit.min(5))
             .collect()
     }
     /// Books to start with, newest first: only while there are no recents.
@@ -268,6 +269,7 @@ mod tests {
         assert_eq!(summary.books.len(), RECENT_CANDIDATES + 1);
         assert_eq!(summary.resume().unwrap().book.id, "0");
         assert_eq!(summary.recents(4).iter().map(|e| e.book.id.as_str()).collect::<Vec<_>>(), ["29", "27", "26", "25"]);
+        assert_eq!(summary.recents(5).len(), 5, "landscape retains five after featured exclusion");
         assert!(summary.books.iter().any(|e| e.book.id == "24"), "re-reading finished book stays eligible");
         assert!(!summary.books.iter().any(|e| e.book.id == "23"), "finished book is excluded from recents");
         assert!(!summary.books.iter().any(|e| e.book.id == "19"), "hidden book is excluded from recents");

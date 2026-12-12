@@ -329,6 +329,11 @@ mod tests {
         assert!(store.home_summary().is_none());
         store.rebuild_home_summary(&index)?;
         let mut old = store.home_summary().unwrap();
+        old.version = 7;
+        atomic(&root.join("home.json"), &old)?;
+        assert!(store.home_summary().is_none(), "old four-recent summaries rebuild from authoritative states");
+        store.rebuild_home_summary(&index)?;
+        let mut old = store.home_summary().unwrap();
         old.version += 1;
         atomic(&root.join("home.json"), &old)?;
         assert!(store.home_summary().is_none());

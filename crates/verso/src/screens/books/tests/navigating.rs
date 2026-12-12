@@ -5,6 +5,30 @@ use super::*;
 use crate::screens::books::opening::load_states;
 
 #[test]
+fn home_entry_resets_current_page_and_preserves_folder_and_parent_page() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("a08-home-entry")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let parent = PathBuf::from("/books/Fiction");
+    let folder = parent.join("Nested");
+    books.navigation.folder = Some(folder.clone());
+    books.navigation.folder_pages.insert(parent.clone(), 3);
+    books.refresh(&t);
+    with_cx(&t, screen, |cx| {
+        books.go_to_page(1, cx);
+        books.open_home(cx);
+        books.open_library(cx);
+    });
+    assert_eq!(books.navigation.folder, Some(folder));
+    assert_eq!(books.pager.page, 0);
+    assert_eq!(books.navigation.folder_pages.get(&parent), Some(&3));
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn top_drawer_opens_from_the_battery_only_in_normal_home_and_library_states() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("top-drawer")?;
     let t = Theme::for_dpi(300);
@@ -532,7 +556,7 @@ fn collections_share_state_and_restore_folder_pages_after_reader_and_restart() -
         let p = books.grid.cells()[0].1.center();
         tap(&mut books, p, cx);
         assert_eq!(books.pager.page, 1, "Back and reenter retain the folder page");
-        // Home icon returns to Home, and Library card reopens the exact folder and page.
+        // A08: Home → Library keeps the folder but resets its current page.
         let home_btn = books.home_action.rect().center();
         tap(&mut books, home_btn, cx);
         assert!(books.is_home());
@@ -540,7 +564,7 @@ fn collections_share_state_and_restore_folder_pages_after_reader_and_restart() -
         tap(&mut books, card, cx);
         assert!(!books.is_home());
         assert_eq!(books.navigation.folder, Some("/books/Fiction/Nested".into()));
-        assert_eq!(books.pager.page, 1);
+        assert_eq!(books.pager.page, 0);
         books.after_present();
         books.navigation_writer.flush().unwrap();
         // Reader settings saves cannot overwrite library navigation.

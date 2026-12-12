@@ -451,6 +451,7 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
         version: crate::library::LibraryIndex::VERSION,
         books: [books.clone(), vec![elsewhere]].concat(),
         empty_folders: vec![],
+        ..Default::default()
     };
     r.store.save_library(&index).unwrap();
     r.book_path = Some(folder.join("Book 2.epub"));

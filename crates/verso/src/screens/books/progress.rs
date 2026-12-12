@@ -5,7 +5,9 @@
 //! Both views lay their bars out here. A bar stays inside the cover cell or
 //! row that is already drawn, so it needs no refresh hint of its own.
 use crate::geom::Rect;
-use crate::store::{BookState, ProgressStyle, Settings};
+#[cfg(test)]
+use crate::store::BookState;
+use crate::store::ProgressStyle;
 use crate::ui::theme::{INK, INK3, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 
@@ -20,39 +22,7 @@ const MIN_MM: f32 = 3.0;
 /// a book is added and look the same on every Kindle.
 const FULL_LENGTH: u64 = 1_000_000;
 
-/// The bars' settings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Look {
-    pub style: ProgressStyle,
-    pub by_length: bool,
-}
-
-impl Look {
-    pub(super) fn of(s: &Settings) -> Self {
-        Self { style: s.library_progress_style, by_length: s.library_progress_by_length }
-    }
-}
-
-/// How much of a bar is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Fill {
-    /// In 1/10000ths; 0 for an unopened book's track.
-    Read(u32),
-    /// Finished and not being re-read: the whole bar.
-    Done,
-}
-
-impl Fill {
-    /// None draws no bar: an unopened book shows its track only by length,
-    /// where it tells how long the book is.
-    pub(super) fn of(state: Option<&BookState>, look: Look) -> Option<Self> {
-        match state {
-            Some(s) if s.done() => Some(Self::Done),
-            Some(s) if !s.position.0.is_empty() => Some(Self::Read(s.progress.min(10000))),
-            _ => look.by_length.then_some(Self::Read(0)),
-        }
-    }
-}
+pub(super) use crate::library::presentation::{ProgressFill as Fill, ProgressLook as Look};
 
 /// The bar's height in pixels: at least 2.
 pub(super) fn height(t: &Theme) -> i32 {

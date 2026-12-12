@@ -259,8 +259,17 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
         if !identifier.is_empty() {
             result.identifier = text(meta.all("identifier").find(|n| n.attr("id") == identifier));
         }
-        result.title = text(meta.find("title"));
-        result.title_sort = title_sort(meta);
+        // Only EPUB 3 title-type refinements establish a source subtitle;
+        // another title may instead be a translation or an alternate title.
+        let title_type = |title: &Node| refinement(meta, title.attr("id"), "title-type");
+        let subtitle = meta.all("title").find(|title| title_type(title) == "subtitle");
+        let main = meta
+            .all("title")
+            .find(|title| title_type(title) == "main")
+            .or_else(|| meta.all("title").find(|title| title_type(title) != "subtitle"));
+        result.title = text(main);
+        result.subtitle = text(subtitle);
+        result.title_sort = title_sort(meta, main);
         result.authors =
             meta.all("creator").map(|n| text(Some(n))).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
         result.language = text(meta.find("language"));
@@ -541,9 +550,9 @@ fn series(meta: &Node) -> (String, String) {
         .unwrap_or_default()
 }
 
-/// The first title's `file-as` name, else calibre's `calibre:title_sort`.
-fn title_sort(meta: &Node) -> String {
-    let file_as = meta.find("title").map(|title| file_as(meta, title)).unwrap_or_default();
+/// The selected main title's `file-as`, else calibre's `calibre:title_sort`.
+fn title_sort(meta: &Node, title: Option<&Node>) -> String {
+    let file_as = title.map(|title| file_as(meta, title)).unwrap_or_default();
     if !file_as.is_empty() {
         return file_as;
     }
@@ -784,6 +793,12 @@ pub(crate) mod tests {
             read(&path)
         };
         let fields = |m: Metadata| (m.series, m.series_index, m.author_sort);
+        let m = read_opf(
+            r##"<dc:title id="sub">A Subtitle</dc:title><dc:title id="main" opf:file-as="Main, The">The Main: A Subtitle</dc:title><meta refines="#sub" property="title-type">subtitle</meta><meta refines="#main" property="title-type">main</meta>"##,
+        )?;
+        assert_eq!((&*m.title, &*m.subtitle, &*m.title_sort), ("The Main: A Subtitle", "A Subtitle", "Main, The"));
+        let m = read_opf("<dc:title>Original</dc:title><dc:title>Translation</dc:title>")?;
+        assert_eq!((&*m.title, &*m.subtitle), ("Original", ""));
         // calibre, with EPUB 2's file-as attribute on the first creator.
         let m = read_opf(
             r#"<dc:creator opf:file-as="Sanderson, Brandon">Brandon Sanderson</dc:creator><dc:creator opf:file-as="Other">Other</dc:creator><meta name="calibre:series" content="Mistborn"/><meta name="calibre:series_index" content="3.0"/>"#,

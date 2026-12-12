@@ -735,6 +735,7 @@ fn manual_refresh_triggers_rescan_and_toasts_on_completion() -> anyhow::Result<(
         errors: Vec::new(),
         missing: Vec::new(),
         rescan: asked - 1,
+        ..Default::default()
     });
     with_cx(&t, screen, |cx| {
         books.on_background(cx);
@@ -803,6 +804,7 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
             errors,
             missing,
             rescan: 1,
+            ..Default::default()
         });
         with_cx(&t, screen, |cx| {
             books.on_background(cx);

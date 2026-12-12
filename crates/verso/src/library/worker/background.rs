@@ -265,6 +265,7 @@ impl Background {
                         index: checkpoint.clone(),
                         partial: true,
                         revision: self.revision,
+                        rescan: self.status.rescan,
                         collections: Some((roots.clone(), collections)),
                         groups: Some(groups),
                         cached: false,
@@ -308,6 +309,9 @@ impl Background {
         }
         self.save(&mut errors, "library");
         self.channel.scanned(&self.roots);
+        // Even an unchanged scan must replace an older/cached publication:
+        // status and index consumers match their rescan/revision stamps.
+        self.unpublished = true;
         self.publish();
         self.set_status(false, true, &errors);
         if let Some(request) = self.channel.take_warm_request() {
@@ -504,6 +508,8 @@ impl Background {
             let mut state = self.channel.lock();
             state.applied_revision = state.applied_revision.max(self.revision);
         }
+        let errors = self.status.errors.clone();
+        self.set_status(self.status.scanning, self.status.working, &errors);
         self.channel.notify_applied();
     }
     /// Records a displayed content change.
@@ -540,6 +546,7 @@ impl Background {
                 index: self.index.clone(),
                 partial: false,
                 revision: self.revision,
+                rescan: self.status.rescan,
                 collections: Some((self.roots.clone(), collections)),
                 groups: Some(groups),
                 cached: !changed && !self.published,
@@ -562,11 +569,19 @@ impl Background {
             && self.status.working == working
             && self.status.errors == errors
             && self.status.missing == self.missing
+            && self.status.revision == self.revision
         {
             return;
         }
         let missing = self.missing.clone();
-        self.status = Status { scanning, working, errors: errors.to_vec(), missing, rescan: self.status.rescan };
+        self.status = Status {
+            scanning,
+            working,
+            errors: errors.to_vec(),
+            missing,
+            rescan: self.status.rescan,
+            revision: self.revision,
+        };
         self.channel.status(self.status.clone());
     }
 

@@ -22,6 +22,7 @@ pub mod groups;
 pub mod home;
 pub mod language;
 pub mod pdf;
+pub mod presentation;
 pub mod previews;
 pub mod search;
 pub mod sleep;
@@ -53,6 +54,10 @@ pub struct Stamp {
 pub struct Metadata {
     pub identifier: String,
     pub title: String,
+    /// Explicit source subtitle, when the format supplies one. Presentation
+    /// splitting never writes back here or changes search/sort title metadata.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub subtitle: String,
     /// The title's sort name (`Hobbit, The`) from the book's metadata;
     /// empty when it has none (and in records older than metadata version 5).
     /// Only sorting reads it: titles are shown and searched as written.
@@ -93,7 +98,7 @@ pub struct Metadata {
 }
 impl Metadata {
     /// Bumped when `read_metadata` learns a field or changes parsing.
-    pub const VERSION: u32 = 6;
+    pub const VERSION: u32 = 7;
 
     /// `Mistborn · Book 3`, `Mistborn` without a number, `None` without a series.
     pub fn series_label(&self) -> Option<String> {
@@ -234,7 +239,21 @@ pub struct LibraryIndex {
     pub version: u32,
     pub books: Vec<Book>,
     #[serde(default)]
+    /// Observed physical directories, including unsupported-only directories.
+    /// The legacy field name is retained for cache compatibility. Recursive
+    /// counts in Collections decide the main collection versus empty shelf;
+    /// this inventory alone is never proof of emptiness.
     pub empty_folders: Vec<PathBuf>,
+    /// Roots/rules actually enumerated, absent in older cached indexes.
+    #[serde(default)]
+    pub scan_scope: Option<home::LibraryScope>,
+    /// False in enumeration/metadata checkpoints and older indexes.
+    #[serde(default)]
+    pub scan_complete: bool,
+    /// Unreadable directories or entries. Retained books are stale evidence,
+    /// never proof of an empty subtree or a complete Library universe.
+    #[serde(default)]
+    pub uncertain_paths: Vec<PathBuf>,
 }
 
 impl LibraryIndex {
@@ -249,10 +268,14 @@ impl LibraryIndex {
         for folder in &mut self.empty_folders {
             rewrite_path(folder, from, to);
         }
+        for path in &mut self.uncertain_paths {
+            rewrite_path(path, from, to);
+        }
     }
     pub fn remove_path(&mut self, path: &std::path::Path) {
         self.books.retain(|b| !b.path.starts_with(path));
         self.empty_folders.retain(|p| !p.starts_with(path));
+        self.uncertain_paths.retain(|p| !p.starts_with(path));
     }
     pub fn add_empty_folder(&mut self, path: PathBuf) {
         // A new child means its parent is no longer literally empty.
@@ -350,7 +373,14 @@ impl LibraryIndex {
 }
 impl Default for LibraryIndex {
     fn default() -> Self {
-        Self { version: Self::VERSION, books: Vec::new(), empty_folders: Vec::new() }
+        Self {
+            version: Self::VERSION,
+            books: Vec::new(),
+            empty_folders: Vec::new(),
+            scan_scope: None,
+            scan_complete: false,
+            uncertain_paths: Vec::new(),
+        }
     }
 }
 
