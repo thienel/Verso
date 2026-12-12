@@ -124,6 +124,11 @@ impl Pages {
         }
     }
     pub fn text(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) {
+        if *input == crate::platform::TextInput::Dismiss && !self.widget.editing() && self.collection.expanded {
+            self.intent(Intent::Collapse, cx);
+            cx.redraw();
+            return;
+        }
         if let Some(i) = self.widget.input(input, &self.collection) {
             self.intent(i, cx);
             cx.redraw();
