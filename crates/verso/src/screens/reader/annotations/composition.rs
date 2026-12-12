@@ -16,14 +16,31 @@ impl View {
             Family::Sans
         })
     }
+    fn row_content(&self, a: &Annotation) -> String {
+        if a.kind == Kind::Highlight { format!("“{}”", a.quotation) } else { bookmark_label(&a.quotation) }
+    }
+    fn row_heights(&self, cx: &mut DrawCx, a: &Annotation) -> (i32, i32) {
+        let t = &self.theme;
+        let width = self.list_rect.w - t.px(48.);
+        let quote = self.style(13., true).leading(18. / 13.);
+        let note = self.style(11.5, false).leading(15. / 11.5);
+        let q = cx.text.line_starts(&self.row_content(a), quote, width).len().min(if a.kind == Kind::Bookmark {
+            1
+        } else {
+            3
+        }) as i32;
+        let n = a
+            .note
+            .as_ref()
+            .filter(|s| !self.subset && !s.is_empty())
+            .map_or(0, |s| cx.text.line_starts(s, note, width).len().min(2)) as i32;
+        (q * quote.line_height() as i32, n * note.line_height() as i32)
+    }
     pub(super) fn paginate_rows(&mut self, cx: &mut DrawCx, state: &State) {
         if self.measured {
             return;
         }
         let t = &self.theme;
-        let width = self.list_rect.w - t.px(50.);
-        let quote = self.style(13., true).leading(18. / 13.);
-        let note = self.style(11.5, false).leading(15. / 11.5);
         let anchor = self
             .list_anchor
             .as_ref()
@@ -34,16 +51,8 @@ impl View {
         let mut used = 0;
         for &i in &self.ids {
             let Some(a) = state.visible_records().get(i) else { continue };
-            let q = cx.text.measure(&a.quotation, quote, Some(width as f32)).1.ceil() as i32;
-            let n = a
-                .note
-                .as_ref()
-                .filter(|_| !self.subset)
-                .map_or(0, |s| cx.text.measure(s, note, Some(width as f32)).1.ceil() as i32);
-            let h = (t.px(14. + 14. + 3.)
-                + q.min(t.px(if a.kind == Kind::Bookmark { 18. } else { 54. }))
-                + if n > 0 { t.px(3.) + n.min(t.px(30.)) } else { 0 })
-            .max(t.px(56.));
+            let (q, n) = self.row_heights(cx, a);
+            let h = (t.px(31.) + q + if n > 0 { t.px(3.) + n } else { 0 }).max(t.px(56.));
             if used + h > self.list_rect.h && !self.row_pages.last().unwrap().is_empty() {
                 self.row_pages.push(vec![]);
                 used = 0;
@@ -187,7 +196,7 @@ impl View {
                 let r = Rect::new(self.list_rect.x, y, self.list_rect.w, h);
                 self.rows.push((i, r));
                 let x = r.x + t.px(16.);
-                let width = r.w - t.px(44.);
+                let width = r.w - t.px(48.);
                 let mut meta =
                     vec![if a.kind == Kind::Highlight { "Highlight".to_string() } else { "Bookmark".to_string() }];
                 if !a.chapter.trim().is_empty() {
@@ -209,17 +218,28 @@ impl View {
                 cx.line(
                     &meta.join(" · "),
                     self.style(11., false).gray(SECONDARY),
-                    Rect::new(x + t.px(19.), y + t.px(7.), width - t.px(19.), t.px(14.)),
+                    Rect::new(
+                        x + t.px(19.),
+                        y + t.px(7.),
+                        width - t.px(19.) - if a.note.is_some() && !self.subset { t.px(50.) } else { 0 },
+                        t.px(14.),
+                    ),
                     HAlign::Left,
                 );
+                if a.note.is_some() && !self.subset {
+                    let nr = Rect::new(x + width - t.px(43.), y + t.px(7.), t.px(43.), t.px(14.));
+                    cx.icon(Icon::SelectionNote, Rect::new(nr.x, nr.y, t.px(12.), nr.h), t.px(12.), SECONDARY);
+                    cx.line(
+                        "Note",
+                        self.style(11., false).gray(SECONDARY),
+                        Rect::new(nr.x + t.px(16.), nr.y, nr.w - t.px(16.), nr.h),
+                        HAlign::Left,
+                    );
+                }
                 let qy = y + t.px(24.);
-                let qh = (h - t.px(31.) - if a.note.is_some() && !self.subset { t.px(33.) } else { 0 }).max(t.px(18.));
+                let (qh, nh) = self.row_heights(cx, a);
                 cx.paragraph(
-                    &if a.kind == Kind::Highlight {
-                        format!("“{}”", a.quotation)
-                    } else {
-                        bookmark_label(&a.quotation)
-                    },
+                    &self.row_content(a),
                     self.style(13., true).leading(18. / 13.),
                     Rect::new(x, qy, width, qh),
                     HAlign::Left,
@@ -230,7 +250,7 @@ impl View {
                     cx.paragraph(
                         note,
                         self.style(11.5, false).leading(15. / 11.5).gray(SECONDARY),
-                        Rect::new(x, qy + qh + t.px(3.), width, t.px(30.)),
+                        Rect::new(x, qy + qh + t.px(3.), width, nh),
                         HAlign::Left,
                     );
                 }
