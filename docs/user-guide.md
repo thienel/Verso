@@ -84,8 +84,8 @@ asleep.
 
 Verso opens on **Home**. Tap the clock to open the Top Drawer. Search,
 Reading stats, screen Refresh and Quit follow on the right. Screen Refresh redraws
-the current surface; use Library preferences to rescan files. Settings and Wi-Fi
-transfer are available through the Top Drawer.
+the current surface. Verso scans at startup and checks again on wake and after
+Library changes. Settings and Wi-Fi transfer are available through the Top Drawer.
 
 The featured book is the available unfinished or rereading book you opened most
 recently. Its title and subtitle use source metadata without changing the Library
@@ -167,8 +167,7 @@ If a library folder is renamed, moved or deleted, for example from a
 computer, Verso can no longer find it. When that leaves your library empty,
 Home and Library say so and show **Choose folders**, so you can pick your
 library folders again. You can't make new folders inside the missing one. If
-the folder comes back, tap **Refresh**. Verso also looks for it again each
-time the Kindle wakes.
+the folder comes back, Verso looks for it again the next time the Kindle wakes.
 
 A library folder without any books in it still shows in Library, marked
 **No books**. This happens when it's empty or holds only files Verso doesn't
