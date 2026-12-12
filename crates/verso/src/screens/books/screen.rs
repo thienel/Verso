@@ -6,6 +6,7 @@ impl Books {
     /// Library folder header subtitle: `paste_reason()` whenever Paste is
     /// disabled, otherwise `"Scanning…"` or the smart folder/book count
     /// (counting all books in this folder and its subfolders).
+    #[cfg(test)]
     pub(super) fn library_subtitle(&self) -> String {
         if let Some(reason) = self.paste_reason() {
             reason.to_owned()
@@ -159,11 +160,14 @@ impl Screen for Books {
             self.draw_home(cx);
         } else {
             let paste_enabled = self.paste_reason().is_none();
+            self.draw_books_top(cx);
+            let all_selected = self
+                .selection
+                .as_ref()
+                .is_some_and(|s| !s.items.is_empty() && s.items.len() == self.selectable().len());
             if let Some(selection) = &mut self.selection {
                 selection.paste.enabled = paste_enabled;
-                selection.draw(cx);
-            } else {
-                self.draw_books_top(cx);
+                selection.all.label = if all_selected { "Clear all" } else { "Select all" }.into();
             }
             if self.search.is_some() {
                 self.draw_library_search(cx);
@@ -173,17 +177,41 @@ impl Screen for Books {
                 self.browsing.overflow.draw(cx);
             }
             if !self.is_home() && self.search.is_none() {
-                if !self.is_top_level() {
+                if !self.is_top_level() && (self.selection.is_none() || self.carrying()) {
                     self.back.draw(cx);
                 }
-                self.draw_browse(cx);
-                if self.carrying() || self.selection.is_some() {
-                    cx.line(&self.library_subtitle(), t.small, self.path_rect, HAlign::Left);
+                if self.carrying() {
+                    let count = self.selection.as_ref().map_or(0, |s| s.items.len());
+                    let path = self.navigation.folder.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                    cx.line(
+                        &self.browse_title(),
+                        t.text(crate::ui::theme::TypeRole::ScreenTitle),
+                        Rect { y: self.path_rect.y + t.px(4.), h: t.px(24.), ..self.path_rect },
+                        HAlign::Left,
+                    );
+                    cx.line(
+                        &format!("{count} carried · {path}"),
+                        t.small,
+                        Rect { y: self.path_rect.y + t.px(28.), h: t.px(14.), ..self.path_rect },
+                        HAlign::Left,
+                    );
+                } else if self.selection.is_none() {
+                    self.draw_browse(cx);
+                } else {
+                    let v = crate::ui::layout::ReferenceViewport::new(self.screen);
+                    cx.line(
+                        &self.browse_title(),
+                        t.text(crate::ui::theme::TypeRole::ScreenTitle),
+                        v.rect(15., 51., if self.screen.w > self.screen.h { 408. } else { 330. }, 24.),
+                        HAlign::Left,
+                    );
                 }
                 if self.show_sort() {
                     self.sort_button.draw(cx);
                 }
-                self.browsing.overflow.draw(cx);
+                if self.selection.is_none() || self.carrying() {
+                    self.browsing.overflow.draw(cx);
+                }
             }
             if self.is_home() {
                 self.draw_continue(cx);
@@ -376,6 +404,9 @@ impl Screen for Books {
         }
         if !self.is_home() {
             self.draw_browsing_panes(cx);
+            if let Some(selection) = &mut self.selection {
+                selection.draw(cx);
+            }
         }
         match &mut self.overlay {
             Some(
@@ -625,6 +656,7 @@ impl Screen for Books {
         cx.toast("Book was removed", None);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
+        self.probe_destination();
         if let Some(e) = self.navigation_writer.errors().last() {
             self.navigation_failed(e);
         }
@@ -739,6 +771,7 @@ impl Screen for Books {
             }
             self.errors = status.errors;
         }
+        self.finish_name_save(cx);
         self.redraw_home_status(cx);
         if let Some(snapshot) = self.library.take() {
             self.receive(snapshot, cx);
@@ -824,7 +857,7 @@ impl Screen for Books {
     }
     /// Plain reading, or Home or Library with nothing open over them.
     fn can_relayout(&self) -> bool {
-        self.reader.as_ref().is_none_or(|r| r.can_relayout())
+        !self.pasting() && self.pending_deletes.is_empty() && self.reader.as_ref().is_none_or(|r| r.can_relayout())
     }
     fn can_auto_turn(&self) -> bool {
         match &self.reader {
@@ -873,6 +906,22 @@ impl Screen for Books {
                 "temporary_reveal":self.browsing.saved_navigation.is_some(),"scanning":self.scanning,"fit_error":self.browsing.main.pagination.fit_error,
             });
         }
+        if let Some(selection) = &self.selection {
+            state["management"] = serde_json::json!({"selected":selection.items.len(),"carrying":selection.carrying,
+                "all":rect(selection.all.rect()),"move":rect(selection.move_items.rect()),"delete":rect(selection.delete.rect()),"cancel":rect(selection.cancel.rect()),"paste":rect(selection.paste.rect()),"paste_reason":self.paste_reason(),"pending":self.pending_deletes.len(),"items":selection.items.iter().map(|t|format!("{t:?}")).collect::<Vec<_>>()});
+        }
+        if let Some(Overlay::Menu(Target::Folder(path), menu)) = &self.overlay {
+            state["folder_menu"] = serde_json::json!({"path":path,"panel":rect(menu.rect()),"page":menu.page(),"actions":menu.items.iter().zip(menu.item_rects(&self.library_theme(&t))).map(|((_,label),r)|serde_json::json!({"label":label,"rect":rect(r)})).collect::<Vec<_>>()});
+        }
+        if let Some(Overlay::Name(s)) = &self.overlay {
+            state["name_editor"] = serde_json::json!({"panel":rect(s.sheet.rect()),"draft":s.field.value(),"field":rect(s.field.rect()),"keyboard":s.keyboard.visible,"keyboard_rect":rect(s.keyboard.rect()),"submit":rect(s.submit.rect()),"cancel":rect(s.cancel.rect()),"error":s.error,"working":s.working});
+        }
+        if let Some(Overlay::Confirm(c)) = &self.overlay {
+            state["delete_confirmation"] = serde_json::json!({"panel":rect(c.sheet.rect()),"message":c.message,"impact":c.impact,"working":c.working,"delete":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())});
+        }
+        if let Some(Overlay::Clash(c)) = &self.overlay {
+            state["conflict"] = c.capture();
+        }
         if let Some(Overlay::Browse(menu)) = &self.overlay {
             state["browse_picker"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>()});
         }
@@ -920,7 +969,9 @@ impl Screen for Books {
         self.reader.as_ref().is_some_and(|r| r.owns_save_recovery())
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.pending_deletes.is_empty(), "A Library operation is still running. Wait and retry.");
         self.persist_paste();
+        self.library.check_mutations_saved()?;
         // A failed navigation save is shown but doesn't keep the app open.
         self.flush_navigation();
         if let Some(r) = &mut self.reader {

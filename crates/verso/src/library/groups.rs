@@ -68,6 +68,7 @@ impl Browse {
         }
     }
     /// `count` groups (books in All books) of this view: `3 authors`, `1 series`.
+    #[cfg(test)]
     pub fn counted(self, count: usize) -> String {
         let (one, many) = match self {
             Browse::Folders => ("folder", "folders"),

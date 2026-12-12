@@ -159,9 +159,13 @@ impl Books {
             self.open_browse_menu(cx.theme);
             return Action::None;
         }
-        if !self.is_home() && self.selection.is_none() && self.browsing.overflow.on_gesture(g) {
+        if !self.is_home() && (self.selection.is_none() || self.carrying()) && self.browsing.overflow.on_gesture(g) {
             let t = self.library_theme(cx.theme);
-            let mut items = vec![(None, "Library preferences".into()), (None, "Rescan library".into())];
+            let mut items = if self.carrying() {
+                Vec::new()
+            } else {
+                vec![(None, "Library preferences".into()), (None, "Rescan library".into())]
+            };
             if self.search.is_none() && !self.in_groups() && self.navigation.folder.is_some() {
                 items.push((None, "Folder path".into()));
                 if self.new_folder.enabled {
@@ -500,12 +504,21 @@ impl Books {
             }
         } else if let Some(Overlay::HomeProgress(menu)) = &mut self.overlay {
             if let Some(event) = menu.on_gesture(&g, cx.theme) {
-                if let MenuEvent::Chosen(i) = event {
-                    match i {
-                        0..=2 => self.home_view.progress_mode = i,
-                        3 => self.home_view.chapter_scope = true,
-                        4 => self.home_view.chapter_scope = false,
+                if let MenuEvent::Chosen(i) = event
+                    && i <= 4
+                {
+                    match self.store.update_settings(|s| match i {
+                        0..=2 => s.home_progress_mode = i,
+                        3 => s.home_chapter_scope = true,
+                        4 => s.home_chapter_scope = false,
                         _ => {}
+                    }) {
+                        Ok(_) => {
+                            let s = self.store.settings();
+                            self.home_view.progress_mode = s.home_progress_mode.min(2);
+                            self.home_view.chapter_scope = s.home_chapter_scope;
+                        }
+                        Err(e) => cx.toast(format!("Couldn't save Home progress: {e:#}"), None),
                     }
                 }
                 self.overlay = None;
@@ -589,18 +602,16 @@ impl Books {
                         "Mark did not finish" => self.mark_did_not_finish(&id, cx),
                         _ if matches!(event, MenuEvent::Chosen(index) if index == delete_index) => {
                             if let Some(book) = self.book(&id) {
-                                let title: String = book.metadata.title.chars().take(160).collect();
-                                let message = format!(
-                                    "“{}” and its reading progress will be removed from this device.",
-                                    crate::gfx::isolate_bidi(&title),
-                                );
-                                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
+                                let _ = book;
+                                let mut confirm = ConfirmDelete::management(
                                     cx.theme,
                                     self.screen,
-                                    ConfirmRequest::Item(Target::Book(id)),
+                                    ConfirmRequest::CountSelection(vec![Target::Book(id)]),
                                     "Delete book?",
-                                    message,
-                                )));
+                                    String::new(),
+                                );
+                                confirm.start_counting();
+                                self.overlay = Some(Overlay::Confirm(confirm));
                             }
                         }
                         "Pin to Home" => self.set_pinned(&id, true, cx),
@@ -616,11 +627,15 @@ impl Books {
                         MenuEvent::Chosen(0) => self.navigate(Some(path), cx),
                         MenuEvent::Chosen(1) => self.folder_details(&path, cx.theme),
                         MenuEvent::Chosen(2) => {
-                            self.navigate(Some(path.clone()), cx);
                             self.toggle_search(cx);
+                            if let Some(search) = &mut self.search {
+                                search.scope = Scope::Collection(path.clone());
+                                search.here = Some(Scope::Collection(path));
+                            }
+                            self.refresh(cx.theme);
                         }
                         MenuEvent::Chosen(3) => self.ask_mark_folder(path, mark_finished, cx),
-                        MenuEvent::Chosen(6) => self.start_name(NameOperation::Create(path), cx.theme),
+                        MenuEvent::Chosen(4) => self.start_name(NameOperation::Create(path), cx.theme),
                         MenuEvent::Chosen(7) => self.start_name(NameOperation::Rename(path), cx.theme),
                         MenuEvent::Chosen(8) => self.ask_delete_folder(path, cx),
                         _ => {}

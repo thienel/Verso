@@ -128,6 +128,10 @@ pub struct Settings {
     pub text_files_min_kb: u32,
     /// Show the Reading stats card on Home. Settings → Library → Home.
     pub home_reading_stats: bool,
+    #[serde(default)]
+    pub home_progress_mode: usize,
+    #[serde(default)]
+    pub home_chapter_scope: bool,
     /// Untested Kindle models whose notice was dismissed
     /// (`DeviceModel::key`), so it shows once per model.
     pub untested_seen: Vec<String>,
@@ -273,6 +277,8 @@ impl Default for Settings {
             text_files: true,
             text_files_min_kb: TextFiles::DEFAULT_MIN_KB,
             home_reading_stats: true,
+            home_progress_mode: 0,
+            home_chapter_scope: false,
             untested_seen: Vec::new(),
             koreader_progress: true,
             hide_notes: false,

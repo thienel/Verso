@@ -613,7 +613,7 @@ impl Books {
         } else {
             self.navigation.folder.is_some()
         };
-        !self.is_home() && here && (self.selection.is_none() || self.carrying())
+        !self.is_home() && here && self.selection.is_none()
     }
 }
 

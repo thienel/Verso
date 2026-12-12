@@ -476,6 +476,20 @@ impl Worker {
     pub fn take_delete(&self) -> Option<DeleteResult> {
         self.state().delete_results.pop_front()
     }
+    /// Nonblocking check used by the existing application exit/save barrier.
+    /// Applied/publicized revisions alone never establish successful persistence.
+    pub fn check_mutations_saved(&self) -> Result<()> {
+        let state = self.state();
+        anyhow::ensure!(
+            state.persisted_revision >= state.revision,
+            "Library changes are not saved yet. Resolve the Library error, rescan, and retry."
+        );
+        Ok(())
+    }
+    pub fn receipt_current(&self, revision: u64, rescan: u64) -> bool {
+        let state = self.state();
+        state.revision == revision && state.rescans == rescan
+    }
     pub fn change_paths(&self, changes: Vec<PathChange>) -> Vec<(u64, PathChange)> {
         let mut state = self.state();
         let mut queued = Vec::new();
@@ -495,12 +509,15 @@ impl Worker {
         self.inner.shared.wake.notify_all();
         queued
     }
+    #[cfg(test)]
     pub fn move_paths(&self, paths: Vec<(PathBuf, PathBuf)>) -> Vec<(u64, PathChange)> {
         self.change_paths(paths.into_iter().map(|(from, to)| PathChange::Move(from, to)).collect())
     }
+    #[cfg(test)]
     pub fn remove_paths(&self, paths: Vec<PathBuf>) -> Vec<(u64, PathChange)> {
         self.change_paths(paths.into_iter().map(PathChange::Remove).collect())
     }
+    #[cfg(test)]
     pub fn add_empty_folder(&self, path: PathBuf) -> Vec<(u64, PathChange)> {
         self.change_paths(vec![PathChange::AddEmpty(path)])
     }

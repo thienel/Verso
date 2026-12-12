@@ -23,6 +23,7 @@ mod input_panel;
 mod interface;
 mod layout;
 mod library;
+mod library_management;
 mod list;
 mod lookup;
 mod model;
@@ -141,7 +142,7 @@ impl PageId {
             },
             Self::Reading => "Reading",
             Self::Display => "Display",
-            Self::Library => "Library",
+            Self::Library => "Library & Home",
             Self::Lookup => "Dictionaries & translation",
             Self::Wifi => "Wi-Fi & transfer",
             Self::Updates => "Updates & downloads",
@@ -399,7 +400,7 @@ impl PageId {
             Self::About => page!(about::AboutPage::new(env.clone()).opened()),
             Self::Reading => page!(reading::ReadingPage::new(env.clone())),
             Self::Display => page!(display::DisplayPage::new(env.clone())),
-            Self::Library => page!(library::LibraryPage::new(env.clone())),
+            Self::Library => Box::new(library_management::LibraryManagement::new(t, screen, env.clone())),
             Self::Lookup => page!(lookup::LookupPage::new(env.clone())),
             Self::Wifi => page!(wifi::WifiPage::new(env.clone()).opened()),
             Self::Updates => page!(updates::UpdatesPage::new(env.clone())),

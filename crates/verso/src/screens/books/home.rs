@@ -435,7 +435,12 @@ impl Books {
             (Icon::Refresh, self.rescan_action.rect()),
             (Icon::Exit, self.exit.rect()),
         ] {
-            cx.icon(icon, rect, t.px(17.), INK);
+            cx.icon(
+                icon,
+                rect,
+                t.px(17.),
+                if self.selection.is_some() { crate::ui::theme::DISABLED_TEXT } else { INK },
+            );
         }
         cx.hline(v.rect(0., 45., 0., 0.).y, self.screen.x, self.screen.right(), t.hairline, DIVIDER);
     }
@@ -495,6 +500,9 @@ impl Books {
             );
         }
         let track_y = y + identity.height + chapter_h + t.px(8.);
+        let settings = self.store.settings();
+        self.home_view.progress_mode = settings.home_progress_mode.min(2);
+        self.home_view.chapter_scope = settings.home_chapter_scope;
         let progress = self.home.resume().map_or(0, |e| e.status.progress).min(10000);
         cx.fill(Rect::new(x, track_y, width, t.px(2.)), LINE);
         cx.fill(Rect::new(x, track_y, (width as i64 * progress as i64 / 10000) as i32, t.px(2.)), INK);

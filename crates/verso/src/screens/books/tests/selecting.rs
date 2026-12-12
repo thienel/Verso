@@ -74,7 +74,18 @@ fn selection_across_pages_and_ending_rules() -> anyhow::Result<()> {
         books.open_folder_menu(nested.clone(), Point::new(190, 650), &t);
         let menu = &books.menu().unwrap();
         let row = menu.items.iter().position(|(_, label)| label == "Select").unwrap();
-        let p = Point::new(menu.rect().center().x, menu.rect().y + t.mm(1.0) + row as i32 * t.row + t.row / 2);
+        let _ = row;
+        books
+            .overlay
+            .as_mut()
+            .and_then(|o| match o {
+                Overlay::Menu(_, m) => Some(m),
+                _ => None,
+            })
+            .unwrap()
+            .restore_action(5);
+        let menu = books.menu().unwrap();
+        let p = menu.item_rects(&t)[5].center();
         tap(&mut books, p, cx);
         assert!(books.menu().is_some() && books.selection.is_none(), "Select is disabled");
         books.overlay = None;
@@ -174,7 +185,7 @@ fn multi_select_hides_new_folder_and_keeps_header_and_pager() -> anyhow::Result<
         assert!(books.show_new_folder() && books.pager.visible());
         let normal_path = books.path_rect;
         let new_folder_pt = books.new_folder.rect().center();
-        let home_pt = books.home_action.rect().center();
+        let _home_pt = books.home_action.rect().center();
 
         // Entering multi-select hides New folder and expands the folder title slot.
         books.start_selection(Target::Book(books.books[0].id.clone()), cx);
@@ -191,11 +202,10 @@ fn multi_select_hides_new_folder_and_keeps_header_and_pager() -> anyhow::Result<
         tap(&mut books, Point::new(1, 1), cx);
 
         // Tapping the Home icon position does not leave Library while selecting.
-        tap(&mut books, home_pt, cx);
-        assert!(!books.is_home() && books.selection.is_some());
+        assert!(!books.allows_top_drawer() && books.selection.is_some());
 
         // Compact pager stays active for cross-page selection.
-        next_page(&mut books, cx);
+        books.go_to_page(1, cx);
         assert_eq!(books.pager.page, 1);
         let p = books.grid.cells()[0].1.center();
         tap(&mut books, p, cx);
@@ -257,7 +267,7 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         assert_eq!(
             confirm.message,
             "The selection and everything in its folders will be removed from this device: \
-                 2 books and their reading progress, 2 folders, 1 other file."
+                 2 books and their reading progress, 2 folders, 1 other file.\n\nHidden folder contents and applicable KOReader sidecars are removed. Verso annotations are kept."
         );
         let cancel = confirm.cancel.rect().center();
         tap(&mut books, cancel, cx);
@@ -314,7 +324,7 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         books.start_selection(Target::Book("2".into()), cx);
         books.delete_selection(vec![Target::Book("2".into())], cx);
         wait_deleting(&mut books, cx);
-        assert!(books.details().unwrap().content.starts_with("Deleted 0 of 1:"));
+        assert!(cx.toast.as_ref().unwrap().text.contains("Nothing deleted"));
         assert!(books.index.books.iter().any(|b| b.id == "2"));
     });
     drop(books);

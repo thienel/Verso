@@ -199,7 +199,14 @@ fn every_page_opens_from_its_row_and_back_returns() {
         let (Action::Push(mut page), _) = tap(&mut list, &t, screen, row) else { panic!("row {i} opens {id:?}") };
         assert_eq!(page.name(), id.title());
         draw(page.as_mut(), &t, screen);
-        assert!(matches!(tap(page.as_mut(), &t, screen, back(&t)).0, Action::Pop), "{id:?}'s Back");
+        let back_target = if id == PageId::Library {
+            // The approved 62A slice has trailing Back; other Settings owners
+            // retain their existing header until their own implementation batch.
+            crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)
+        } else {
+            back(&t)
+        };
+        assert!(matches!(tap(page.as_mut(), &t, screen, back_target).0, Action::Pop), "{id:?}'s Back");
     }
     assert!(matches!(tap(&mut list, &t, screen, back(&t)).0, Action::Pop));
     // The deeper pages, from their parents.

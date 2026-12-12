@@ -6,11 +6,53 @@ use std::path::Path;
 
 pub(super) struct Carry {
     items: Vec<MoveItem>,
+    targets: Vec<Target>,
+    identities: Vec<files::Identity>,
+    roots: Vec<PathBuf>,
+    destination: Option<(PathBuf, Option<Result<files::Identity, String>>)>,
     paste: Option<Paste>,
+}
+#[cfg(test)]
+impl Carry {
+    /// Rendering-only fixture. Filesystem workflows use the disposable native
+    /// fixtures below and never use this unexecutable carry.
+    pub(super) fn presentation(roots: Vec<PathBuf>) -> Self {
+        Self { items: Vec::new(), targets: Vec::new(), identities: Vec::new(), roots, destination: None, paste: None }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CarryResume {
+    items: Vec<MoveItem>,
+    targets: Vec<Target>,
+    identities: Vec<files::Identity>,
+    roots: Vec<PathBuf>,
+}
+impl Carry {
+    pub(super) fn resume(&self) -> CarryResume {
+        CarryResume {
+            items: self.items.clone(),
+            targets: self.targets.clone(),
+            identities: self.identities.clone(),
+            roots: self.roots.clone(),
+        }
+    }
+    pub(super) fn restore(resume: &CarryResume) -> Self {
+        Self {
+            items: resume.items.clone(),
+            targets: resume.targets.clone(),
+            identities: resume.identities.clone(),
+            roots: resume.roots.clone(),
+            destination: None,
+            paste: None,
+        }
+    }
 }
 struct Paste {
     destination: PathBuf,
+    identity: files::Identity,
     next: usize,
+    waiting: bool,
+    cancelled: bool,
     moved: usize,
     skipped: usize,
     choice: Option<ClashChoice>,
@@ -25,6 +67,7 @@ pub(super) enum PasteEnd {
     /// The clash sheet was closed: the remaining items stay where they are.
     Cancelled,
     Failed(String),
+    SaveFailed(String),
 }
 pub(super) struct ClashSheet {
     sheet: Sheet,
@@ -37,35 +80,49 @@ pub(super) struct ClashSheet {
 }
 impl ClashSheet {
     fn new(t: &Theme, screen: Rect, item: &MoveItem, destination: &Path) -> Self {
-        let sheet = Sheet::open("Name already taken", t.mm(65.0), screen, t);
-        let c = sheet.content(t);
-        let text = Rect::new(c.x, c.y, c.w, t.mm(17.0));
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let landscape = screen.w > screen.h;
+        let rect = if landscape {
+            Rect::new(screen.right() - t.px(288.), screen.y, t.px(288.), screen.h)
+        } else {
+            Rect::new(screen.x, screen.bottom() - t.px(222.), screen.w, t.px(222.))
+        };
+        let sheet = Sheet::contextual(rect, screen, true).unwrap();
+        let c = rect.inset_xy(t.px(16.), 0);
+        let text = Rect::new(c.x, rect.y + t.px(48.), c.w, t.px(47.));
         let message = match item {
             MoveItem::Book(path) => format!("“{}” or its KOReader data already exists here.", collections::name(path)),
-            // A plain file can take a folder's name too.
             MoveItem::Folder(path) if path.file_name().is_some_and(|n| !destination.join(n).is_dir()) => {
                 format!("“{}” already exists here.", collections::name(path))
             }
             MoveItem::Folder(path) => format!("A folder named “{}” already exists here.", collections::name(path)),
         };
-        let all_label = Rect::new(c.x, text.bottom() + t.mm(2.0), c.w - t.mm(15.0), t.target);
+        let all_label = Rect::new(c.x, text.bottom() + t.px(9.), c.w - t.px(52.), t.px(44.));
         let mut all = Toggle::new(false);
-        all.place(c.right(), all_label.center().y, t);
-        let y = all_label.bottom() + t.mm(4.0);
-        let w = (c.w - t.mm(3.0)) / 2;
-        let mut skip = Button::new("Skip", ButtonKind::Secondary);
-        skip.place(Rect::new(c.x, y, w, t.button_h), t);
-        let mut keep = Button::new("Keep both", ButtonKind::Primary);
-        keep.place(Rect::new(c.right() - w, y, w, t.button_h), t);
+        all.place(c.right(), all_label.center().y, &t);
+        let y = all_label.bottom() + t.px(9.);
+        let w = t.px(84.);
+        let mut keep = Button::control("Keep both", ButtonKind::Primary);
+        keep.content_padding(t.px(8.));
+        keep.place(Rect::new(c.right() - w, y, w, t.px(44.)), &t);
+        let mut skip = Button::control("Skip", ButtonKind::Text);
+        skip.place(Rect::new(keep.rect().x - t.px(8.) - w, y, w, t.px(44.)), &t);
         Self { sheet, message, text, all, all_label, skip, keep }
     }
     pub(super) fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        cx.paragraph(&self.message, cx.theme.body, self.text, HAlign::Left);
-        cx.line("Apply to all", cx.theme.body, self.all_label, HAlign::Left);
+        let title = Rect { y: self.sheet.rect().y + cx.theme.px(15.), h: cx.theme.px(24.), ..self.text };
+        cx.line("Name already exists", cx.theme.text(crate::ui::theme::TypeRole::ScreenTitle), title, HAlign::Left);
+        cx.paragraph(&self.message, cx.theme.body.size(cx.theme.px_f32(12.)), self.text, HAlign::Left);
+        cx.line("Apply to all conflicts", cx.theme.body, self.all_label, HAlign::Left);
         self.all.draw(cx);
         self.skip.draw(cx);
         self.keep.draw(cx);
+    }
+    #[cfg(feature = "desktop")]
+    pub(super) fn capture(&self) -> serde_json::Value {
+        let rect = |r: Rect| [r.x, r.y, r.w, r.h];
+        serde_json::json!({"panel":rect(self.sheet.rect()),"message":self.message,"apply_all":self.all.on,"all":rect(self.all.rect()),"skip":rect(self.skip.rect()),"keep":rect(self.keep.rect())})
     }
     pub(super) fn visual_state(&self) -> [bool; 4] {
         [self.sheet.is_pressed(), self.all.on, self.skip.is_pressed(), self.keep.is_pressed()]
@@ -104,6 +161,15 @@ impl Books {
         if targets.is_empty() || targets.iter().any(|t| matches!(t, Target::Folder(p) if self.folder_protected(p))) {
             return;
         }
+        let targets = files::unique_items(
+            targets,
+            |t| match t {
+                Target::Folder(p) => p.clone(),
+                Target::Book(id) => self.book(id).map_or(PathBuf::new(), |b| b.path.clone()),
+                Target::Group(..) => PathBuf::new(),
+            },
+            |t| matches!(t, Target::Folder(_)),
+        );
         let items: Vec<_> = targets
             .iter()
             .filter_map(|target| match target {
@@ -116,12 +182,27 @@ impl Books {
             cx.toast("The selection has changed", None);
             return;
         }
+        let roots = self.store.library_folders();
+        let identities = items
+            .iter()
+            .map(|item| {
+                files::watched_path(item.path(), &roots, true)?;
+                files::Identity::read(item.path())
+            })
+            .collect::<anyhow::Result<Vec<_>>>();
+        let identities = match identities {
+            Ok(ids) => ids,
+            Err(e) => {
+                cx.toast(format!("Cannot move: {e:#}"), None);
+                return;
+            }
+        };
         // Snapshot paths before switching away from search.
         self.start_selection(targets[0].clone(), cx);
         let Some(selection) = &mut self.selection else { return };
-        selection.items = targets.into_iter().collect();
+        selection.items = targets.iter().cloned().collect();
         selection.carrying = true;
-        self.carry = Some(Carry { items, paste: None });
+        self.carry = Some(Carry { items, targets, identities, roots, destination: None, paste: None });
         if let Some(search) = self.search.take() {
             self.search_cache = search.cache;
         }
@@ -134,7 +215,33 @@ impl Books {
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
         self.save_navigation();
+        self.probe_destination();
         cx.refresh(self.screen, RefreshMode::Clean);
+    }
+    /// The existing Library queue probes destinations off the UI thread. Late
+    /// replies for a folder that is no longer displayed cannot enable Paste.
+    pub(super) fn probe_destination(&mut self) {
+        let Some(carry) = &mut self.carry else { return };
+        let Some(path) = self.navigation.folder.clone() else { return };
+        if carry.destination.as_ref().is_some_and(|(p, _)| *p == path) {
+            return;
+        }
+        carry.destination = Some((path.clone(), None));
+        let roots = carry.roots.clone();
+        self.request_delete(DeleteOperation::Destination { path, roots });
+    }
+    pub(super) fn apply_destination(
+        &mut self,
+        path: PathBuf,
+        result: anyhow::Result<files::Identity>,
+        cx: &mut EventCx,
+    ) {
+        if let Some(carry) = &mut self.carry
+            && carry.destination.as_ref().is_some_and(|(p, _)| *p == path)
+        {
+            carry.destination = Some((path, Some(result.map_err(|e| format!("{e:#}")))));
+            cx.redraw();
+        }
     }
     pub(super) fn paste_reason(&self) -> Option<&'static str> {
         let carry = self.carry.as_ref()?;
@@ -147,18 +254,34 @@ impl Books {
         if carry.items.iter().any(|item| matches!(item, MoveItem::Folder(p) if dest.starts_with(p))) {
             return Some("Cannot paste inside a moving folder");
         }
+        if self.store.library_folders() != carry.roots {
+            return Some("Library roots changed; cancel and select again");
+        }
+        match &carry.destination {
+            Some((path, Some(Ok(_)))) if path == dest => {}
+            Some((path, Some(Err(_)))) if path == dest => {
+                return Some("Destination is unavailable or outside Library roots");
+            }
+            _ => return Some("Checking destination…"),
+        }
         None
     }
     pub(super) fn start_paste(&mut self, cx: &mut EventCx) {
-        if !self.carrying() || self.paste_reason().is_some() {
+        if self.pasting() || !self.carrying() || self.paste_reason().is_some() {
             return;
         }
+        let destination = self.navigation.folder.clone().unwrap();
+        let Some((_, Some(Ok(identity)))) = self.carry.as_ref().and_then(|c| c.destination.as_ref()) else { return };
+        let identity = identity.clone();
         // Prevent a scan between a rename and its index edit, including while
         // the user is deciding a clash. Publications stay pending until done.
         self.library.pause(true);
         self.carry.as_mut().unwrap().paste = Some(Paste {
-            destination: self.navigation.folder.clone().unwrap(),
+            destination,
+            identity,
             next: 0,
+            waiting: false,
+            cancelled: false,
             moved: 0,
             skipped: 0,
             choice: None,
@@ -173,30 +296,87 @@ impl Books {
         if let Some((choice, true)) = answer {
             paste.choice = Some(choice);
         }
-        let mut once = answer.map(|(choice, _)| choice);
-        while let Some(item) = carry.items.get(paste.next) {
-            match item.move_to(&paste.destination, once.take().or(paste.choice)) {
-                Ok(MoveOutcome::Clash) => {
-                    self.overlay =
-                        Some(Overlay::Clash(ClashSheet::new(cx.theme, self.screen, item, &paste.destination)));
-                    return;
-                }
-                Ok(MoveOutcome::Skipped) => paste.skipped += 1,
-                Ok(MoveOutcome::Moved(to)) => {
-                    paste.changes.push(PathChange::Move(item.path().to_owned(), to));
-                    paste.moved += 1;
-                }
-                Err(e) => {
-                    let error = format!("{}: {e:#}", item.path().display());
-                    self.finish_paste(PasteEnd::Failed(error), cx);
-                    return;
-                }
-            }
-            paste.next += 1;
+        if paste.waiting {
+            return;
         }
-        self.finish_paste(PasteEnd::Done, cx);
+        let choice = answer.map(|(choice, _)| choice).or(paste.choice);
+        let Some(item) = carry.items.get(paste.next) else {
+            self.finish_paste(PasteEnd::Done, cx);
+            return;
+        };
+        let request = DeleteOperation::Move {
+            item: item.clone(),
+            destination: paste.destination.clone(),
+            source: carry.identities[paste.next].clone(),
+            destination_identity: paste.identity.clone(),
+            roots: carry.roots.clone(),
+            choice,
+        };
+        paste.waiting = true;
+        self.overlay = None;
+        self.request_delete(request);
+        cx.redraw();
+    }
+    pub(super) fn apply_move(
+        &mut self,
+        result: anyhow::Result<MoveOutcome>,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+        cx: &mut EventCx,
+    ) {
+        let Some(carry) = &mut self.carry else { return };
+        let Some(paste) = &mut carry.paste else { return };
+        paste.waiting = false;
+        paste.sent.extend(changes);
+        match result {
+            Ok(MoveOutcome::Clash) => {
+                self.overlay = Some(Overlay::Clash(ClashSheet::new(
+                    cx.theme,
+                    self.screen,
+                    &carry.items[paste.next],
+                    &paste.destination,
+                )));
+                cx.redraw();
+                return;
+            }
+            Ok(MoveOutcome::Skipped) => paste.skipped += 1,
+            Ok(MoveOutcome::Moved(_)) => paste.moved += 1,
+            Err(e) => {
+                if e.downcast_ref::<files::IncompleteMove>().is_some() {
+                    paste.moved += 1;
+                    paste.next += 1;
+                }
+                let path = carry
+                    .items
+                    .get(paste.next)
+                    .or_else(|| carry.items.last())
+                    .map(|i| i.path().display().to_string())
+                    .unwrap_or_default();
+                let error = format!("{path}: {e:#}");
+                self.finish_paste(PasteEnd::Failed(error), cx);
+                return;
+            }
+        }
+        paste.next += 1;
+        if paste.cancelled {
+            self.finish_paste(PasteEnd::Cancelled, cx);
+            return;
+        }
+        if let Some(error) = save_error {
+            self.finish_paste(PasteEnd::SaveFailed(error), cx);
+        } else {
+            self.continue_paste(None, cx);
+        }
     }
     /// A paste is underway, possibly waiting on a clash answer.
+    pub(super) fn cancel_after_move(&mut self) {
+        if let Some(paste) = self.carry.as_mut().and_then(|c| c.paste.as_mut()) {
+            paste.cancelled = true;
+        }
+    }
+    pub(super) fn mutation_waiting(&self) -> bool {
+        self.carry.as_ref().and_then(|c| c.paste.as_ref()).is_some_and(|p| p.waiting)
+    }
     pub(super) fn pasting(&self) -> bool {
         self.carry.as_ref().is_some_and(|c| c.paste.is_some())
     }
@@ -222,19 +402,51 @@ impl Books {
         self.library.pause(false);
         cx.refresh(self.screen, RefreshMode::Clean);
         let total = carry.items.len();
-        if let PasteEnd::Failed(error) = end {
+        let persistence_failed = matches!(end, PasteEnd::SaveFailed(_));
+        if let PasteEnd::Failed(error) | PasteEnd::SaveFailed(error) = end {
+            let failed = usize::from(!persistence_failed);
+            let remaining = total - paste.next;
+            let items: Vec<_> = carry.items.into_iter().skip(paste.next).collect();
+            let identities = carry.identities.into_iter().skip(paste.next).collect();
+            let targets: Vec<Target> = carry.targets.into_iter().skip(paste.next).collect();
+            let t = self.library_theme(cx.theme);
+            if let Some(item) = targets.first().cloned() {
+                let mut selection = Selection::new(&t, self.screen, item);
+                selection.items = targets.iter().cloned().collect();
+                selection.carrying = true;
+                selection.place(&t, self.screen);
+                self.selection = Some(selection);
+                self.carry =
+                    Some(Carry { items, targets, identities, roots: carry.roots, destination: None, paste: None });
+            }
+
             // Also reconcile the very rare case where a sidecar error and its
             // rollback both failed. The error names the surviving book path.
             self.library.rescan();
-            let report = format!("Moved {} of {total} ({} skipped):\n\n{error}", paste.moved, paste.skipped);
-            cx.toast(format!("Moved {} of {total}", paste.moved), None);
+            let continuation = if self.carry.is_some() {
+                "Close this report, then Paste here to retry the remaining items or Cancel."
+            } else if persistence_failed {
+                "Close this report and Rescan Library to retry saving."
+            } else {
+                "No continuation is available. Review the reported surviving paths."
+            };
+            let report = format!(
+                "Moved {} of {total} ({} skipped):\nFailed: {failed} · Remaining: {remaining}\n\n{error}\n\nCompleted moves stay in place. {continuation}",
+                paste.moved, paste.skipped
+            );
             self.overlay = Some(Overlay::Details(Details::from_text(cx.theme, self.screen, "Move incomplete", report)));
         } else if end == PasteEnd::Cancelled {
-            let skipped = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
-            cx.toast(format!("Moved {} of {total}{skipped} · rest left in place", paste.moved), None);
+            cx.toast(
+                format!(
+                    "Moved {} · Skipped {} · Failed 0 · Remaining {}",
+                    paste.moved,
+                    paste.skipped,
+                    total - paste.next
+                ),
+                None,
+            );
         } else {
-            let suffix = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
-            cx.toast(format!("Moved {}{suffix}", counted(paste.moved, "item")), None);
+            cx.toast(format!("Moved {} · Skipped {} · Failed 0 · Remaining 0", paste.moved, paste.skipped), None);
         }
     }
 }
@@ -251,13 +463,14 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
             clash.sheet.rect(),
             [clash.all_label, clash.skip.rect(), clash.keep.rect()],
         )
+        .reference(16., 16., 44.)
         .body(clash.text, needed),
     ]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{tap, with_cx};
+    use super::super::tests::{tap, wait_deleting, with_cx};
     use super::*;
     use crate::library::selection_tests::book;
 
@@ -332,9 +545,7 @@ mod tests {
             assert_eq!(b.library_subtitle(), "Choose a different folder");
             b.scanning = false;
             // Home icon position cannot leave Library while carrying.
-            let home_pt = b.home_action.rect().center();
-            tap(&mut b, home_pt, cx);
-            assert!(!b.is_home() && b.carrying());
+            assert!(!b.allows_top_drawer(), "contextual controls replace ordinary navigation");
             let frozen = b.selection.as_ref().unwrap().items.clone();
             let book_cell = b.grid.cells().into_iter().find(|(i, _)| b.grid_book(*i).is_some()).unwrap().1.center();
             tap(&mut b, book_cell, cx);
@@ -347,8 +558,17 @@ mod tests {
             assert!(b.show_new_folder());
             let create = b.new_folder.rect().center();
             tap(&mut b, create, cx);
+            let row = match &b.overlay {
+                Some(Overlay::LibraryOptions(menu)) => {
+                    let index = menu.items.iter().position(|(_, label)| label == "New folder…").unwrap();
+                    menu.item_rects(&b.library_theme(&t))[index]
+                }
+                _ => panic!("carry overflow"),
+            };
+            tap(&mut b, row.center(), cx);
             b.on_text_input(&TextInput::Insert("New destination".into()), cx);
             b.on_text_input(&TextInput::Submit, cx);
+            wait_deleting(&mut b, cx);
             assert!(library.join("New destination").is_dir());
             assert!(b.carrying());
             // Multi-root top level (`folder == None`) hides New folder and requires choosing a destination folder.
@@ -357,23 +577,31 @@ mod tests {
             assert_eq!(b.paste_reason(), Some("Choose a destination folder"));
             assert_eq!(b.library_subtitle(), "Choose a destination folder");
             b.navigate(Some(library.join("New destination")), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
             assert!(b.paste_reason().is_none());
-            assert_eq!(b.library_subtitle(), "Empty", "valid destination restores folder counts");
+            assert!(b.paste_reason().is_none(), "the worker confirmed the physical destination");
             assert!(b.show_new_folder());
             let cancel = b.selection.as_ref().unwrap().cancel.rect().center();
             tap(&mut b, cancel, cx);
             assert!(!b.carrying() && b.selection.is_none());
             assert!(library.join("Source/A.epub").exists());
             b.navigate(Some(library.join("Source")), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
             b.start_move(vec![Target::Folder(library.join("Source/Tree"))], cx);
             b.navigate(Some(library.join("Source/Tree/Child")), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
             assert_eq!(b.paste_reason(), Some("Cannot paste inside a moving folder"));
             assert_eq!(b.library_subtitle(), "Cannot paste inside a moving folder");
             b.start_paste(cx);
+            wait_deleting(&mut b, cx);
             assert!(library.join("Source/Tree").is_dir());
             b.end_selection(cx);
             b.toggle_search(cx);
             b.on_text_input(&TextInput::Submit, cx);
+            wait_deleting(&mut b, cx);
             b.change_search_scope(true, cx);
             assert_eq!(b.search_action.icon, Icon::Close);
             b.start_move(vec![Target::Book("0".into())], cx);
@@ -403,7 +631,10 @@ mod tests {
                 let original = b.index.clone();
                 b.start_move(vec![Target::Book("0".into()), Target::Book("1".into()), Target::Book("2".into())], cx);
                 b.navigate(Some(dest.clone()), cx);
+                b.probe_destination();
+                wait_deleting(&mut b, cx);
                 b.start_paste(cx);
+                wait_deleting(&mut b, cx);
                 assert!(b.clash().is_some());
                 let sheet = b.clash().unwrap();
                 if all {
@@ -414,15 +645,18 @@ mod tests {
                 let p =
                     if first == ClashChoice::Skip { sheet.skip.rect().center() } else { sheet.keep.rect().center() };
                 tap(&mut b, p, cx);
+                wait_deleting(&mut b, cx);
                 if all {
                     assert!(b.clash().is_none() && !b.carrying());
                 } else {
                     assert!(b.clash().is_some(), "the second clash asks again");
                     let p = b.clash().unwrap().keep.rect().center();
                     tap(&mut b, p, cx);
+                    wait_deleting(&mut b, cx);
                     assert!(b.clash().is_some(), "a sidecar-only clash also asks");
                     let p = b.clash().unwrap().skip.rect().center();
                     tap(&mut b, p, cx);
+                    wait_deleting(&mut b, cx);
                 }
                 assert!(!b.carrying() && b.selection.is_none());
                 assert_eq!(std::fs::read(dest.join("A.epub")).unwrap(), b"existing");
@@ -467,8 +701,11 @@ mod tests {
             b.start_move(vec![Target::Book("0".into()), Target::Book("1".into()), Target::Book("2".into())], cx);
             std::fs::remove_file(root.join("Library/Source/B.epub")).unwrap();
             b.navigate(Some(dest.clone()), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
             b.start_paste(cx);
-            assert!(!b.carrying());
+            wait_deleting(&mut b, cx);
+            assert!(b.carrying(), "unresolved items remain available for retry");
             assert!(dest.join("A.epub").is_file() && dest.join("A.sdr").is_dir());
             assert!(root.join("Library/Source/C.epub").is_file());
             assert!(b.details().unwrap().content.contains("Moved 1 of 3"));
@@ -493,7 +730,10 @@ mod tests {
                     cx,
                 );
                 b.navigate(Some(dest.clone()), cx);
+                b.probe_destination();
+                wait_deleting(&mut b, cx);
                 b.start_paste(cx);
+                wait_deleting(&mut b, cx);
                 let clash = b.clash().expect("the folder clashes");
                 assert_eq!(clash.message, "A folder named “Tree” already exists here.");
                 if end_selection {
@@ -503,7 +743,7 @@ mod tests {
                 }
                 assert!(b.clash().is_none() && !b.carrying() && b.selection.is_none());
                 assert!(b.details().is_none(), "cancelling is not reported as a failure");
-                assert_eq!(cx.toast.as_ref().unwrap().text, "Moved 1 of 3 · rest left in place");
+                assert_eq!(cx.toast.as_ref().unwrap().text, "Moved 1 · Skipped 0 · Failed 0 · Remaining 2");
                 assert!(tree.is_dir() && root.join("Library/Source/C.epub").is_file());
                 assert_eq!(b.index.books.iter().find(|e| e.id == "0").unwrap().path, dest.join("A.epub"));
             });
@@ -531,12 +771,16 @@ mod tests {
                 cx,
             );
             b.navigate(Some(dest.clone()), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
             b.start_paste(cx);
+            wait_deleting(&mut b, cx);
             assert!(b.clash().is_some(), "B.epub clashes");
             b.continue_paste(Some((ClashChoice::Skip, false)), cx);
+            wait_deleting(&mut b, cx);
             assert_eq!(b.clash().expect("Tree clashes").message, "“Tree” already exists here.");
             tap(&mut b, Point::new(screen.x + 4, screen.y + 4), cx);
-            assert_eq!(cx.toast.as_ref().unwrap().text, "Moved 1 of 4 · 1 skipped · rest left in place");
+            assert_eq!(cx.toast.as_ref().unwrap().text, "Moved 1 · Skipped 1 · Failed 0 · Remaining 2");
         });
         drop(b);
         std::fs::remove_dir_all(root)?;
@@ -552,7 +796,10 @@ mod tests {
             with_cx(&t, screen, |cx| {
                 b.start_move(vec![Target::Book("0".into()), Target::Book("1".into())], cx);
                 b.navigate(Some(dest.clone()), cx);
+                b.probe_destination();
+                wait_deleting(&mut b, cx);
                 b.start_paste(cx);
+                wait_deleting(&mut b, cx);
                 assert!(b.clash().is_some() && dest.join("A.epub").exists());
                 if !sleep {
                     b.on_quit().unwrap();
@@ -567,6 +814,7 @@ mod tests {
                 assert_eq!(saved_path(), Some(dest.join("A.epub")));
                 // Ending the paste afterwards still shows the earlier move.
                 b.continue_paste(Some((ClashChoice::Skip, false)), cx);
+                wait_deleting(&mut b, cx);
                 assert!(!b.carrying());
                 assert_eq!(b.index.books.iter().find(|e| e.id == "0").unwrap().path, dest.join("A.epub"));
             });
@@ -577,6 +825,195 @@ mod tests {
             }
             std::fs::remove_dir_all(root)?;
         }
+        Ok(())
+    }
+    #[test]
+    fn execution_rejects_replaced_sources_and_changed_delete_previews() -> anyhow::Result<()> {
+        let (mut b, _, root, t, screen) = fixture("revalidation")?;
+        let source = root.join("Library/Source/A.epub");
+        let destination = root.join("Library/Destination");
+        with_cx(&t, screen, |cx| {
+            b.start_move(vec![Target::Book("0".into())], cx);
+            wait_deleting(&mut b, cx);
+            b.navigate(Some(destination.clone()), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
+            std::fs::rename(&source, source.with_extension("original")).unwrap();
+            std::fs::write(&source, b"external replacement").unwrap();
+            b.start_paste(cx);
+            wait_deleting(&mut b, cx);
+            assert!(b.carrying() && b.details().unwrap().content.contains("selected entry has changed"));
+            assert_eq!(std::fs::read(&source).unwrap(), b"external replacement");
+            assert!(!destination.join("A.epub").exists());
+            b.overlay = None;
+            b.end_selection(cx);
+            let folder = root.join("Library/Other");
+            std::fs::write(folder.join("unsupported.bin"), b"visible").unwrap();
+            b.ask_delete_folder(folder.clone(), cx);
+            b.run_pending_work(cx);
+            wait_deleting(&mut b, cx);
+            assert_eq!(b.confirm().unwrap().impact, Some((0, 1, 1, true)));
+            std::fs::write(folder.join(".new-hidden"), b"new hidden content").unwrap();
+            let delete = b.confirm().unwrap().delete.rect().center();
+            tap(&mut b, delete, cx);
+            b.run_pending_work(cx);
+            wait_deleting(&mut b, cx);
+            assert!(folder.join("unsupported.bin").exists() && folder.join(".new-hidden").exists());
+            assert!(cx.toast.as_ref().unwrap().text.contains("confirm deletion again"));
+        });
+        drop(b);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn move_persistence_failure_keeps_physical_result_and_blocks_quit_until_retry() -> anyhow::Result<()> {
+        let (mut b, store, root, t, screen) = fixture("save-failure")?;
+        let destination = root.join("Library/Destination");
+        with_cx(&t, screen, |cx| {
+            b.start_move(vec![Target::Book("0".into())], cx);
+            wait_deleting(&mut b, cx);
+            b.navigate(Some(destination.clone()), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
+            let index = store.root().join("library.json");
+            let backup = store.root().join("library.saved");
+            std::fs::rename(&index, &backup).unwrap();
+            std::fs::create_dir(&index).unwrap();
+            b.start_paste(cx);
+            wait_deleting(&mut b, cx);
+            assert!(destination.join("A.epub").exists());
+            assert!(b.details().unwrap().content.contains("not saved"));
+            assert!(
+                !b.details().unwrap().content.contains("Paste here"),
+                "no unsupported item retry when only persistence remains"
+            );
+            assert!(b.library.check_mutations_saved().is_err());
+            assert!(b.on_quit().is_err());
+            std::fs::remove_dir(&index).unwrap();
+            std::fs::rename(&backup, &index).unwrap();
+            b.overlay = None;
+            b.library.rescan();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while b.library.check_mutations_saved().is_err() {
+                assert!(std::time::Instant::now() < deadline);
+                b.on_background(cx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(store.library().books.iter().find(|b| b.id == "0").unwrap().path, destination.join("A.epub"));
+            assert_eq!(store.book("0").progress, 3700);
+        });
+        drop(b);
+        let restarted = Store::at(root.join("state"));
+        assert_eq!(restarted.book("0").position.0, "exact-anchor");
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    #[test]
+    fn both_panes_select_all_clear_and_orientation_keep_stable_items_and_density() -> anyhow::Result<()> {
+        let (mut b, store, root, t, screen) = fixture("both-panes")?;
+        let source = root.join("Library/Source");
+        for n in 0..9 {
+            std::fs::create_dir(source.join(format!("Empty {n}")))?;
+        }
+        for n in 0..20 {
+            std::fs::copy(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library2.epub"),
+                source.join(format!("Extra {n}.epub")),
+            )?;
+        }
+        store.update_settings(|s| s.show_empty_folders = true)?;
+        b.library.rescan();
+        with_cx(&t, screen, |cx| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while b.browsing.empty_paths.len() < 9 || b.scanning {
+                assert!(std::time::Instant::now() < deadline);
+                b.on_background(cx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let capacity = b.grid.paging().per_page;
+            let body = b.grid.rect();
+            let first = Target::Book(b.books[0].id.clone());
+            b.start_selection(first, cx);
+            assert_eq!(b.grid.paging().per_page, capacity);
+            assert_eq!(b.grid.rect(), body);
+            let all = b.selection.as_ref().unwrap().all.rect().center();
+            tap(&mut b, all, cx);
+            assert_eq!(b.selection.as_ref().unwrap().items.len(), b.selectable().len());
+            assert!(b.selection.as_ref().unwrap().items.len() > capacity + 3);
+            tap(&mut b, all, cx);
+            assert!(b.selection.as_ref().unwrap().items.is_empty());
+            let first_empty = b.browsing.empty_paths[0].clone();
+            let r = b.browsing.empty_grid.cells()[0].1;
+            tap(&mut b, r.center(), cx);
+            assert!(b.selection.as_ref().unwrap().items.contains(&Target::Folder(first_empty)));
+            b.go_to_page(1, cx);
+            let main = b.pager.page;
+            if let Some(ticket) =
+                b.browsing.empty.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(2))
+            {
+                b.browsing.empty.collection.accept(ticket);
+            }
+            b.apply_pane_pages(cx);
+            assert_eq!(b.pager.page, main);
+            let r = b.browsing.empty_grid.cells()[0].1;
+            tap(&mut b, r.center(), cx);
+            let selected = b.selection.as_ref().unwrap().items.clone();
+            assert_eq!(selected.len(), 2);
+            let resume = b.browsing_resume().unwrap();
+            let wide = Rect::new(0, 0, screen.h, screen.w);
+            let mut rebuilt = Books::with_store(&t, wide, Rc::new(Worker::stub()), store.clone());
+            rebuilt.home_active = false;
+            rebuilt.restore_browsing(&resume, &t);
+            assert_eq!(rebuilt.selection.as_ref().unwrap().items, selected);
+            assert_eq!(rebuilt.browsing.empty_paths.len(), 9);
+            assert!(rebuilt.selection.as_ref().unwrap().move_items.rect().x > wide.w * 4 / 5);
+        });
+        drop(b);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    #[test]
+    fn folder_save_failure_keeps_draft_and_retries_persistence_without_repeating_creation() -> anyhow::Result<()> {
+        let (mut b, store, root, t, screen) = fixture("name-save-failure")?;
+        let parent = root.join("Library/Source");
+        with_cx(&t, screen, |cx| {
+            b.start_move(vec![Target::Book("0".into())], cx);
+            wait_deleting(&mut b, cx);
+            b.end_selection(cx);
+            let index = store.root().join("library.json");
+            let backup = store.root().join("library.saved");
+            std::fs::rename(&index, &backup).unwrap();
+            std::fs::create_dir(&index).unwrap();
+            b.start_name(NameOperation::Create(parent.clone()), &t);
+            b.on_text_input(&TextInput::Insert("Retained draft".into()), cx);
+            b.submit_name(cx);
+            wait_deleting(&mut b, cx);
+            assert!(parent.join("Retained draft").is_dir());
+            let sheet = b.name_sheet().unwrap();
+            assert_eq!(sheet.field.value(), "Retained draft");
+            assert!(sheet.pending_save);
+            assert!(b.on_quit().is_err());
+            std::fs::remove_dir(&index).unwrap();
+            std::fs::rename(&backup, &index).unwrap();
+            b.submit_name(cx);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while b.name_sheet().is_some() {
+                assert!(std::time::Instant::now() < deadline);
+                b.on_background(cx);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(
+                std::fs::read_dir(&parent)
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .filter(|e| e.file_name() == "Retained draft")
+                    .count(),
+                1
+            );
+        });
+        drop(b);
+        std::fs::remove_dir_all(root)?;
         Ok(())
     }
 }

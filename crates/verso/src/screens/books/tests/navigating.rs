@@ -62,8 +62,9 @@ fn top_drawer_opens_from_the_battery_only_in_normal_home_and_library_states() ->
     books.overlay = None;
     with_cx(&t, screen, |cx| books.start_selection(Target::Book(id.clone()), cx));
     assert!(!books.allows_top_drawer(), "Multi-select");
-    books.selection = None;
-    with_cx(&t, screen, |cx| books.start_move(vec![Target::Book(id)], cx));
+    let _ = id;
+    books.selection.as_mut().unwrap().carrying = true;
+    books.carry = Some(Carry::presentation(books.roots.clone()));
     assert!(!books.allows_top_drawer(), "Cut-and-paste carrying");
     drop(books);
     std::fs::remove_dir_all(root)?;

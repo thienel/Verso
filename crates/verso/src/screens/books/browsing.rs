@@ -87,7 +87,7 @@ impl Books {
         t
     }
     pub(super) fn partition_empty_folders(&mut self) {
-        self.browsing.show_empty = self.store.settings().show_empty_folders;
+        self.browsing.show_empty = self.store.settings().show_empty_folders || self.carrying();
         self.browsing.empty_paths.clear();
         if self.search.is_some() || self.in_groups() {
             return;
@@ -239,6 +239,12 @@ impl Books {
         self.browsing.main.pagination.variant =
             if landscape && self.search.is_none() { Variant::Rail } else { Variant::Compact };
         self.pager.place(self.browsing.main.slot, &t);
+        if let Some(selection) = &mut self.selection {
+            selection.place(&t, self.screen);
+            if self.browsing.main.collection.bounds.available() >= 4 {
+                selection.reserve_pager(&t, self.screen, self.browsing.main.slot.x);
+            }
+        }
     }
     pub(super) fn collection_key(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -295,10 +301,27 @@ impl Books {
                 }
                 cx.canvas.stroke_rounded_rect(r, t.px_f32(3.), t.px_f32(1.), DIVIDER);
                 cx.icon(Icon::Folder, Rect::new(r.x + t.px(6.), r.y, t.px(14.), r.h), t.px(14.), INK);
+                let path = &self.browsing.empty_paths[i];
+                let mark = self.selection.as_ref().is_some_and(|s| !s.carrying) && !self.folder_protected(path);
+                if mark {
+                    let r = Rect::new(r.right() - t.px(23.), r.y + (r.h - t.px(17.)) / 2, t.px(17.), t.px(17.));
+                    let selected = self.selection.as_ref().unwrap().items.contains(&Target::Folder(path.clone()));
+                    let c = r.center();
+                    cx.canvas.fill_circle(
+                        c.x as f32,
+                        c.y as f32,
+                        r.w as f32 / 2.,
+                        if selected { INK_FILL } else { PAPER },
+                    );
+                    cx.canvas.stroke_circle(c.x as f32, c.y as f32, r.w as f32 / 2., t.px_f32(1.), INK);
+                    if selected {
+                        cx.icon(Icon::Check, r.inset(t.px(3.)), t.px(11.), PAPER);
+                    }
+                }
                 cx.line(
-                    &collections::name(&self.browsing.empty_paths[i]),
+                    &collections::name(path),
                     t.small.weight(Weight::Medium),
-                    Rect::new(r.x + t.px(25.), r.y, r.w - t.px(31.), r.h),
+                    Rect::new(r.x + t.px(25.), r.y, r.w - t.px(if mark { 51. } else { 31. }), r.h),
                     HAlign::Left,
                 );
             }
@@ -379,17 +402,19 @@ impl Books {
             }
         }
         if let Some(event) = self.browsing.empty_grid.on_gesture(g) {
-            // Redesigned both-pane selection belongs to D; never let a shelf
-            // tap discard the active native selection underneath it.
+            let (i, long) = match event {
+                GridEvent::Tapped(i) => (i, false),
+                GridEvent::LongPressed(i) => (i, true),
+            };
+            let path = self.browsing.empty_paths[i].clone();
             if self.selection.is_some() && !self.carrying() {
-                return true;
-            }
-            match event {
-                GridEvent::Tapped(i) => {
-                    let p = self.browsing.empty_paths[i].clone();
-                    self.navigate(Some(p), cx);
+                if !long {
+                    self.toggle_target(Target::Folder(path));
                 }
-                GridEvent::LongPressed(_) => {}
+            } else if long && !self.carrying() {
+                self.open_folder_menu(path, g.pos(), cx.theme);
+            } else if !long {
+                self.navigate(Some(path), cx);
             }
             return true;
         }
@@ -489,9 +514,36 @@ pub(super) fn search_grid(screen: Rect, area: Rect, count: usize, view: LibraryV
     grid
 }
 
+/// The existing small provenance receipt travels with an orientation rebuild;
+/// it contains no second metadata universe and never survives an application restart.
+#[derive(Clone)]
+struct EmptyProof(Snapshot);
+impl std::fmt::Debug for EmptyProof {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("EmptyProof").field(&self.0.revision).field(&self.0.rescan).finish()
+    }
+}
+impl PartialEq for EmptyProof {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.revision == other.0.revision
+            && self.0.rescan == other.0.rescan
+            && self.0.partial == other.0.partial
+            && self.0.cached == other.0.cached
+            && self.0.index.scan_scope == other.0.index.scan_scope
+            && self.0.index.scan_complete == other.0.index.scan_complete
+            && self.0.index.uncertain_paths == other.0.index.uncertain_paths
+    }
+}
+impl Eq for EmptyProof {}
+
 /// Orientation-only presentation state; never serialized as Library preferences.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resume {
+    empty_proof: Option<EmptyProof>,
+    status: library::worker::Status,
+    selection: Option<(HashSet<Target>, bool, bool)>,
+    carry: Option<super::moving::CarryResume>,
+    name: Option<super::sheets::NameResume>,
     navigation: Navigation,
     saved: Option<Navigation>,
     anchor: Option<Target>,
@@ -517,6 +569,14 @@ impl Books {
             return None;
         }
         Some(Resume {
+            empty_proof: self.browsing.publication.as_ref().map(|p| EmptyProof(p.collection_receipt())),
+            status: self.browsing.status.clone(),
+            selection: self.selection.as_ref().map(|s| (s.items.clone(), s.carrying, s.can_move)),
+            carry: self.carry.as_ref().map(Carry::resume),
+            name: match &self.overlay {
+                Some(Overlay::Name(s)) => Some(s.resume()),
+                _ => None,
+            },
             navigation: self.navigation.clone(),
             saved: self.browsing.saved_navigation.clone(),
             anchor: self.visible_target(),
@@ -539,6 +599,24 @@ impl Books {
         self.navigation = resume.navigation.clone();
         self.browsing.saved_navigation = resume.saved.clone();
         self.browsing.empty_pages = resume.empty_pages.iter().cloned().collect();
+        self.prepare_browsing();
+        if let Some(proof) = &resume.empty_proof
+            && self.library.receipt_current(proof.0.revision, proof.0.rescan)
+            && self.index.scan_scope == proof.0.index.scan_scope
+        {
+            self.browsing.publication = Some(proof.0.collection_receipt());
+            self.browsing.status = resume.status.clone();
+            self.index_revision = proof.0.revision;
+        }
+        self.carry = resume.carry.as_ref().map(Carry::restore);
+        if let Some((items, carrying, can_move)) = &resume.selection {
+            let first = items.iter().next().cloned().unwrap_or(Target::Book(String::new()));
+            let mut selection = Selection::new(&self.library_theme(t), self.screen, first);
+            selection.items = items.clone();
+            selection.carrying = *carrying;
+            selection.can_move = *can_move;
+            self.selection = Some(selection);
+        }
         self.refresh(t);
         if let Some(s) = &resume.search {
             // Reuse the ordinary native Search constructor and its cache owner.
@@ -575,6 +653,10 @@ impl Books {
             self.screen,
             &theme,
         );
+        if let Some(name) = &resume.name {
+            self.overlay =
+                Some(Overlay::Name(NameSheet::restore(name, t, self.screen, &self.store.settings().keyboard_layouts)));
+        }
     }
 }
 fn with_event(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx)) {

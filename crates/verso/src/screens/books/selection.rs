@@ -28,99 +28,106 @@ impl Selection {
         let buttons = [&self.cancel, &self.paste, &self.move_items, &self.all, &self.delete];
         (self.carrying, self.items.len(), buttons.map(Button::is_pressed))
     }
-    fn new(t: &Theme, screen: Rect, target: Target) -> Self {
-        let narrow = screen.w < t.mm(100.0);
-        let gap = t.mm(if narrow { 1.4 } else { 1.7 });
-        let width = screen.w - 2 * t.margin;
-        // Proportional button widths matching the Paperwhite mockup while keeping
-        // every label untruncated on 6" panels alongside the selection count.
-        let (all_w, move_w, del_w, cancel_w) = (t.mm(18.0), t.mm(13.0), t.mm(17.5), t.mm(16.0));
-        let buttons_total = all_w + move_w + del_w + cancel_w + 3 * gap;
-        let max_buttons = (width - t.mm(10.5)).max(1);
-        let scale = |w: i32| if buttons_total > max_buttons { w * max_buttons / buttons_total } else { w };
-        let (all_w, move_w, del_w, cancel_w) = (scale(all_w), scale(move_w), scale(del_w), scale(cancel_w));
-        let button_h = t.mm(8.5).min(t.button_h);
-        let y = (t.top_bar - button_h) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(screen.right() - t.margin - cancel_w, y, cancel_w, button_h), t);
-        let mut delete = Button::new("Delete…", ButtonKind::Secondary);
-        delete.place(Rect::new(cancel.rect().x - gap - del_w, y, del_w, button_h), t);
-        let mut move_items = Button::new("Move", ButtonKind::Secondary);
-        move_items.place(Rect::new(delete.rect().x - gap - move_w, y, move_w, button_h), t);
-        let mut paste = Button::new("Paste", ButtonKind::Primary);
-        paste.place(Rect::new(cancel.rect().x - gap - cancel_w, y, cancel_w, button_h), t);
-        let mut all = Button::new("Select all", ButtonKind::Secondary);
-        all.place(Rect::new(move_items.rect().x - gap - all_w, y, all_w, button_h), t);
-        Self {
+    pub(super) fn new(t: &Theme, screen: Rect, target: Target) -> Self {
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let mut result = Self {
             items: HashSet::from([target]),
-            count: Rect::new(t.margin, 0, all.rect().x - t.margin - gap, t.top_bar),
-            all,
-            delete,
-            move_items,
-            paste,
+            count: Rect::default(),
+            all: Button::control("Select all", ButtonKind::Text),
+            delete: Button::control("Delete", ButtonKind::Text),
+            move_items: Button::control("Move", ButtonKind::Text),
+            paste: Button::control("Paste here", ButtonKind::Secondary),
+            cancel: Button::control("Cancel", ButtonKind::Text),
             carrying: false,
-            cancel,
             can_move: true,
+        };
+        result.place(&t, screen);
+        result
+    }
+    fn without_move(&mut self, _t: &Theme) {
+        self.can_move = false;
+        self.move_items.enabled = false;
+    }
+    pub(super) fn place(&mut self, t: &Theme, screen: Rect) {
+        let v = crate::ui::layout::ReferenceViewport::new(screen);
+        self.count = v.rect(15., 47., if screen.w > screen.h { 408. } else { 330. }, 44.);
+        if screen.w > screen.h {
+            for (i, button) in
+                [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel].into_iter().enumerate()
+            {
+                button.place(v.rect(428., 89. + i as f32 * 46., 48., 44.), t);
+            }
+            if self.carrying {
+                self.paste.place(v.rect(416., 135., 60., 44.), t);
+                self.cancel.place(v.rect(416., 181., 60., 44.), t);
+            }
+        } else {
+            for (i, button) in
+                [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel].into_iter().enumerate()
+            {
+                button.place(v.rect(5. + i as f32 * 69.25, 435., 69.25, 44.), t);
+            }
+            self.paste.place(v.rect(5., 435., 138.5, 44.), t);
+            if self.carrying {
+                self.cancel.place(v.rect(143.5, 435., 138.5, 44.), t);
+            }
         }
     }
-    /// Drops Move; Select all takes its place.
-    fn without_move(&mut self, t: &Theme) {
-        self.can_move = false;
-        let all = self.all.rect();
-        let shift = self.move_items.rect().right() - all.right();
-        self.all.place(Rect { x: all.x + shift, ..all }, t);
-        self.count.w += shift;
+    pub(super) fn reserve_pager(&mut self, t: &Theme, screen: Rect, left: i32) {
+        if screen.w > screen.h {
+            return;
+        }
+        let start = screen.x + t.px(5.);
+        let width = (left - start).max(0);
+        let y = self.cancel.rect().y;
+        if self.carrying {
+            for (i, button) in [&mut self.paste, &mut self.cancel].into_iter().enumerate() {
+                button.place(Rect::new(start + width * i as i32 / 2, y, width / 2, t.px(44.)), t);
+            }
+        } else {
+            for (i, button) in
+                [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel].into_iter().enumerate()
+            {
+                button.place(
+                    Rect::new(start + width * i as i32 / 4, screen.bottom() - t.px(45.), width / 4, t.px(44.)),
+                    t,
+                );
+            }
+        }
     }
     pub(super) fn draw(&mut self, cx: &mut DrawCx) {
         self.delete.enabled = !self.items.is_empty();
-        self.move_items.enabled = !self.items.is_empty();
-        let label = if self.carrying {
-            format!("Moving {}", counted(self.items.len(), "item"))
-        } else {
-            format!("{} selected", self.items.len())
-        };
-        let count = if self.carrying {
-            Rect { w: self.paste.rect().x - self.count.x - cx.theme.mm(2.0), ..self.count }
-        } else {
-            self.count
-        };
-        let style = if cx.text.width(&label, cx.theme.heading) <= count.w as f32 {
-            cx.theme.heading
-        } else if cx.text.width(&label, cx.theme.button) <= count.w as f32 {
-            cx.theme.button
-        } else {
-            cx.theme.caption
-        };
-        if !self.carrying && cx.text.width(&label, style) > count.w as f32 {
-            cx.paragraph(
-                &format!("{}\nselected", self.items.len()),
-                style,
-                count.inset_xy(0, cx.theme.mm(2.0)),
+        self.move_items.enabled = self.can_move && !self.items.is_empty();
+        if !self.carrying {
+            let t = cx.theme;
+            let rect = Rect { y: self.count.y + t.px(28.), h: t.px(14.), ..self.count };
+            cx.line(
+                &format!("{} selected", self.items.len()),
+                t.body.size(t.px_f32(10.)).gray(INK2),
+                rect,
                 HAlign::Left,
             );
-        } else {
-            cx.line(&label, style, count, HAlign::Left);
         }
         if self.carrying {
-            self.paste.draw(cx);
+            draw_action(cx, &self.paste, Some(Icon::FolderInput), true, self.count.w > cx.theme.px(350.));
         } else {
-            self.all.draw(cx);
-            if self.can_move {
-                self.move_items.draw(cx);
-            }
-            self.delete.draw(cx);
+            let landscape = self.count.w > cx.theme.px(350.);
+            draw_action(cx, &self.all, None, false, landscape);
+            draw_action(cx, &self.move_items, Some(Icon::FolderInput), false, landscape);
+            draw_action(cx, &self.delete, Some(Icon::Trash), false, landscape);
         }
-        self.cancel.draw(cx);
+        draw_action(cx, &self.cancel, Some(Icon::Close), false, self.count.w > cx.theme.px(350.));
     }
 }
 impl Books {
-    fn selectable(&self) -> Vec<Target> {
+    pub(super) fn selectable(&self) -> Vec<Target> {
         if self.is_home() {
             return Vec::new();
         }
         // Folders holding a library folder can be neither deleted nor moved.
         self.folders
             .iter()
+            .chain(self.browsing.empty_paths.iter())
             .filter(|p| !self.folder_protected(p))
             .cloned()
             .map(Target::Folder)
@@ -133,7 +140,7 @@ impl Books {
         }
         let available: HashSet<_> = self.selectable().into_iter().collect();
         if let Some(selection) = &mut self.selection {
-            selection.items.retain(|item| available.contains(item));
+            selection.items.retain(|item| available.contains(item) || matches!(item, Target::Folder(path) if self.collections.folders.contains_key(path) && !self.roots.iter().any(|root| root.starts_with(path))));
         }
     }
     pub(super) fn start_selection(&mut self, target: Target, cx: &mut EventCx) {
@@ -144,7 +151,8 @@ impl Books {
             search.field.focused = false;
             search.keyboard.visible = false;
         }
-        let mut selection = Selection::new(cx.theme, self.screen, target);
+        let t = self.library_theme(cx.theme);
+        let mut selection = Selection::new(&t, self.screen, target);
         if self.search.is_none() && self.in_groups() {
             selection.without_move(cx.theme);
         }
@@ -155,6 +163,11 @@ impl Books {
     pub(super) fn end_selection(&mut self, cx: &mut EventCx) {
         // Never drop a paste midway: its finished moves must reach the index
         // and the paused library worker must resume.
+        if self.mutation_waiting() {
+            self.cancel_after_move();
+            cx.toast("Finishing the current move…", None);
+            return;
+        }
         if self.pasting() {
             self.finish_paste(PasteEnd::Cancelled, cx);
             return;
@@ -185,7 +198,7 @@ impl Books {
             return;
         }
         if selection.carrying {
-            if selection.items.contains(&target) {
+            if matches!(target, Target::Book(_)) {
                 cx.canvas.fade_rect(cell);
             }
             return;
@@ -214,7 +227,7 @@ impl Books {
             if selection.paste.on_gesture(g) {
                 self.start_paste(cx);
             }
-            return g.pos().y < cx.theme.top_bar;
+            return !matches!(g, Gesture::Swipe { .. }) && self.selection_region(g.pos(), cx.theme);
         }
         selection.move_items.enabled = !selection.items.is_empty();
         if selection.can_move && selection.move_items.on_gesture(g) {
@@ -223,7 +236,13 @@ impl Books {
             return true;
         }
         if selection.all.on_gesture(g) {
-            self.selection.as_mut().unwrap().items = self.selectable().into_iter().collect();
+            let available: HashSet<_> = self.selectable().into_iter().collect();
+            let selection = self.selection.as_mut().unwrap();
+            if selection.items == available {
+                selection.items.clear();
+            } else {
+                selection.items = available;
+            }
             return true;
         }
         // Enabled state also follows input before the next draw (scripted input).
@@ -233,7 +252,26 @@ impl Books {
             return true;
         }
         // Hidden ordinary header buttons must never receive this touch.
-        g.pos().y < cx.theme.top_bar
+        !matches!(g, Gesture::Swipe { .. }) && self.selection_region(g.pos(), cx.theme)
+    }
+    fn selection_region(&self, point: Point, _t: &Theme) -> bool {
+        let v = crate::ui::layout::ReferenceViewport::new(self.screen);
+        if self.screen.w > self.screen.h {
+            v.rect(424., 46., 56., 314.).contains(point)
+        } else {
+            v.rect(0., 435., 282., 45.).contains(point)
+        }
+    }
+    pub(super) fn toggle_target(&mut self, target: Target) {
+        if !self.selectable().contains(&target) {
+            return;
+        }
+        if let Some(selection) = &mut self.selection
+            && !selection.carrying
+            && !selection.items.remove(&target)
+        {
+            selection.items.insert(target);
+        }
     }
     fn selected_targets(&self) -> Vec<Target> {
         // Use list order, not hash order, for reproducible deletion and reports.
@@ -257,7 +295,7 @@ impl Books {
         if targets.is_empty() {
             return;
         }
-        let mut confirm = ConfirmDelete::new(
+        let mut confirm = ConfirmDelete::management(
             cx.theme,
             self.screen,
             ConfirmRequest::CountSelection(targets),
@@ -277,23 +315,52 @@ impl Books {
         }
         self.request_delete(DeleteOperation::Selection(self.delete_items(&targets)));
     }
-    pub(super) fn apply_selection_delete(&mut self, item_count: usize, result: files::BatchDeletion, cx: &mut EventCx) {
+    pub(super) fn apply_selection_delete(
+        &mut self,
+        item_count: usize,
+        result: files::BatchDeletion,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+        cx: &mut EventCx,
+    ) {
         self.overlay.take_if(
             |o| matches!(o, Overlay::Confirm(c) if c.working && matches!(c.target, ConfirmRequest::Selection(_))),
         );
-        self.selection = None;
+        let failed = !result.errors.is_empty();
+        if !failed {
+            self.selection = None;
+        }
         for id in &result.removed_books {
             self.forget_deleted(id);
         }
-        if !result.changes.is_empty() {
-            let changes = self.library.change_paths(result.changes);
+        if !changes.is_empty() {
             self.apply_changes(changes, cx);
         } else {
             self.update_header_rect(cx.theme);
             cx.refresh(self.screen, RefreshMode::Clean);
         }
+        if failed {
+            let items: HashSet<_> = result
+                .remaining
+                .iter()
+                .map(|item| match item {
+                    files::DeleteItem::Book { id, .. } => Target::Book(id.clone()),
+                    files::DeleteItem::Folder(path) => Target::Folder(path.clone()),
+                })
+                .collect();
+            if let Some(first) = items.iter().next().cloned() {
+                let mut selection = Selection::new(&self.library_theme(cx.theme), self.screen, first);
+                selection.items = items;
+                self.selection = Some(selection);
+                self.update_header_rect(cx.theme);
+            }
+        }
         let sidecars = result.sidecar_errors.len();
         if result.errors.is_empty() {
+            if let Some(error) = save_error {
+                cx.toast(error, None);
+                return;
+            }
             cx.toast(
                 match sidecars {
                     0 => format!("Deleted {}", counted(result.deleted, "item")),
@@ -308,7 +375,13 @@ impl Books {
         } else {
             // Rescan also settles empty subfolders left by partial remove_dir_all.
             self.library.rescan();
-            let mut report = format!("Deleted {} of {}:\n\n{}", result.deleted, item_count, result.errors.join("\n\n"));
+            let mut report = format!(
+                "Deleted {} of {}:\n\n{}\n\n{} items remain. Close this report and Delete again to review a fresh confirmation.",
+                result.deleted,
+                item_count,
+                result.errors.join("\n\n"),
+                result.remaining.len()
+            );
             if sidecars > 0 {
                 report.push_str("\n\nDeleted, but their KOReader data stayed behind:\n\n");
                 report.push_str(&result.sidecar_errors.join("\n\n"));
@@ -336,5 +409,54 @@ pub(super) fn selection_delete_message(contents: &files::Contents, has_folders: 
         format!("The selection and everything in its folders will be removed from this device: {}.", parts.join(", "))
     } else {
         format!("{} will be removed from this device.", parts.join(", "))
+    }
+}
+
+/// Paint the approved horizontal/vertical contextual controls over the same
+/// native Button owners and their disjoint 44 px input allocations.
+fn draw_action(cx: &mut DrawCx, button: &Button, icon: Option<Icon>, primary: bool, landscape: bool) {
+    let t = cx.theme;
+    let r = button.rect();
+    let fg = if button.enabled { INK } else { crate::ui::theme::DISABLED_TEXT };
+    if primary {
+        cx.canvas.stroke_rounded_rect(
+            r,
+            t.px_f32(3.),
+            t.px_f32(1.),
+            if button.enabled { INK } else { crate::ui::theme::DIVIDER },
+        );
+    }
+    if button.is_pressed() {
+        cx.fill(r, crate::ui::theme::ROW);
+    }
+    let style = t.body.size(t.px_f32(10.)).gray(fg);
+    let width = cx.text.width(&button.label, style).ceil() as i32;
+    if landscape {
+        if let Some(icon) = icon {
+            cx.icon(icon, Rect::new(r.x, r.y + t.px(5.), r.w, t.px(16.)), t.px(14.), fg);
+        }
+        cx.line(
+            &button.label,
+            style,
+            Rect::new(
+                r.x,
+                r.y + if icon.is_some() { t.px(22.) } else { 0 },
+                r.w,
+                if icon.is_some() { t.px(16.) } else { r.h },
+            ),
+            HAlign::Center,
+        );
+    } else {
+        let group = width + if icon.is_some() { t.px(18.) } else { 0 };
+        let x = r.x + (r.w - group) / 2;
+        if let Some(icon) = icon {
+            cx.icon(icon, Rect::new(x, r.y, t.px(14.), r.h), t.px(13.), fg);
+        }
+        cx.line(
+            &button.label,
+            style,
+            Rect::new(x + if icon.is_some() { t.px(18.) } else { 0 }, r.y, width, r.h),
+            HAlign::Center,
+        );
     }
 }

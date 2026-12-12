@@ -48,6 +48,7 @@ impl Books {
         self.refresh(cx.theme);
         self.sync_scanning_dots(cx.now);
         self.save_navigation();
+        self.probe_destination();
         self.refresh_grid(cx, old_grid);
         log::info!("collection switch {:?}: prepared in {:?}", self.navigation.folder, started.elapsed());
     }
@@ -174,6 +175,9 @@ impl Books {
     /// A published index waits for touches and overlays in `pending`. The
     /// saved index, unchanged, is only of use before browsing has read one.
     pub(super) fn receive(&mut self, snapshot: Snapshot, cx: &mut EventCx) {
+        if snapshot.revision < self.index_revision {
+            return;
+        }
         self.prelayout_due = true;
         if snapshot.cached && self.browsing_ready {
             return;
@@ -239,7 +243,7 @@ impl Books {
         let before_visible = (opened_changed && self.sort == Sort::RecentlyRead).then(|| self.visible_book_ids());
         let mut refreshed = false;
         let mut grid_flashed = false;
-        if let Some(mut snapshot) = self.pending.take() {
+        if let Some(mut snapshot) = self.pending.take().filter(|s| s.revision >= self.index_revision) {
             let mut replayed = false;
             for (revision, change) in &self.changes {
                 if *revision > snapshot.revision {

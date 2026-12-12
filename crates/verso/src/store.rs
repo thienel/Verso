@@ -977,6 +977,26 @@ impl Store {
     pub fn library_folders_overridden() -> bool {
         std::env::var_os("VERSO_BOOKS").is_some()
     }
+    /// Add-picker/root-removal compare-and-save under the existing settings lock.
+    /// Setup retains its own explicitly approved parent-absorption policy.
+    pub fn save_library_folders_checked(&self, expected: &[PathBuf], folders: Vec<PathBuf>) -> Result<()> {
+        let _guard = self.settings_write.lock_unpoisoned();
+        let before = self.settings_to_edit()?;
+        anyhow::ensure!(!Self::library_folders_overridden(), "Library folders are externally configured");
+        anyhow::ensure!(folder_paths(before.clone(), None) == expected, "Library folders changed. Reopen the picker.");
+        anyhow::ensure!(
+            folders.iter().any(|p| std::fs::read_dir(p).is_ok()),
+            "Keep at least one accessible Library folder"
+        );
+        let mut settings = before.clone();
+        settings.library_folders = Some(folders);
+        settings.library_folder = None;
+        self.write_settings_locked(&before, &settings)?;
+        if let Some(worker) = self.running_library_worker() {
+            worker.set_roots(settings.library_folders.clone().unwrap());
+        }
+        Ok(())
+    }
     /// Saves the folder list edited in Settings.
     pub fn save_library_folders(&self, folders: Vec<PathBuf>) -> Result<()> {
         self.update_settings(|settings| {

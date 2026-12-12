@@ -196,8 +196,31 @@ pub struct MarkFinishedResult {
 /// Recursive folder counts and confirmed deletes to run off the UI thread.
 #[derive(Clone, Debug)]
 pub enum DeleteOperation {
-    CountFolder { path: PathBuf, text_files: TextFiles },
-    CountSelection { items: Vec<crate::library::files::DeleteItem>, text_files: TextFiles },
+    Destination {
+        path: PathBuf,
+        roots: Vec<PathBuf>,
+    },
+    Name {
+        operation: crate::library::files::NameOperation,
+        name: String,
+        identity: crate::library::files::Identity,
+    },
+    Move {
+        item: crate::library::files::MoveItem,
+        destination: PathBuf,
+        source: crate::library::files::Identity,
+        destination_identity: crate::library::files::Identity,
+        roots: Vec<PathBuf>,
+        choice: Option<crate::library::files::ClashChoice>,
+    },
+    CountFolder {
+        path: PathBuf,
+        text_files: TextFiles,
+    },
+    CountSelection {
+        items: Vec<crate::library::files::DeleteItem>,
+        text_files: TextFiles,
+    },
     Folder(PathBuf),
     Selection(Vec<crate::library::files::DeleteItem>),
 }
@@ -206,18 +229,61 @@ pub enum DeleteOperation {
 pub struct DeleteRequest {
     pub seq: u64,
     pub operation: DeleteOperation,
+    pub receipt: Option<crate::library::files::DeleteReceipt>,
 }
 
 /// The completed count or filesystem changes of a [`DeleteRequest`].
 pub enum DeleteResult {
-    Contents { seq: u64, result: Result<crate::library::files::Contents> },
-    Folder { seq: u64, path: PathBuf, parent_empty: bool, deletion: crate::library::files::Deletion },
-    Selection { seq: u64, item_count: usize, result: crate::library::files::BatchDeletion },
+    Destination {
+        seq: u64,
+        path: PathBuf,
+        result: Result<crate::library::files::Identity>,
+    },
+    Named {
+        seq: u64,
+        result: Result<PathBuf>,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+    },
+    Moved {
+        seq: u64,
+        result: Result<crate::library::files::MoveOutcome>,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+    },
+    Rejected {
+        seq: u64,
+        error: String,
+    },
+    Contents {
+        seq: u64,
+        result: Result<(crate::library::files::Contents, crate::library::files::DeleteReceipt)>,
+    },
+    Folder {
+        seq: u64,
+        path: PathBuf,
+        deletion: crate::library::files::Deletion,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+    },
+    Selection {
+        seq: u64,
+        item_count: usize,
+        result: crate::library::files::BatchDeletion,
+        changes: Vec<(u64, PathChange)>,
+        save_error: Option<String>,
+    },
 }
 impl DeleteResult {
     pub fn seq(&self) -> u64 {
         match self {
-            Self::Contents { seq, .. } | Self::Folder { seq, .. } | Self::Selection { seq, .. } => *seq,
+            Self::Destination { seq, .. }
+            | Self::Named { seq, .. }
+            | Self::Moved { seq, .. }
+            | Self::Rejected { seq, .. }
+            | Self::Contents { seq, .. }
+            | Self::Folder { seq, .. }
+            | Self::Selection { seq, .. } => *seq,
         }
     }
 }
@@ -257,6 +323,7 @@ pub(super) struct Shared {
     pub(super) revision: u64,
     /// Highest `revision` applied to `current` and persisted.
     pub(super) applied_revision: u64,
+    pub(super) persisted_revision: u64,
     /// A new folder list from Settings, used from the next pass.
     pub(super) roots: Option<Vec<PathBuf>>,
     /// The folder list last asked for (at start or by `set_roots`).
