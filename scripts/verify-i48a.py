@@ -125,7 +125,7 @@ assert not any(x['id']=='color'for x in gray['rows'])and json.loads((colorstate/
 # The value chosen in the production tap picker changes actual Reader page turns.
 standard=run('standard-left',book+logical(20,240),state=clone('standard-reader'))
 mirrored=run('mirrored-left',book+logical(20,240),state=OUT/'state-zones')
-assert standard['presented']['page']==1 and mirrored['presented']['page']>1,(standard,mirrored)
+assert standard['presented']['page']==reader['presented']['page'] and mirrored['presented']['page']>standard['presented']['page'],(standard,mirrored)
 
 # Reading controls are still native capability-gated on a device with hardware page buttons.
 # Conditional Color paths and failed writes are checked with actual Store/native tests below.
