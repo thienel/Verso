@@ -339,47 +339,69 @@ impl Overview {
             };
             cx.line(
                 &heading,
-                sans(t, 12., Weight::SemiBold),
-                Rect { h: t.px(30.), w: r.w - t.px(88.), ..r },
+                sans(t, 11., Weight::Regular).gray(INK2),
+                Rect { h: t.px(24.), w: r.w - t.px(88.), ..r },
                 HAlign::Left,
             );
-            cx.line("Change goal", sans(t, 11., Weight::Medium), self.change_rect, HAlign::Right);
+            cx.line("Change goal ›", sans(t, 11., Weight::Medium), self.change_rect, HAlign::Right);
             let time = match secs {
                 Some(0) if !known => "—".into(),
                 Some(s) => duration(s),
                 None => "—".into(),
             };
-            let label = if known && self.goal > 0 {
-                let left = u64::from(self.goal).saturating_sub(mins(secs.unwrap_or(0)));
-                format!(
-                    "{time} · {}",
-                    if left == 0 { "Goal met".into() } else { format!("{} left", duration(left * 60)) }
-                )
-            } else {
-                time
-            };
-            cx.line(
-                &label,
-                sans(t, 11., Weight::Regular).gray(INK2),
-                Rect::new(r.x, r.y + t.px(30.), r.w, t.px(20.)),
-                HAlign::Left,
-            );
+            let left = Rect::new(r.x, r.y + t.px(24.), r.w - t.px(98.), t.px(24.));
+            cx.line(&time, sans(t, 12., Weight::SemiBold), left, HAlign::Left);
             if known && self.goal > 0 {
-                let bar = Rect::new(r.x, r.y + t.px(55.), r.w, t.px(3.));
+                let remaining = u64::from(self.goal).saturating_sub(mins(secs.unwrap_or(0)));
+                let info =
+                    if remaining == 0 { "Goal met".into() } else { format!("{} left", duration(remaining * 60)) };
+                let offset = cx.text.width(&time, sans(t, 12., Weight::SemiBold)).ceil() as i32 + t.px(6.);
+                cx.line(
+                    &format!("· {info}"),
+                    sans(t, 11., Weight::Regular).gray(INK2),
+                    Rect { x: left.x + offset, w: (left.w - offset).max(0), ..left },
+                    HAlign::Left,
+                );
+            }
+            if known && self.goal > 0 {
+                let bar = Rect::new(r.x, r.y + t.px(55.), r.w - t.px(98.), t.px(3.));
                 cx.fill(bar, LINE);
                 let w = (u128::from(mins(secs.unwrap_or(0)).min(u64::from(self.goal))) * bar.w as u128
                     / u128::from(self.goal)) as i32;
                 cx.fill(Rect { w, ..bar }, INK);
             }
-            let (streak, longest) = if known {
-                let s = h.unwrap().streaks(self.goal);
-                (format!("{}-day streak", s.current), format!("Longest {}", days(s.longest)))
+            let row = Rect::new(r.x, r.y + t.px(67.), r.w, t.px(24.));
+            if known {
+                let streak = h.unwrap().streaks(self.goal);
+                let current = streak.current.to_string();
+                let w = cx.text.width(&current, serif(t, 21., Weight::Medium)).ceil() as i32;
+                cx.line(&current, serif(t, 21., Weight::Medium), row, HAlign::Left);
+                cx.line(
+                    "-day streak",
+                    sans(t, 11., Weight::Regular),
+                    Rect { x: row.x + w, w: row.w - w, ..row },
+                    HAlign::Left,
+                );
+                let value = streak.longest.to_string();
+                let suffix = if streak.longest == 1 { " day" } else { " days" };
+                let label_style = sans(t, 11., Weight::Regular).gray(INK2);
+                let value_style = sans(t, 11., Weight::SemiBold);
+                let prefix_w = cx.text.width("Longest ", label_style).ceil() as i32;
+                let value_w = cx.text.width(&value, value_style).ceil() as i32;
+                let suffix_w = cx.text.width(suffix, label_style).ceil() as i32;
+                let x = row.right() - prefix_w - value_w - suffix_w - t.px(2.);
+                cx.line("Longest ", label_style, Rect { x, w: prefix_w + 1, ..row }, HAlign::Left);
+                cx.line(&value, value_style, Rect { x: x + prefix_w, w: value_w + 1, ..row }, HAlign::Left);
+                cx.line(
+                    suffix,
+                    label_style,
+                    Rect { x: x + prefix_w + value_w, w: suffix_w + t.px(2.), ..row },
+                    HAlign::Left,
+                );
             } else {
-                ("— Current streak".into(), "Longest —".into())
-            };
-            let row = Rect::new(r.x, r.y + t.px(67.), r.w, t.px(20.));
-            cx.line(&streak, sans(t, 11., Weight::Regular), row, HAlign::Left);
-            cx.line(&longest, sans(t, 11., Weight::Regular).gray(INK2), row, HAlign::Right);
+                cx.line("— Current streak", sans(t, 11., Weight::Regular), row, HAlign::Left);
+                cx.line("Longest —", sans(t, 11., Weight::Regular).gray(INK2), row, HAlign::Right);
+            }
         }
         if failed.is_some() {
             let notice = Rect::new(r.x, r.y - t.px(44.), r.w, t.px(44.));
@@ -416,6 +438,9 @@ pub fn period_label(p: Period) -> String {
     let (y2, m2, d2) = crate::clock::civil_from_days(p.last.0);
     let m = |m: u8| &MONTHS[usize::from(m - 1)][..3];
     match p.span {
+        Span::Week if y1 == y2 && Day::today().is_some_and(|d| d.year() == y1) => {
+            format!("{d1} {} – {d2} {}", m(m1), m(m2))
+        }
         Span::Week => format!("{d1} {} – {d2} {} {y2}", m(m1), m(m2)),
         Span::Month => format!("{} {y1}", MONTHS[usize::from(m1 - 1)]),
         Span::Year => y1.to_string(),

@@ -203,18 +203,13 @@ impl BooksTab {
     }
     fn row_height(&self, cx: &mut DrawCx, b: &BookLine, width: i32, wide: bool) -> i32 {
         let t = cx.theme;
-        let left_w = width - t.px(44.) - t.px(104.);
+        let left_w = width - t.px(44.) - t.px(110.);
         let title_h =
             (cx.text.measure(title(b), serif(t, 14., Weight::Medium).leading(19. / 14.), Some(left_w as f32)).1.ceil()
                 as i32)
                 .min(t.px(38.));
         let metadata = self.row_metadata(b);
-        let meta_h = metadata
-            .iter()
-            .map(|s| {
-                cx.text.measure(s, sans(t, 10., Weight::Regular).leading(1.2), Some(left_w as f32)).1.ceil() as i32
-            })
-            .sum::<i32>();
+        let meta_h = metadata.len() as i32 * t.px(12.);
         (title_h + meta_h + t.px(16.)).max(t.px(if wide { 66. } else { 78. }))
     }
     fn draw_row(&self, cx: &mut DrawCx, r: Rect, b: &BookLine, partial: bool, divider: bool) {
@@ -229,25 +224,19 @@ impl BooksTab {
             cx.fill(cover, 0xee);
             cx.fill(Rect { w: t.px(3.), ..cover }, LINE);
         }
-        let left = Rect::new(r.x + t.px(44.), r.y + t.px(8.), r.w - t.px(44.) - t.px(104.), r.h - t.px(16.));
+        let left = Rect::new(r.x + t.px(44.), r.y + t.px(8.), r.w - t.px(44.) - t.px(110.), r.h - t.px(16.));
         let style = serif(t, 14., Weight::Medium).leading(19. / 14.);
         let height = (cx.text.measure(title(b), style, Some(left.w as f32)).1.ceil() as i32).min(t.px(38.));
         cx.text.draw_lines(cx.canvas, title(b), style, Rect { h: height, ..left }, HAlign::Left, 2);
         let mut y = left.y + height;
         for meta in self.row_metadata(b) {
-            let mh =
-                cx.text.measure(&meta, sans(t, 10., Weight::Regular).leading(1.2), Some(left.w as f32)).1.ceil() as i32;
-            cx.paragraph(
-                &meta,
-                sans(t, 10., Weight::Regular).leading(1.2),
-                Rect::new(left.x, y, left.w, mh),
-                HAlign::Left,
-            );
+            let mh = t.px(12.).min((left.bottom() - y).max(0));
+            cx.line(&meta, sans(t, 10., Weight::Regular).gray(INK2), Rect::new(left.x, y, left.w, mh), HAlign::Left);
             y += mh;
         }
-        let right = Rect::new(r.right() - t.px(100.), r.center().y - t.px(20.), t.px(100.), t.px(40.));
+        let right = Rect::new(r.right() - t.px(108.), r.center().y - t.px(20.), t.px(108.), t.px(40.));
         let time = if b.totals.secs > 0 {
-            short_duration(b.totals.secs)
+            duration(b.totals.secs)
         } else if partial {
             "—".into()
         } else {
@@ -271,13 +260,8 @@ impl BooksTab {
         let wide = screen.w > screen.h;
         let partial = h.provenance.health != Health::Complete;
         self.back_rect = Rect { w: t.px(72.), h: t.px(44.), ..area };
-        cx.line("‹ Books", sans(t, 12., Weight::Medium), self.back_rect, HAlign::Left);
-        cx.line(
-            if partial { "Available all-time records" } else { "All-time · includes rereading" },
-            sans(t, 10., Weight::Regular).gray(INK2),
-            Rect { y: area.y + t.px(4.), h: t.px(18.), ..area },
-            HAlign::Right,
-        );
+        child_back(cx, self.back_rect, "Books");
+        cx.line("All-time", sans(t, 10., Weight::Regular).gray(INK2), Rect { h: t.px(44.), ..area }, HAlign::Right);
         let content = Rect::new(area.x, area.y + t.px(44.), area.w, area.h - t.px(44.));
         let identity_w = if wide { t.px(162.) } else { content.w };
         self.identity_rect = Rect::new(content.x, content.y, identity_w, t.px(if wide { 92. } else { 90. }));
@@ -289,7 +273,12 @@ impl BooksTab {
         } else {
             cx.text.measure(&identity.1, subtitle_style, Some(identity_w as f32)).1.ceil() as i32 + t.px(2.)
         };
-        let author_h = if b.authors.is_empty() { 0 } else { t.px(20.) };
+        let author_h = if b.authors.is_empty() {
+            0
+        } else {
+            cx.text.measure(&b.authors, sans(t, 11., Weight::Regular), Some(identity_w as f32)).1.ceil() as i32
+                + t.px(5.)
+        };
         let mut title_h = 0;
         for size in (18..=if wide { 25 } else { 28 }).rev() {
             title_style = title_style.size(t.px_f32(size as f32));
@@ -320,14 +309,6 @@ impl BooksTab {
 
         let metric_area =
             Rect::new(content.x, self.identity_rect.bottom(), identity_w, t.px(if wide { 94. } else { 50. }));
-        let available = self.available(&b.id);
-        let state = if !available { "Removed from library" } else { status(b) };
-        cx.line(
-            state,
-            sans(t, 10., Weight::Regular).gray(INK2),
-            Rect::new(area.x + t.px(72.), area.y + t.px(22.), area.w - t.px(72.), t.px(18.)),
-            HAlign::Right,
-        );
         if b.totals.secs == 0 && !partial {
             let note = format!(
                 "{}\nNo reading time was recorded in Verso. Imported or finished before recording began.",
@@ -347,7 +328,7 @@ impl BooksTab {
         let unknown = partial && b.totals.secs == 0;
         let cells = [
             (
-                if unknown { "—".into() } else { short_duration(b.totals.secs) },
+                if unknown { "—".into() } else { duration(b.totals.secs) },
                 if partial { "Recorded time" } else { "Time read" },
             ),
             (if unknown { "—".into() } else { grouped(b.totals.pages) }, "Pages read"),
@@ -364,7 +345,7 @@ impl BooksTab {
         };
         for (i, ((value, label), r)) in cells.iter().zip(metric_slots).enumerate() {
             let value_h = t.px(if wide && i > 0 { 24. } else { 30. });
-            cx.line(
+            cx.paragraph(
                 value,
                 serif(t, if wide && i > 0 { 18. } else { 22. }, Weight::Medium),
                 Rect { h: value_h, ..r },
@@ -377,29 +358,34 @@ impl BooksTab {
                 if wide { HAlign::Left } else { HAlign::Center },
             );
         }
-        let dates = Rect::new(content.x, metric_area.bottom(), identity_w, t.px(if wide { 28. } else { 24. }));
+        let mut dates = Rect::new(content.x, metric_area.bottom(), identity_w, t.px(24.));
         let first = b.first_read.map_or("—".into(), long_date);
         let ever_finished = b.finished || !b.finished_dates.is_empty();
         let last =
             if ever_finished { b.finished_dates.last().copied() } else { b.last_read }.map_or("—".into(), long_date);
-        let date_label =
-            format!("First read {first} · {} {last}", if ever_finished { "Last finished" } else { "Last read" });
-        if wide {
-            cx.line(
-                &format!("First read {first}"),
-                sans(t, 10., Weight::Regular).gray(INK2),
-                Rect { h: t.px(14.), ..dates },
-                HAlign::Left,
-            );
-            cx.line(
-                &format!("{} {last}", if ever_finished { "Last finished" } else { "Last read" }),
-                sans(t, 10., Weight::Regular).gray(INK2),
-                Rect { y: dates.y + t.px(14.), h: t.px(14.), ..dates },
-                HAlign::Left,
-            );
-        } else {
-            cx.paragraph(&date_label, sans(t, 10., Weight::Regular).gray(INK2), dates, HAlign::Left);
-        }
+
+        let first_text = format!("First read {first}");
+        let last_text = format!("{} {last}", if ever_finished { "Last finished" } else { "Last read" });
+        dates.h = (cx
+            .text
+            .measure(&first_text, sans(t, 10., Weight::Regular), Some((dates.w / 2) as f32))
+            .1
+            .max(cx.text.measure(&last_text, sans(t, 10., Weight::Regular), Some((dates.w / 2) as f32)).1)
+            .ceil() as i32)
+            .max(t.px(24.));
+        let half = dates.w / 2;
+        cx.paragraph(
+            &format!("First read {first}"),
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect { w: half, ..dates },
+            HAlign::Left,
+        );
+        cx.paragraph(
+            &format!("{} {last}", if ever_finished { "Last finished" } else { "Last read" }),
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect { x: dates.x + half, w: dates.w - half, ..dates },
+            HAlign::Right,
+        );
         let sessions = h.sessions_of(&b.id);
         let history_area = if wide {
             Rect::new(content.x + t.px(182.), content.y, content.w - t.px(182.), content.h)
@@ -408,7 +394,12 @@ impl BooksTab {
         };
         let heading = Rect { h: t.px(if wide { 31. } else { 24. }), ..history_area };
         cx.line("Reading history", serif(t, 15., Weight::Medium), heading, HAlign::Left);
-        cx.line(&sessions.len().to_string(), sans(t, 11., Weight::Regular).gray(INK2), heading, HAlign::Right);
+        cx.line(
+            &counted(sessions.len(), "session", "sessions"),
+            sans(t, 11., Weight::Regular).gray(INK2),
+            heading,
+            HAlign::Right,
+        );
         let list =
             Rect::new(history_area.x, heading.bottom(), history_area.w, history_area.bottom() - heading.bottom());
         // Landscape footer spans the full workspace; session rows keep the right pane.
@@ -439,7 +430,7 @@ impl BooksTab {
             self.detail_pages.footer_width(area);
         }
 
-        self.detail_pages.draw(screen, cx);
+        self.detail_pages.draw_history(screen, cx, sessions.len());
     }
     #[cfg(feature = "desktop")]
     pub fn capture(&self, h: &History) -> serde_json::Value {
@@ -462,4 +453,40 @@ fn identity_text(b: &BookLine, metadata: &Metadata) -> (String, String) {
     m.authors = b.authors.clone();
     let title = m.current_title();
     (title.title.to_string(), title.subtitle.unwrap_or_default().to_string())
+}
+
+#[cfg(test)]
+mod refinement_tests {
+    use super::*;
+    #[test]
+    fn long_row_metadata_is_bounded_without_changing_authoritative_identity() {
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let t = stats_theme(&Theme::for_dpi(300), screen);
+            let b = BookLine {
+                id: "retained".into(),
+                title: "Long retained title ".repeat(200),
+                authors: "Long creator ".repeat(200),
+                totals: Default::default(),
+                sessions: 0,
+                days_read: 0,
+                first_read: None,
+                last_read: None,
+                finished_dates: vec![Day::parse("2026-12-01").unwrap()],
+                finished: true,
+            };
+            let before = b.clone();
+            let mut tab = BooksTab::new();
+            tab.filter = Filter::Finished;
+            let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
+            let mut text = crate::gfx::TextRenderer::new();
+            let mut icons = crate::gfx::IconRenderer::default();
+            let mut hints = Vec::new();
+            let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+            let height = tab.row_height(&mut cx, &b, t.px(330.), screen.w > screen.h);
+            assert!(height <= t.px(92.));
+            tab.draw_row(&mut cx, Rect::new(0, 0, t.px(330.), height), &b, false, false);
+            assert_eq!(b, before);
+            assert!(!identity_text(&b, &tab.metadata).0.is_empty());
+        }
+    }
 }

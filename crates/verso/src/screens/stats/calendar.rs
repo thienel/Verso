@@ -201,12 +201,12 @@ impl Calendar {
             let met = !partial && goal > 0 && crate::stats::aggregate::shade(*secs, goal) >= 2;
             let fill = r.center_box(t.px(32.), t.px(if wide { 26. } else { 32. }));
             if !future && *secs > 0 {
-                cx.fill(fill, if met { INK } else { LINE });
+                cx.canvas.fill_rounded_rect(fill, t.px_f32(2.), if met { INK } else { LINE });
             }
             if *day == selected {
                 cx.canvas.stroke_rounded_rect(
                     r.center_box(t.px(40.), t.px(if wide { 32. } else { 40. })),
-                    0.,
+                    t.px_f32(3.),
                     t.px_f32(1.5),
                     INK,
                 );
@@ -286,9 +286,22 @@ impl Calendar {
         let detail = h.day(selected);
         let time = if partial && detail.sessions.is_empty() { "—".into() } else { duration(detail.totals.secs) };
         let left = Rect { w: self.summary.w - t.px(70.), ..self.summary };
-        cx.line(&long_date(selected), serif(t, 14., Weight::Medium), Rect { h: left.h / 2, ..left }, HAlign::Left);
+        cx.line(&compact_date(selected), serif(t, 14., Weight::Medium), Rect { h: left.h / 2, ..left }, HAlign::Left);
         cx.line(
-            &status.map_or_else(|| format!("{}{}", if partial { "Recorded · " } else { "" }, time), str::to_owned),
+            &status.map_or_else(
+                || {
+                    if partial && detail.sessions.is_empty() {
+                        "— · — pages · — sessions".into()
+                    } else {
+                        format!(
+                            "{time} · {} · {}",
+                            pages(detail.totals.pages),
+                            counted(detail.sessions.len(), "session", "sessions")
+                        )
+                    }
+                },
+                str::to_owned,
+            ),
             sans(t, 10., Weight::Regular).gray(INK2),
             Rect { y: left.y + left.h / 2, h: left.h / 2, ..left },
             HAlign::Left,
@@ -300,9 +313,9 @@ impl Calendar {
         let day = self.shown(h);
         let detail = h.day(day);
         let partial = h.provenance.health != Health::Complete;
-        cx.line("‹ Calendar", sans(t, 12., Weight::Medium), self.back_rect, HAlign::Left);
+        child_back(cx, self.back_rect, "Calendar");
         cx.line(
-            &long_date(day),
+            &format!("{}, {}", WEEKDAYS[(day.0 - day.monday().0) as usize], long_date(day)),
             sans(t, 11., Weight::Regular).gray(INK2),
             Rect { h: t.px(44.), ..area },
             HAlign::Right,
@@ -317,7 +330,7 @@ impl Calendar {
         let sub = if partial && detail.sessions.is_empty() {
             "— pages · — sessions".into()
         } else {
-            format!("{} · {} sessions", pages(detail.totals.pages), detail.sessions.len())
+            format!("{} · {}", pages(detail.totals.pages), counted(detail.sessions.len(), "session", "sessions"))
         };
         cx.line(
             &sub,
@@ -395,7 +408,7 @@ pub(super) fn session_height(cx: &mut DrawCx, title: &str, width: i32, min: i32)
     let t = cx.theme;
     let h =
         cx.text.measure(title, serif(t, 14., Weight::Medium).leading(19. / 14.), Some(width as f32)).1.ceil() as i32;
-    (h + t.px(35.)).max(min)
+    (h.min(t.px(38.)) + t.px(35.)).max(min)
 }
 pub(super) fn session_row(cx: &mut DrawCx, r: Rect, title: &str, sub: &str, secs: u64, pages_n: u64, divider: bool) {
     let t = cx.theme;
@@ -404,11 +417,14 @@ pub(super) fn session_row(cx: &mut DrawCx, r: Rect, title: &str, sub: &str, secs
     }
     let title_h =
         cx.text.measure(title, serif(t, 14., Weight::Medium).leading(19. / 14.), Some(r.w as f32)).1.ceil() as i32;
-    cx.paragraph(
+    let title_h = title_h.min(t.px(38.));
+    cx.text.draw_lines(
+        cx.canvas,
         title,
         serif(t, 14., Weight::Medium).leading(19. / 14.),
         Rect::new(r.x, r.y + t.px(8.), r.w, title_h),
         HAlign::Left,
+        2,
     );
     let meta = Rect::new(r.x, r.y + t.px(12.) + title_h, r.w, t.px(16.));
     let trailing = format!("{} · {}", duration(secs), pages(pages_n));
@@ -419,5 +435,9 @@ pub(super) fn session_row(cx: &mut DrawCx, r: Rect, title: &str, sub: &str, secs
         Rect { w: (r.w - width - t.px(8.)).max(0), ..meta },
         HAlign::Left,
     );
-    cx.line(&trailing, sans(t, 11., Weight::Regular).gray(INK2), meta, HAlign::Right);
+    let duration = duration(secs);
+    let page_text = format!(" · {}", pages(pages_n));
+    let pw = cx.text.width(&page_text, sans(t, 11., Weight::Regular)).ceil() as i32;
+    cx.line(&page_text, sans(t, 11., Weight::Regular).gray(INK2), meta, HAlign::Right);
+    cx.line(&duration, sans(t, 11., Weight::SemiBold), Rect { w: meta.w - pw, ..meta }, HAlign::Right);
 }

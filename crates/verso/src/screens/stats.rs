@@ -324,16 +324,12 @@ impl Screen for StatsScreen {
             cx.fill(v.rect(0., 43., if wide { 480. } else { 360. }, 1.), LINE);
             let close = v.rect(if wide { 436. } else { 316. }, 0., 44., 44.);
             cx.icon(Icon::Close, close, t.px(18.), INK);
-            if wide {
-                cx.fill(v.rect(414., 44., 1., 315.), LINE);
-            } else {
-                cx.fill(v.rect(0., 435., 360., 1.), LINE);
-            }
             for (i, r) in self.tab_rects.iter().enumerate() {
                 let selected = self.tab == Tab::ALL[i];
                 cx.line(
                     Tab::LABELS[i],
-                    sans(&t, if wide { 10. } else { 12. }, if selected { Weight::SemiBold } else { Weight::Regular }),
+                    sans(&t, if wide { 10. } else { 12. }, if selected { Weight::SemiBold } else { Weight::Regular })
+                        .gray(if selected { INK } else { INK2 }),
                     *r,
                     HAlign::Center,
                 );
@@ -598,10 +594,6 @@ fn grouped(n: u64) -> String {
     out
 }
 
-fn days(n: u32) -> String {
-    if n == 1 { "1 day".into() } else { format!("{n} days") }
-}
-
 fn pages(n: u64) -> String {
     if n == 1 { "1 page".into() } else { format!("{} pages", grouped(n)) }
 }
@@ -630,3 +622,17 @@ pub(super) fn fit_samples(
 }
 #[cfg(test)]
 mod tests;
+
+fn child_back(cx: &mut DrawCx, r: Rect, label: &str) {
+    let t = cx.theme;
+    cx.icon(Icon::ArrowLeft, Rect { w: t.px(16.), ..r }, t.px(14.), INK);
+    cx.line(label, sans(t, 12., Weight::Medium), Rect { x: r.x + t.px(22.), w: r.w - t.px(22.), ..r }, HAlign::Left);
+}
+fn compact_date(day: Day) -> String {
+    let weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(day.0 - day.monday().0) as usize];
+    let (_, m, d) = crate::clock::civil_from_days(day.0);
+    format!("{weekday}, {d} {}", &MONTHS[usize::from(m - 1)][..3])
+}
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
