@@ -191,7 +191,7 @@ impl Screen for Books {
                     );
                     cx.line(
                         &format!("{count} carried · {path}"),
-                        t.small,
+                        t.small.gray(crate::ui::theme::SECONDARY),
                         Rect { y: self.path_rect.y + t.px(28.), h: t.px(14.), ..self.path_rect },
                         HAlign::Left,
                     );
@@ -241,6 +241,9 @@ impl Screen for Books {
                         .filter_map(|&i| self.index.books.get(i))
                         .collect();
                     let pressed = self.grid.pressed() == Some(i);
+                    if self.selected_caption(&Target::Folder(path.clone())) {
+                        cx.fill(Rect::new(cell.x, r.bottom() + t.px(3.), cell.w, t.px(12.)), crate::ui::theme::ROW);
+                    }
                     let tile = folder_tile::Tile {
                         mode: self.folder_preview,
                         books: &picks,
@@ -313,6 +316,9 @@ impl Screen for Books {
                 }
                 let y = cover.bottom() + t.px(3.);
                 let title_h = t.px(if self.search.is_some() { 24. } else { 12. });
+                if self.selected_caption(&Target::Book(book.id.clone())) {
+                    cx.fill(Rect::new(cell.x, y, cell.w, title_h + t.px(12.)), crate::ui::theme::ROW);
+                }
                 if self.search.is_some() {
                     cx.paragraph(
                         &book.metadata.title,
@@ -914,7 +920,7 @@ impl Screen for Books {
             state["folder_menu"] = serde_json::json!({"path":path,"panel":rect(menu.rect()),"page":menu.page(),"actions":menu.items.iter().zip(menu.item_rects(&self.library_theme(&t))).map(|((_,label),r)|serde_json::json!({"label":label,"rect":rect(r)})).collect::<Vec<_>>()});
         }
         if let Some(Overlay::Name(s)) = &self.overlay {
-            state["name_editor"] = serde_json::json!({"panel":rect(s.sheet.rect()),"draft":s.field.value(),"field":rect(s.field.rect()),"keyboard":s.keyboard.visible,"keyboard_rect":rect(s.keyboard.rect()),"submit":rect(s.submit.rect()),"cancel":rect(s.cancel.rect()),"error":s.error,"working":s.working});
+            state["name_editor"] = serde_json::json!({"panel":rect(s.sheet.rect()),"draft":s.field.value(),"field":rect(s.field.rect()),"keyboard":s.keyboard.visible,"keyboard_rect":rect(s.keyboard.rect()),"submit":rect(s.submit.rect()),"submit_enabled":s.submit.enabled,"cancel":rect(s.cancel.rect()),"error":s.error,"working":s.working});
         }
         if let Some(Overlay::Confirm(c)) = &self.overlay {
             state["delete_confirmation"] = serde_json::json!({"panel":rect(c.sheet.rect()),"message":c.message,"impact":c.impact,"working":c.working,"delete":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())});

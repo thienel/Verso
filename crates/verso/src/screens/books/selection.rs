@@ -192,6 +192,11 @@ impl Books {
             selection.items.insert(target);
         }
     }
+    /// The caption surface follows the existing selection identity, never carry or protected items.
+    pub(super) fn selected_caption(&self, target: &Target) -> bool {
+        self.selection.as_ref().is_some_and(|s| !s.carrying && s.items.contains(target))
+            && !matches!(target, Target::Folder(p) if self.folder_protected(p))
+    }
     pub(super) fn draw_tick(&self, cx: &mut DrawCx, target: Target, cell: Rect, front: Rect) {
         let Some(selection) = &self.selection else { return };
         if matches!(&target, Target::Folder(p) if self.folder_protected(p)) {

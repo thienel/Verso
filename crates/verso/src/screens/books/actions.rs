@@ -470,6 +470,9 @@ impl Books {
             cx.redraw();
             return;
         }
+        if files::folder_name(sheet.field.value()).is_err() {
+            return;
+        }
         let Some(identity) = sheet.identity.clone() else {
             if let Some(Overlay::Name(sheet)) = &mut self.overlay {
                 sheet.error = "This folder no longer exists".into();

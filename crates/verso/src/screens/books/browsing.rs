@@ -296,7 +296,9 @@ impl Books {
         if !self.browsing.empty_paths.is_empty() {
             for (i, cell) in self.browsing.empty_grid.cells() {
                 let r = if self.screen.w > self.screen.h { cell.inset_xy(0, t.px(1.)) } else { cell };
-                if self.browsing.empty_grid.pressed() == Some(i) {
+                if self.browsing.empty_grid.pressed() == Some(i)
+                    || self.selected_caption(&Target::Folder(self.browsing.empty_paths[i].clone()))
+                {
                     cx.fill(r, crate::ui::theme::ROW);
                 }
                 cx.canvas.stroke_rounded_rect(r, t.px_f32(3.), t.px_f32(1.), DIVIDER);

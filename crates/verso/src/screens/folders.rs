@@ -302,8 +302,13 @@ impl FolderPicker {
             let screen = self.screen;
             let width = screen.w;
             let bottom = screen.bottom();
-            self.up_button.label =
-                self.current.parent().map(|p| format!("Up to {}", display_folder(p))).unwrap_or_default();
+            self.up_button.label = self
+                .current
+                .parent()
+                .map(|p| {
+                    if p == self.root { "Up to device storage".into() } else { format!("Up to {}", display_folder(p)) }
+                })
+                .unwrap_or_default();
             self.up_button.place(
                 Rect::new(screen.x + theme.margin, screen.y + theme.px(44.), width - 2 * theme.margin, theme.px(44.)),
                 theme,
@@ -424,6 +429,15 @@ impl Screen for FolderPicker {
             self.path,
             HAlign::Left,
         );
+        if self.reference.is_some() {
+            cx.hline(
+                self.path.bottom() - t.hairline,
+                self.screen.x,
+                self.screen.right(),
+                t.hairline,
+                crate::ui::theme::DIVIDER,
+            );
+        }
         if let Some(error) = &self.error {
             let rect = Rect::new(self.path.x, self.list_rect.y + t.row, self.path.w, t.row);
             cx.line(error, t.body.gray(INK2), rect, HAlign::Left);
@@ -469,7 +483,7 @@ impl Screen for FolderPicker {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":"FolderPicker","path":self.current,"eligible":self.add.enabled,"note":self.note_text,"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
+        serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if self.reference.is_none() || !self.collection.expanded {

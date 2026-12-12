@@ -96,7 +96,7 @@ pub fn check_name(name: &str) -> Result<()> {
 }
 
 /// A folder name the library's folder actions accept, trimmed.
-fn folder_name(name: &str) -> Result<&str> {
+pub(crate) fn folder_name(name: &str) -> Result<&str> {
     let name = name.trim();
     ensure!(!name.is_empty(), "Enter a folder name");
     ensure!(!name.starts_with('.'), "Names cannot begin with a dot");
