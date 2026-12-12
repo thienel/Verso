@@ -64,6 +64,11 @@ for wide in [False,True]:
  # Tab changes preserve the open child and Close restores Home.
  restored=run('tab-restoration-'+str(wide),steps+booktab+rowtap+tab+booktab,wide=wide);assert restored['books']['selected']==ids['a']
  closed=run('close-'+str(wide),steps+booktab+rowtap+logical(458 if wide else 338,22),wide=wide);assert closed['screen']!='Statistics',closed
+# Untimed retained/imported record opens history, keeps its removal status and
+# does not infer time or expose a Reader opening action.
+untimed=run('untimed-history',opening()+logical(262,457)+logical(60,365))
+assert untimed['books']['selected']=='imported',untimed
+assert next(b for b in untimed['books']['books']if b['id']=='imported')['secs']==0
 # Required preference write fails on a real directory obstruction AFTER startup;
 # Retry in the same production editor writes precisely the pending selection.
 state=clone('goal-failure');r=run('goal-failure-layout',opening(),state)
