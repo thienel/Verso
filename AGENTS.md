@@ -1,5 +1,14 @@
 ## I4.8.B final combined refinement — owner review pending
 
+Application source **`e5217e02`**: 53 final-binary scenarios, strict Clippy/fmt/build,
+75 Settings, seven progress-import and 11 position-owner tests pass. Final workspace:
+**1,854 pass / one failure / six ignored**. The unchanged Library rebuild test
+`moving.rs:1043` saw zero versus nine empty folders; an isolated rerun passes,
+but its cause remains unresolved. Do not substitute an earlier all-pass run.
+Binary SHA-256 and fresh B/C/D sheets are recorded in the design workspace's
+I4.8.B final combined refinement execution record. A and unaffected evidence stay
+historical at application source `46ae1312`.
+
 B-R01–B-R05 restore the approved font/keyboard, shared Fit/Fill and compact
 Library-action presentation. B-R06 conservatively classifies changed EPUB/FB2/TXT
 locations as Need attention: no existing bounded, cancellable offline resolver
