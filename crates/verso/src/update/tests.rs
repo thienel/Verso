@@ -935,7 +935,7 @@ fn configured_development_policy_cannot_be_enabled_by_a_server_override() {
             download: 10,
             unpacked: 20,
             min_app: None,
-            hash: component_hash("fonts"),
+            hash: "newer-retained-catalog-version".into(),
             install: "verso/fonts".into(),
         }];
     }

@@ -211,6 +211,18 @@ impl Dictionaries {
             }
         })
     }
+    /// The same semantic style owns wrapping, vertical allocation and pixels.
+    fn label_style(&self, index: usize, t: &Theme) -> crate::gfx::TextStyle {
+        if matches!(self.view, View::Sets) {
+            match self.sets_rows().get(index) {
+                Some(SetsRow::New) => t.body.weight(crate::gfx::Weight::SemiBold),
+                Some(SetsRow::Rescan) => t.body,
+                _ => t.body.weight(crate::gfx::Weight::Medium),
+            }
+        } else {
+            t.body
+        }
+    }
     pub(super) fn measure(&mut self, t: &Theme, text: &mut TextRenderer) {
         let mut action_x = self.list_rect.x;
         for (i, button) in self.toolbar.iter_mut().enumerate() {
@@ -253,9 +265,9 @@ impl Dictionaries {
                     } else {
                         24.
                     });
-                let h = text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
+                let h = text.measure(&row.label, self.label_style(i, t), Some(width as f32)).1.ceil() as i32;
                 let sub = row.sub.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
-                (h + sub + t.px(16.)).max(t.px(if set {
+                (h + sub + t.px(if matches!(self.view, View::Sets) { 8. } else { 16. })).max(t.px(if set {
                     if self.screen.w > self.screen.h { 56. } else { 88. }
                 } else {
                     44.
@@ -335,21 +347,13 @@ impl Dictionaries {
                 } else {
                     24.
                 });
-            let h = cx.text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
+            let h = cx.text.measure(&row.label, self.label_style(i, t), Some(width as f32)).1.ceil() as i32;
             let sub_h = row.sub.as_ref().map_or(0, |s| cx.text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
             let y = r.y + (r.h - h - sub_h) / 2;
             if let Some(icon) = row.icon {
                 cx.icon(icon, Rect::new(r.x, r.center().y - t.px(8.), t.px(16.), t.px(16.)), t.px(16.), INK);
             }
-            let style = if matches!(self.view, View::Sets) {
-                match self.sets_rows().get(i) {
-                    Some(SetsRow::New) => t.body.weight(crate::gfx::Weight::SemiBold),
-                    Some(SetsRow::Rescan) => t.body,
-                    _ => t.body.weight(crate::gfx::Weight::Medium),
-                }
-            } else {
-                t.body
-            };
+            let style = self.label_style(i, t);
             cx.paragraph(&row.label, style.gray(fg), Rect::new(x, y, width, h), HAlign::Left);
             if let Some(sub) = &row.sub {
                 cx.paragraph(sub, t.small.gray(INK2), Rect::new(x, y + h, width, sub_h), HAlign::Left);

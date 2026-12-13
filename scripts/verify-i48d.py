@@ -98,6 +98,7 @@ c=run('catalog-gated',cat_steps,st,env={'VERSO_DICTIONARY_URL':'http://127.0.0.1
 assert not c['service_available'] and not c['cached'] and not c['rows'] and 'development' in c['note']
 # Approved refinements: actual local geometry, complete summaries and adaptive fonts/polarity.
 assert next(x['sub']for x in root['rows']if x['label']=='Default')=='3 enabled · Fallback set'
+assert all(x['rect']['h']==132 for x in root['rows']if x['label'] in ['Default','English'])
 assert next(x['sub']for x in root['rows']if x['label']=='English')=='2 enabled · English (en)'
 for entry in ws['entries']: assert entry['details_available'] and not entry['name_muted']
 actions=[x for x in ws['toolbar']if x['label'] in ['Rename','Delete set']]
@@ -120,7 +121,7 @@ record=st/'device/verso-redesign';(record/'update').mkdir(parents=True,exist_ok=
 (record/'installed.json').write_text(json.dumps({'format':1,'version':'0.4.0','dev':True,'components':[{'id':component['id'],'hash':component['hash'],'install':component['install'],'files':[f['path']for f in component['files']]}]}))
 (record/'update/state.json').write_text(json.dumps({'modules':[{'id':component['id'],'name':component.get('name',''),'description':component['description'],'download':component['archive']['size'],'unpacked':sum(f['size']for f in component['files']),'min_app':component['min_app'],'hash':component['hash'],'install':component['install']}]}))
 local=run('downloads-local',tap(row(h,'downloads')),st,'settings/help');assert not local['service_available'] and len(local['modules'])==1
-assert local['modules'][0]['id']=='fonts' and local['modules'][0]['state'].startswith('Installed') and not local['modules'][0]['action_enabled']
+assert local['modules'][0]['id']=='fonts' and local['modules'][0]['state']=='Installed' and not local['modules'][0]['action_enabled']
 assert local['restart_guidance']['y']>=local['modules'][0]['row']['y']+local['modules'][0]['row']['h']
 assert dl['modules_heading']['h']==0 and dl['restart_guidance']['h']==0 and dl['get_dictionaries']['y']<720
 REPORT['fixture_boundaries']={'downloads-local':'Disposable installed/state records from native latest.json optional component metadata. No files installed or jobs staged.','translation-alt':'Synthetic saved key; actual Literata interface and native dark polarity.'}

@@ -19,7 +19,7 @@ use verso_update::check::{Module, ModuleState};
 
 fn row_note(module: &Module, state: ModuleState, status: &Status) -> String {
     match state {
-        ModuleState::Installed => format!("Installed · {}", file_size(module.unpacked)),
+        ModuleState::Installed => "Installed".into(),
         ModuleState::Available => format!("Available · {}", file_size(module.download)),
         ModuleState::UpdateFirst => module
             .min_app
@@ -577,12 +577,32 @@ mod tests {
                             hash: String::new(),
                             install: format!("verso/fonts/test-{i}"),
                         },
-                        if i == 0 { ModuleState::UpdateFirst } else { ModuleState::Available },
+                        if i == 0 {
+                            ModuleState::UpdateFirst
+                        } else if i == 1 {
+                            ModuleState::Installed
+                        } else {
+                            ModuleState::Available
+                        },
                     )
                 })
                 .collect();
-            page.buttons = page.rows.iter().map(|_| Button::control("Install", ButtonKind::Secondary)).collect();
+            page.buttons = page
+                .rows
+                .iter()
+                .map(|(_, state)| {
+                    Button::control(
+                        if *state == ModuleState::Installed { "Remove" } else { "Install" },
+                        ButtonKind::Secondary,
+                    )
+                })
+                .collect();
             page.row_rects = vec![Rect::default(); page.rows.len()];
+            assert_eq!(
+                row_note(&page.rows[1].0, page.rows[1].1, &page.status),
+                "Installed",
+                "catalog size is not proof of installed-version size"
+            );
             draw_page(&mut page, &t, rect);
             assert!(page.pages.ranges.len() > 1);
             assert!(!page.buttons[0].enabled);
