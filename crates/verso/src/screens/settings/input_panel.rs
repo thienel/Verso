@@ -6,7 +6,7 @@ use crate::gfx::HAlign;
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, PAPER, Theme};
-use crate::ui::widget::DrawCx;
+use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, TextField};
 
 /// What a touch on the panel asks the page to do.
@@ -23,6 +23,8 @@ pub(super) struct InputPanel {
     placeholder: &'static str,
     /// Opens on the symbols layer, whose first row is the digits.
     numbers: bool,
+    sensitive: bool,
+    outside: Press,
     pub(super) open: bool,
     pub(super) field: TextField,
     field_rect: Rect,
@@ -47,6 +49,8 @@ impl InputPanel {
             heading,
             placeholder,
             numbers: false,
+            sensitive: false,
+            outside: Press::default(),
             open: false,
             field: TextField::new(placeholder),
             field_rect: Rect::default(),
@@ -56,6 +60,12 @@ impl InputPanel {
         };
         this.place(t);
         this
+    }
+
+    pub(super) fn sensitive(mut self) -> Self {
+        self.sensitive = true;
+        self.field = self.field.sensitive();
+        self
     }
 
     /// For a number: the keyboard opens on its digits.
@@ -81,7 +91,11 @@ impl InputPanel {
     /// Opens with `value` typed, holding at most `limit` characters.
     pub(super) fn open(&mut self, t: &Theme, value: &str, limit: usize) {
         self.open = true;
+        self.outside = Press::default();
         self.field = TextField::new(self.placeholder);
+        if self.sensitive {
+            self.field = std::mem::take(&mut self.field).sensitive();
+        }
         self.field.limit = Some(limit);
         self.field.focused = true;
         self.field.place(self.field_rect);
@@ -96,6 +110,9 @@ impl InputPanel {
         self.open = false;
         self.field.focused = false;
         self.keyboard.visible = false;
+        if self.sensitive {
+            self.field.set_value("");
+        }
     }
 
     pub(super) fn draw(&mut self, cx: &mut DrawCx) {
@@ -118,6 +135,13 @@ impl InputPanel {
     }
 
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<PanelEvent> {
+        if self.sensitive {
+            let top = (self.field_rect.y - t.mm(14.)).max(self.screen.y);
+            let outside = Rect::new(self.screen.x, self.screen.y, self.screen.w, top - self.screen.y);
+            if self.outside.on_gesture(g, outside) == Some(PressEvent::Tap) {
+                return Some(PanelEvent::Cancel);
+            }
+        }
         // Only touches on the keys: Cancel and Save are outside it.
         if let Some(input) = self.keyboard.on_gesture_inside(g, t) {
             return input.map(PanelEvent::Input);

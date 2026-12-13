@@ -301,3 +301,36 @@ fn dictionary_match_counter_is_centered_between_real_icon_controls_and_grows_for
     drop(worker);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn settings_reconciliation_preserves_dictionary_visit_and_translation_target() {
+    let (root, store) = fixture();
+    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let t = Theme::for_dpi(300);
+    let s = Rect::new(0, 0, 1236, 1648);
+    let mut tabs = Tabs::offline(Tab::Dictionary);
+    tabs.set_languages(Languages::for_test(None, Some("de")));
+    let mut lookup = Lookup::new("boxes", worker.clone(), &t, s, None, Default::default(), tabs);
+    wait(&mut lookup, &t, s);
+    let mut text = TextRenderer::new();
+    draw_hints(&mut lookup, &t, s, &mut text);
+    while lookup.paginating() {
+        lookup.on_idle(&mut text);
+    }
+    let identity = (lookup.query.clone(), lookup.selected.clone(), lookup.pager.page, lookup.content_origin());
+    let settings = crate::store::Settings {
+        translate_provider: crate::store::TranslateProvider::DeepL,
+        deepl_api_key: Some("synthetic-disposable:fx".into()),
+        dictionary_at_bottom: !lookup.fixed,
+        ..Default::default()
+    };
+    lookup.settings_changed(&settings, &t);
+    assert_eq!((lookup.query.clone(), lookup.selected.clone(), lookup.pager.page, lookup.content_origin()), identity);
+    assert_eq!(lookup.tabs.languages().target, Some("de"));
+    assert_eq!(lookup.tabs.languages().provider, crate::store::TranslateProvider::DeepL);
+    assert_eq!(lookup.fixed, settings.dictionary_at_bottom);
+    assert!(!lookup.tabs.waiting(), "Settings must not start an inactive online tab");
+    drop(lookup);
+    drop(worker);
+    let _ = fs::remove_dir_all(root);
+}

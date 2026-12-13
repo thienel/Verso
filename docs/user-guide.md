@@ -858,7 +858,22 @@ dictionaries straight from Verso or add your own **StarDict** files.
 Open **Settings → Dictionaries & translation → Dictionaries**, or **Manage
 dictionaries** from any lookup, to turn dictionaries on and off and put them in
 order. You can also create **sets** of dictionaries for particular languages
-and assign language codes. To pick the set for a lookup, Verso tries these in
+and assign language codes. Each set has independent switches and lookup order;
+the installed files are shared. Turning a dictionary on appends it after the
+enabled dictionaries. Default can be renamed, but cannot be deleted or assigned
+languages. A new custom set starts with every known dictionary off. Deleting a
+set keeps its dictionary files.
+
+When you assign codes already owned by another set, Verso asks you to review
+all transfers together. Cancel keeps the assignments. **Installed dictionaries**
+shows actual resources and locations independently of these switches. Missing
+files retain their preferences until you confirm **Forget dictionary**, which
+removes those preferences from every set. **Folders** changes where Verso watches;
+removing a folder does not delete files. **Rescan dictionaries** reconciles the
+resources without resetting existing order or flags. **Word forms** has its own
+entry under Dictionaries & translation.
+
+To pick the set for a lookup, Verso tries these in
 order: the set you chose for the book, the book's detected language, the
 script of the word, and finally **Default**.
 
@@ -902,8 +917,9 @@ moves that selection or reflows the book to make room.
 
 The card first opens expanded. The portrait size control switches between compact
 and expanded cards; landscape uses a full-height side card. The existing
-**Always at the bottom** setting fixes the card to bottom in portrait and right in
-landscape. Turning it off enables Adaptive placement, which uses top or left when
+**Settings → Dictionaries & translation → Lookup position** choice starts at
+**Fixed**, which places the card at the bottom in portrait and right in
+landscape. **Adaptive** uses top or left when
 that keeps the selection and handle targets clear. If neither edge is clear, the
 default bottom or right placement remains. Orientation changes retain the lookup
 context and original document range; active editing waits until the keyboard closes.
@@ -924,7 +940,7 @@ when Wi-Fi is already on.
   dictionaries take any length.
 - **Translate** uses Google Translate, for up to 4,000 characters. It can use
   **DeepL** instead if you add a DeepL Free or Pro API key in **Settings →
-  Dictionaries & translation → Translate**, or paste one in the **Translate**
+  Dictionaries & translation → Translation provider & key**, or paste one in the **Translate**
   tab of Wi-Fi transfer. Keys ending in `:fx` use DeepL Free. When DeepL
   doesn't support a language, or the key is empty, Verso uses Google instead,
   and the line under the translation says why. The **Provider** selector beside
@@ -934,6 +950,14 @@ when Wi-Fi is already on.
   DeepL key does not verify the connection. The first time, Translate asks which language to
   translate into; it detects the source language itself. Google may refuse some
   shared or VPN connections, saying it's busy.
+
+Translation settings shows key presence and the Free/Pro tier without displaying
+the saved key. Switching to Google retains the DeepL key and target language.
+Add or Replace opens a blank, obscured draft with Save and Cancel. Cancel,
+dismissal and sleep clear the draft. Remove asks for confirmation and keeps the
+selected provider. Saved means stored; saving does not contact DeepL to verify
+the key. Keys remain in the existing local settings storage; review the device
+and Transfer access before sharing it.
 
 ---
 
@@ -1141,6 +1165,13 @@ day, and not below 20% battery unless the Kindle is charging.
   bookmarks until you update again.
 
 ### Downloads
+
+**Settings → System & support → Downloads** shows the native optional-module
+inventory, with a separate **Check for downloads** action. Module changes retain
+the native version and restart requirements. **Get dictionaries** opens the
+shared pack catalog; dictionary packs do not share the optional-module restart
+rule. Font and word-form entry points return to their caller.
+
 
 **Settings → System & support → Updates → Downloads** links to **Get dictionaries**,
 and lists optional extras that updates then keep up to date:

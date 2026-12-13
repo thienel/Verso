@@ -1,9 +1,11 @@
-//! Placing the current view's list and buttons, and the text on its rows.
+//! Approved single-column dictionary views and measured, whole-row geometry.
 
 use super::*;
+use crate::ui::theme::{INK, INK3, RULE};
 
 impl Dictionaries {
-    pub(super) fn layout(&mut self, t: &Theme) {
+    pub(super) fn layout(&mut self, base: &Theme) {
+        let t = shell::theme(base, self.screen);
         let title = if let Some(editor) = &self.editor {
             match editor.field {
                 Field::New => "New set",
@@ -14,79 +16,147 @@ impl Dictionaries {
         } else {
             match &self.view {
                 View::Sets => "Dictionaries".into(),
+                View::Installed => "Installed dictionaries".into(),
                 View::Set(_) => self.current_set().map_or("Dictionary set", |s| &s.name).into(),
                 View::Languages(_) => "Set languages".into(),
                 View::Dictionary(_, _) => "Dictionary".into(),
                 View::WordForms => "Word forms".into(),
-                View::Card => "Lookup card".into(),
             }
         };
-        self.top = TopBar::new(&title, true);
-        self.top.place(self.screen, t);
-        let c = self.screen.split_top(t.top_bar).1.inset(t.margin);
-        let gap = t.mm(3.0);
-        let y = c.bottom() - t.button_h;
-        let w = (c.w - gap) / 2;
-        self.rescan.place(Rect::new(c.x, y, w, t.button_h), t);
-        self.folders.place(Rect::new(c.right() - w, y, w, t.button_h), t);
-        self.note = Rect::new(c.x, y - t.mm(13.0) - gap, c.w, t.mm(13.0));
-        self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
-        let buttons: &[(&str, ButtonKind)] = match &self.view {
-            View::Sets => &[("Get dictionaries", ButtonKind::Primary), ("New set", ButtonKind::Secondary)],
-            View::Set(id) if id != DEFAULT => &[
-                ("Rename", ButtonKind::Secondary),
-                ("Languages", ButtonKind::Secondary),
-                ("Delete", ButtonKind::Secondary),
-            ],
-            View::Set(_) => &[("Rename", ButtonKind::Secondary)],
-            View::Languages(_) => &[("Edit language codes", ButtonKind::Secondary)],
-            View::Dictionary(_, _) | View::WordForms | View::Card => &[],
+        self.top = shell::Header::new(&title, false, self.screen, &t);
+        let s = self.screen;
+        let c = Rect::new(s.x + t.px(16.), s.y + t.px(44.), s.w - t.px(32.), s.h - t.px(44.));
+        let buttons: &[&str] = match &self.view {
+            View::Set(id) if id != DEFAULT => &["Rename", "Languages", "Delete set"],
+            View::Set(_) => &["Rename"],
+            View::Languages(_) => &["Edit language codes"],
+            _ => &[],
         };
         self.toolbar = buttons
             .iter()
             .enumerate()
-            .map(|(i, (label, kind))| {
-                let mut b = Button::new(*label, *kind);
-                let w = (c.w - gap * (buttons.len() as i32 - 1)) / buttons.len() as i32;
-                b.place(Rect::new(c.x + i as i32 * (w + gap), c.y, w, t.button_h), t);
-                // Get dictionaries doesn't wait for the local catalog.
-                b.enabled = !self.pending || (matches!(self.view, View::Sets) && i == 0);
-                b
+            .map(|(i, label)| {
+                let mut button = Button::control(*label, ButtonKind::Text);
+                if buttons.len() == 3 && i == 1 {
+                    button.place(Rect::new(c.x, c.y, c.w, t.px(44.)), &t);
+                } else {
+                    let count = if buttons.len() == 3 { 2 } else { buttons.len() };
+                    let position = if i == 2 { 1 } else { i };
+                    let w = c.w / count as i32;
+                    button.place(Rect::new(c.x + position as i32 * w, c.bottom() - t.px(44.), w, t.px(44.)), &t);
+                }
+                button.enabled = !self.pending;
+                button
             })
             .collect();
-        let start = if buttons.is_empty() { c.y } else { c.y + t.button_h + gap };
-        self.list_rect = Rect::new(c.x, start, c.w, self.pager.rect().y - start);
-        if self.screen.w > self.screen.h {
-            let left_w = c.w * 3 / 5;
-            let right_x = c.x + left_w + gap;
-            let right_w = c.right() - right_x;
-            for (i, button) in self.toolbar.iter_mut().enumerate() {
-                button.place(Rect::new(right_x, c.y + i as i32 * (t.button_h + gap), right_w, t.button_h), t);
-            }
-            let y = c.y + self.toolbar.len() as i32 * (t.button_h + gap);
-            self.rescan.place(Rect::new(right_x, y, right_w, t.button_h), t);
-            self.folders.place(Rect::new(right_x, y + t.button_h + gap, right_w, t.button_h), t);
-            self.note = Rect::new(c.x, c.bottom() - t.mm(8.0), left_w, t.mm(8.0));
-            self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), left_w, t.mm(11.0)), t);
-            self.list_rect = Rect::new(c.x, c.y, left_w, self.pager.rect().y - c.y);
-        }
-        let rows = match &self.view {
-            View::Sets => {
-                let card_sub = if self.store.settings().dictionary_at_bottom {
-                    "Always at the bottom"
-                } else {
-                    "Opens away from the word"
-                };
-                self.sets_rows()
-                    .into_iter()
-                    .map(|item| match item {
-                        SetsRow::Heading(_) => Row::new("").inert(),
-                        SetsRow::Set(i) => Row::new(&self.sets[i].name).sub(languages(&self.sets[i])).chevron(),
-                        SetsRow::WordForms => Row::new("Word forms").sub(self.word_forms_summary()).chevron(),
-                        SetsRow::Card => Row::new("Lookup card").sub(card_sub).chevron(),
+        let actions_h = if buttons.is_empty() { 0 } else { t.px(44.) };
+        // Resource tools are action rows at the root. Word forms keeps contextual rescan.
+        let tools_h = if matches!(self.view, View::WordForms | View::Installed) { t.px(44.) } else { 0 };
+        self.rescan = Button::control("Rescan dictionaries", ButtonKind::Text);
+        self.folders = Button::control("Folders", ButtonKind::Text);
+        self.rescan.place(Rect::new(c.x, c.bottom() - tools_h, c.w / 2, tools_h), &t);
+        self.folders.place(Rect::new(c.x + c.w / 2, c.bottom() - tools_h, c.w / 2, tools_h), &t);
+        let notice = if self.pending {
+            t.px(24.)
+        } else if !self.warnings.is_empty() {
+            t.px(40.)
+        } else {
+            0
+        };
+        self.note = Rect::new(c.x, c.y, c.w, notice);
+        self.pager.place(Rect::new(c.x, c.bottom() - actions_h - tools_h - t.px(44.), c.w, t.px(44.)), &t);
+        let set_header = if matches!(self.view,View::Set(ref id)if id!=DEFAULT) {
+            t.px(72.)
+        } else if matches!(self.view, View::Set(_)) {
+            t.px(28.)
+        } else {
+            0
+        };
+        self.note.y += set_header;
+        self.list_rect =
+            Rect::new(c.x, c.y + notice + set_header, c.w, self.pager.rect().y - c.y - notice - set_header);
+        self.list.rows = match &self.view {
+            View::Sets => self
+                .sets_rows()
+                .into_iter()
+                .map(|row| match row {
+                    SetsRow::Heading(label) => Row::new(label).inert(),
+                    SetsRow::Set(i) => {
+                        let set = &self.sets[i];
+                        Row::new(&set.name)
+                            .sub(format!(
+                                "{} enabled · {}",
+                                set.dictionaries.iter().filter(|d| !d.disabled).count(),
+                                languages(set)
+                            ))
+                            .chevron()
+                    }
+                    SetsRow::New => Row::new("New set").icon(Icon::Plus),
+                    SetsRow::Installed => Row::new("Installed dictionaries").chevron(),
+                    SetsRow::Folders => Row::new("Folders").chevron(),
+                    SetsRow::Get => Row::new("Get dictionaries").chevron(),
+                    SetsRow::Rescan => Row::new("Rescan dictionaries"),
+                })
+                .collect(),
+            View::Installed => self
+                .dictionaries
+                .iter()
+                .map(|item| match item {
+                    Item::Found(d) => Row::new(&d.name)
+                        .sub(format!("{}{}", self.resource_state(d), d.location(&self.sources)))
+                        .chevron(),
+                    Item::Missing { id, .. } => Row::new(id).sub("Missing · preferences retained").chevron(),
+                })
+                .collect(),
+            View::Set(_) => {
+                let enabled = self.dictionaries.iter().filter(|d| !d.disabled()).count();
+                let mut rank = 0;
+                self.dictionaries
+                    .iter()
+                    .map(|item| {
+                        let mut row = match item {
+                            Item::Found(d) => Row::new(&d.name),
+                            Item::Missing { id, .. } => Row::new(id).sub("Missing"),
+                        };
+                        if let Item::Found(d) = item {
+                            let status = self.resource_state(d);
+                            if !status.is_empty() {
+                                row = row.sub(status.trim_end_matches(" · "));
+                            }
+                        }
+                        if item.disabled() {
+                            row.rank(None).dim()
+                        } else {
+                            rank += 1;
+                            row.rank(Some(rank)).reorder(rank > 1, rank < enabled)
+                        }
                     })
                     .collect()
             }
+            View::Languages(_) => self
+                .language_choices()
+                .iter()
+                .map(|(code, name)| {
+                    let owner = self.sets.iter().find(|s| s.languages.contains(code));
+                    Row::new(format!("{name} · {code}"))
+                        .sub(owner.map_or("Unassigned".into(), |s| format!("Assigned to {}", s.name)))
+                        .toggle(owner.is_some_and(|s| s.id == self.set_id()))
+                })
+                .collect(),
+            View::Dictionary(_, _) => self
+                .dictionary()
+                .map(|item| match item {
+                    Item::Missing { id, .. } => vec![
+                        Row::new("Missing dictionary").sub(id),
+                        Row::new("Forget dictionary").sub("Remove its preferences from every set"),
+                    ],
+                    Item::Found(d) => {
+                        let mut rows = vec![Row::new("Details").sub(&d.name).chevron(), Row::new("Retry reading")];
+                        rows[1].enabled = d.error.is_some();
+                        rows
+                    }
+                })
+                .unwrap_or_default(),
             View::WordForms => self
                 .word_forms
                 .iter()
@@ -108,90 +178,189 @@ impl Dictionaries {
                     })
                 })
                 .collect(),
-            View::Set(_) => {
-                // Enabled dictionaries come first, numbered in lookup order;
-                // only they can move.
-                let enabled = self.dictionaries.iter().filter(|d| !d.disabled()).count();
-                let mut rank = 0;
-                self.dictionaries
-                    .iter()
-                    .map(|item| {
-                        let row = match item {
-                            Item::Found(d) => Row::new(&d.name).sub(format!(
-                                "{}{}",
-                                if self.unprepared.contains(&d.id) {
-                                    "Needs preparation · "
-                                } else if d.error.is_some() {
-                                    "Read error · "
-                                } else {
-                                    ""
-                                },
-                                d.location(&self.sources)
-                            )),
-                            Item::Missing { id, .. } => Row::new(id).sub("Missing"),
-                        };
-                        if item.disabled() {
-                            return row.rank(None).dim();
-                        }
-                        rank += 1;
-                        row.rank(Some(rank)).reorder(rank > 1, rank < enabled)
-                    })
-                    .collect()
-            }
-            View::Languages(_) => self
-                .language_choices()
-                .iter()
-                .map(|(code, name)| {
-                    let owner = self.sets.iter().find(|s| s.languages.contains(code));
-                    Row::new(format!("{name} · {code}"))
-                        .sub(owner.map_or("Unassigned".into(), |s| format!("Assigned to {}", s.name)))
-                        .toggle(owner.is_some_and(|s| s.id == self.set_id()))
-                })
-                .collect(),
-            View::Dictionary(_, _) => self
-                .dictionary_index()
-                .map(|index| {
-                    let d = match &self.dictionaries[index] {
-                        Item::Found(d) => d,
-                        Item::Missing { id, .. } => {
-                            return vec![
-                                Row::new("Missing dictionary").sub(id),
-                                Row::new("Forget dictionary").sub("Remove its preferences from every set"),
-                            ];
-                        }
-                    };
-                    let mut rows = vec![
-                        Row::new("Details").sub(&d.name).chevron(),
-                        Row::new(if d.disabled { "Enable" } else { "Disable" }),
-                        Row::new("Retry reading"),
-                    ];
-                    // Retry only after a read failed; it reopens the dictionary.
-                    rows[2].enabled = d.error.is_some();
-                    rows
-                })
-                .unwrap_or_default(),
-            View::Card => vec![
-                Row::new("Always at the bottom")
-                    .sub("Off: the small card opens away from the word")
-                    .toggle(self.store.settings().dictionary_at_bottom),
-            ],
         };
-        self.list.rows = rows;
-        // The card's switch doesn't wait for the catalog.
-        if self.pending && !matches!(self.view, View::Card) {
+        if self.pending {
             for row in &mut self.list.rows {
                 row.enabled = false;
             }
         }
-        self.list.slot = t.target;
-        self.list.place(self.list_rect, t.row2, 0);
-        if matches!(self.view, View::Card) {
-            // Explains the switch right below it.
-            self.note =
-                Rect::new(self.list_rect.x, self.list_rect.y + t.row2 + t.mm(3.0), self.list_rect.w, t.mm(15.0));
+        self.list.slot = t.px(44.);
+        self.list.place(self.list_rect, t.px(44.), 0);
+        self.pager.set(self.list.page, self.list.page_count());
+        self.entries.clear();
+    }
+    fn resource_state(&self, d: &Dictionary) -> String {
+        if self.unprepared.contains(&d.id) {
+            "Needs preparation · ".into()
+        } else if d.error.is_some() {
+            "Read error · ".into()
+        } else {
+            String::new()
         }
-        self.pager.set(self.list.page, self.list.paging().pages());
-        self.list.page = self.pager.page;
+    }
+    pub(super) fn language_summary(&self) -> String {
+        self.current_set().map_or_else(String::new, |set| {
+            if set.languages.is_empty() {
+                "Not assigned".into()
+            } else {
+                set.languages
+                    .iter()
+                    .map(|code| format!("{} · {code}", language_name(code)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        })
+    }
+    pub(super) fn measure(&mut self, t: &Theme, text: &mut TextRenderer) {
+        let set = matches!(self.view, View::Set(_));
+        if matches!(self.view,View::Set(ref id)if id!=DEFAULT) {
+            let value = self.language_summary();
+            let button = &mut self.toolbar[1];
+            let r = button.rect();
+            let width = r.w - t.px(120.);
+            let height = (text.measure(&value, t.body, Some(width as f32)).1.ceil() as i32 + t.px(16.)).max(t.px(44.));
+            button.place(Rect { h: height, ..r }, t);
+            self.note.y = r.y + height + t.px(28.);
+            self.list_rect.y = self.note.bottom();
+        }
+        let heading =
+            |i| matches!(self.view, View::Sets) && matches!(self.sets_rows().get(i), Some(SetsRow::Heading(_)));
+        let heights: Vec<_> = self
+            .list
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                if heading(i) {
+                    return t.px(28.);
+                }
+                let width = self.list_rect.w
+                    - t.px(if set {
+                        172.
+                    } else if matches!(self.view, View::Languages(_)) {
+                        54.
+                    } else {
+                        24.
+                    });
+                let h = text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
+                let sub = row.sub.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
+                (h + sub + t.px(16.)).max(t.px(if set {
+                    if self.screen.w > self.screen.h { 56. } else { 88. }
+                } else {
+                    44.
+                }))
+            })
+            .collect();
+        // Reserve the footer only when complete measured records require it.
+        let footer = self.pager.rect();
+        let area = Rect { h: footer.bottom() - self.list_rect.y, ..self.list_rect };
+        let total: i32 = heights.iter().sum();
+        self.list_rect = if total <= area.h { area } else { Rect { h: area.h - footer.h, ..area } };
+        self.fit_error = !self.list.place_lookup_rows(self.list_rect, heights);
+        if !self.pending
+            && let Some(index) = self.restore_first.take().or_else(|| {
+                self.follow_dictionary.take().and_then(|id| self.dictionaries.iter().position(|d| d.id() == id))
+            })
+        {
+            self.list.page = self.list.page_of_index(index);
+        }
+        self.pager.set(self.list.page, self.list.page_count());
+        let mut previous = std::mem::take(&mut self.entries);
+        if set && !self.fit_error {
+            let enabled = self.dictionaries.iter().filter(|d| !d.disabled()).count();
+            for (index, r) in self.list.visible() {
+                let old = previous.iter().position(|e| e.index == index && e.rect == r).map(|at| previous.remove(at));
+                let Entry { mut details, mut toggle, mut up, mut down, .. } = old.unwrap_or_else(|| Entry {
+                    index,
+                    rect: r,
+                    details: Button::control("", ButtonKind::Text),
+                    toggle: Toggle::control(!self.dictionaries[index].disabled()),
+                    up: IconButton::control(Icon::ChevronUp),
+                    down: IconButton::control(Icon::ChevronDown),
+                });
+                details.enabled = !self.pending;
+                details.place(Rect { w: r.w - t.px(132.), ..r }, t);
+                let target = Rect::new(r.right() - t.px(132.), r.center().y - t.px(22.), t.px(44.), t.px(44.));
+                toggle.on = !self.dictionaries[index].disabled();
+                toggle.enabled = !self.pending;
+                toggle.place_with_hit(target.right() - t.px(5.), target.center().y, t, target);
+                up.size = Some(t.px(14.));
+                up.enabled = !self.pending && index > 0 && !self.dictionaries[index].disabled();
+                up.place(Rect::new(target.right(), target.y, t.px(44.), t.px(44.)));
+                down.size = Some(t.px(14.));
+                down.enabled = !self.pending && index + 1 < enabled;
+                down.place(Rect::new(target.right() + t.px(44.), target.y, t.px(44.), t.px(44.)));
+                self.entries.push(Entry { index, rect: r, details, toggle, up, down });
+            }
+        }
+    }
+    pub(super) fn draw_rows(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        if self.fit_error {
+            cx.paragraph("This dictionary name is too tall to display here.", t.small, self.list_rect, HAlign::Left);
+            return;
+        }
+        for (i, r) in self.list.visible() {
+            let row = &self.list.rows[i];
+            if matches!(self.view, View::Sets) && matches!(self.sets_rows().get(i), Some(SetsRow::Heading(_))) {
+                shell::heading(&row.label, r, cx);
+                continue;
+            }
+            let set = matches!(self.view, View::Set(_));
+            let fg = if row.dim { INK3 } else { INK };
+            let x = r.x
+                + t.px(if set {
+                    20.
+                } else if row.icon.is_some() {
+                    24.
+                } else {
+                    0.
+                });
+            let width = r.w
+                - t.px(if set {
+                    172.
+                } else if matches!(self.view, View::Languages(_)) {
+                    54.
+                } else {
+                    24.
+                });
+            let h = cx.text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
+            let sub_h = row.sub.as_ref().map_or(0, |s| cx.text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
+            let y = r.y + (r.h - h - sub_h) / 2;
+            if let Some(icon) = row.icon {
+                cx.icon(icon, Rect::new(r.x, r.center().y - t.px(8.), t.px(16.), t.px(16.)), t.px(16.), INK);
+            }
+            cx.paragraph(&row.label, t.body.gray(fg), Rect::new(x, y, width, h), HAlign::Left);
+            if let Some(sub) = &row.sub {
+                cx.paragraph(sub, t.small.gray(INK2), Rect::new(x, y + h, width, sub_h), HAlign::Left);
+            }
+            if set {
+                if !self.dictionaries[i].disabled() {
+                    cx.line(&(i + 1).to_string(), t.small, Rect::new(r.x, r.y, t.px(16.), r.h), HAlign::Left);
+                }
+                cx.icon(
+                    Icon::ChevronRight,
+                    Rect::new(r.right() - t.px(148.), r.center().y - t.px(8.), t.px(12.), t.px(16.)),
+                    t.px(12.),
+                    fg,
+                );
+            } else if matches!(row.accessory, crate::ui::widgets::list::Accessory::Chevron) {
+                cx.icon(Icon::ChevronRight, Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h), t.px(12.), INK2);
+            }
+            if let crate::ui::widgets::list::Accessory::Toggle(on) = row.accessory {
+                let mut toggle = Toggle::control(on);
+                toggle.place(r.right(), r.center().y, t);
+                toggle.draw(cx);
+            }
+            cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
+        }
+        for e in &self.entries {
+            e.toggle.draw(cx);
+            if !self.dictionaries[e.index].disabled() {
+                e.up.draw(cx);
+                e.down.draw(cx);
+            }
+        }
     }
     /// The pack a dictionary in the Downloads folder came from, as
     /// `installed.json` recorded it.
@@ -203,42 +372,18 @@ impl Dictionaries {
         let folder = crate::dictionary::downloads::Folder::new(self.store.dictionary_downloads_dir());
         crate::dictionary::downloads::Installed::read(&folder).pack(id).cloned()
     }
-    /// The rows of `View::Sets`: dictionary sets, then an Options heading,
-    /// Word forms and Lookup card.
     pub(super) fn sets_rows(&self) -> Vec<SetsRow> {
-        let mut items = Vec::with_capacity(self.sets.len() + 3);
-        items.extend((0..self.sets.len()).map(SetsRow::Set));
-        items.push(SetsRow::Heading("Options"));
-        items.push(SetsRow::WordForms);
-        items.push(SetsRow::Card);
-        items
-    }
-    /// Short summary for the Word forms row in `View::Sets`.
-    fn word_forms_summary(&self) -> String {
-        let mut active = Vec::new();
-        let mut problems = 0usize;
-        for forms in &self.word_forms {
-            match forms.source {
-                WordFormsSource::BuiltIn | WordFormsSource::Pack(_) | WordFormsSource::Hunspell { .. } => {
-                    active.push(language_name(&forms.language));
-                }
-                WordFormsSource::Unsupported { .. } | WordFormsSource::Error(_) => problems += 1,
-                WordFormsSource::NotInstalled => {}
-            }
-        }
-        let mut parts = Vec::new();
-        if !active.is_empty() {
-            parts.push(active.join(", "));
-        }
-        if self.offer.is_some() {
-            parts.push("Russian available".into());
-        }
-        if problems == 1 {
-            parts.push("1 needs attention".into());
-        } else if problems > 1 {
-            parts.push(format!("{problems} need attention"));
-        }
-        if parts.is_empty() { "None installed".into() } else { parts.join(" · ") }
+        let mut rows = vec![SetsRow::Heading("Dictionary sets")];
+        rows.extend((0..self.sets.len()).map(SetsRow::Set));
+        rows.extend([
+            SetsRow::New,
+            SetsRow::Heading("Resources"),
+            SetsRow::Installed,
+            SetsRow::Folders,
+            SetsRow::Get,
+            SetsRow::Rescan,
+        ]);
+        rows
     }
     /// The offered pack, for the word-forms row that is it.
     pub(super) fn offered(&self, forms: &WordFormsStatus) -> Option<&Module> {

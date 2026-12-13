@@ -144,3 +144,53 @@ fn row_state_follows_the_catalog_and_installed_packs() {
     assert!(packs.iter().any(|p| p.id == "la-en"), "installed, no longer offered");
     assert_eq!(state("la-en").0, RowState::Installed);
 }
+
+#[test]
+fn details_revalidate_the_actual_language_owner_before_install_and_disclose_changes() {
+    use crate::dictionary::sets::{Edit, Preferences};
+    let mut preferences = Preferences::default();
+    preferences.edit(Edit::Rename { set: DEFAULT.into(), name: "Fallback".into() }).unwrap();
+    preferences.edit(Edit::Create { id: "english".into(), name: "English".into() }).unwrap();
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 360, 480);
+    let mut details = PackSheet::new(&t, screen, pack("en", "en", "en", 1), RowState::Available, None, false);
+    (details.destination_id, details.destination_name) = destination(&preferences.sets, "en");
+    assert_eq!(details.destination_name, "Fallback");
+    preferences.edit(Edit::Languages { set: "english".into(), languages: vec!["en".into()] }).unwrap();
+    assert!(details.review_destination(&preferences.sets));
+    assert_eq!(details.destination_name, "English");
+    assert!(details.notice.as_ref().unwrap().contains("Destination changed"));
+    assert!(
+        !details.review_destination(&preferences.sets),
+        "a repeated action can proceed only after the new disclosure"
+    );
+    let adapted = shell::theme(&t, screen);
+    details.measure(&adapted, &mut crate::gfx::TextRenderer::new());
+    assert!(
+        details.destination_rect.bottom() <= details.buttons[0].0.rect().y,
+        "destination stays visible beside the action, on every metadata page"
+    );
+}
+
+#[test]
+fn pack_details_preserve_compatibility_refusals_and_phase_dependent_stop() {
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 360, 480);
+    for state in [RowState::Available, RowState::Update] {
+        let details = PackSheet::new(&t, screen, pack("future", "en", "en", 1), state, None, true);
+        assert!(details.buttons.iter().all(|(_, choice)| *choice != Choice::Install));
+        assert!(details.message.contains("needs Verso"));
+    }
+    for (state, stoppable) in [
+        (RowState::Waiting, true),
+        (RowState::Working(Step::Preparing), true),
+        (RowState::Working(Step::Downloading { done: 0, total: 1 }), true),
+        (RowState::Working(Step::Unpacking), true),
+        (RowState::Working(Step::Installing), false),
+        (RowState::Working(Step::Removing), false),
+    ] {
+        let details = PackSheet::new(&t, screen, pack("en", "en", "en", 1), state, None, false);
+        assert_eq!(details.buttons.iter().any(|(_, choice)| *choice == Choice::Stop), stoppable);
+        assert!(details.buttons.iter().any(|(_, choice)| *choice == Choice::Close));
+    }
+}

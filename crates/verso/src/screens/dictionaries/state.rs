@@ -12,7 +12,7 @@ impl Dictionaries {
             waker,
             worker,
             screen,
-            top: TopBar::new("Dictionaries", true),
+            top: shell::Header::new("Dictionaries", false, screen, &shell::theme(t, screen)),
             view: set.map_or(View::Sets, |id| View::Set(id.into())),
             sets: vec![],
             dictionaries: vec![],
@@ -35,13 +35,49 @@ impl Dictionaries {
             details: None,
             editor: None,
             confirm: None,
+            navigation: Navigation::default(),
+            entries: vec![],
+            awaiting_editor: false,
+            root_entry: false,
+            inventory_detail: false,
+            fit_error: false,
+            restore_first: None,
+            follow_dictionary: None,
         };
+        this.layout(t);
+        this
+    }
+    pub fn restore(t: &Theme, screen: Rect, store: Store, waker: Waker, resume: Resume) -> Self {
+        let set = match &resume.view {
+            View::Set(id) | View::Languages(id) | View::Dictionary(id, _) => Some(id.as_str()),
+            _ => None,
+        };
+        let mut this = Self::new(t, screen, store, waker, set);
+        this.view = resume.view;
+        this.root_entry = resume.root_entry;
+        this.inventory_detail = resume.inventory_detail;
+        this.restore_first = Some(resume.first);
+        this.layout(t);
+        this
+    }
+    pub(super) fn resume(&self) -> Resume {
+        Resume {
+            view: self.view.clone(),
+            first: self.list.first_index(),
+            root_entry: self.root_entry,
+            inventory_detail: self.inventory_detail,
+        }
+    }
+    pub fn word_forms(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
+        let mut this = Self::new(t, screen, store, waker, None);
+        this.view = View::WordForms;
+        this.root_entry = true;
         this.layout(t);
         this
     }
     pub(super) fn set_id(&self) -> &str {
         match &self.view {
-            View::Sets | View::WordForms | View::Card => DEFAULT,
+            View::Sets | View::Installed | View::WordForms => DEFAULT,
             View::Set(id) | View::Languages(id) | View::Dictionary(id, _) => id,
         }
     }
@@ -66,7 +102,7 @@ impl Dictionaries {
     /// Leave views whose set or dictionary disappeared, e.g. after a rescan.
     pub(super) fn settle_view(&mut self, cx: &mut EventCx) {
         let view = match &self.view {
-            View::Sets | View::WordForms | View::Card => return,
+            View::Sets | View::Installed | View::WordForms => return,
             View::Set(set) | View::Languages(set) | View::Dictionary(set, _)
                 if !self.sets.iter().any(|s| s.id == *set) =>
             {
@@ -89,26 +125,17 @@ impl Dictionaries {
         self.request = self.worker.edit(edit);
         self.pending = true;
     }
-    /// Applies an on/off or order change here first, so the list answers
-    /// each tap at once, then saves it through the worker. Rows stay enabled
-    /// meanwhile: the worker applies edits in order and its reply to the
-    /// latest one replaces this state.
+    /// Values stay committed until the serialized worker acknowledges the save.
     pub(super) fn apply(&mut self, edit: Edit, cx: &mut EventCx) {
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
             cx.toast(error.to_string(), None);
             return;
         }
-        self.sets = preferences.sets;
-        if let Edit::Disabled { dictionary, disabled, .. } = &edit
-            && let Some(item) = self.dictionaries.iter_mut().find(|d| d.id() == dictionary)
-        {
-            item.set_disabled(*disabled);
-        }
-        let set = self.set_id().to_owned();
-        self.order_items(&set);
-        self.request = self.worker.edit(edit);
+        self.edit(edit);
+        self.layout(cx.theme);
     }
+
     /// Sorts the rows by their saved place in `set`.
     pub(super) fn order_items(&mut self, set: &str) {
         let Some(set) = self.sets.iter().find(|s| s.id == set) else { return };

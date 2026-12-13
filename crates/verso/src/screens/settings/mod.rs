@@ -21,14 +21,14 @@ mod list;
 mod lookup;
 mod model;
 mod page_layout;
-mod pagination;
+pub(in crate::screens) mod pagination;
 mod progress_import;
 mod progress_sync;
 mod reading;
 mod report;
 mod screen;
 mod search;
-mod shell;
+pub(in crate::screens) mod shell;
 mod sleep;
 mod text;
 mod text_files;
@@ -143,12 +143,12 @@ impl PageId {
             Self::Library => "Library & Home",
             Self::Lookup => "Dictionaries & translation",
             Self::Wifi => "Connections",
-            Self::Updates => "Updates & downloads",
+            Self::Updates => "Updates",
             Self::Help => "System & support",
             Self::Advanced => "Advanced",
             Self::DarkMode => "Dark mode",
             Self::SleepScreen => "Sleep screen",
-            Self::Translate => "Translate",
+            Self::Translate => "Translation",
             Self::LibraryFolders => "Library folders",
             Self::Home => "Home",
             Self::Covers => "Covers",
@@ -364,10 +364,10 @@ impl PageId {
             Self::Reading => reading::summary(&s),
             Self::Orientation | Self::Display | Self::ScreenControls => display::summary(&s, store),
             Self::Library => library::summary(&s, store),
-            Self::Lookup => format!("Translate: {}", translate::translate_summary(&s)),
+            Self::Lookup => format!("Translation: {}", translate::translate_summary(&s)),
             Self::Wifi => wifi::summary(&s, store),
             Self::Updates => updates::summary(&s, store),
-            Self::Help => "Setup, problem reports and About".into(),
+            Self::Help => "Updates, downloads, setup and problem reports".into(),
             Self::About => "Model, memory, storage and CPU".into(),
             Self::Advanced => advanced::summary(&s),
             Self::DarkMode if !s.dark_mode => "Off".into(),
@@ -417,6 +417,8 @@ impl PageId {
                 | Self::KeyboardLayouts
                 | Self::TextFiles
                 | Self::ProgressImport
+                | Self::Translate
+                | Self::Updates
         )
     }
     pub(super) fn reference(self) -> bool {
@@ -434,6 +436,8 @@ impl PageId {
                     | Self::TextFiles
                     | Self::ProgressImport
                     | Self::TopDrawer
+                    | Self::Translate
+                    | Self::Updates
             )
     }
 
@@ -554,6 +558,9 @@ pub enum SettingsScreen {
     List,
     Page(PageId),
     Drawer(DrawerResume),
+    Downloads(crate::screens::downloads::DownloadsResume),
+    Dictionaries(crate::screens::dictionaries::Resume),
+    DictionaryCatalog(Box<crate::screens::get_dictionaries::Resume>),
     /// Search, with what was typed.
     Search(String),
     PageState {
@@ -582,6 +589,29 @@ pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> 
             SettingsScreen::Drawer(resume) => {
                 Box::new(drawer::DrawerScreen::restore_resume(t, screen, env.clone(), resume.clone()))
             }
+            SettingsScreen::Dictionaries(resume) => Box::new(crate::screens::dictionaries::Dictionaries::restore(
+                t,
+                screen,
+                env.store.clone(),
+                env.waker.clone(),
+                resume.clone(),
+            )),
+            SettingsScreen::DictionaryCatalog(resume) => {
+                Box::new(crate::screens::get_dictionaries::GetDictionaries::restore(
+                    t,
+                    screen,
+                    env.store.clone(),
+                    env.waker.clone(),
+                    resume.as_ref().clone(),
+                ))
+            }
+            SettingsScreen::Downloads(resume) => Box::new(crate::screens::downloads::DownloadsScreen::restore(
+                t,
+                screen,
+                env.store.clone(),
+                env.waker.clone(),
+                resume.clone(),
+            )),
             SettingsScreen::Search(query) => Box::new(search::SettingsSearch::new(t, screen, env.clone(), query)),
             SettingsScreen::PageState { id, page, focus } => id.open_at(t, screen, env, *page, *focus),
             SettingsScreen::SearchState { query, page } => {

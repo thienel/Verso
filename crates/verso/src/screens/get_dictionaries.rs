@@ -22,19 +22,22 @@ use verso_update::Pack;
 
 use crate::dictionary::downloads::{Downloads, InstallError, Status, Step};
 use crate::dictionary::languages::{language_name, native_name, normalize_language};
+use crate::dictionary::{
+    sets::{DEFAULT, Set},
+    worker::Worker,
+};
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Weight};
+use crate::gfx::HAlign;
 use crate::library::search::fold;
 use crate::platform::{TextInput, Waker};
-use crate::screens::update::{release_date, sheet};
+use crate::screens::update::release_date;
 use crate::screens::{Action, EventCx, SEARCH_DEBOUNCE, Screen};
+use crate::screens::{books::Details, dictionary::pagination::Navigation, settings::shell};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{
-    Button, ButtonKind, Keyboard, List, ListEvent, Pager, PagerEvent, Row, Sheet, TextField, TopBar,
-};
+use crate::ui::widgets::{Button, ButtonKind, Keyboard, List, ListEvent, Pager, Row, TextField};
 use crate::update::file_size;
 
 /// Downloads of this many bytes or more warn first.
@@ -209,11 +212,28 @@ pub fn credits(pack: &Pack) -> String {
     format!("{text} Source: {}", pack.source_url)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    query: String,
+    first: usize,
+    pack: Option<Pack>,
+    detail_first: usize,
+    destination: Option<(String, String)>,
+    notice: Option<String>,
+}
 pub struct GetDictionaries {
     downloads: Arc<Downloads>,
+    store: Store,
+    worker: Worker,
+    request: u64,
+    sets: Vec<Set>,
+    pending_install: Option<String>,
+    navigation: Navigation,
+    fit_error: bool,
+    restore_first: Option<usize>,
     waker: Waker,
     screen: Rect,
-    top: TopBar,
+    top: shell::Header,
     field: TextField,
     keyboard: Keyboard,
     status: Status,
@@ -239,8 +259,10 @@ impl GetDictionaries {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let downloads = store.dictionary_downloads();
         downloads.fetch_catalog(&waker);
-        let mut top = TopBar::new("Get dictionaries", true);
-        top.place(screen, t);
+        let adapted = shell::theme(t, screen);
+        let top = shell::Header::new("Get dictionaries", false, screen, &adapted);
+        let worker = Worker::new(store.clone(), waker.clone());
+        let request = worker.catalog(false);
         let mut keyboard = Keyboard::new(&store.settings().keyboard_layouts);
         keyboard.set_submit("Done");
         keyboard.place(screen, t);
@@ -256,6 +278,14 @@ impl GetDictionaries {
         }
         let mut this = Self {
             status: downloads.status(),
+            store: store.clone(),
+            worker,
+            request,
+            sets: vec![],
+            pending_install: None,
+            navigation: Navigation::default(),
+            fit_error: false,
+            restore_first: None,
             app: crate::update::app_version(),
             downloads,
             waker,
@@ -279,6 +309,36 @@ impl GetDictionaries {
         this
     }
 
+    pub fn restore(t: &Theme, screen: Rect, store: Store, waker: Waker, resume: Resume) -> Self {
+        let mut this = Self::new(t, screen, store, waker);
+        this.query = resume.query.clone();
+        this.field.edit(&TextInput::Insert(resume.query));
+        this.items = arrange(&this.packs, &this.book_languages, &this.query);
+        this.restore_first = Some(resume.first);
+        if let Some(pack) = resume.pack {
+            let mut details = this.pack_sheet(pack, t);
+            details.rows.page = resume.detail_first;
+            details.restore_first = Some(resume.detail_first);
+            if let Some((id, name)) = resume.destination {
+                details.destination_id = id;
+                details.destination_name = name;
+            }
+            details.notice = resume.notice;
+            this.sheet = Some(details);
+        }
+        this.place(t);
+        this
+    }
+    fn resume(&self) -> Resume {
+        Resume {
+            query: self.query.clone(),
+            first: self.list.first_index(),
+            pack: self.sheet.as_ref().map(|s| s.pack.clone()),
+            detail_first: self.sheet.as_ref().map_or(0, |s| s.rows.first_index()),
+            destination: self.sheet.as_ref().map(|s| (s.destination_id.clone(), s.destination_name.clone())),
+            notice: self.sheet.as_ref().and_then(|s| s.notice.clone()),
+        }
+    }
     /// The status again, and the list and an open sheet with it.
     fn reload(&mut self, t: &Theme) {
         self.status = self.downloads.status();
@@ -286,7 +346,18 @@ impl GetDictionaries {
         self.items = arrange(&self.packs, &self.book_languages, &self.query);
         if let Some(open) = &self.sheet {
             let id = open.pack.id.clone();
-            self.sheet = self.packs.iter().find(|p| p.id == id).map(|pack| self.pack_sheet(pack.clone(), t));
+            let destination_id = open.destination_id.clone();
+            let destination_name = open.destination_name.clone();
+            let page = open.rows.page;
+            let notice = open.notice.clone();
+            self.sheet = self.packs.iter().find(|p| p.id == id).map(|pack| {
+                let mut next = self.pack_sheet(pack.clone(), t);
+                next.destination_id = destination_id;
+                next.destination_name = destination_name;
+                next.rows.page = page;
+                next.notice = notice;
+                next
+            });
         }
         self.place(t);
     }
@@ -304,7 +375,16 @@ impl GetDictionaries {
         let state = self.state(&pack);
         let failure = self.failure(&pack.id).map(InstallError::plain);
         let too_new = self.too_new(&pack, &state);
-        PackSheet::new(t, self.screen, pack, state, failure, too_new)
+        let mut details = PackSheet::new(t, self.screen, pack, state, failure, too_new);
+        let (id, name) = destination(&self.sets, &details.pack.languages.from);
+        details.destination_id = id;
+        details.destination_name = if self.sets.is_empty() { "Checking…".into() } else { name };
+        for (button, choice) in &mut details.buttons {
+            if *choice == Choice::Install {
+                button.enabled = !self.sets.is_empty();
+            }
+        }
+        details
     }
 
     /// The pack needs a newer Verso to install or update.
@@ -314,33 +394,37 @@ impl GetDictionaries {
 
     /// The field under the top bar, the list below it down to the keyboard
     /// or the pager, and the note at the bottom.
-    fn place(&mut self, t: &Theme) {
+    fn place(&mut self, base: &Theme) {
+        let adapted = shell::theme(base, self.screen);
+        let t = &adapted;
         let s = self.screen;
-        let c = s.split_top(t.top_bar).1.inset_xy(t.margin, 0);
-        self.field.place(Rect::new(c.x, c.y + t.mm(2.0), c.w, t.target));
-        let top = self.field_rect_bottom(t) + t.mm(2.0);
+        let c = Rect::new(s.x + t.px(16.), s.y + t.px(44.), s.w - t.px(32.), s.h - t.px(44.));
+        self.field.place(Rect::new(c.x, c.y + t.px(8.), c.w, t.px(36.)));
+        let top = self.field_rect_bottom(t) + t.px(24.);
         let bottom = if self.keyboard.visible {
             self.keyboard.rect().y
         } else {
-            self.note = Rect::new(c.x, s.bottom() - t.margin - t.mm(13.0), c.w, t.mm(13.0));
-            self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
+            self.note = Rect::new(c.x, s.bottom() - t.px(40.), c.w, t.px(40.));
+            self.pager.place(Rect::new(c.x, self.note.y - t.px(44.), c.w, t.px(44.)), t);
             self.pager.rect().y
         };
         let rows: Vec<Row> = self
             .items
             .iter()
             .map(|item| match item {
-                Item::Heading(_) => Row::new("").inert(),
+                Item::Heading(label) => Row::new(*label).inert(),
                 Item::Pack(i) => {
                     let pack = &self.packs[*i];
-                    let row = Row::new(&pack.name).sub(format!("{} · {}", languages(pack), file_size(pack.download)));
+                    let row = Row::new(&pack.name)
+                        .sub(format!("{} · {}", languages(pack), file_size(pack.download)))
+                        .chevron();
                     let state = self.state(pack);
                     let failed = self.failure(&pack.id).is_some() && !matches!(state, RowState::Working(_));
                     match state_label(&state) {
                         _ if self.too_new(pack, &state) => row.value("Needs newer Verso"),
                         _ if failed => row.value("Failed"),
                         Some(label) => row.value(label),
-                        None => row,
+                        None => row.value("Available"),
                     }
                 }
             })
@@ -354,14 +438,70 @@ impl GetDictionaries {
             self.list.cancel_press();
         }
         self.list.rows = rows;
-        self.list_rect = Rect::new(s.x, top, s.w, (bottom - top).max(0));
-        self.list.place(self.list_rect, t.row2, t.margin);
+        self.list_rect = Rect::new(c.x, top, c.w, (bottom - top).max(0));
+        self.list.place(self.list_rect, t.px(76.), 0);
         self.pager.set(self.list.page, self.list.paging().pages());
         self.list.page = self.pager.page;
     }
 
+    fn measure(&mut self, t: &Theme, text: &mut crate::gfx::TextRenderer) {
+        let heights: Vec<_> = self
+            .list
+            .rows
+            .iter()
+            .zip(&self.items)
+            .map(|(row, item)| {
+                if matches!(item, Item::Heading(_)) {
+                    return t.px(28.);
+                }
+                let w = self.list_rect.w - t.px(24.);
+                let name = text.measure(&row.label, t.body, Some(w as f32)).1.ceil() as i32;
+                let sub = row.sub.as_ref().map_or(0, |s| text.measure(s, t.small, Some(w as f32)).1.ceil() as i32);
+                let status = row.value.as_ref().map_or(0, |s| text.measure(s, t.small, Some(w as f32)).1.ceil() as i32);
+                (name + sub + status + t.px(16.)).max(t.px(76.))
+            })
+            .collect();
+        self.fit_error = !self.list.place_lookup_rows(self.list_rect, heights);
+        if !self.items.is_empty()
+            && let Some(index) = self.restore_first.take()
+        {
+            self.list.page = self.list.page_of_index(index);
+        }
+        self.pager.set(self.list.page, self.list.page_count());
+    }
+    fn draw_rows(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        if self.fit_error {
+            cx.paragraph("This catalog record is too tall to display here.", t.small, self.list_rect, HAlign::Left);
+            return;
+        }
+        for (i, r) in self.list.visible() {
+            let row = &self.list.rows[i];
+            if matches!(self.items[i], Item::Heading(_)) {
+                shell::heading(&row.label, r, cx);
+                continue;
+            }
+            let w = r.w - t.px(24.);
+            let mut y = r.y + t.px(8.);
+            for (value, style) in std::iter::once((&row.label, t.body))
+                .chain(row.sub.as_ref().map(|s| (s, t.small.gray(INK2))))
+                .chain(row.value.as_ref().map(|s| (s, t.small.gray(INK2))))
+            {
+                let h = cx.text.measure(value, style, Some(w as f32)).1.ceil() as i32;
+                cx.paragraph(value, style, Rect::new(r.x, y, w, h), HAlign::Left);
+                y += h;
+            }
+            cx.icon(
+                crate::gfx::Icon::ChevronRight,
+                Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h),
+                t.px(12.),
+                crate::ui::theme::INK,
+            );
+            cx.hline(r.bottom(), r.x, r.right(), t.hairline, crate::ui::theme::RULE);
+        }
+    }
     fn field_rect_bottom(&self, t: &Theme) -> i32 {
-        self.screen.y + t.top_bar + t.mm(2.0) + t.target
+        self.screen.y + t.px(88.)
     }
 
     /// The list for what's typed now.
@@ -443,63 +583,82 @@ impl GetDictionaries {
 }
 
 impl Screen for GetDictionaries {
+    fn can_relayout(&self) -> bool {
+        self.pending_install.is_none()
+            && !self.keyboard.visible
+            && !self.navigation.active()
+            && self.sheet.as_ref().is_none_or(|s| s.details.is_none() && s.remove.is_none() && !s.navigation.active())
+    }
+    fn can_auto_turn(&self) -> bool {
+        self.can_relayout()
+    }
+    fn relayout_state(&self, state: &mut crate::screens::RelayoutState) {
+        state.settings.push(crate::screens::settings::SettingsScreen::DictionaryCatalog(Box::new(self.resume())));
+    }
     fn name(&self) -> &'static str {
         "Get dictionaries"
     }
 
-    fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.top.draw(cx);
-        self.field.draw(cx);
-        self.list.draw(cx);
-        let page = self.list.paging().range(self.list.page);
-        for (k, i) in page.enumerate() {
-            if let Item::Heading(heading) = self.items[i] {
-                let r = Rect::new(
-                    self.list_rect.x + t.margin,
-                    self.list_rect.y + k as i32 * t.row2,
-                    self.list_rect.w - 2 * t.margin,
-                    t.row2,
-                );
-                // Nearer the line below it, which starts its section.
-                let line = r.split_top(r.h * 2 / 5).1;
-                cx.line(heading, t.small.weight(Weight::SemiBold).gray(INK2), line, HAlign::Left);
-            }
-        }
-        if self.items.is_empty() {
-            let l = Rect::new(
-                self.screen.x + t.margin,
-                self.field_rect_bottom(t) + t.mm(4.0),
-                self.screen.w - 2 * t.margin,
-                t.row,
-            );
-            let text = if !self.query.trim().is_empty() && !self.packs.is_empty() {
-                "No dictionaries match"
-            } else if self.status.fetching || self.status.catalog.is_none() && self.status.catalog_error.is_none() {
-                ""
-            } else {
-                "No dictionaries to show"
-            };
-            cx.line(text, t.body.gray(INK2), l, HAlign::Left);
-        }
-        if self.keyboard.visible {
-            self.keyboard.draw(cx);
+    fn draw(&mut self, original: &mut DrawCx) {
+        let t = shell::theme(original.theme, self.screen);
+        let mut hints = vec![];
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
+        cx.battery = original.battery;
+        if let Some(details) = &mut self.sheet {
+            details.draw(&mut cx);
         } else {
-            if self.pager.visible() {
-                self.pager.draw(cx);
+            self.measure(&t, cx.text);
+            self.top.draw(&mut cx);
+            self.field.draw(&mut cx);
+            cx.line(
+                &format!("{} results", self.items.iter().filter(|i| matches!(i, Item::Pack(_))).count()),
+                t.small.gray(INK2),
+                Rect::new(self.list_rect.x, self.field_rect_bottom(&t), self.list_rect.w, t.px(24.)),
+                HAlign::Left,
+            );
+            self.draw_rows(&mut cx);
+            if self.items.is_empty() {
+                cx.paragraph(
+                    if !self.query.trim().is_empty() && !self.packs.is_empty() {
+                        "No dictionaries match"
+                    } else if self.status.fetching {
+                        "Loading dictionaries…"
+                    } else {
+                        "No dictionaries to show"
+                    },
+                    t.body.gray(INK2),
+                    self.list_rect,
+                    HAlign::Left,
+                );
             }
-            cx.paragraph(&self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
+            if self.keyboard.visible {
+                self.keyboard.draw(&mut cx);
+            } else {
+                self.navigation.draw(&self.pager, self.pager.rect(), self.screen, &mut cx);
+                cx.paragraph(&self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
+            }
         }
-        if let Some(sheet) = &self.sheet {
-            sheet.draw(cx);
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
         }
     }
 
     /// Swipes page under the keyboard too, so the buttons do.
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        if self.sheet.is_none()
-            && let Some(page) = self.pager.on_key(key)
-        {
+        if let Some(open) = &mut self.sheet {
+            if let Some(confirm) = &mut open.remove {
+                confirm.key(key, cx);
+                return Action::None;
+            }
+            if let Some(details) = &mut open.details {
+                details.on_key(key, cx);
+            } else if open.remove.is_none()
+                && let Some(page) = open.pager.on_key(key)
+            {
+                open.rows.page = page;
+                cx.redraw();
+            }
+        } else if let Some(page) = self.pager.on_key(key) {
             self.list.page = page;
             cx.redraw();
         }
@@ -510,12 +669,27 @@ impl Screen for GetDictionaries {
         cx.redraw();
         let t = cx.theme;
         if let Some(open) = &mut self.sheet {
-            let Some(choice) = open.on_gesture(&g) else { return Action::None };
+            let Some(choice) = open.on_gesture(&g, cx, self.store.settings().pagination_swipe) else {
+                return Action::None;
+            };
             let id = open.pack.id.clone();
+            if choice == Choice::Install {
+                self.pending_install = Some(id);
+                self.request = self.worker.catalog(false);
+                if let Some(open) = &mut self.sheet {
+                    open.notice = Some("Checking destination set…".into());
+                    for (button, choice) in &mut open.buttons {
+                        if *choice == Choice::Install {
+                            button.enabled = false;
+                        }
+                    }
+                }
+                return Action::None;
+            }
             self.sheet = None;
             match choice {
                 Choice::Close => {}
-                Choice::Install => self.downloads.install(&id, cx.battery, &self.waker),
+                Choice::Install => unreachable!(),
                 Choice::Remove => self.downloads.remove(&id, &self.waker),
                 Choice::Stop => self.downloads.cancel(&id),
             }
@@ -539,12 +713,18 @@ impl Screen for GetDictionaries {
             self.place(t);
             return Action::None;
         }
-        let paged = match g {
-            Gesture::Swipe { dir, .. } => self.pager.on_swipe(dir).is_some(),
-            _ => !self.keyboard.visible && matches!(self.pager.on_gesture(&g), Some(PagerEvent::Changed(_))),
-        };
-        if paged {
+        if self.navigation.gesture(
+            &g,
+            &mut self.pager,
+            self.list_rect,
+            self.screen,
+            self.store.settings().pagination_swipe,
+            cx,
+        ) {
             self.list.page = self.pager.page;
+            return Action::None;
+        }
+        if self.fit_error {
             return Action::None;
         }
         if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(&g)
@@ -558,18 +738,67 @@ impl Screen for GetDictionaries {
     }
 
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if let Some(details) = &mut self.sheet {
+            if let Some(confirm) = &mut details.remove {
+                if confirm.input(input, cx) {
+                    details.remove = None;
+                }
+                cx.redraw();
+                return true;
+            }
+            let (handled, message) = details.navigation.text(input, &mut details.pager, cx.now);
+            details.rows.page = details.pager.page;
+            if let Some(message) = message {
+                cx.toast(message, None);
+            }
+            if handled {
+                cx.redraw();
+            }
+            return handled;
+        }
         if !self.field.focused {
-            return false;
+            let (handled, message) = self.navigation.text(input, &mut self.pager, cx.now);
+            self.list.page = self.pager.page;
+            if let Some(message) = message {
+                cx.toast(message, None);
+            }
+            if handled {
+                cx.redraw();
+            }
+            return handled;
         }
         self.edit(input, cx);
         true
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.debounce_at
+        [
+            self.debounce_at,
+            self.navigation.deadline(),
+            self.sheet.as_ref().and_then(|s| s.navigation.deadline()),
+            self.sheet.as_ref().and_then(|s| s.remove.as_ref().and_then(|c| c.deadline())),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(details) = &mut self.sheet
+            && let Some(confirm) = &mut details.remove
+        {
+            confirm.tick(cx);
+        }
+        if self.navigation.tick(&mut self.pager, cx.now) {
+            self.list.page = self.pager.page;
+            cx.redraw();
+        }
+        if let Some(details) = &mut self.sheet
+            && details.navigation.tick(&mut details.pager, cx.now)
+        {
+            details.rows.page = details.pager.page;
+            cx.redraw();
+        }
         if self.debounce_at.is_some_and(|at| cx.now >= at) {
             self.apply(cx.theme);
             cx.redraw();
@@ -578,6 +807,42 @@ impl Screen for GetDictionaries {
     }
 
     fn on_background(&mut self, cx: &mut EventCx) {
+        if let Some(reply) = self.worker.receive()
+            && reply.id == self.request
+        {
+            self.sets = reply.sets;
+            if let Some(id) = self.pending_install.take() {
+                if let Some(open) = &mut self.sheet
+                    && open.pack.id == id
+                {
+                    for (button, choice) in &mut open.buttons {
+                        if *choice == Choice::Install {
+                            button.enabled = true;
+                        }
+                    }
+                    if open.review_destination(&self.sets) {
+                        open.rows.page = 0;
+                    } else if reply.save_error.is_some() || reply.change_error.is_some() {
+                        open.notice = Some(
+                            "Dictionary preferences need attention. Review Dictionaries before installing.".into(),
+                        );
+                    } else {
+                        self.downloads.install(&id, cx.battery, &self.waker);
+                        open.notice = None;
+                    }
+                }
+            } else if let Some(open) = &mut self.sheet {
+                let (id, name) = destination(&self.sets, &open.pack.languages.from);
+                open.destination_id = id;
+                open.destination_name = name;
+                for (button, choice) in &mut open.buttons {
+                    if *choice == Choice::Install {
+                        button.enabled = true;
+                    }
+                }
+            }
+            cx.redraw();
+        }
         if self.receive_languages(cx.theme) {
             cx.redraw();
         }
@@ -589,10 +854,15 @@ impl Screen for GetDictionaries {
         }
     }
 
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        let r = shell::rect_json;
+        serde_json::json!({"screen":"Get dictionaries","query":self.query,"cached":self.status.catalog.is_some(),"fresh":self.status.fresh,"fetching":self.status.fetching,"note":self.note_text(),"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"search":r(self.field.rect()),"rows":self.list.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"status":self.list.rows[i].value,"rect":r(rect)})).collect::<Vec<_>>(),"details":self.sheet.as_ref().map(|s|serde_json::json!({"pack":s.pack.id,"destination":s.destination_name,"destination_rect":r(s.destination_rect),"notice":s.notice,"page":s.pager.page+1,"pages":s.pager.pages,"fit_error":s.fit_error,"rows":s.rows.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":s.rows.rows[i].label,"sub":s.rows.rows[i].sub,"rect":r(rect)})).collect::<Vec<_>>(),"buttons":s.buttons.iter().map(|(b,_)|serde_json::json!({"label":b.label,"enabled":b.enabled,"rect":r(b.rect())})).collect::<Vec<_>>()}))})
+    }
     /// Scripted screenshots wait for the catalog, the books' languages and
     /// the list to follow what's typed.
     fn busy(&self) -> bool {
-        self.status.fetching || self.counting.is_some() || self.debounce_at.is_some()
+        self.status.fetching || self.counting.is_some() || self.debounce_at.is_some() || self.pending_install.is_some()
     }
 }
 
@@ -606,44 +876,53 @@ enum Choice {
     Stop,
 }
 
-/// One pack: what it is, its sizes, the large-download warning or the
-/// last failure, its licence, attribution and source, and what can be
-/// done with it now.
-pub struct PackSheet {
-    sheet: Sheet,
-    pack: Pack,
-    message: String,
-    message_rect: Rect,
-    credits: String,
-    credits_rect: Rect,
-    buttons: Vec<(Button, Choice)>,
+/// Effective language routing comes from the authoritative dictionary preferences.
+fn destination(sets: &[Set], language: &str) -> (String, String) {
+    let language = normalize_language(language);
+    sets.iter()
+        .find(|s| s.id != DEFAULT && s.languages.contains(&language))
+        .or_else(|| sets.iter().find(|s| s.id == DEFAULT))
+        .map_or((DEFAULT.into(), "Default".into()), |s| (s.id.clone(), s.name.clone()))
 }
 
+/// Fullscreen pack details; leaving this view never cancels native background jobs.
+pub struct PackSheet {
+    header: shell::Header,
+    screen: Rect,
+    pack: Pack,
+    message: String,
+    credits: String,
+    rows: List,
+    pager: Pager,
+    navigation: Navigation,
+    buttons: Vec<(Button, Choice)>,
+    destination_id: String,
+    destination_name: String,
+    destination_rect: Rect,
+    notice_rect: Rect,
+    notice: Option<String>,
+    details: Option<Details>,
+    remove: Option<crate::screens::dictionaries::confirm::Confirmation<()>>,
+    fit_error: bool,
+    restore_first: Option<usize>,
+}
 impl PackSheet {
-    /// `too_new`: it needs a newer Verso to install or update.
-    fn new(t: &Theme, screen: Rect, pack: Pack, state: RowState, failure: Option<String>, too_new: bool) -> Self {
+    fn new(base: &Theme, screen: Rect, pack: Pack, state: RowState, failure: Option<String>, too_new: bool) -> Self {
+        let t = shell::theme(base, screen);
         let mut message = String::new();
-        let description = pack.description.trim();
-        if !description.is_empty() {
-            message.push_str(description);
+        if !pack.description.trim().is_empty() {
+            message.push_str(pack.description.trim());
             message.push_str("\n\n");
         }
-        let (download, unpacked) = (file_size(pack.download), file_size(pack.unpacked));
-        let sizes = match state {
-            RowState::Installed => format!("Installed: {unpacked}."),
-            RowState::Working(Step::Removing) => format!("Removing its {unpacked}."),
-            _ if is_large(&pack) => {
-                format!("A large download: {download}, and {unpacked} once installed. Connect the charger first.")
-            }
-            RowState::Update => format!("Update: {download} download, {unpacked} once installed."),
-            _ => format!("{download} download, {unpacked} once installed."),
-        };
-        message.push_str(&sizes);
-        if too_new {
+        if is_large(&pack) {
             message.push_str(&format!(
-                "\n\nIt needs Verso {} or newer. Update Verso in Settings → Updates & downloads.",
-                pack.min_app
+                "A large download: {}, and {} once installed. Connect the charger first.",
+                file_size(pack.download),
+                file_size(pack.unpacked)
             ));
+        }
+        if too_new {
+            message.push_str(&format!("\n\nIt needs Verso {} or newer. Open Updates before installing.", pack.min_app));
         }
         if let Some(failure) = failure.filter(|_| !matches!(state, RowState::Working(_))) {
             message.push_str("\n\n");
@@ -668,69 +947,246 @@ impl PackSheet {
             }
             RowState::Working(Step::Installing | Step::Removing) => &[("Close", ButtonKind::Secondary, Choice::Close)],
         };
-        let sheet = sheet(pack.name.clone(), t.mm(110.0), screen, t);
-        let c = sheet.content(t);
-        let buttons_y = c.bottom() - t.margin - t.button_h;
-        let gap = t.mm(3.0);
-        let w = (c.w - gap) / 2;
+
+        let w = screen.w - t.px(32.);
         let buttons = choices
             .iter()
             .enumerate()
-            .map(|(k, (label, kind, choice))| {
-                let mut button = Button::new(*label, *kind);
-                // One button sits on the right, where the second would be.
-                let x = if k == 1 || choices.len() == 1 { c.right() - w } else { c.x };
-                button.place(Rect::new(x, buttons_y, w, t.button_h), t);
+            .map(|(i, (label, _, choice))| {
+                let mut button = Button::control(*label, ButtonKind::Text);
+                let width = w / choices.len() as i32;
+                button.place(
+                    Rect::new(screen.x + t.px(16.) + i as i32 * width, screen.bottom() - t.px(44.), width, t.px(44.)),
+                    &t,
+                );
                 (button, *choice)
             })
             .collect();
-        let credits_h = t.mm(22.0);
-        let credits_rect = Rect::new(c.x, buttons_y - gap - credits_h, c.w, credits_h);
-        let message_rect = Rect::new(c.x, c.y, c.w, credits_rect.y - gap - c.y);
-        Self { sheet, credits: credits(&pack), pack, message, message_rect, credits_rect, buttons }
+        let mut pager = Pager::new(1);
+        pager.place(Rect::new(screen.x + t.px(16.), screen.bottom() - t.px(88.), w, t.px(44.)), &t);
+        Self {
+            header: shell::Header::new("Dictionary pack details", false, screen, &t),
+            screen,
+            credits: credits(&pack),
+            pack,
+            message,
+            rows: List::new(vec![]),
+            pager,
+            navigation: Navigation::default(),
+            buttons,
+            destination_id: DEFAULT.into(),
+            destination_name: "Default".into(),
+            destination_rect: Rect::default(),
+            notice_rect: Rect::default(),
+            notice: None,
+            details: None,
+            remove: None,
+            fit_error: false,
+            restore_first: None,
+        }
     }
-
-    fn draw(&self, cx: &mut DrawCx) {
+    /// Revalidate a disclosed destination before a native job can be queued.
+    fn review_destination(&mut self, sets: &[Set]) -> bool {
+        let (id, name) = destination(sets, &self.pack.languages.from);
+        let changed = id != self.destination_id || name != self.destination_name;
+        self.destination_id = id;
+        self.destination_name = name;
+        if changed {
+            self.notice = Some("Destination changed. Review the destination set, then choose Install again.".into());
+        }
+        changed
+    }
+    fn measure(&mut self, t: &Theme, text: &mut crate::gfx::TextRenderer) {
+        let width = self.screen.w - t.px(32.);
+        let destination_h = (text.measure(&self.destination_name, t.body, Some((width - t.px(120.)) as f32)).1.ceil()
+            as i32
+            + t.px(16.))
+        .max(t.px(44.));
+        self.destination_rect = Rect::new(
+            self.screen.x + t.px(16.),
+            self.screen.bottom() - t.px(44.) - destination_h,
+            width,
+            destination_h,
+        );
+        let notice_h =
+            self.notice.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32 + t.px(8.));
+        self.notice_rect = Rect::new(self.destination_rect.x, self.destination_rect.y - notice_h, width, notice_h);
+        self.pager.place(Rect::new(self.destination_rect.x, self.notice_rect.y - t.px(44.), width, t.px(44.)), t);
+        let mut area = Rect::new(
+            self.screen.x + t.px(16.),
+            self.screen.y + t.px(44.),
+            width,
+            self.pager.rect().y - self.screen.y - t.px(44.),
+        );
+        self.rows.rows = vec![
+            Row::new(&self.pack.name).sub(&self.message),
+            Row::new("Language").sub(format!("{} · {}", languages(&self.pack), self.pack.languages.from)),
+            Row::new("Download").sub(file_size(self.pack.download)),
+            Row::new("Installed size").sub(file_size(self.pack.unpacked)),
+            Row::new("License & source").sub(&self.pack.licence).chevron(),
+        ];
+        let heights: Vec<_> = self
+            .rows
+            .rows
+            .iter()
+            .map(|row| {
+                let width = area.w - t.px(24.);
+                let label = text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
+                let sub = row.sub.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
+                (label + sub + t.px(16.)).max(t.px(44.))
+            })
+            .collect();
+        if heights.iter().sum::<i32>() <= area.h + t.px(44.) {
+            area.h += t.px(44.);
+        }
+        self.fit_error = !self.rows.place_lookup_rows(area, heights);
+        if let Some(index) = self.restore_first.take() {
+            self.rows.page = self.rows.page_of_index(index);
+        }
+        self.pager.set(self.rows.page, self.rows.page_count());
+    }
+    fn draw(&mut self, cx: &mut DrawCx) {
+        self.measure(cx.theme, cx.text);
         let t = cx.theme;
-        self.sheet.draw(cx);
-        // The message from the top, the credits down by the buttons.
-        let m = self.message_rect;
-        let h = cx.text.measure(&self.message, t.body, Some(m.w as f32)).1.ceil() as i32;
-        cx.paragraph(&self.message, t.body, Rect { h: h.min(m.h), ..m }, HAlign::Left);
-        let c = self.credits_rect;
-        let h = (cx.text.measure(&self.credits, t.small, Some(c.w as f32)).1.ceil() as i32).min(c.h);
-        cx.paragraph(&self.credits, t.small.gray(INK2), Rect { y: c.bottom() - h, h, ..c }, HAlign::Left);
+        self.header.draw(cx);
+        if self.fit_error {
+            cx.paragraph("This pack record is too tall to display here.", t.small, self.rows.body_rect(), HAlign::Left);
+        } else {
+            for (i, r) in self.rows.visible() {
+                let row = &self.rows.rows[i];
+                let w = r.w - t.px(24.);
+                let h = cx.text.measure(&row.label, t.body, Some(w as f32)).1.ceil() as i32;
+                cx.paragraph(&row.label, t.body, Rect::new(r.x, r.y + t.px(8.), w, h), HAlign::Left);
+                if let Some(sub) = &row.sub {
+                    cx.paragraph(
+                        sub,
+                        t.small.gray(INK2),
+                        Rect::new(r.x, r.y + t.px(8.) + h, w, r.h - h - t.px(8.)),
+                        HAlign::Left,
+                    );
+                }
+                if i == 4 {
+                    cx.icon(
+                        crate::gfx::Icon::ChevronRight,
+                        Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h),
+                        t.px(12.),
+                        crate::ui::theme::INK,
+                    );
+                }
+                cx.hline(r.bottom(), r.x, r.right(), t.hairline, crate::ui::theme::RULE);
+            }
+        }
+        self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
+        let r = self.destination_rect;
+        cx.line("Destination set", t.small.gray(INK2), Rect { w: t.px(108.), ..r }, HAlign::Left);
+        cx.paragraph(
+            &self.destination_name,
+            t.body,
+            Rect::new(r.x + t.px(112.), r.y + t.px(8.), r.w - t.px(120.), r.h - t.px(16.)),
+            HAlign::Right,
+        );
+        if let Some(notice) = &self.notice {
+            cx.paragraph(notice, t.small.gray(INK2), self.notice_rect, HAlign::Left);
+        }
         for (button, _) in &self.buttons {
             button.draw(cx);
         }
+        if let Some(details) = &mut self.details {
+            details.draw(cx);
+        }
+        if let Some(confirm) = &mut self.remove {
+            confirm.draw(cx);
+        }
     }
-
-    fn on_gesture(&mut self, g: &Gesture) -> Option<Choice> {
-        if self.sheet.on_gesture(g) {
+    fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> Option<Choice> {
+        if let Some(confirm) = &mut self.remove {
+            return match confirm.gesture(g, cx, mode) {
+                Some(true) => {
+                    self.remove = None;
+                    Some(Choice::Remove)
+                }
+                Some(false) => {
+                    self.remove = None;
+                    None
+                }
+                None => None,
+            };
+        }
+        if let Some(details) = &mut self.details {
+            if details.on_gesture(g, cx) {
+                self.details = None;
+            }
+            return None;
+        }
+        if self.header.on_gesture(g) {
             return Some(Choice::Close);
         }
-        self.buttons.iter_mut().find_map(|(button, choice)| button.on_gesture(g).then_some(*choice))
+        if self.navigation.gesture(g, &mut self.pager, self.rows.body_rect(), self.screen, mode, cx) {
+            self.rows.page = self.pager.page;
+            return None;
+        }
+        if !self.fit_error
+            && let Some(ListEvent::Tapped(4)) = self.rows.on_gesture(g)
+        {
+            self.details = Some(Details::from_text(cx.theme, self.screen, "License & source", self.credits.clone()));
+            return None;
+        }
+        let choice = self.buttons.iter_mut().find_map(|(b, c)| b.on_gesture(g).then_some(*c));
+        if choice == Some(Choice::Remove) {
+            self.remove = Some(crate::screens::dictionaries::confirm::Confirmation::new(
+                cx.theme,
+                self.screen,
+                (),
+                "Remove dictionary pack",
+                format!(
+                    "Remove {}? Dictionary preferences in every set are retained for a later reinstall.",
+                    self.pack.name
+                ),
+            ));
+            return None;
+        }
+        choice
     }
 }
 
-/// A large pack's install sheet with a failure, and an installed pack's,
-/// for `screens/fit_tests.rs`.
+/// The fullscreen owner checks reference targets and every measured metadata record.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
-    use crate::ui::fit::{Parts, text_h};
+pub(super) fn fit_samples(
+    base: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+) -> Vec<crate::ui::fit::Parts> {
+    let t = shell::theme(base, screen);
     let pack = tests::pack("en-wiktionary", "en", "en", 180_000_000);
-    let failure = InstallError::NotEnoughSpace { needed: 600_000_000, free: 200_000_000 }.plain();
-    [("PackSheet install", RowState::Update, Some(failure)), ("PackSheet installed", RowState::Installed, None)]
-        .into_iter()
-        .map(|(name, state, failure)| {
-            let s = PackSheet::new(t, screen, pack.clone(), state, failure, false);
-            let title = s.sheet.title_rect(t).unwrap_or_default();
-            Parts::new(name, s.sheet.rect(), s.buttons.iter().map(|(b, _)| b.rect()))
-                .title(title, text.width(&s.sheet.title, t.heading).ceil() as i32)
-                .body(s.message_rect, text_h(text, &s.message, t.body, s.message_rect.w))
-                .body(s.credits_rect, text_h(text, &s.credits, t.small, s.credits_rect.w))
-        })
-        .collect()
+    let mut samples = vec![];
+    for state in [RowState::Update, RowState::Installed] {
+        let mut details = PackSheet::new(base, screen, pack.clone(), state, None, false);
+        details.measure(&t, text);
+        for page in 0..details.rows.page_count() {
+            details.rows.page = page;
+            let mut parts = crate::ui::fit::Parts::new(
+                "Dictionary pack details",
+                screen,
+                details.buttons.iter().map(|(b, _)| b.rect()),
+            )
+            .reference(16., 16., 44.);
+            let r = details.destination_rect;
+            let width = r.w - t.px(120.);
+            parts = parts.body(
+                Rect::new(r.x + t.px(112.), r.y + t.px(8.), width, r.h - t.px(16.)),
+                text.measure(&details.destination_name, t.body, Some(width as f32)).1.ceil() as i32,
+            );
+            for (i, r) in details.rows.visible() {
+                let row = &details.rows.rows[i];
+                let width = r.w - t.px(24.);
+                let label = text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
+                let sub = row.sub.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
+                parts = parts.body(Rect::new(r.x, r.y + t.px(8.), width, r.h - t.px(16.)), label + sub);
+            }
+            samples.push(parts);
+        }
+    }
+    samples
 }
 
 #[cfg(test)]

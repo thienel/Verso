@@ -329,6 +329,19 @@ impl Tabs {
         self.replies.forget_translation();
     }
 
+    /// Apply authoritative Settings credentials without changing this visit's
+    /// source/target or starting a request. Old replies no longer own the slot.
+    pub(super) fn saved_provider(&mut self, provider: Provider, key: Option<String>) -> bool {
+        if self.languages.provider == provider && self.languages.deepl_api_key == key {
+            return false;
+        }
+        self.languages.provider = provider;
+        self.languages.deepl_api_key = key;
+        self.translate.cancel();
+        self.replies.forget_translation();
+        true
+    }
+
     /// Translate shows, and what to translate into isn't chosen yet.
     pub fn needs_target(&self) -> bool {
         self.current == Tab::Translate && self.languages.target.is_none()

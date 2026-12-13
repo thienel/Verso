@@ -6,8 +6,9 @@ impl Dictionaries {
     pub(super) fn open(&mut self, view: View, t: &Theme) {
         self.view = view;
         self.list.page = 0;
+        self.navigation.cancel();
         // Dictionary actions use the already ordered catalog.
-        if matches!(self.view, View::Set(_)) {
+        if matches!(self.view, View::Set(_) | View::Installed | View::Sets) {
             self.catalog(false);
         }
         self.layout(t);
@@ -17,23 +18,21 @@ impl Dictionaries {
             self.layout(t);
             return Action::None;
         }
+        if self.root_entry {
+            return Action::Pop;
+        }
         match self.view.clone() {
             View::Sets => return Action::Pop,
-            View::Set(_) | View::WordForms | View::Card => self.open(View::Sets, t),
+            View::Set(_) | View::Installed | View::WordForms => self.open(View::Sets, t),
+            View::Dictionary(_, _) if self.inventory_detail => {
+                self.inventory_detail = false;
+                self.open(View::Installed, t);
+            }
             View::Dictionary(set, _) | View::Languages(set) => self.open(View::Set(set), t),
         }
         Action::None
     }
     pub(super) fn toolbar(&mut self, index: usize, cx: &mut EventCx) -> Action {
-        if matches!(self.view, View::Sets) {
-            if index == 0 {
-                self.returning = true;
-                let store = self.store.clone();
-                return Action::Push(Box::new(GetDictionaries::new(cx.theme, self.screen, store, self.waker.clone())));
-            }
-            self.start_editor(Field::New, String::new(), cx.theme);
-            return Action::None;
-        }
         let Some(current) = self.current_set() else { return Action::None };
         let (name, languages) = (current.name.clone(), current.languages.join(", "));
         match self.view.clone() {
@@ -45,7 +44,13 @@ impl Dictionaries {
                         "Delete “{name}”? Its dictionary order, on/off choices and languages are removed. \
                          Books that used it switch to the set for their language, or Default."
                     );
-                    self.confirm = Some(ConfirmDelete::new(cx.theme, self.screen, set, "Delete set", message));
+                    self.confirm = Some(ConfirmDelete::new(
+                        cx.theme,
+                        self.screen,
+                        Edit::Delete { set },
+                        "Delete set",
+                        format!("{message} Dictionary files remain installed."),
+                    ));
                 }
                 _ => {}
             },
@@ -71,10 +76,7 @@ impl Dictionaries {
         };
         self.apply(Edit::MoveDictionary { set, dictionary: dictionary.clone(), position }, cx);
         self.layout(cx.theme);
-        if let Some(moved) = self.dictionaries.iter().position(|d| d.id() == dictionary) {
-            self.list.page = self.list.paging().page_of(moved);
-            self.pager.set(self.list.page, self.list.paging().pages());
-        }
+        self.follow_dictionary = Some(dictionary);
     }
     pub(super) fn language_choices(&self) -> Vec<(String, String)> {
         // English and Russian first, the languages Verso has its own word forms for.
@@ -94,14 +96,66 @@ impl Dictionaries {
         }
         choices
     }
+    pub(super) fn assign_languages(&mut self, set: String, languages: Vec<String>, cx: &mut EventCx) {
+        let preferences = Preferences { sets: self.sets.clone() };
+        let mut candidate = preferences.clone();
+        if let Err(error) = candidate.edit(Edit::Languages { set: set.clone(), languages }) {
+            cx.toast(error.to_string(), None);
+            return;
+        }
+        let target = candidate.set(&set);
+        let edit = Edit::LanguagesChecked {
+            set: set.clone(),
+            languages: target.languages.clone(),
+            expected: preferences.language_owners(),
+        };
+        let transfers: Vec<_> = target
+            .languages
+            .iter()
+            .filter_map(|code| {
+                preferences
+                    .sets
+                    .iter()
+                    .find(|s| s.id != set && s.languages.contains(code))
+                    .map(|owner| format!("{} ({code}): {} → {}", language_name(code), owner.name, target.name))
+            })
+            .collect();
+        if transfers.is_empty() {
+            self.edit(edit);
+        } else {
+            self.confirm = Some(ConfirmDelete::new(
+                cx.theme,
+                self.screen,
+                edit,
+                "Reassign languages",
+                format!(
+                    "Move these languages?\n\n{}\n\nAll transfers are saved together. Cancel keeps every assignment.",
+                    transfers.join("\n")
+                ),
+            ));
+            if let Some(confirm) = &mut self.confirm {
+                confirm.delete.label = "Reassign".into();
+            }
+        }
+        self.layout(cx.theme);
+    }
     pub(super) fn row(&mut self, index: usize, cx: &mut EventCx) {
         match self.view.clone() {
             View::Sets => match self.sets_rows().get(index) {
                 Some(SetsRow::Set(i)) => self.open(View::Set(self.sets[*i].id.clone()), cx.theme),
-                Some(SetsRow::WordForms) => self.open(View::WordForms, cx.theme),
-                Some(SetsRow::Card) => self.open(View::Card, cx.theme),
+                Some(SetsRow::New) => self.start_editor(Field::New, String::new(), cx.theme),
+                Some(SetsRow::Installed) => self.open(View::Installed, cx.theme),
+                Some(SetsRow::Folders | SetsRow::Get) => {}
+                Some(SetsRow::Rescan) => {
+                    self.catalog(true);
+                    self.layout(cx.theme);
+                }
                 Some(SetsRow::Heading(_)) | None => {}
             },
+            View::Installed => {
+                self.inventory_detail = true;
+                self.open(View::Dictionary(DEFAULT.into(), self.dictionaries[index].id().into()), cx.theme);
+            }
             View::WordForms => {
                 let Some(forms) = self.word_forms.get(index) else { return };
                 if let Some(module) = self.offered(forms) {
@@ -113,16 +167,6 @@ impl Dictionaries {
                 self.details = Some(Details::from_text(cx.theme, self.screen, &format!("{name} word forms"), text));
             }
             View::Set(set) => self.open(View::Dictionary(set, self.dictionaries[index].id().into()), cx.theme),
-            View::Card => {
-                if let Err(e) = self
-                    .store
-                    .update_settings(|settings| settings.dictionary_at_bottom = !settings.dictionary_at_bottom)
-                {
-                    log::error!("saving the lookup card placement: {e:#}");
-                    cx.toast("Couldn’t save the setting", None);
-                }
-                self.layout(cx.theme);
-            }
             View::Languages(set) => {
                 let code = self.language_choices()[index].0.clone();
                 let Some(mut languages) = self.current_set().map(|s| s.languages.clone()) else { return };
@@ -131,17 +175,14 @@ impl Dictionaries {
                 } else {
                     languages.push(code);
                 }
-                self.edit(Edit::Languages { set, languages });
-                self.layout(cx.theme);
+                self.assign_languages(set, languages, cx);
             }
             View::Dictionary(set, dictionary) => {
                 let d = match self.dictionary() {
                     Some(Item::Found(d)) => d,
                     Some(Item::Missing { id, .. }) => {
                         if index == 1 {
-                            self.edit(Edit::Forget { set: set.clone(), dictionary });
-                            self.view = View::Set(set);
-                            self.layout(cx.theme);
+                            self.confirm = Some(ConfirmDelete::new(cx.theme, self.screen, Edit::Forget { set, dictionary }, "Forget dictionary", "Remove this missing dictionary’s preferences from every set? This does not delete installed files.".into()));
                         } else {
                             let text = format!(
                                 "{id}\n\nThis dictionary is no longer on disk. Its order and on/off choices are kept in every set until you forget it."
@@ -152,7 +193,7 @@ impl Dictionaries {
                     }
                     None => return,
                 };
-                let edit = match index {
+                match index {
                     0 => {
                         let mut text = format!(
                             "{}\n\nSource:\n{}\n\nSource path:\n{}\n\n{}",
@@ -165,19 +206,14 @@ impl Dictionaries {
                             text.push_str(&format!("\n\nFrom Get dictionaries: {}.\n\n{}", pack.name, credits(&pack)));
                         }
                         self.details = Some(Details::from_text(cx.theme, self.screen, "Dictionary details", text));
-                        return;
                     }
-                    1 => Edit::Disabled { set, dictionary, disabled: !d.disabled },
-                    2 => {
+                    1 => {
                         self.request = self.worker.retry(&set, &dictionary);
                         self.pending = true;
                         self.layout(cx.theme);
-                        return;
                     }
-                    _ => return,
-                };
-                self.edit(edit);
-                self.layout(cx.theme);
+                    _ => (),
+                }
             }
         }
     }

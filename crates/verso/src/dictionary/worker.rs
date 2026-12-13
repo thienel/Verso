@@ -25,6 +25,17 @@ use std::sync::{
 };
 use verso_update::Pack;
 
+/// A failed post-rename barrier cannot be resolved by read-back or reopening a client.
+/// Retain the prior acknowledged projection for every Store at this path this process.
+static INDETERMINATE: Mutex<Vec<(PathBuf, Preferences, String)>> = Mutex::new(Vec::new());
+fn quarantined(path: &Path) -> Option<(Preferences, String)> {
+    INDETERMINATE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .find(|(key, _, _)| key == path)
+        .map(|(_, preferences, message)| (preferences.clone(), message.clone()))
+}
 /// Shown when a matched entry can't be read; details live in management.
 const UNREADABLE: &str = "Couldn’t read this entry. Open Manage dictionaries for details.";
 /// How long a search may run before it publishes status-only progress
@@ -188,6 +199,7 @@ struct Request {
 /// The only owner of dictionary backends and preferences. Store creates this
 /// on first use and retains it across screen/client lifetimes.
 pub struct Service {
+    prefs_path: PathBuf,
     tx: mpsc::Sender<Command>,
     /// Cancels obsolete searches on preferences or rescan.
     revision: Arc<AtomicU64>,
@@ -275,6 +287,55 @@ fn preference_bytes(preferences: &Preferences) -> anyhow::Result<Vec<u8>> {
     );
     Ok(bytes)
 }
+/// Keep unrecognized JSON fields at their incumbent identity while changing known leaves.
+/// Legacy arrays still migrate through Preferences; no parallel preference store exists.
+fn preference_disk_bytes(path: &Path) -> Option<Vec<u8>> {
+    super::bounded_read(path, PREFERENCES_LIMIT).ok().map(String::into_bytes)
+}
+fn preference_bytes_preserving(preferences: &Preferences, original: Option<&[u8]>) -> anyhow::Result<Vec<u8>> {
+    let mut next = serde_json::to_value(preferences)?;
+    if let Some(mut old) =
+        original.and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok()).filter(serde_json::Value::is_object)
+    {
+        if let (Some(previous), Some(current)) = (
+            old.get("sets").and_then(serde_json::Value::as_array),
+            next.get_mut("sets").and_then(serde_json::Value::as_array_mut),
+        ) {
+            for set in current {
+                let Some(found) = previous.iter().find(|p| p.get("id") == set.get("id")) else { continue };
+                let mut retained = found.clone();
+                if let (Some(before), Some(after)) = (
+                    found.get("dictionaries").and_then(serde_json::Value::as_array),
+                    set.get_mut("dictionaries").and_then(serde_json::Value::as_array_mut),
+                ) {
+                    for dictionary in after {
+                        if let Some(original) = before.iter().find(|p| p.get("id") == dictionary.get("id"))
+                            && let (Some(mut retained), Some(changed)) =
+                                (original.as_object().cloned(), dictionary.as_object())
+                        {
+                            retained.extend(changed.clone());
+                            *dictionary = serde_json::Value::Object(retained);
+                        }
+                    }
+                }
+                if let (Some(retained), Some(changed)) = (retained.as_object_mut(), set.as_object()) {
+                    retained.extend(changed.clone());
+                }
+                *set = retained;
+            }
+        }
+        if let (Some(old), Some(next)) = (old.as_object_mut(), next.as_object()) {
+            old.extend(next.clone());
+        }
+        next = old;
+    }
+    let bytes = serde_json::to_vec(&next)?;
+    anyhow::ensure!(
+        bytes.len() <= PREFERENCES_LIMIT,
+        "Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first."
+    );
+    Ok(bytes)
+}
 /// A lookup that failed in a dictionary.
 struct FailedQuery {
     query: String,
@@ -320,6 +381,11 @@ fn retry_read(
 impl Inner {
     /// Reads the preference file, keeping the in-memory copy if it fails.
     fn load(&mut self) {
+        if let Some((preferences, message)) = quarantined(&self.prefs_path) {
+            self.preferences = preferences;
+            self.save_error = Some(message);
+            return;
+        }
         match read_preferences(&self.prefs_path) {
             Ok((preferences, migrated)) => {
                 self.preferences = preferences;
@@ -401,7 +467,16 @@ impl Inner {
     }
     /// Writes the whole preference file, replacing a damaged one.
     fn save(&mut self) {
-        self.save_error = preference_bytes(&self.preferences)
+        if let Some((preferences, message)) = quarantined(&self.prefs_path) {
+            self.preferences = preferences;
+            self.save_error = Some(message);
+            return;
+        }
+        if self.save_error.as_deref().is_some_and(|e| e.starts_with("Storage outcome is indeterminate")) {
+            return;
+        }
+        let original = preference_disk_bytes(&self.prefs_path);
+        self.save_error = preference_bytes_preserving(&self.preferences, original.as_deref())
             .and_then(|bytes| atomic_bytes(&self.prefs_path, &bytes))
             .err()
             .map(|e| format!("{e:#}"));
@@ -427,8 +502,16 @@ impl Inner {
     }
     /// Retries a failed save, unless the file it would replace reads again.
     fn retry_save(&mut self) -> Result<(), String> {
+        if let Some((preferences, message)) = quarantined(&self.prefs_path) {
+            self.preferences = preferences;
+            self.save_error = Some(message.clone());
+            return Err(message);
+        }
         if self.save_error.is_none() {
             return Ok(());
+        }
+        if self.save_error.as_deref().is_some_and(|e| e.starts_with("Storage outcome is indeterminate")) {
+            return Err(self.save_error.clone().unwrap());
         }
         if self.reread() {
             return Err(REREAD.into());
@@ -437,16 +520,45 @@ impl Inner {
         self.save_error.clone().map_or(Ok(()), Err)
     }
     /// A size rejection leaves both the accepted settings and saved file alone.
-    /// I/O failures still retain the accepted edit for a later flush retry.
+    /// I/O failures retain the previously acknowledged choices. A post-rename
+    /// failure is indeterminate and quarantined until the process restarts.
     fn edit_preferences(&mut self, edit: Edit) -> anyhow::Result<()> {
+        if let Some((preferences, message)) = quarantined(&self.prefs_path) {
+            self.preferences = preferences;
+            self.save_error = Some(message.clone());
+            anyhow::bail!(message);
+        }
         // A damaged file may have been a passing read failure, even after an
         // earlier edit's save failed too.
         anyhow::ensure!(!self.reread(), REREAD);
         let mut candidate = self.preferences.clone();
         candidate.edit(edit)?;
         preference_bytes(&candidate)?;
+        anyhow::ensure!(
+            !self.save_error.as_deref().is_some_and(|e| e.starts_with("Storage outcome is indeterminate")),
+            "Storage outcome is indeterminate; restart before editing dictionary preferences"
+        );
+        let before = preference_disk_bytes(&self.prefs_path);
+        let bytes = preference_bytes_preserving(&candidate, before.as_deref())?;
+        if let Err(error) = atomic_bytes(&self.prefs_path, &bytes) {
+            let indeterminate = preference_disk_bytes(&self.prefs_path) != before;
+            self.save_error = Some(if indeterminate {
+                format!("Storage outcome is indeterminate; restart before editing again. {error:#}")
+            } else {
+                format!("{error:#}")
+            });
+            if indeterminate {
+                INDETERMINATE.lock().unwrap_or_else(|p| p.into_inner()).push((
+                    self.prefs_path.clone(),
+                    self.preferences.clone(),
+                    self.save_error.clone().unwrap(),
+                ));
+            }
+            return Ok(());
+        }
         self.preferences = candidate;
-        self.save();
+        self.save_error = None;
+        self.prefs_error = None;
         Ok(())
     }
     /// Swaps a downloaded pack in, after closing every open file (the old
@@ -454,6 +566,10 @@ impl Inner {
     /// set, and rescans. An update keeps its IDs, so its place, enabled
     /// state and sets stay.
     fn install_pack(&mut self, pack: &Pack, staged: &Path, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            quarantined(&self.prefs_path).is_none(),
+            "Storage outcome is indeterminate; restart before installing dictionary packs"
+        );
         self.probes.clear();
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
@@ -989,6 +1105,7 @@ impl Service {
         let applied = unsaved.clone();
         let save_failed = Arc::new(AtomicBool::new(false));
         let save_seen = save_failed.clone();
+        let prefs_path = store.dictionary_preferences();
         // Do not retain Store's service registry from its own thread.
         let store = store.dictionary_context();
         std::thread::Builder::new()
@@ -1105,7 +1222,7 @@ impl Service {
                 }
             })
             .expect("spawn dictionary worker");
-        Self { tx, revision, stopped, folders, sent, unsaved, save_failed }
+        Self { prefs_path, tx, revision, stopped, folders, sent, unsaved, save_failed }
     }
     fn send(&self, command: Command) {
         if !matches!(command, Command::Prepare { .. }) {
@@ -1291,6 +1408,9 @@ impl Worker {
     /// a book must not wait behind a Hunspell load or a pack install, which
     /// can't be cancelled.
     pub fn flush(&self) -> anyhow::Result<()> {
+        if let Some((_, message)) = quarantined(&self.service.prefs_path) {
+            anyhow::bail!(message);
+        }
         self.cancel();
         if self.service.unsaved.load(Ordering::SeqCst) == 0 && !self.service.save_failed.load(Ordering::SeqCst) {
             return Ok(());

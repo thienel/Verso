@@ -176,7 +176,10 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     fs::remove_dir(f.store.dictionary_preferences()).unwrap();
     f.worker.flush().unwrap();
     let saved: Preferences = serde_json::from_slice(&fs::read(f.store.dictionary_preferences()).unwrap()).unwrap();
-    assert_eq!(saved.set("set").name, "Set");
+    assert!(
+        !saved.sets.iter().any(|s| s.id == "set"),
+        "failed edits never become acknowledged choices through a later flush"
+    );
     // A file unreadable at load whose replacement failed to save too is read
     // again before a later edit or flush replaces it.
     let kept = fs::read(&path).unwrap();
@@ -357,4 +360,44 @@ fn sessions_count_index_hits_without_reading_other_definitions() {
     let reply = f.lookup("absent");
     assert_eq!(reply.matches.len(), 1);
     assert_eq!(reply.matches[0].dictionary, "c.ifo");
+}
+
+#[test]
+fn dictionary_edits_preserve_unknown_fields_at_each_resource_identity() {
+    let f = Fixture::new();
+    fs::write(f.store.dictionary_preferences(),br#"{"future_root":{"keep":true},"sets":[{"id":"default","name":"Default","languages":[],"future_set":"kept","dictionaries":[{"id":"missing.ifo","disabled":false,"future_resource":{"version":7}}]}]}"#).unwrap();
+    let reply = f.catalog();
+    assert_eq!(reply.missing, ["missing.ifo"]);
+    edit(&f.worker, Edit::Rename { set: DEFAULT.into(), name: "Fallback".into() });
+    edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "missing.ifo".into(), disabled: true });
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.store.dictionary_preferences()).unwrap()).unwrap();
+    assert_eq!(value["future_root"]["keep"], true);
+    assert_eq!(value["sets"][0]["future_set"], "kept");
+    assert_eq!(value["sets"][0]["dictionaries"][0]["future_resource"]["version"], 7);
+    assert_eq!(value["sets"][0]["dictionaries"][0]["disabled"], true);
+}
+
+#[test]
+fn indeterminate_projection_survives_independent_store_reopening_at_the_same_path() {
+    let f = Fixture::new();
+    let before = f.catalog().sets;
+    let projection = Preferences { sets: before.clone() };
+    let path = f.store.dictionary_preferences();
+    // Inject the recognized boundary outcome; read-back is deliberately not treated as durability proof.
+    INDETERMINATE.lock().unwrap_or_else(|p| p.into_inner()).push((
+        path.clone(),
+        projection,
+        "Storage outcome is indeterminate; restart before editing again".into(),
+    ));
+    let reopened = Worker::new(Store::at(f.root.clone()), Waker::new(|| {}));
+    let reply = wait_client(&reopened, reopened.catalog(false));
+    assert_eq!(reply.sets, before);
+    assert!(reply.save_error.is_some());
+    let reply = wait_client(&reopened, reopened.edit(Edit::Create { id: "refused".into(), name: "Refused".into() }));
+    assert!(reply.change_error.as_ref().unwrap().contains("indeterminate"));
+    assert_eq!(reply.sets, before);
+    assert!(reopened.flush().is_err());
+    assert!(f.worker.flush().is_err(), "already-open client observes the same process quarantine");
+    INDETERMINATE.lock().unwrap_or_else(|p| p.into_inner()).retain(|(key, _, _)| key != &path);
 }

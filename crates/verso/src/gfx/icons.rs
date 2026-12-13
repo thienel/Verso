@@ -57,6 +57,7 @@ pub enum Icon {
     Sun,
     Moon,
     Close,
+    Plus,
     Check,
     Finished,
     LibraryShelf,
@@ -145,7 +146,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 111] = [
+    pub const ALL: [Icon; 112] = [
         Icon::SettingsReading,
         Icon::SettingsMonitor,
         Icon::SettingsLanguages,
@@ -197,6 +198,7 @@ impl Icon {
         Icon::Sun,
         Icon::Moon,
         Icon::Close,
+        Icon::Plus,
         Icon::Check,
         Icon::Finished,
         Icon::LibraryShelf,
@@ -308,6 +310,7 @@ impl Icon {
             Icon::Sun => include_str!("../../../../assets/icons/sun.svg"),
             Icon::Moon => include_str!("../../../../assets/icons/moon.svg"),
             Icon::Close => include_str!("../../../../assets/icons/x.svg"),
+            Icon::Plus => include_str!("../../../../assets/icons/plus.svg"),
             Icon::Finished => include_str!("../../../../assets/icons/finished.svg"),
             Icon::Check => include_str!("../../../../assets/icons/check.svg"),
             Icon::LibraryShelf => include_str!("../../../../assets/icons/library-shelf.svg"),
