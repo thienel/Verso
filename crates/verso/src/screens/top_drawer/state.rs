@@ -23,15 +23,19 @@ impl TopDrawer {
             screen,
             orientation,
             dark,
-            book,
+            _book: book,
             back: None,
-            search: None,
-            search_slot: Rect::default(),
+            settings: IconButton::control(Icon::Settings),
+            quick_controls: true,
+            legacy_projection: false,
+            bluetooth_seen: net.bluetooth.is_some(),
             layout: DrawerLayout::new(t, screen, 0, 7, false, false),
             light: None,
             warmth: None,
             tiles: Vec::new(),
-            rotation: RotationPanel::new(t, Rect::default(), orientation, None),
+            rotation: RotationPanel::new(t, screen, orientation, None),
+            connections: ConnectionsPanel { panel: screen, rows: Vec::new() },
+            connections_open: false,
             rotation_open: false,
             auto_rotate: None,
             page_animation: None,
@@ -98,9 +102,6 @@ impl TopDrawer {
     pub fn set_auto_rotate(&mut self, mode: AutoRotate) {
         if self.auto_rotate.is_some() {
             self.auto_rotate = Some(mode);
-            if let Some((modes, _)) = &mut self.rotation.auto {
-                modes.selected = AutoRotate::ALL.iter().position(|&m| m == mode).unwrap_or(0);
-            }
         }
     }
 
@@ -108,20 +109,42 @@ impl TopDrawer {
     #[cfg(test)]
     pub fn auto_rotate_choice(&self, mode: AutoRotate) -> Option<Rect> {
         let i = AutoRotate::ALL.iter().position(|&m| m == mode)?;
-        let (modes, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_open)?;
-        modes.segments().nth(i)
+        let (_, cells, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_open)?;
+        Some(cells[i])
     }
 
     /// The visible panel.
     pub fn rect(&self) -> Rect {
-        self.layout.panel
+        if self.rotation_open {
+            self.rotation.panel
+        } else if self.connections_open {
+            self.connections.panel
+        } else {
+            self.layout.panel
+        }
     }
 
     #[cfg(feature = "desktop")]
     pub fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"rect":rect(self.rect()),"tiles":self.tile_kinds().iter().zip(&self.layout.tiles)
-            .map(|(tile,r)|serde_json::json!({"id":tile,"rect":rect(*r)})).collect::<Vec<_>>()})
+        let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(self.screen));
+        let s = self.layout.status;
+        let clock = Rect::new(s.center().x - t.px(18.), s.y, t.px(36.), s.h);
+        serde_json::json!({"rect":rect(self.rect()),"parent":rect(self.layout.panel),
+            "child":if self.rotation_open { "orientation" } else if self.connections_open { "connections" } else { "none" },
+            "quick_controls":self.quick_controls,"home":self.back.as_ref().map(|b|rect(b.rect())),"settings":rect(self.settings.rect()),
+            "clock":{"rect":rect(clock),"value":self.clock},"battery_rect":rect(Rect::new(clock.right()+t.px(5.),s.y+t.px(15.),t.px(22.),t.px(14.))),
+            "handle":rect(self.layout.handle),"sliders":self.layout.sliders.iter().map(|r|rect(*r)).collect::<Vec<_>>(),
+            "light":self.light.as_ref().map(|s|s.value),"warmth":self.warmth.as_ref().map(|s|s.value),
+            "tiles":self.tile_kinds().iter().zip(&self.layout.tiles).map(|(tile,r)|{
+                let (state,_,label,detail)=self.tile_view(*tile);
+                serde_json::json!({"id":tile,"rect":rect(*r),"state":format!("{state:?}"),"label":label,"detail":detail})
+            }).collect::<Vec<_>>(),
+            "orientation_arrows":self.rotation.arrows.map(rect),
+            "connections":self.connections.rows.iter().map(|(c,r,t)|{
+                let view=self.net.connection(*c);
+                serde_json::json!({"service":c.name(),"row":rect(*r),"target":rect(t.hit_rect()),"confirmed":view.confirmed,"pending":view.pending,"enabled":view.enabled,"detail":view.detail})
+            }).collect::<Vec<_>>()})
     }
 
     pub fn net(&self) -> &NetState {
@@ -131,28 +154,38 @@ impl TopDrawer {
     /// Snapshot of visible control state that `on_gesture` can change without
     /// emitting an event (pressed header buttons or non-pending tiles, and
     /// the rotation panel: open, its back arrow or an arrow pressed).
-    pub(crate) fn visual_state(&self) -> (bool, bool, u32, Option<(bool, Option<Edge>)>) {
-        let back = self.back.as_ref().is_some_and(IconButton::is_pressed);
-        let search = self.search.as_ref().is_some_and(IconButton::is_pressed);
-        let mut tiles = 0u32;
-        for (i, (tile, press)) in self.tiles.iter().enumerate() {
-            if press.is_down() && self.tile_view(*tile).0 != TileState::Pending {
-                tiles |= 1 << i;
+    pub(crate) fn visual_state(&self) -> (u64, bool, bool) {
+        let mut bits = u64::from(self.back.as_ref().is_some_and(IconButton::is_pressed));
+        bits |= u64::from(self.settings.is_pressed()) << 1;
+        for (i, (_, press)) in self.tiles.iter().enumerate() {
+            if press.is_down() {
+                bits |= 1 << (i + 2);
             }
         }
-        let r = &self.rotation;
-        let rotation = self.rotation_open.then(|| (r.back.is_pressed(), r.picker.pressed()));
-        (back, search, tiles, rotation)
+        for (i, press) in self.rotation.presses.iter().enumerate() {
+            if press.is_down() {
+                bits |= 1 << (i + 20);
+            }
+        }
+        if let Some((_, _, presses)) = &self.rotation.auto {
+            for (i, press) in presses.iter().enumerate() {
+                if press.is_down() {
+                    bits |= 1 << (i + 24);
+                }
+            }
+        }
+        (bits, self.rotation_open, self.connections_open)
     }
 
     #[cfg(test)]
     pub fn rotation_arrow(&self, edge: Edge) -> Option<Rect> {
-        self.rotation_open.then(|| self.rotation.picker.arrow_rect(edge))
-    }
-
-    #[cfg(test)]
-    pub fn rotation_back(&self) -> Option<Rect> {
-        self.rotation_open.then(|| self.rotation.back.rect())
+        let index = match edge {
+            Edge::Top => 0,
+            Edge::Right => 1,
+            Edge::Bottom => 2,
+            Edge::Left => 3,
+        };
+        self.rotation_open.then_some(self.rotation.arrows[index])
     }
 
     #[cfg(test)]
@@ -166,79 +199,114 @@ impl TopDrawer {
     }
 
     #[cfg(test)]
-    pub fn search_rect(&self) -> Option<Rect> {
-        self.search.as_ref().map(IconButton::rect)
+    pub fn settings_rect(&self) -> Option<Rect> {
+        Some(self.settings.rect())
     }
 
     /// The saved tiles in their order, without those the device can't use
     /// (Bluetooth until a reading finds it), as `shown_tiles`.
     pub fn tile_kinds(&self) -> Vec<Tile> {
         let support = TileSupport {
-            bluetooth: self.net.bluetooth.is_some(),
+            bluetooth: self.bluetooth_seen,
             page_animation: self.page_animation.is_some(),
             page_buttons: self.swap_page_buttons.is_some(),
             sync: self.sync,
         };
-        shown_tiles(&self.chosen, support)
+        if !self.quick_controls {
+            return Vec::new();
+        }
+        let mut visible = shown_tiles(&self.chosen, support);
+        // Incumbent fallback only for incompatible raw records: the historical
+        // drawer showed seven configurable choices plus Settings. Keep its
+        // visible prefix while preserving every saved entry; editor writes are
+        // deferred until legacy reconciliation has an approved durable path.
+        if self.legacy_projection {
+            visible.truncate(7);
+        }
+        visible
     }
 
     /// One step per powerd step, like the Kindle's own sliders.
     fn make_sliders(&mut self, light: Frontlight) {
         let (b, w) = (self.range.brightness as f32, self.range.warmth as f32);
-        self.light = Some(Slider::new(0.0, b, 1.0, (light.brightness as f32).min(b)));
-        self.warmth = light.warmth.map(|v| Slider::new(0.0, w, 1.0, (v as f32).min(w)));
+        self.light = Some(native_slider(b, light.brightness));
+        self.warmth = light.warmth.map(|v| native_slider(w, v));
     }
 
-    pub(super) fn book_narrow(&self, t: &Theme) -> bool {
-        self.screen.w < t.mm(100.0)
+    /// Visibility is independent from the preserved ordered configuration.
+    pub fn with_quick_controls(mut self, t: &Theme, enabled: bool) -> Self {
+        self.quick_controls = enabled;
+        self.place(t);
+        self
+    }
+
+    pub fn with_legacy_projection(mut self, t: &Theme, legacy: bool) -> Self {
+        self.legacy_projection = legacy;
+        self.place(t);
+        self
     }
 
     pub(super) fn place(&mut self, t: &Theme) {
+        let t = t.with_reference(ReferenceViewport::new(self.screen));
         let kinds = self.tile_kinds();
         let sliders = usize::from(self.light.is_some()) + usize::from(self.warmth.is_some());
-        let in_book = self.book.is_some();
-        let ssh_note = in_book && self.net_note().is_some();
-        self.layout = DrawerLayout::new(t, self.screen, sliders, kinds.len(), in_book, ssh_note);
-        if in_book {
-            let s = self.layout.status;
-            let mut back = IconButton::new(Icon::Home);
-            back.place_at(Point::new(self.screen.x + t.margin + t.target / 2 - t.mm(2.0), s.center().y), t);
-            let bat_w = t.mm(13.0);
-            let search_right = if self.book_narrow(t) {
-                s.right() - bat_w - t.mm(1.0)
-            } else {
-                s.right() - bat_w - t.mm(2.2) - t.mm(8.5) - t.mm(0.5)
-            };
-            let mut search = IconButton::new(Icon::Search);
-            search.place_at(Point::new(search_right - t.target / 2, s.center().y), t);
-            self.back = Some(back);
-            self.search_slot = search.rect();
-            self.search = self.book.as_ref().is_some_and(|b| b.searchable).then_some(search);
-        } else {
-            self.back = None;
-            self.search = None;
-        }
+        self.layout = DrawerLayout::new(&t, self.screen, sliders, kinds.len(), false, false);
+        let s = self.layout.status;
+        let mut home = IconButton::control(Icon::Home);
+        home.size = Some(t.px(18.));
+        home.place(Rect::new(s.x + t.px(3.), s.y, t.px(44.), t.px(44.)));
+        self.back = Some(home);
+        self.settings = IconButton::control(Icon::Settings);
+        self.settings.size = Some(t.px(18.));
+        self.settings.place(Rect::new(s.right() - t.px(47.), s.y, t.px(44.), t.px(44.)));
         self.tiles = kinds.into_iter().map(|k| (k, Press::default())).collect();
-        let need = RotationPanel::height(t, self.auto_rotate.is_some());
-        self.layout.rotation.h = self.layout.rotation.h.max(need);
-        self.layout.show_rotation(self.rotation_open, self.screen);
-        self.rotation = RotationPanel::new(t, self.layout.rotation, self.orientation, self.auto_rotate);
-        let wide = self.screen.w > self.screen.h;
-        let rows = self.layout.sliders.clone();
-        for (slider, row) in [&mut self.light, &mut self.warmth].into_iter().zip(rows) {
+        self.rotation = RotationPanel::new(&t, self.screen, self.orientation, self.auto_rotate);
+        for (slider, row) in [&mut self.light, &mut self.warmth].into_iter().zip(&self.layout.sliders) {
             if let Some(s) = slider {
-                s.place(row_parts(t, row, wide).slider, t);
+                s.place_pagination(row_parts(&t, *row, false).slider, &t);
             }
         }
+        self.place_connections(&t);
+    }
+
+    fn place_connections(&mut self, t: &Theme) {
+        let v = ReferenceViewport::new(self.screen);
+        let wide = v.logical_width == 480;
+        let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
+        let mut y = 36.;
+        let mut rows = Vec::new();
+        let mut text = crate::gfx::TextRenderer::new();
+        for connection in Connection::ALL {
+            let view = self.net.connection(connection);
+            let style = t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5);
+            let text_width = t.px_f32(width - 32. - 78.);
+            let secondary = if view.detail.is_empty() {
+                0.
+            } else {
+                text.measure(&view.detail, style, Some(text_width)).1.ceil() / v.scale
+            };
+            let height = (32. + secondary).max(44.);
+            let row = v.rect(x + 16., y, width - 32., height);
+            let mut toggle = Toggle::control(view.confirmed.unwrap_or(false));
+            toggle.enabled = view.enabled;
+            let hit = Rect::new(row.right() - t.px(44.), row.y + (row.h - t.px(44.)) / 2, t.px(44.), t.px(44.));
+            toggle.place_with_hit(row.right(), hit.center().y, t, hit);
+            rows.push((connection, row, toggle));
+            y += height;
+        }
+        self.connections = ConnectionsPanel { panel: v.rect(x, 0., width, if wide { 360. } else { y + 1. }), rows };
     }
 
     /// Adds the light controls if the drawer opened before the startup
     /// frontlight reading arrived. True if the drawer changed.
     pub fn set_frontlight(&mut self, t: &Theme, light: Frontlight) -> bool {
-        if self.light.is_some() {
+        if self.light.is_none() {
+            self.make_sliders(light);
+        } else if self.warmth.is_none() && light.warmth.is_some() {
+            self.warmth = light.warmth.map(|v| native_slider(self.range.warmth as f32, v));
+        } else {
             return false;
         }
-        self.make_sliders(light);
         self.place(t);
         true
     }
@@ -247,11 +315,12 @@ impl TopDrawer {
     pub fn set_net(&mut self, t: &Theme, net: NetState, now: Instant) {
         let finished = net.finished != self.net.finished;
         let before = self.tile_kinds();
-        let had_note = self.layout.ssh_note.is_some();
+        self.bluetooth_seen |= net.bluetooth.is_some();
         self.net = net;
-        let wants_note = self.book.is_some() && self.net_note().is_some();
-        if self.tile_kinds() != before || wants_note != had_note {
+        if self.tile_kinds() != before {
             self.place(t);
+        } else {
+            self.place_connections(&t.with_reference(ReferenceViewport::new(self.screen)));
         }
         if finished {
             // A switch just finished: Wi-Fi may still be connecting.
@@ -283,9 +352,18 @@ impl TopDrawer {
             let ssh = worker.read_ssh();
             if ssh != self.net.ssh {
                 self.net.ssh = ssh;
+                self.place_connections(&Theme::for_dpi(300).with_reference(ReferenceViewport::new(self.screen)));
                 changed = true;
             }
         }
         changed
     }
+}
+
+fn native_slider(max: f32, value: u8) -> Slider {
+    let mut slider = Slider::pagination();
+    slider.max = max;
+    slider.step = 1.;
+    slider.value = (value as f32).min(max);
+    slider
 }

@@ -85,7 +85,7 @@ asleep.
 Verso opens on **Home**. Tap the clock to open the Top Drawer. Search,
 Reading stats, screen Refresh and Quit follow on the right. Screen Refresh redraws
 the current surface. Verso scans at startup and checks again on wake and after
-Library changes. Settings and Wi-Fi transfer are available through the Top Drawer.
+Library changes. Settings is available through the Top Drawer.
 
 The featured book is the available unfinished or rereading book you opened most
 recently. Its title and subtitle use source metadata without changing the Library
@@ -466,43 +466,47 @@ open until saving succeeds; memory retention does not protect against power loss
 
 ### Top Drawer
 
-To open the **Top Drawer**, pull down from the top edge on any screen. You can
-also tap the battery icon on Home or Library. The drawer remains available
-from the top edge while the Reader Menu is open.
+To open the **Top Drawer**, pull down from the top edge on Home, Library or
+while reading. You can also tap the clock on Home or Library, or tap the top
+center reading zone. The drawer covers the page without moving it. In portrait
+it opens from the top; in landscape it occupies the right side. Tap outside or
+swipe up to dismiss it. A child panel returns to the drawer first.
 
-- **Light** and **Warmth** sliders, from 0 to 24. Kindles without warm LEDs have
-  no Warmth slider.
-- Up to 8 quick tiles, the same on every screen. A new install has:
-  - **Wi-Fi**
-  - **Bluetooth**, on Kindles that have it. Pair devices in Amazon's Settings.
-    When you switch Bluetooth off, the tile changes at once, but the Kindle may
-    take about 20 seconds to finish.
-  - **Dark mode**. Covers, pictures and QR codes stay as they are, and coloured
-    text is adjusted so it stays readable.
-  - **Orientation**
-  - **Refresh**, a full-screen flash that clears ghosting
-  - **Transfer**
-  - **Settings**
-- Other tiles you can add:
-  - **SSH**
-  - **Sleep**, which works like the power button. It doesn't work during an
-    update download or while Keep awake is on.
-  - **Exit**, back to the Kindle's home screen
-  - **Report**, which saves a [problem report](#problem-reports)
-  - **Animation**, on Kindles that offer **Page turn animation** in
-    **Settings → Display**. It switches that setting on or off.
-  - **Swap keys**, on Kindles with page buttons. It switches **Settings →
-    Reading → Swap page buttons** on or off.
-  - **Sync**, while progress sync isn't Off. It works like **Sync now** in
-    **Settings → Reading → Progress sync**, and a message shows the result.
-  - **About**, which opens [About this Kindle](#about-this-kindle) over the
-    screen you are on: the device details, memory, storage and processor
-    use. Back returns you to that screen.
+Home and Settings remain at opposite ends of the header. Home saves and closes
+the open book through the normal recovery flow. Closing Settings restores the
+drawer and its caller. The centered clock and battery appear only when readings
+are available; the battery uses a fill icon without a numerical percentage.
 
-Choose and order the tiles in **Settings → Display & interface → Interface → Top Drawer**. Tap a tile's
-number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add
-it. **Settings** always stays last. **Reset to default** brings back the tiles
-a new install has.
+Light and Warmth use the device's integer levels. Unsupported controls are
+omitted. Moving Light to zero keeps Warmth. A horizontal slider drag controls
+the light; an upward dismissal across it restores the level before that touch.
+
+A new installation starts with **Dark mode**, **Orientation**, **Connections**
+and **Refresh**. Refresh flashes the screen to clear ghosting. Other available
+controls include the individual radios, Sleep, Exit and Report, with Animation
+and Swap keys offered only on supported devices. Sync is offered while progress
+sync is enabled. Older saved About shortcuts remain usable.
+
+Connections opens the shared Wi-Fi, Bluetooth and SSH controls. Unknown readings
+stay Unknown. Bluetooth keeps its last confirmed state while switching; a pending
+shutdown can offer a request to keep it on. SSH can start with confirmed Wi-Fi,
+and a running server can be stopped even if prerequisites later disappear.
+Direct Wi-Fi control, the drawer's Sync action and Transfer show unavailable
+integration states. Existing Settings destinations retain their current owners.
+
+Choose **Settings → Display & interface → Top Drawer** to edit Quick controls.
+The master switch hides the widgets while retaining their order. Selected lists
+show saved ranks and separate Remove, Move up and Move down controls; Available
+lists offer Add. Add appends. Keep three to nine configured widgets. Unsupported
+choices remain saved and count toward the limit, even when fewer widgets appear
+in the drawer. The drawer shows all supported configured widgets together.
+
+Each edit saves immediately. While Saving is shown, another mutation or leaving
+the editor waits. A failed write keeps the confirmed configuration and offers
+Retry. If storage durability is unknown, restart before editing again. The editor
+pages complete rows only when they do not fit. Existing incompatible preferences
+remain available for reading and are preserved for recovery; their editor writes
+are deferred until they can be reconciled safely.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
 on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
@@ -1042,8 +1046,8 @@ it sends your position when you close the book, when the Kindle sleeps, and
 while you read. Sends while you read only use Wi-Fi that's already connected.
 Sleep never waits for the network. Positions that couldn't be sent wait, and go
 out the next time Wi-Fi connects or the Kindle wakes. A direction on **Manual**
-does nothing by itself: **Sync now**, in Settings or as a Top Drawer tile, does
-both a send and a check.
+does nothing by itself: **Sync now** in Settings does both a send and a check.
+The Top Drawer shortcut retains its selection but currently shows a deferred state.
 
 The **Sync options** page sets when the Automatic directions run:
 
@@ -1252,7 +1256,7 @@ mode off.
 
 ### About this Kindle
 
-**Top Drawer → About this Kindle** shows what the Kindle is and what it
+**Settings → System & support → About this Kindle** shows what the Kindle is and what it
 is using now, so a problem report can carry real numbers. On a Kobo or a
 Tolino, the page is called **About this Kobo** or **About this Tolino**. It
 shows no firmware version there yet.
@@ -1278,7 +1282,7 @@ shows no firmware version there yet.
 The page shows no serial number, network details or account information, so
 it is safe to photograph for a [problem report](#problem-reports).
 
-The optional **About** tile in the [Top Drawer](#top-drawer) opens this page
+An existing saved **About** tile in the [Top Drawer](#top-drawer) opens this page
 over the screen you are on, such as an open book.
 
 ### Sleep screen

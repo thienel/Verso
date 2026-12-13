@@ -1,7 +1,6 @@
 //! Shared helpers for the top drawer tests: drawers, taps, network states
 //! and `FakeNet`, which `app/drawer.rs` also uses. The tests are in `tests/`.
 
-use super::layout::MIN_ROW_TILE_MM;
 use super::*;
 use crate::geom::Point;
 use crate::gfx::Canvas;
@@ -12,10 +11,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 mod networking;
 mod placing;
 mod tiles;
-
-fn mm(t: &Theme, px: i32) -> f32 {
-    px as f32 * 25.4 / t.dpi
-}
 
 pub(crate) fn status(running: bool, wifi: bool) -> ssh::Status {
     ssh::Status {
@@ -71,6 +66,9 @@ fn tap_tile(d: &mut TopDrawer, tile: Tile) -> Option<DrawerEvent> {
 }
 
 fn tile_at(d: &TopDrawer, tile: Tile) -> Point {
+    if tile == Tile::Settings {
+        return d.settings_rect().unwrap().center();
+    }
     let i = d.tile_kinds().iter().position(|&k| k == tile).expect("tile shown");
     d.layout().tiles[i].center()
 }

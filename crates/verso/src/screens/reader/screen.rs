@@ -98,6 +98,7 @@ impl Screen for Reader {
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
         match action {
             TopDrawerBookAction::CloseBook => self.leave_book(Leave::Home, cx),
+            #[cfg(test)]
             TopDrawerBookAction::Search => {
                 self.open_search(None, cx);
                 Action::None

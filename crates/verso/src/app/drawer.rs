@@ -9,8 +9,7 @@ use super::App;
 use crate::platform::{RefreshMode, SleepRefusal, Update, Waker, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
-use crate::store::{AutoRotate, Store};
-use crate::sync::service::{Ask, Asker};
+use crate::store::Store;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
 
@@ -119,7 +118,9 @@ impl App {
         net.probe();
         let net_state = net.state();
         let settings = services.store.settings();
-        let tiles = settings.drawer_tiles.clone();
+        let configuration = services.store.drawer_configuration();
+        let legacy = configuration.compatibility.is_some();
+        let tiles = if legacy { settings.drawer_tiles.clone() } else { configuration.tiles };
         let book = self.stack.last().and_then(|s| s.top_drawer_book());
         if let Some(screen) = self.stack.last_mut() {
             screen.top_drawer_opened();
@@ -144,7 +145,9 @@ impl App {
                 &self.theme,
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
             )
-            .with_sync(&self.theme, settings.progress_sync.on),
+            .with_sync(&self.theme, settings.progress_sync.on)
+            .with_quick_controls(&self.theme, configuration.enabled)
+            .with_legacy_projection(&self.theme, legacy),
         );
         self.needs_redraw = true;
     }
@@ -193,16 +196,11 @@ impl App {
             self.needs_redraw = true;
         }
         let Some(event) = event else { return };
-        let bounds = self.canvas.bounds();
         match event {
             DrawerEvent::Close => self.close_drawer(),
             DrawerEvent::CloseBook => {
                 self.close_drawer();
                 self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::CloseBook, cx));
-            }
-            DrawerEvent::Search => {
-                self.close_drawer();
-                self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::Search, cx));
             }
             // The slider reports its value again on release: only a change
             // reaches powerd.
@@ -212,27 +210,25 @@ impl App {
                 self.light_changed = true;
             }
             DrawerEvent::Light(_) => {}
-            DrawerEvent::Wifi(on) => {
-                if let Some(net) = &mut self.net {
-                    net.set_wifi(on);
+            DrawerEvent::LightAndClose(light) => {
+                // The same terminal vertical swipe restores the pre-touch command
+                // before closing. Hardware acknowledgement remains platform-owned.
+                if self.frontlight != Some(light) {
+                    self.frontlight = Some(light);
+                    self.light_request = Some(light);
+                    self.light_changed = true;
                 }
-                self.sync_drawer();
+                self.close_drawer();
             }
             DrawerEvent::Bluetooth(on) => {
                 if let Some(net) = &mut self.net {
-                    net.set_bluetooth(on);
-                }
-                self.sync_drawer();
-            }
-            DrawerEvent::Probe => {
-                if let Some(net) = &mut self.net {
-                    net.probe();
+                    net.set_connection(top_drawer::Connection::Bluetooth, on, String::new());
                 }
                 self.sync_drawer();
             }
             DrawerEvent::Ssh(on) => {
                 if let (Some(net), Some(services)) = (&mut self.net, &self.services) {
-                    net.set_ssh(on, services.store.settings().hostname);
+                    net.set_connection(top_drawer::Connection::Ssh, on, services.store.settings().hostname);
                 }
                 self.sync_drawer();
             }
@@ -272,30 +268,16 @@ impl App {
             }
             DrawerEvent::Orientation(orientation) => {
                 self.drop_drawer();
-                // ▲ in the rotation panel: the way it already is, which
-                // only locks it when auto-rotate is on.
-                if orientation == self.orientation && !self.auto_rotate.is_on() {
-                    return;
-                }
                 let Some(services) = &self.services else { return };
-                let saved = services.store.update_settings(|s| {
-                    s.orientation = orientation;
-                    s.auto_rotate = AutoRotate::Off;
-                });
-                match saved {
-                    Ok(_) => self.lock_orientation(orientation),
-                    Err(e) => {
-                        log::error!("saving orientation: {e:#}");
-                        self.toast = Some(Toast::new("Couldn't save orientation", None, Instant::now()));
-                    }
-                }
+                let store = services.store.clone();
+                self.with_screen(|_, cx| crate::screens::settings::select_orientation(&store, orientation, cx));
             }
             DrawerEvent::AutoRotate(mode) => {
-                let was = self.auto_rotate;
-                if !self.switch_auto_rotate(mode)
-                    && let Some(drawer) = &mut self.drawer
-                {
-                    drawer.set_auto_rotate(was);
+                let Some(services) = &self.services else { return };
+                let store = services.store.clone();
+                self.with_screen(|_, cx| crate::screens::settings::select_auto_rotate(&store, mode, cx));
+                if let Some(drawer) = &mut self.drawer {
+                    drawer.set_auto_rotate(self.auto_rotate);
                 }
             }
             DrawerEvent::Refresh => {
@@ -324,16 +306,14 @@ impl App {
                 }
                 self.toast = Some(Toast::new("Creating problem report…", None, Instant::now()));
             }
-            DrawerEvent::Sync => {
-                self.close_drawer();
-                self.sync_now();
-            }
             DrawerEvent::Settings => {
                 let caller_depth = self.stack.len();
                 self.drop_drawer();
                 self.open_settings(None);
                 if self.stack.len() > caller_depth {
                     self.settings_drawer_caller_depth = Some(caller_depth);
+                } else {
+                    self.open_drawer();
                 }
             }
             DrawerEvent::About => {
@@ -341,34 +321,7 @@ impl App {
                 // Straight over the open book, so the figures reflect it.
                 self.open_settings(Some(crate::screens::settings::PageId::About));
             }
-            DrawerEvent::Transfer => {
-                self.drop_drawer();
-                let Some(services) = &self.services else { return };
-                let (store, waker) = (services.store.clone(), services.waker.clone());
-                let screen = Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker));
-                self.stack.push(screen);
-            }
         }
-    }
-
-    /// The Sync tile: sends *Sync now* (pushing the open book's page on
-    /// screen and what is pending, and checking the open book, as in
-    /// Settings) unless one is on its way;
-    /// `finish_sync` shows the result.
-    fn sync_now(&mut self) {
-        let Some(services) = &self.services else { return };
-        let message = if !services.store.settings().progress_sync.has_login() {
-            "Set up progress sync in Settings first"
-        } else {
-            if self.syncing.is_none() {
-                let sync = services.store.sync();
-                sync.set_waker(services.waker.clone());
-                self.syncing = Some(sync.ask(Asker::Drawer, Ask::SyncNow));
-            }
-            "Syncing…"
-        };
-        self.toast = Some(Toast::new(message, None, Instant::now()));
-        self.needs_redraw = true;
     }
 
     /// The Sync tile's result, as a toast; Settings' answers stay for it. A
@@ -503,6 +456,9 @@ pub(super) mod tests {
     }
     fn tile(app: &App, kind: top_drawer::Tile) -> crate::geom::Point {
         let drawer = app.drawer.as_ref().expect("drawer open");
+        if kind == top_drawer::Tile::Settings {
+            return drawer.settings_rect().unwrap().center();
+        }
         let i = drawer.tile_kinds().iter().position(|&k| k == kind).unwrap();
         drawer.layout().tiles[i].center()
     }
@@ -584,7 +540,10 @@ pub(super) mod tests {
         assert_eq!(d.app.drawer.as_ref().unwrap().layout().sliders.len(), 2);
         // Dragging light reaches the hardware.
         let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
-        let p = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);
+        let viewport = crate::ui::layout::ReferenceViewport::new(d.app.canvas.bounds());
+        let reference = d.app.theme.with_reference(viewport);
+        let target = row.right() - reference.px(32.);
+        let p = Point::new(target - reference.px(16.), row.center().y);
         d.app.on_gesture(Gesture::Down(p));
         let light = d.app.light_request().expect("light changed");
         assert!(light.brightness > 9 && light.warmth == Some(4), "{light:?}");
@@ -596,6 +555,28 @@ pub(super) mod tests {
         d.app.on_wake();
         assert!(d.app.drawer.is_none());
         assert_eq!(d.store.settings().light, None, "a light the hardware reports isn't kept");
+    }
+
+    #[test]
+    fn vertical_slider_rollback_queues_the_original_device_command_before_dismissal() {
+        let mut d = drawer_app(true, true);
+        let original = Frontlight { brightness: 9, warmth: Some(4) };
+        d.app.set_initial_frontlight(Some(original));
+        tap(&mut d.app, Point::new(300, 600));
+        let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
+        let t = d.app.theme.with_reference(crate::ui::layout::ReferenceViewport::new(d.app.canvas.bounds()));
+        let p = Point::new(row.right() - t.px(48.), row.center().y);
+        d.app.on_gesture(Gesture::Down(p));
+        assert_ne!(d.app.light_request(), Some(original));
+        d.app.on_gesture(Gesture::Swipe { dir: Direction::Up, from: p, to: Point::new(p.x, 0) });
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.app.frontlight, Some(original));
+        assert_eq!(
+            d.app.light_request(),
+            Some(original),
+            "the existing platform owner receives rollback, not a simulated acknowledgement"
+        );
+        assert_eq!((d.taps.get(), d.swipes.get()), (0, 0));
     }
 
     #[test]
@@ -611,7 +592,10 @@ pub(super) mod tests {
         d.app.set_initial_frontlight(Some(Frontlight { brightness: 9, warmth: Some(4) }));
         tap(&mut d.app, Point::new(300, 600));
         let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
-        let p = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);
+        let viewport = crate::ui::layout::ReferenceViewport::new(d.app.canvas.bounds());
+        let reference = d.app.theme.with_reference(viewport);
+        let target = row.right() - reference.px(32.);
+        let p = Point::new(target - reference.px(16.), row.center().y);
         d.app.on_gesture(Gesture::Down(p));
         d.app.on_gesture(Gesture::Tap(p));
         assert_eq!(store.settings().light, None, "not saved while the drawer is open");
@@ -715,7 +699,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn drawer_tiles_flash_open_screens_turn_and_switch_wifi() {
+    fn drawer_actions_refresh_lock_orientation_restore_settings_and_defer_direct_wifi() {
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);
         tap(&mut d.app, Point::new(300, 600));
@@ -726,20 +710,18 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_none());
         assert_eq!(d.app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
-        // Wi-Fi switches in the background; the drawer shows it pending, then on.
+        // A configured individual Wi-Fi remains distinct, but cannot dispatch
+        // the incumbent manual-hold implementation under a direct radio label.
+        d.store.update_settings(|s| s.drawer_tiles = vec![Tile::Wifi, Tile::Orientation, Tile::Refresh]).unwrap();
         tap(&mut d.app, Point::new(300, 600));
-        let gate = d.ops.gated();
-        let p = tile(&d.app, Tile::Wifi);
-        tap(&mut d.app, p);
-        assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi_pending, Some(true));
-        assert!(d.app.busy());
-        tap(&mut d.app, p);
-        gate.send(()).unwrap();
         settle(&mut d.app);
-        assert_eq!(d.ops.calls(), ["wifi true"], "the second tap was ignored while pending");
-        let net = d.app.drawer.as_ref().unwrap().net().clone();
-        assert_eq!((net.wifi, net.wifi_pending), (Some(true), None));
-        drop(gate);
+        let p = tile(&d.app, Tile::Wifi);
+        let before = d.app.drawer.as_ref().unwrap().net().wifi;
+        tap(&mut d.app, p);
+        settle(&mut d.app);
+        assert!(d.ops.calls().is_empty());
+        assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi, before);
+        assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi_pending, None);
         // Orientation opens the rotation panel; an arrow saves the choice
         // and asks for the turn. ▲ only closes the drawer.
         let p = tile(&d.app, Tile::Orientation);
@@ -785,15 +767,18 @@ pub(super) mod tests {
         settings.hostname = "reader".into();
         // The drawer shows the saved tiles, in their order.
         settings.drawer_tiles = vec![Tile::Refresh, Tile::Ssh, Tile::Settings];
+        // A preceding eligible feature establishes actual radio On.
+        d.app.services.as_ref().unwrap().wifi.set_manual(true);
+        settle(&mut d.app);
         d.store.save_settings(&settings).unwrap();
         *d.ops.calls.lock().unwrap() = Vec::new();
         tap(&mut d.app, Point::new(300, 600));
         settle(&mut d.app);
-        assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), settings.drawer_tiles);
+        assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), [Tile::Refresh, Tile::Ssh]);
         let p = tile(&d.app, Tile::Ssh);
         tap(&mut d.app, p);
         settle(&mut d.app);
-        assert_eq!(d.ops.calls(), ["ssh start reader"]);
+        assert!(d.ops.calls().iter().any(|call| call == "ssh start reader"));
         assert!(d.app.drawer.as_ref().unwrap().net().ssh.running);
         d.ops.fail_stop.store(true, std::sync::atomic::Ordering::SeqCst);
         tap(&mut d.app, p);
@@ -953,7 +938,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn in_book_drawer_header_closes_the_book_and_opens_search() {
+    fn fixed_home_header_dispatches_book_navigation_without_search() {
         use crate::screens::TopDrawerBook;
         struct InBook {
             closed: Rc<Cell<usize>>,
@@ -996,18 +981,14 @@ pub(super) mod tests {
             net: ops.clone(),
             wifi: ops.keeper(),
         });
-        // Swipe down opens the in-book drawer; Search closes it and triggers Search.
+        // The header is identical for every caller. Search remains in Reader
+        // Menu; Home dispatches the required-save navigation owner.
         swipe(&mut app, Point::new(636, 20), Point::new(636, 900));
-        let search = app.drawer.as_ref().unwrap().search_rect().expect("in-book search button").center();
-        tap(&mut app, search);
-        assert!(app.drawer.is_none());
-        assert_eq!((closed.get(), searched.get()), (0, 1));
-        // Swipe down again; Back closes it and triggers CloseBook.
-        swipe(&mut app, Point::new(636, 20), Point::new(636, 900));
+        assert_eq!(app.drawer.as_ref().unwrap().tile_kinds(), crate::store::DRAWER_TILES);
         let back = app.drawer.as_ref().unwrap().back_rect().expect("in-book back button").center();
         tap(&mut app, back);
         assert!(app.drawer.is_none());
-        assert_eq!((closed.get(), searched.get()), (1, 1));
+        assert_eq!((closed.get(), searched.get()), (1, 0));
     }
 
     #[test]
@@ -1070,43 +1051,24 @@ pub(super) mod tests {
         assert!(d.app.drawer.is_some() && store.settings().swap_page_buttons);
     }
 
-    /// The Sync tile shows only while progress sync isn't Off; it closes the
-    /// drawer and toasts *Sync now*'s result.
+    /// Conditional Sync is kept in configuration without dispatching a future
+    /// remote lifecycle from the redesigned drawer.
     #[test]
-    fn sync_tile_shows_unless_off_and_toasts_the_result() {
-        use crate::sync::{Config, Direction, service::tests::setup_with};
-        use top_drawer::Tile;
+    fn conditional_sync_is_retained_and_truthfully_deferred() {
+        use top_drawer::{Tile, TileState};
         let mut d = drawer_app(true, true);
-        let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
-        let store = d.store.clone().with_sync(sync.service.clone());
-        store.update_settings(|s| s.drawer_tiles = vec![Tile::Sync, Tile::Settings]).unwrap();
-        d.app.set_services(Services {
-            store: store.clone(),
-            waker: Waker::new(|| {}),
-            net: d.ops.clone(),
-            wifi: d.ops.keeper(),
-        });
+        d.store.update_settings(|s| s.drawer_tiles = vec![Tile::Sync, Tile::Refresh, Tile::Orientation]).unwrap();
         tap(&mut d.app, Point::new(300, 600));
-        assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), [Tile::Settings], "Off: no tile");
+        assert!(!d.app.drawer.as_ref().unwrap().tile_kinds().contains(&Tile::Sync));
         d.app.close_drawer();
-        let login = Config {
-            on: true,
-            check: Direction::Manual,
-            send: Direction::Manual,
-            address: "https://sync.example".into(),
-            ..Config::default()
-        };
-        store
-            .update_settings(|s| s.progress_sync = Config { username: "reader".into(), key: "5f4d".into(), ..login })
-            .unwrap();
+        d.store.update_settings(|s| s.progress_sync.on = true).unwrap();
         tap(&mut d.app, Point::new(300, 600));
+        assert_eq!(d.app.drawer.as_ref().unwrap().tile_view(Tile::Sync).0, TileState::Unavailable);
         let p = tile(&d.app, Tile::Sync);
         tap(&mut d.app, p);
-        assert!(d.app.drawer.is_none());
-        assert_eq!(d.app.toast.as_ref().map(|t| t.text.as_str()), Some("Syncing…"));
-        sync.service.wait_idle();
-        d.app.on_background();
-        assert_eq!(d.app.toast.as_ref().map(|t| t.text.as_str()), Some("Synced"));
+        assert!(d.app.drawer.is_some());
+        assert!(d.app.syncing.is_none());
+        assert!(d.store.settings().drawer_tiles.contains(&Tile::Sync));
     }
 
     #[test]

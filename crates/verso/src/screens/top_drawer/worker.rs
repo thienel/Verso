@@ -48,7 +48,9 @@ impl DrawerWorker {
     pub fn state(&self) -> NetState {
         let wifi = self.wifi.status();
         let mut state = self.lock().state.clone();
-        state.wifi = wifi.enabled();
+        // The legacy status can report wanted/Connecting before a radio read.
+        // Redesigned controls expose only the keeper's actual last read-back.
+        state.wifi = self.wifi.confirmed_enabled();
         state.wifi_pending = state.wifi_pending.or(wifi.pending);
         state.probing |= wifi.state.is_none() && wifi.reading;
         (state.wifi_auto, state.wifi_manual) = (wifi.auto, wifi.manual);
@@ -77,12 +79,14 @@ impl DrawerWorker {
 
     /// Reads the SSH status now, on this thread (cheap: no subprocess).
     pub fn read_ssh(&self) -> ssh::Status {
+        let before = self.lock().state.finished;
         let status = self.ops.ssh_status();
         let mut shared = self.lock();
-        if shared.state.ssh_pending.is_none() && shared.state.wifi_pending.is_none() {
+        if shared.state.finished == before && shared.state.ssh_pending.is_none() && shared.state.wifi_pending.is_none()
+        {
             shared.state.ssh = status.clone();
         }
-        status
+        shared.state.ssh.clone()
     }
 
     /// Reads Wi-Fi and Bluetooth in the background, unless a reading or switch is coming.
@@ -116,7 +120,7 @@ impl DrawerWorker {
     }
 
     /// Turns Bluetooth on or off on a thread of its own. While turning off,
-    /// which already shows as off, it can be turned back on: the thread sends
+    /// its last-confirmed state remains visible and it can be turned back on: the thread sends
     /// that once the firmware is off. False if another switch is running.
     /// Nobody joins the thread, so quitting before then leaves Bluetooth off.
     pub fn set_bluetooth(&self, on: bool) -> bool {
@@ -149,6 +153,29 @@ impl DrawerWorker {
     /// Starts (as `hostname`) or stops the SSH server in the background.
     /// False if an SSH switch is already running.
     pub fn set_ssh(&self, on: bool, hostname: String) -> bool {
+        self.queue_ssh(on, hostname, false)
+    }
+
+    /// Safe redesigned entry point. Both Connections and individual widgets
+    /// use the same guards; legacy Settings/manual-hold behavior stays separate.
+    /// No direct Wi-Fi request is forwarded before the I4.9 lifecycle exists.
+    pub fn set_connection(&self, connection: Connection, on: bool, hostname: String) -> bool {
+        let expected = match connection {
+            Connection::Wifi => return false,
+            Connection::Bluetooth => DrawerEvent::Bluetooth(on),
+            Connection::Ssh => DrawerEvent::Ssh(on),
+        };
+        if self.state().connection_action(connection) != Some(expected) {
+            return false;
+        }
+        match connection {
+            Connection::Wifi => false,
+            Connection::Bluetooth => self.set_bluetooth(on),
+            Connection::Ssh => self.queue_ssh(on, hostname, true),
+        }
+    }
+
+    fn queue_ssh(&self, on: bool, hostname: String, require_wifi: bool) -> bool {
         {
             let mut shared = self.lock();
             if shared.state.ssh_pending.is_some() {
@@ -156,7 +183,7 @@ impl DrawerWorker {
             }
             shared.state.ssh_pending = Some(on);
         }
-        self.send(Job::Ssh { on, hostname });
+        self.send(Job::Ssh { on, hostname, require_wifi });
         true
     }
 
@@ -220,8 +247,10 @@ fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, mut
         }
         let s = &mut shared.state;
         s.bluetooth_pending = None;
-        // A failed reading keeps the tile (and what it said).
-        s.bluetooth = bluetooth.or(s.bluetooth);
+        // Capability knowledge is retained separately by Store/drawer. A
+        // missing current read is Unknown, never a fabricated confirmed Off
+        // or a stale successful switch result.
+        s.bluetooth = bluetooth;
         s.finished += 1;
         break;
     }
@@ -233,15 +262,16 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
     for job in rx {
         match job {
             Job::Probe => {
+                let before = lock().state.finished;
                 let bluetooth = ops.bluetooth_enabled();
                 let ssh = ops.ssh_status();
                 let mut shared = lock();
                 let s = &mut shared.state;
                 s.probing = false;
-                if s.bluetooth_pending.is_none() {
-                    s.bluetooth = bluetooth.or(s.bluetooth);
+                if s.finished == before && s.bluetooth_pending.is_none() {
+                    s.bluetooth = bluetooth;
                 }
-                if s.ssh_pending.is_none() {
+                if s.finished == before && s.ssh_pending.is_none() {
                     wifi.keep(ssh::SSH_HOLD, ssh.running);
                     s.ssh = ssh;
                 }
@@ -271,8 +301,14 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                 }
                 s.finished += 1;
             }
-            Job::Ssh { on, hostname } => {
-                let result = if on { ops.ssh_start(&hostname) } else { ops.ssh_stop() };
+            Job::Ssh { on, hostname, require_wifi } => {
+                let result = if on && require_wifi && wifi.confirmed_enabled() != Some(true) {
+                    Err(anyhow::anyhow!("SSH requires confirmed Wi-Fi"))
+                } else if on {
+                    ops.ssh_start(&hostname)
+                } else {
+                    ops.ssh_stop()
+                };
                 let error = result.err().map(|e| {
                     log::error!("SSH server: {e:#}");
                     if on { "Couldn't start SSH" } else { "Couldn't stop SSH" }

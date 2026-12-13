@@ -196,12 +196,15 @@ pub struct Settings {
     pub sleep_cover_fit: SleepFit,
     /// What shows through a sleep picture's see-through pixels.
     pub sleep_background: SleepBackground,
-    /// The Top Drawer's tiles in drawer order, Settings last. A file without
+    /// The Top Drawer's saved choices before capability filtering. A file without
     /// the key keeps the set from before tiles could be chosen (SSH
     /// included); new installs get `DRAWER_TILES`. Read forgivingly
     /// (`read_drawer_tiles`).
     #[serde(default = "legacy_drawer_tiles", deserialize_with = "read_drawer_tiles")]
     pub drawer_tiles: Vec<Tile>,
+    /// Group visibility is independent of the saved ordered configuration.
+    #[serde(default = "drawer_enabled_default")]
+    pub drawer_enabled: bool,
     /// Minutes a day the reader means to read, for Reading Stats' goal bar
     /// and streaks; 0 is off, at most `MAX_DAILY_GOAL_MINS`. Set in Reading Stats
     /// in 15 minute steps; a value off that grid is kept.
@@ -303,6 +306,7 @@ impl Default for Settings {
             sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
             drawer_tiles: DRAWER_TILES.to_vec(),
+            drawer_enabled: true,
             daily_reading_goal_mins: 0,
             stats_group_by_book: false,
             confirm_exit: false,
@@ -354,8 +358,7 @@ impl Settings {
 pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
-pub const DRAWER_TILES: [Tile; 7] =
-    [Tile::Wifi, Tile::Bluetooth, Tile::DarkMode, Tile::Orientation, Tile::Refresh, Tile::Transfer, Tile::Settings];
+pub const DRAWER_TILES: [Tile; 4] = [Tile::DarkMode, Tile::Orientation, Tile::Connections, Tile::Refresh];
 /// The tiles before they could be chosen, kept for settings files without
 /// the key.
 pub const LEGACY_DRAWER_TILES: [Tile; 8] = [
@@ -368,9 +371,11 @@ pub const LEGACY_DRAWER_TILES: [Tile; 8] = [
     Tile::Transfer,
     Tile::Settings,
 ];
-/// Two rows at most. Bluetooth doesn't count on devices without it, where
-/// it isn't shown, so a saved list can hold one more with Bluetooth in it.
-pub const MAX_DRAWER_TILES: usize = 8;
+/// The configured capacity, independent of group visibility and capabilities.
+pub const MAX_DRAWER_TILES: usize = 9;
+fn drawer_enabled_default() -> bool {
+    true
+}
 fn legacy_drawer_tiles() -> Vec<Tile> {
     LEGACY_DRAWER_TILES.to_vec()
 }
@@ -379,10 +384,22 @@ fn legacy_drawer_tiles() -> Vec<Tile> {
 fn read_drawer_tiles<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<Tile>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     let Some(names) = value.as_array() else { return Ok(legacy_drawer_tiles()) };
-    Ok(fix_drawer_tiles(names.iter().filter_map(|name| Tile::deserialize(name).ok())))
+    let decoded: Vec<_> = names.iter().map(Tile::deserialize).collect();
+    let known: Vec<_> = decoded.iter().filter_map(|tile| tile.as_ref().ok().copied()).collect();
+    let configurable: Vec<_> = known.iter().copied().filter(|tile| *tile != Tile::Settings).collect();
+    let unique = known.iter().enumerate().all(|(i, tile)| !known[..i].contains(tile));
+    if decoded.iter().all(Result::is_ok) && unique && (3..=MAX_DRAWER_TILES).contains(&configurable.len()) {
+        // Valid existing lists keep unsupported entries and their entire hidden tail.
+        Ok(configurable)
+    } else {
+        // The original raw record is archived before this compatibility projection.
+        // Invalid records keep the incumbent reading behavior; the editor refuses
+        // to overwrite them until reconciliation has an approved native contract.
+        Ok(fix_drawer_tiles(known))
+    }
 }
-/// Drops repeats, puts Settings last (adding it when missing) and keeps at
-/// most `MAX_DRAWER_TILES`, Settings included and the tiles not always
+/// Incumbent projection for incompatible legacy records only: drops repeats,
+/// pins Settings and retains the historical eight-count cap. Tiles not always
 /// shown (`TileSupport`) not counted.
 pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
     let mut fixed = Vec::new();
@@ -392,7 +409,7 @@ pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
             continue;
         }
         if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons | Tile::Sync) {
-            if counted == MAX_DRAWER_TILES {
+            if counted == 8 {
                 continue;
             }
             counted += 1;
@@ -594,6 +611,11 @@ pub(super) fn normalize_settings(mut s: Settings) -> Settings {
 /// set aside as `settings.json.bad`. One that can't be read is an error, so
 /// the next save doesn't write the defaults over it (`read_to_edit`).
 pub(super) fn read_settings(path: &Path) -> anyhow::Result<Settings> {
+    // Archive exact original bytes before any forgiving deserialization or .bad
+    // repair. This archive version is not a preference migration/version marker.
+    if let Err(error) = super::drawer::preserve_original(path) {
+        log::warn!("preserving original drawer preferences: {error:#}");
+    }
     let Some(mut fields) = read_to_edit::<serde_json::Map<String, serde_json::Value>>(path)? else {
         return Ok(Settings::default());
     };
@@ -693,12 +715,9 @@ mod tests {
         let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.drawer_tiles);
         assert_eq!(read("{}")?, LEGACY_DRAWER_TILES, "existing users keep SSH");
         assert_eq!(Settings::default().drawer_tiles, DRAWER_TILES, "new installs");
-        assert_eq!(Settings::default().drawer_tiles.len(), 7);
+        assert_eq!(Settings::default().drawer_tiles.len(), 4);
         let json = serde_json::to_value(Settings::default())?;
-        assert_eq!(
-            json["drawer_tiles"],
-            serde_json::json!(["wifi", "bluetooth", "dark_mode", "orientation", "refresh", "transfer", "settings"])
-        );
+        assert_eq!(json["drawer_tiles"], serde_json::json!(["dark_mode", "orientation", "connections", "refresh"]));
         // Unknown names and repeats go, Settings moves (or is added) last.
         let wild = r#"{"drawer_tiles":["report","settings","shiny","wifi","report",7,"dark_mode"],"page_flash":3}"#;
         assert_eq!(read(wild)?, [Tile::Report, Tile::Wifi, Tile::DarkMode, Tile::Settings]);
@@ -710,7 +729,7 @@ mod tests {
         // Not a list: as if missing, and the rest of the file still reads.
         let s: Settings = serde_json::from_str(r#"{"drawer_tiles":"wifi","page_flash":3}"#)?;
         assert_eq!((s.drawer_tiles.as_slice(), s.page_flash), (LEGACY_DRAWER_TILES.as_slice(), 3));
-        // Cut to 8 with Settings; Bluetooth doesn't count.
+        // Valid nine-choice records retain the full saved tail; Settings is fixed.
         let all = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","orientation","refresh","transfer","sleep","report","settings"]}"#;
         assert_eq!(
             read(all)?,
@@ -722,7 +741,8 @@ mod tests {
                 Tile::Orientation,
                 Tile::Refresh,
                 Tile::Transfer,
-                Tile::Settings
+                Tile::Sleep,
+                Tile::Report
             ]
         );
         // The tiles not always shown don't count toward the eight.

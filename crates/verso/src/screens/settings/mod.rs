@@ -43,6 +43,8 @@ use crate::screens::{EventCx, Screen};
 use crate::store::{Settings, Store};
 use crate::ui::theme::Theme;
 
+pub(crate) use display::{select_auto_rotate, select_orientation};
+pub use drawer::DrawerResume;
 pub(super) use layout::{draw_zones, switch_row};
 use model::{Page, RowId, Section};
 use screen::SettingsPage;
@@ -431,6 +433,7 @@ impl PageId {
                     | Self::KeyboardLayouts
                     | Self::TextFiles
                     | Self::ProgressImport
+                    | Self::TopDrawer
             )
     }
 
@@ -473,7 +476,9 @@ impl PageId {
             Self::Home => page!(library::HomePage::new(store)),
             Self::Covers => page!(library::CoversPage::new(store)),
             Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
-            Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
+            Self::TopDrawer => {
+                Box::new(drawer::DrawerScreen::restore(t, screen, env.clone(), number, mark == Some("available")))
+            }
             Self::KeyboardLayouts => page!(interface::KeyboardLayoutsPage::new(store)),
             Self::Text => Box::new(text::TextScreen::new(t, screen, env.clone())),
             Self::PageLayout => Box::new(page_layout::PageLayoutScreen::new(t, screen, store)),
@@ -548,6 +553,7 @@ pub struct Env {
 pub enum SettingsScreen {
     List,
     Page(PageId),
+    Drawer(DrawerResume),
     /// Search, with what was typed.
     Search(String),
     PageState {
@@ -573,6 +579,9 @@ pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> 
         .map(|shown| match shown {
             SettingsScreen::List => open_list(t, screen, env),
             SettingsScreen::Page(id) => id.open(t, screen, env),
+            SettingsScreen::Drawer(resume) => {
+                Box::new(drawer::DrawerScreen::restore_resume(t, screen, env.clone(), resume.clone()))
+            }
             SettingsScreen::Search(query) => Box::new(search::SettingsSearch::new(t, screen, env.clone(), query)),
             SettingsScreen::PageState { id, page, focus } => id.open_at(t, screen, env, *page, *focus),
             SettingsScreen::SearchState { query, page } => {

@@ -531,6 +531,12 @@ impl Keeper {
         self.shared.lock().status(Instant::now())
     }
 
+    /// Last successful radio reading, independent of policy or requested state.
+    /// A missing read is Unknown; wanted state is never hardware confirmation.
+    pub fn confirmed_enabled(&self) -> Option<bool> {
+        self.shared.lock().wifi
+    }
+
     pub fn auto(&self) -> bool {
         self.shared.lock().auto
     }

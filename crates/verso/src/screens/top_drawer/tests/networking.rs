@@ -178,42 +178,110 @@ fn a_running_ssh_server_holds_wifi_in_automatic_mode() {
     assert_eq!(ops.calls(), ["ssh start verso", "wifi true", "wifi false", "wifi true", "ssh stop"]);
 }
 
-/// The Wi-Fi tile as the drawer shows the worker's state.
-fn wifi_tile(d: &mut TopDrawer, t: &Theme, worker: &DrawerWorker) -> (TileState, String) {
-    settle(worker);
-    d.set_net(t, worker.state(), Instant::now());
-    let view = d.tile_view(Tile::Wifi);
-    (view.0, view.3.into_owned())
-}
-
 #[test]
-fn automatic_wifi_tile_shows_auto_and_taps_take_or_drop_the_manual_hold() {
+fn redesigned_wifi_refuses_manual_hold_and_ssh_requires_confirmed_radio() {
     let ops = Arc::new(FakeNet::new(false, false));
     let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
     let (waker, _, _rx) = waker();
     let worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
     worker.probe();
     settle(&worker);
+    assert!(!worker.set_connection(Connection::Wifi, true, "reader".into()));
+    assert!(!worker.set_connection(Connection::Ssh, true, "reader".into()));
+    assert!(ops.calls().is_empty(), "no historical hold or SSH start behind unavailable controls");
+    assert!(keeper.auto(), "direct control does not rewrite Automatic policy");
     let (t, mut d) = drawer(worker.state());
-    let tile = |state, sub: &str| (state, sub.to_owned());
-    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::Off, "Auto"));
-    // Off in Auto: a tap takes the manual hold; on that, a tap drops it.
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)));
-    worker.set_wifi(true);
-    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "On"));
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(false)));
-    worker.set_wifi(false);
-    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::Off, "Auto"));
-    // On for a feature: still Auto, and a tap takes the manual hold.
+    assert_eq!(tap_tile(&mut d, Tile::Wifi), None);
+    assert_eq!(d.tile_view(Tile::Wifi).0, TileState::Unavailable);
+    // An eligible new demand still belongs to the existing keeper. C does not
+    // implement or certify I4.9 cancellation and post-Off scheduling.
     let hold = keeper.hold("a lookup");
-    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "Auto"));
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)));
-    worker.set_wifi(true);
-    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "On"));
-    worker.set_wifi(false);
-    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "Auto"), "the feature still holds it");
+    settle(&worker);
+    d.set_net(&t, worker.state(), Instant::now());
+    assert_eq!(tap_tile(&mut d, Tile::Wifi), None);
+    assert!(!worker.set_connection(Connection::Wifi, false, "reader".into()));
+    assert_eq!(ops.calls(), ["wifi true"]);
+    let gate = ops.gated();
+    assert!(worker.set_connection(Connection::Ssh, true, "reader".into()));
+    assert!(!worker.set_connection(Connection::Ssh, true, "reader".into()), "duplicate request suppressed");
+    gate.send(()).unwrap();
+    settle(&worker);
+    assert!(worker.state().ssh.running);
+    assert!(worker.set_connection(Connection::Ssh, false, "reader".into()));
+    gate.send(()).unwrap();
+    settle(&worker);
+    assert!(!worker.state().ssh.running);
     drop(hold);
-    assert_eq!(ops.calls(), ["wifi true", "wifi false", "wifi true"]);
+}
+
+#[test]
+fn bluetooth_safe_adapter_keeps_confirmed_on_until_reversal_readback() {
+    let ops = Arc::new(FakeNet::new(true, false));
+    *ops.bluetooth.lock().unwrap() = Some(true);
+    let worker = worker(&ops, Waker::new(|| {}));
+    worker.probe();
+    settle(&worker);
+    let gate = ops.gated();
+    assert!(worker.set_connection(Connection::Bluetooth, false, String::new()));
+    let view = worker.state().connection(Connection::Bluetooth);
+    assert_eq!((view.confirmed, view.pending, view.enabled), (Some(true), Some(false), true));
+    assert!(worker.set_connection(Connection::Bluetooth, true, String::new()));
+    assert!(!worker.set_connection(Connection::Bluetooth, true, String::new()));
+    gate.send(()).unwrap();
+    gate.send(()).unwrap();
+    settle(&worker);
+    assert_eq!(worker.state().bluetooth, Some(true));
+    assert_eq!(ops.calls(), ["bluetooth false", "bluetooth true"]);
+    *ops.bluetooth.lock().unwrap() = None;
+    worker.probe();
+    settle(&worker);
+    assert_eq!(worker.state().connection(Connection::Bluetooth).confirmed, None, "missing read becomes Unknown");
+}
+
+#[test]
+fn a_late_probe_cannot_overwrite_a_newer_bluetooth_switch() {
+    struct SlowProbe {
+        ops: Arc<FakeNet>,
+        first: AtomicBool,
+        started: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl NetOps for SlowProbe {
+        fn bluetooth_enabled(&self) -> Option<bool> {
+            let read = self.ops.bluetooth_enabled();
+            if self.first.swap(false, Ordering::SeqCst) {
+                self.started.send(()).unwrap();
+                self.release.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            read
+        }
+        fn set_bluetooth(&self, on: bool) -> anyhow::Result<()> {
+            self.ops.set_bluetooth(on)
+        }
+        fn ssh_status(&self) -> ssh::Status {
+            self.ops.ssh_status()
+        }
+        fn ssh_start(&self, hostname: &str) -> anyhow::Result<()> {
+            self.ops.ssh_start(hostname)
+        }
+        fn ssh_stop(&self) -> anyhow::Result<()> {
+            self.ops.ssh_stop()
+        }
+    }
+    let ops = Arc::new(FakeNet::new(true, false));
+    *ops.bluetooth.lock().unwrap() = Some(false);
+    let (started, ready) = mpsc::channel();
+    let (release, permits) = mpsc::channel();
+    let slow =
+        Arc::new(SlowProbe { ops: ops.clone(), first: AtomicBool::new(true), started, release: Mutex::new(permits) });
+    let worker = DrawerWorker::new(slow, ops.keeper(), Waker::new(|| {}));
+    worker.probe();
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(worker.set_bluetooth(true));
+    until(&worker, |state| state.bluetooth_pending.is_none() && state.bluetooth == Some(true));
+    release.send(()).unwrap();
+    settle(&worker);
+    assert_eq!(worker.state().bluetooth, Some(true), "stale pre-switch reading rejected");
 }
 
 #[test]

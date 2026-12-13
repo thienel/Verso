@@ -1,59 +1,22 @@
-//! Settings → Display → Interface → Top Drawer: which tiles the drawer shows and in
-//! what order (`Settings::drawer_tiles`). Shown tiles are numbered in
-//! drawer order with ▲/▼, Settings pinned last; tapping a number turns a
-//! tile off, and tapping a tile under More tiles adds it just before
-//! Settings, up to `MAX_DRAWER_TILES`. Bluetooth is listed only once a
-//! reading found it (`Store::has_bluetooth`), Page turn animation only
-//! where the display can, Swap page buttons only where there are page
-//! buttons, and Progress sync only while it isn't Off; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
-//! not settings, so it is a screen of its own and pages where the rows
-//! don't fit.
-use std::ops::Range;
-
+//! Top Drawer customization keeps saved order separate from capability projection.
+//! Independent row controls edit only valid 3–9 configurations. One asynchronous
+//! Store write publishes after acknowledgement; failures retain confirmed values
+//! and the current tab/page. Legacy originals remain inspectable without repair.
 use crate::geom::Rect;
-use crate::gfx::HAlign;
-use crate::screens::top_drawer::{Tile, TileSupport, shown_tiles};
+use crate::gfx::{HAlign, Icon, Weight};
+use crate::platform::{KeyAction, TextInput};
+use crate::screens::top_drawer::{Tile, TileSupport};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{DRAWER_TILES, MAX_DRAWER_TILES, Store, fix_drawer_tiles};
+use crate::store::{DrawerConfiguration, MAX_DRAWER_TILES, Store};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK2, Theme};
-use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, TopBar};
+use crate::ui::theme::{INK, INK2, PAPER, RULE, Theme};
+use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Toggle};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Instant;
 
-use super::layout::{CONTROL_MM, LABEL_MM};
-use super::{PageId, SettingsScreen, save};
+use super::{Env, PageId, SettingsScreen, pagination, shell};
 
-/// Below the top bar, and above the bottom edge.
-const TOP_MM: f32 = 2.5;
-const BOTTOM_MM: f32 = 3.0;
-/// Above More tiles and above Reset to default.
-const GAP_MM: f32 = 3.0;
-
-pub(super) const FULL: &str = "Up to 8 tiles. Turn one off first.";
-
-/// The line under a tile in More tiles.
-fn note(tile: Tile) -> String {
-    let note = match tile {
-        Tile::Wifi => "Switch Wi-Fi on or off",
-        Tile::Bluetooth => "Switch Bluetooth on or off",
-        Tile::Ssh => "Developer access over Wi-Fi",
-        Tile::DarkMode => "Switch dark mode on or off",
-        Tile::Orientation => "Turn the screen",
-        Tile::Refresh => "Clear ghosting",
-        Tile::Transfer => "Books and files from a browser",
-        Tile::Settings => "All options",
-        Tile::Sleep => "Like the power button",
-        Tile::Exit => return format!("Back to the {} home", crate::platform::device_name()),
-        Tile::Report => "Save a problem report",
-        Tile::PageAnimation => "Switch the animation on or off",
-        Tile::SwapPageButtons => "Each button turns the other way",
-        Tile::Sync => "Sync your reading position now",
-        Tile::About => "Device, memory, storage and CPU",
-    };
-    note.into()
-}
-
-/// The tiles this device can show.
 fn support(store: &Store) -> TileSupport {
     TileSupport {
         bluetooth: store.has_bluetooth(),
@@ -63,546 +26,770 @@ fn support(store: &Store) -> TileSupport {
     }
 }
 
-/// The tiles shown on this device: the count on Display's row.
 pub(super) fn summary(store: &Store) -> String {
-    match shown_tiles(&store.settings().drawer_tiles, support(store)).len() {
-        1 => "1 tile".into(),
-        n => format!("{n} tiles"),
+    let settings = store.settings();
+    if !settings.drawer_enabled {
+        return "Off · widgets kept".into();
     }
+    let support = support(store);
+    let count = settings.drawer_tiles.iter().filter(|&&tile| tile != Tile::Settings && support.has(tile)).count();
+    format!("{count} widgets")
 }
 
-/// The saved tiles and the edits the page makes to them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Tiles {
-    saved: Vec<Tile>,
-    support: TileSupport,
+struct Mutation {
+    enabled: bool,
+    tiles: Vec<Tile>,
+    moved: Option<Tile>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrawerResume {
+    page: usize,
+    available: bool,
+    retry: Option<Mutation>,
+    error: Option<String>,
+    indeterminate: bool,
 }
 
-impl Tiles {
-    fn read(store: &Store) -> Self {
-        Self { saved: store.settings().drawer_tiles, support: support(store) }
-    }
-
-    /// In drawer order, Settings last.
-    fn shown(&self) -> Vec<Tile> {
-        shown_tiles(&self.saved, self.support)
-    }
-
-    /// The device's other tiles, in `Tile::ALL` order.
-    fn more(&self) -> Vec<Tile> {
-        let shown = self.shown();
-        Tile::ALL.into_iter().filter(|&t| !shown.contains(&t) && self.support.has(t)).collect()
-    }
-
-    /// Without `tile`; Settings stays.
-    fn without(&self, tile: Tile) -> Option<Vec<Tile>> {
-        (tile != Tile::Settings).then(|| self.saved.iter().copied().filter(|&k| k != tile).collect())
-    }
-
-    /// With `tile` just before Settings; None when the drawer is full.
-    fn with(&self, tile: Tile) -> Option<Vec<Tile>> {
-        if self.shown().len() >= MAX_DRAWER_TILES {
-            return None;
-        }
-        let mut tiles = self.saved.clone();
-        tiles.insert(tiles.iter().position(|&k| k == Tile::Settings).unwrap_or(tiles.len()), tile);
-        Some(tiles)
-    }
-
-    /// With `tile` swapped with the shown tile above or below it; None at
-    /// either end, and for Settings.
-    fn shifted(&self, tile: Tile, up: bool) -> Option<Vec<Tile>> {
-        let shown = self.shown();
-        let i = shown.iter().position(|&k| k == tile)?;
-        let other = *shown.get(if up { i.checked_sub(1)? } else { i + 1 })?;
-        if tile == Tile::Settings || other == Tile::Settings {
-            return None;
-        }
-        let mut tiles = self.saved.clone();
-        let (a, b) = (tiles.iter().position(|&k| k == tile)?, tiles.iter().position(|&k| k == other)?);
-        tiles.swap(a, b);
-        Some(tiles)
-    }
+struct Pending {
+    change: Mutation,
+    result: Receiver<Result<(), String>>,
+}
+struct Entry {
+    index: usize,
+    rect: Rect,
+    remove_add: Button,
+    up: IconButton,
+    down: IconButton,
 }
 
-/// One line of the page, top to bottom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Line {
-    ShownLabel,
-    /// The shown tile at this index.
-    Shown(usize),
-    MoreLabel,
-    More(usize),
-    Reset,
-}
-
-impl Line {
-    fn height(self, t: &Theme, first: bool) -> i32 {
-        let gap = if first { 0 } else { t.mm(GAP_MM) };
-        match self {
-            Line::ShownLabel => t.mm(LABEL_MM),
-            Line::MoreLabel => gap + t.mm(LABEL_MM),
-            Line::Shown(_) | Line::More(_) => t.target,
-            Line::Reset => gap + t.mm(CONTROL_MM),
-        }
-    }
-}
-
-/// `lines` split into pages: all on one if they fit `room`, else pages of
-/// `paged` (the room above the pager). A label goes with the row under it.
-fn paginate(lines: &[Line], t: &Theme, room: i32, paged: i32) -> Vec<Range<usize>> {
-    let total: i32 = lines.iter().enumerate().map(|(i, l)| l.height(t, i == 0)).sum();
-    if total <= room {
-        return std::iter::once(0..lines.len()).collect();
-    }
-    let mut pages = Vec::new();
-    let (mut start, mut y) = (0, 0);
-    for (i, &line) in lines.iter().enumerate() {
-        let mut need = line.height(t, i == start);
-        if matches!(line, Line::ShownLabel | Line::MoreLabel)
-            && let Some(next) = lines.get(i + 1)
-        {
-            need += next.height(t, false);
-        }
-        if i > start && y + need > paged {
-            pages.push(start..i);
-            (start, y) = (i, 0);
-        }
-        y += line.height(t, i == start);
-    }
-    pages.push(start..lines.len());
-    pages
-}
-
-/// Settings → Display → Interface → Top Drawer.
 pub(super) struct DrawerScreen {
-    top: TopBar,
-    store: Store,
-    /// Below the top bar, between the margins.
-    content: Rect,
-    tiles: Tiles,
-    lines: Vec<Line>,
-    pages: Vec<Range<usize>>,
-    /// This page's section labels, with Shown's count.
-    labels: Vec<(Rect, &'static str, Option<String>)>,
-    /// This page's shown and more rows, and the tile index each row is.
-    shown: List,
-    shown_rows: Vec<usize>,
-    more: List,
-    more_rows: Vec<usize>,
-    reset: Button,
-    /// Whether this page has Reset to default.
-    reset_here: bool,
-    pager: Pager,
-    /// `Store::settings_saves` when the tiles were read.
+    env: Env,
+    screen: Rect,
+    header: shell::Header,
+    confirmed: DrawerConfiguration,
+    support: TileSupport,
     settings_seen: u64,
+    available: bool,
+    tabs: [Button; 2],
+    visibility: Toggle,
+    visibility_rect: Rect,
+    visibility_press: Press,
+    pages: pagination::Pages,
+    per: usize,
+    entries: Vec<Entry>,
+    pending: Option<Pending>,
+    retry: Option<Mutation>,
+    error: Option<String>,
+    indeterminate: bool,
+    error_height: i32,
+    retry_button: Button,
+    restored_page: Option<usize>,
+    control_touch: bool,
 }
 
 impl DrawerScreen {
-    pub(super) fn new(t: &Theme, screen: Rect, store: Store) -> Self {
-        let mut top = TopBar::new(PageId::TopDrawer.title(), true);
-        top.show_battery = true;
-        top.place(screen, t);
-        let below = screen.split_top(t.top_bar).1;
-        let content = Rect::new(
-            below.x + t.margin,
-            below.y + t.mm(TOP_MM),
-            below.w - 2 * t.margin,
-            below.h - t.mm(TOP_MM) - t.mm(BOTTOM_MM),
-        );
-        let mut pager = Pager::new(1);
-        let pager_h = t.mm(11.0);
-        pager.place(Rect::new(content.x, screen.bottom() - t.margin - pager_h, content.w, pager_h), t);
+    #[cfg(test)]
+    pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
+        Self::restore(t, screen, env, 1, false)
+    }
+    pub(super) fn restore(t: &Theme, screen: Rect, env: Env, page: usize, available: bool) -> Self {
+        let adapted = shell::theme(t, screen);
+        let confirmed = env.store.drawer_configuration();
         let mut this = Self {
-            top,
-            settings_seen: store.settings_saves(),
-            tiles: Tiles::read(&store),
-            store,
-            content,
-            lines: Vec::new(),
-            pages: Vec::new(),
-            labels: Vec::new(),
-            shown: List::new(Vec::new()),
-            shown_rows: Vec::new(),
-            more: List::new(Vec::new()),
-            more_rows: Vec::new(),
-            reset: Button::new("Reset to default", ButtonKind::Secondary),
-            reset_here: false,
-            pager,
+            support: support(&env.store),
+            settings_seen: env.store.settings_saves(),
+            env,
+            screen,
+            header: shell::Header::new(PageId::TopDrawer.title(), false, screen, &adapted),
+            visibility: Toggle::control(confirmed.enabled),
+            confirmed,
+            available,
+            tabs: [Button::control("Selected", ButtonKind::Text), Button::control("Available", ButtonKind::Text)],
+            visibility_rect: Rect::default(),
+            visibility_press: Press::default(),
+            pages: pagination::Pages::new(0x67a),
+            per: 1,
+            entries: vec![],
+            pending: None,
+            retry: None,
+            error: None,
+            indeterminate: false,
+            error_height: 0,
+            retry_button: Button::control("Retry", ButtonKind::Text),
+            restored_page: Some(page),
+            control_touch: false,
         };
-        this.load(t);
+        this.place(t);
         this
     }
-
-    /// Reads the tiles again and lays out the page.
-    fn load(&mut self, t: &Theme) {
-        self.settings_seen = self.store.settings_saves();
-        self.tiles = Tiles::read(&self.store);
-        let (shown, more) = (self.tiles.shown(), self.tiles.more());
-        self.lines = std::iter::once(Line::ShownLabel)
-            .chain((0..shown.len()).map(Line::Shown))
-            .chain((!more.is_empty()).then_some(Line::MoreLabel))
-            .chain((0..more.len()).map(Line::More))
-            .chain([Line::Reset])
-            .collect();
-        let paged = self.pager.rect().y - t.mm(2.0) - self.content.y;
-        self.pages = paginate(&self.lines, t, self.content.h, paged);
-        let page = self.pager.page.min(self.pages.len() - 1);
-        self.pager.set(page, self.pages.len());
-        self.place(t);
+    pub(super) fn restore_resume(t: &Theme, screen: Rect, env: Env, resume: DrawerResume) -> Self {
+        let mut this = Self::restore(t, screen, env, resume.page, resume.available);
+        this.retry = resume.retry;
+        this.error = resume.error;
+        this.indeterminate = resume.indeterminate;
+        this.place(t);
+        this
     }
-
-    /// Lays out the current page's lines.
-    fn place(&mut self, t: &Theme) {
-        let (shown, more) = (self.tiles.shown(), self.tiles.more());
-        let c = self.content;
-        let (mut y, mut shown_y, mut more_y) = (c.y, None, None);
-        self.labels.clear();
-        (self.shown_rows, self.more_rows, self.reset_here) = (Vec::new(), Vec::new(), false);
-        let range = self.pages[self.pager.page].clone();
-        for (i, &line) in self.lines[range.clone()].iter().enumerate() {
-            let h = line.height(t, i == 0);
-            let bottom = Rect::new(c.x, y + h - t.mm(LABEL_MM), c.w, t.mm(LABEL_MM));
-            match line {
-                Line::ShownLabel => {
-                    let count = format!("{} of {MAX_DRAWER_TILES}", shown.len());
-                    self.labels.push((bottom, "Shown", Some(count)));
-                }
-                Line::MoreLabel => self.labels.push((bottom, "More tiles", None)),
-                Line::Shown(k) => {
-                    shown_y.get_or_insert(y);
-                    self.shown_rows.push(k);
-                }
-                Line::More(k) => {
-                    more_y.get_or_insert(y);
-                    self.more_rows.push(k);
-                }
-                Line::Reset => {
-                    self.reset.place(Rect::new(c.x, y + h - t.mm(CONTROL_MM), c.w, t.mm(CONTROL_MM)), t);
-                    self.reset_here = true;
-                }
-            }
-            y += h;
+    fn candidates(&self) -> Vec<Tile> {
+        Tile::ALL.into_iter().filter(|tile| self.support.has(*tile) && !self.confirmed.tiles.contains(tile)).collect()
+    }
+    fn count(&self) -> usize {
+        if self.available {
+            self.candidates().len()
+        } else {
+            self.confirmed.original_entries.len().max(self.confirmed.tiles.len())
         }
-        // The last movable tile is the one before Settings.
-        let last = shown.len().saturating_sub(1);
-        let rows = self
-            .shown_rows
-            .iter()
-            .map(|&k| {
-                let tile = shown[k];
-                let row = Row::new(tile.name()).icon(tile.icon()).inert();
-                match tile {
-                    Tile::Settings => row.pinned(k + 1).value("Always last"),
-                    _ => row.rank(Some(k + 1)).reorder(k > 0, k + 1 < last),
-                }
+    }
+    fn visible_count(&self) -> usize {
+        if !self.confirmed.enabled {
+            return 0;
+        }
+        self.confirmed.tiles.iter().filter(|tile| self.support.has(**tile)).count()
+    }
+    fn notes(&self) -> Vec<String> {
+        let mut notes = vec![];
+        if self.available && self.confirmed.tiles.len() == 9 {
+            notes.push("Remove before adding".into());
+        } else if !self.available && self.confirmed.tiles.len() == 3 {
+            notes.push("Add before removing".into());
+        }
+        if self.pending.is_some() {
+            notes.push("Saving…".into());
+        }
+        if !self.confirmed.enabled {
+            notes.push("Off · widgets kept".into());
+        } else if self.confirmed.tiles.len() != self.visible_count() {
+            notes.push(format!("{} configured · {} visible", self.confirmed.tiles.len(), self.visible_count()));
+        }
+        notes
+    }
+    fn can_mutate(&self) -> bool {
+        self.pending.is_none() && self.confirmed.compatibility.is_none() && !self.indeterminate
+    }
+    fn first(&self) -> usize {
+        self.pages.collection.displayed.saturating_sub(1) * self.per
+    }
+    fn notice(&self) -> Option<&str> {
+        self.error.as_deref().or(self.confirmed.compatibility.as_deref())
+    }
+    fn place(&mut self, base: &Theme) {
+        let t = shell::theme(base, self.screen);
+        let s = self.screen;
+        let notes = self.notes().len();
+        let quick_h = t.px((23. + notes as f32 * 16.).max(44.));
+        self.visibility_rect = Rect::new(s.x + t.px(16.), s.y + t.px(44.), s.w - t.px(32.), quick_h);
+        self.visibility.on = self.confirmed.enabled;
+        self.visibility.enabled = self.can_mutate();
+        self.visibility.place_with_hit(
+            self.visibility_rect.right(),
+            self.visibility_rect.center().y,
+            &t,
+            self.visibility_rect,
+        );
+        let tab_y = self.visibility_rect.bottom();
+        let width = self.visibility_rect.w / 2;
+        let counts = [self.confirmed.original_entries.len().max(self.confirmed.tiles.len()), self.candidates().len()];
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            tab.label = format!("{} · {}", if i == 0 { "Selected" } else { "Available" }, counts[i]);
+            tab.place(Rect::new(self.visibility_rect.x + i as i32 * width, tab_y, width, t.px(44.)), &t);
+        }
+        let notice_h = if self.notice().is_some() { self.error_height.max(t.px(48.)) } else { 0 };
+        let top = tab_y + t.px(44.) + notice_h;
+        let area = Rect::new(self.visibility_rect.x, top, self.visibility_rect.w, (s.bottom() - top).max(0));
+        let count = self.count();
+        let full = (area.h / t.px(44.)).max(1) as usize;
+        self.per = if count <= full { full } else { ((area.h - t.px(44.)) / t.px(44.)).max(1) as usize };
+        self.pages.count_keep_page(area, count.div_ceil(self.per).max(1), self.settings_seen, &t);
+        if let Some(page) = self.restored_page.take() {
+            self.pages.show_first(page.saturating_sub(1));
+        }
+        let can = self.can_mutate();
+        self.entries = (self.first()..(self.first() + self.per).min(count))
+            .enumerate()
+            .map(|(slot, index)| {
+                let rect = Rect::new(area.x, area.y + slot as i32 * t.px(44.), area.w, t.px(44.));
+                let mut remove_add = Button::control(if self.available { "+" } else { "−" }, ButtonKind::Text);
+                remove_add.enabled = can
+                    && if self.available {
+                        self.confirmed.tiles.len() < MAX_DRAWER_TILES
+                    } else {
+                        self.confirmed.tiles.len() > 3
+                    };
+                remove_add.place(
+                    Rect::new(rect.right() - t.px(if self.available { 44. } else { 132. }), rect.y, t.px(44.), rect.h),
+                    &t,
+                );
+                let mut up = IconButton::control(Icon::ChevronUp);
+                up.enabled = can && index > 0;
+                up.size = Some(t.px(14.));
+                up.place(Rect::new(rect.right() - t.px(88.), rect.y, t.px(44.), rect.h));
+                let mut down = IconButton::control(Icon::ChevronDown);
+                down.enabled = can && index + 1 < self.confirmed.tiles.len();
+                down.size = Some(t.px(14.));
+                down.place(Rect::new(rect.right() - t.px(44.), rect.y, t.px(44.), rect.h));
+                Entry { index, rect, remove_add, up, down }
             })
             .collect();
-        place_list(&mut self.shown, rows, shown_y, t, c);
-        let rows = self
-            .more_rows
-            .iter()
-            .map(|&k| Row::new(more[k].name()).sub(note(more[k])).icon(more[k].icon()).rank(None))
-            .collect();
-        place_list(&mut self.more, rows, more_y, t, c);
-        self.reset.enabled = self.tiles.saved != DRAWER_TILES;
+        self.retry_button.enabled = self.can_mutate() && self.retry.is_some();
+        self.retry_button.place(Rect::new(area.right() - t.px(44.), tab_y + t.px(44.), t.px(44.), notice_h), &t);
     }
-
-    /// Saves `tiles` and shows them.
-    fn save(&mut self, tiles: Vec<Tile>, cx: &mut EventCx) {
-        save(&self.store, cx, "Top Drawer tiles", |s| s.drawer_tiles = fix_drawer_tiles(tiles));
-        self.load(cx.theme);
-    }
-
-    /// Turns to the page with shown tile `tile`.
-    fn show_tile(&mut self, tile: Tile, t: &Theme) {
-        let Some(k) = self.tiles.shown().iter().position(|&s| s == tile) else { return };
-        if let Some(page) = self.pages.iter().position(|p| self.lines[p.clone()].contains(&Line::Shown(k))) {
-            self.pager.set(page, self.pages.len());
-            self.place(t);
+    fn start(&mut self, change: Mutation, t: &Theme) {
+        if !self.can_mutate() {
+            return;
         }
+        let (tx, result) = mpsc::channel();
+        let store = self.env.store.clone();
+        let waker = self.env.waker.clone();
+        let write = change.clone();
+        self.error = None;
+        self.retry = None;
+        match std::thread::Builder::new().name("verso-widget-save".into()).spawn(move || {
+            let outcome =
+                store.update_drawer_configuration(write.enabled, write.tiles).map(|_| ()).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(outcome);
+            waker.wake();
+        }) {
+            Ok(_) => self.pending = Some(Pending { change, result }),
+            Err(error) => {
+                log::error!("starting widget save: {error}");
+                self.retry = Some(change);
+                self.error = Some("Couldn’t save widgets. Try again.".into());
+            }
+        }
+        self.place(t);
     }
-
-    #[cfg(test)]
-    fn shown_names(&self) -> Vec<&'static str> {
-        self.tiles.shown().iter().map(|t| t.name()).collect()
+    fn receive(&mut self, t: &Theme) -> bool {
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        let result = match pending.result.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => Err("Widget writer stopped before acknowledgement".into()),
+        };
+        let pending = self.pending.take().unwrap();
+        match result {
+            Ok(()) => {
+                self.confirmed.enabled = pending.change.enabled;
+                self.confirmed.tiles = pending.change.tiles;
+                self.confirmed.original_entries =
+                    self.confirmed.tiles.iter().map(|tile| tile.name().to_owned()).collect();
+                self.settings_seen = self.env.store.settings_saves();
+                self.place(t);
+                if let Some(tile) = pending.change.moved
+                    && let Some(index) = self.confirmed.tiles.iter().position(|choice| *choice == tile)
+                    && !self.available
+                {
+                    self.pages.show_first(index / self.per);
+                }
+            }
+            Err(error) => {
+                log::error!("saving Top Drawer configuration: {error}");
+                self.indeterminate = error.contains("indeterminate");
+                self.error = Some(if self.indeterminate {
+                    "Save outcome is unknown. Restart before editing again.".into()
+                } else if pending.change.enabled != self.confirmed.enabled {
+                    "Couldn’t save Quick controls. Try again.".into()
+                } else {
+                    "Couldn’t save widgets. Try again.".into()
+                });
+                self.retry = Some(pending.change);
+            }
+        }
+        self.place(t);
+        true
     }
-}
-
-/// Puts `rows` in `list` from `y`, one row each.
-fn place_list(list: &mut List, rows: Vec<Row>, y: Option<i32>, t: &Theme, c: Rect) {
-    let n = rows.len() as i32;
-    list.rows = rows;
-    list.slot = t.target;
-    list.page = 0;
-    list.place(Rect::new(c.x, y.unwrap_or(c.y), c.w, n * t.target), t.target, 0);
 }
 
 impl Screen for DrawerScreen {
     fn name(&self) -> &'static str {
         PageId::TopDrawer.title()
     }
-
     fn relayout_state(&self, state: &mut RelayoutState) {
-        state.settings.push(SettingsScreen::Page(PageId::TopDrawer));
+        state.settings.push(SettingsScreen::Drawer(DrawerResume {
+            page: self.pages.collection.displayed,
+            available: self.available,
+            retry: self.retry.clone(),
+            error: self.error.clone(),
+            indeterminate: self.indeterminate,
+        }));
     }
-
     fn can_auto_turn(&self) -> bool {
+        self.pending.is_none() && !self.pages.active()
+    }
+    fn can_relayout(&self) -> bool {
+        self.pending.is_none()
+    }
+    fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+    fn on_quit(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.pending.is_none(), "Widget save is still pending");
+        Ok(())
+    }
+    fn draw(&mut self, original: &mut DrawCx) {
+        let t = shell::theme(original.theme, self.screen);
+        let mut hints = vec![];
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
+        let error_h = self.notice().map_or(0, |note| {
+            let width =
+                self.visibility_rect.w - if self.retry.is_some() && !self.indeterminate { t.px(52.) } else { 0 };
+            cx.text.measure(note, t.small, Some(width.max(1) as f32)).1.ceil() as i32 + t.px(16.)
+        });
+        if error_h != self.error_height {
+            self.error_height = error_h;
+            self.place(original.theme);
+        }
+        cx.fill(self.screen, PAPER);
+        self.header.draw(&mut cx);
+        let q = self.visibility_rect;
+        let notes = self.notes();
+        let text_h = t.px(15. + notes.len() as f32 * 16.);
+        let y = q.center().y - text_h / 2;
+        cx.line("Quick controls", t.body, Rect::new(q.x, y, q.w - t.px(132.), t.px(15.)), HAlign::Left);
+        for (i, note) in notes.iter().enumerate() {
+            cx.line(
+                note,
+                t.small.size(t.px_f32(11.)).gray(INK2),
+                Rect::new(q.x, y + t.px(17. + i as f32 * 16.), q.w - t.px(132.), t.px(14.)),
+                HAlign::Left,
+            );
+        }
+        cx.line(
+            "3–9 widgets",
+            t.small.size(t.px_f32(11.)).gray(INK2),
+            Rect::new(q.right() - t.px(128.), q.y, t.px(82.), q.h),
+            HAlign::Right,
+        );
+        self.visibility.draw(&mut cx);
+        cx.hline(q.bottom(), q.x, q.right(), t.hairline, RULE);
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let r = tab.rect();
+            cx.line(
+                &tab.label,
+                t.small
+                    .weight(if self.available == (i == 1) { Weight::SemiBold } else { Weight::Regular })
+                    .gray(if self.available == (i == 1) { INK } else { INK2 }),
+                r,
+                HAlign::Center,
+            );
+            cx.hline(
+                r.bottom(),
+                r.x,
+                r.right(),
+                if self.available == (i == 1) { t.px(2.) } else { t.hairline },
+                if self.available == (i == 1) { INK } else { RULE },
+            );
+        }
+        if let Some(note) = self.notice() {
+            let width = q.w - if self.retry.is_some() && !self.indeterminate { t.px(52.) } else { 0 };
+            cx.paragraph(
+                note,
+                t.small.gray(INK2),
+                Rect::new(q.x, self.tabs[0].rect().bottom() + t.px(8.), width, self.error_height),
+                HAlign::Left,
+            );
+            if self.retry.is_some() && !self.indeterminate {
+                self.retry_button.draw(&mut cx);
+            }
+        }
+        let candidates = self.candidates();
+        for entry in &self.entries {
+            let r = entry.rect;
+            let tile = if self.available {
+                candidates.get(entry.index)
+            } else if self.confirmed.compatibility.is_none() {
+                self.confirmed.tiles.get(entry.index)
+            } else {
+                None
+            };
+            let label = if self.available {
+                tile.map_or("Unknown", |t| t.name())
+            } else {
+                self.confirmed
+                    .original_entries
+                    .get(entry.index)
+                    .map_or_else(|| tile.map_or("Unknown", |t| t.name()), String::as_str)
+            };
+            let label_x = r.x + t.px(26.);
+            if self.available {
+                if let Some(tile) = tile {
+                    cx.icon(tile.icon(), Rect::new(r.x, r.y, t.px(18.), r.h), t.px(18.), INK);
+                }
+            } else {
+                cx.line(
+                    &(entry.index + 1).to_string(),
+                    t.small.size(t.px_f32(11.)).gray(INK2),
+                    Rect::new(r.x, r.y, t.px(18.), r.h),
+                    HAlign::Left,
+                );
+            }
+            let note = if !self.available && self.confirmed.compatibility.is_some() {
+                Some("Original entry · kept")
+            } else if !self.available && (tile.is_none() || tile.is_some_and(|tile| !self.support.has(*tile))) {
+                Some("Unavailable here · kept")
+            } else if tile == Some(&Tile::Sync) {
+                Some("Reading position")
+            } else if tile == Some(&Tile::Refresh) {
+                Some("Display redraw")
+            } else {
+                None
+            };
+            let label_w = r.w - t.px(if self.available { 70. } else { 158. });
+            let top = if note.is_some() { r.y + t.px(7.) } else { r.y };
+            cx.line(
+                label,
+                t.small,
+                Rect::new(label_x, top, label_w, if note.is_some() { t.px(15.) } else { r.h }),
+                HAlign::Left,
+            );
+            if let Some(note) = note {
+                cx.line(
+                    note,
+                    t.small.size(t.px_f32(10.)).gray(INK2),
+                    Rect::new(label_x, r.y + t.px(23.), label_w, t.px(13.)),
+                    HAlign::Left,
+                );
+            }
+            entry.remove_add.draw(&mut cx);
+            if !self.available {
+                entry.up.draw(&mut cx);
+                entry.down.draw(&mut cx);
+            }
+            cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
+        }
+        self.pages.draw(self.screen, &mut cx);
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
+        }
+    }
+    fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
+        let t = shell::theme(original.theme, self.screen);
+        let mut local = EventCx {
+            theme: &t,
+            screen: original.screen,
+            now: original.now,
+            toast: original.toast,
+            forced: original.forced,
+            needs_redraw: original.needs_redraw,
+            swipe: original.swipe,
+            battery: original.battery,
+            dark: original.dark,
+        };
+        let cx = &mut local;
+        cx.redraw();
+        if let Gesture::Down(point) = g {
+            self.control_touch = self.entries.iter().any(|entry| {
+                entry.remove_add.rect().contains(point)
+                    || (!self.available && (entry.up.rect().contains(point) || entry.down.rect().contains(point)))
+            });
+            if self.control_touch {
+                self.pages.cancel_gesture();
+            }
+        }
+        let control_touch = self.control_touch;
+        if g.ends_touch() {
+            self.control_touch = false;
+        }
+        if !control_touch && self.pages.gesture(&g, self.screen, self.env.store.settings().pagination_swipe, cx) {
+            self.place(&t);
+            return Action::None;
+        }
+        if self.header.on_gesture(&g) {
+            return if self.pending.is_none() { Action::Pop } else { Action::None };
+        }
+        for i in 0..2 {
+            if self.tabs[i].on_gesture(&g) {
+                self.available = i == 1;
+                self.pages.show_first(0);
+                self.place(&t);
+                return Action::None;
+            }
+        }
+        if self.can_mutate()
+            && matches!(
+                self.visibility_press.on_gesture(&g, self.visibility_rect),
+                Some(PressEvent::Tap | PressEvent::LongPressEnd)
+            )
+        {
+            self.start(
+                Mutation { enabled: !self.confirmed.enabled, tiles: self.confirmed.tiles.clone(), moved: None },
+                &t,
+            );
+            return Action::None;
+        }
+        if self.retry_button.on_gesture(&g) {
+            if let Some(change) = self.retry.clone() {
+                self.start(change, &t);
+            }
+            return Action::None;
+        }
+        let candidates = self.candidates();
+        for entry in &mut self.entries {
+            let mut tiles = self.confirmed.tiles.clone();
+            let mut moved = None;
+            let changed = if entry.remove_add.on_gesture(&g) {
+                if self.available {
+                    tiles.push(candidates[entry.index]);
+                } else {
+                    tiles.remove(entry.index);
+                }
+                true
+            } else if !self.available && entry.up.on_gesture(&g) {
+                moved = Some(tiles[entry.index]);
+                tiles.swap(entry.index, entry.index - 1);
+                true
+            } else if !self.available && entry.down.on_gesture(&g) {
+                moved = Some(tiles[entry.index]);
+                tiles.swap(entry.index, entry.index + 1);
+                true
+            } else {
+                false
+            };
+            if changed {
+                self.start(Mutation { enabled: self.confirmed.enabled, tiles, moved }, &t);
+                return Action::None;
+            }
+        }
+        Action::None
+    }
+    fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
+        self.pages.key(key);
+        self.place(cx.theme);
+        cx.redraw();
+        Action::None
+    }
+    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if !self.pages.active() {
+            return false;
+        }
+        self.pages.text(input, cx);
+        self.place(cx.theme);
         true
     }
-
-    fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.top.draw(cx);
-        for (rect, label, count) in &self.labels {
-            cx.section_label(label, *rect);
-            if let Some(count) = count {
-                cx.line(count, t.caption.gray(INK2), *rect, HAlign::Right);
-            }
-        }
-        self.shown.draw(cx);
-        self.more.draw(cx);
-        if self.reset_here {
-            self.reset.draw(cx);
-        }
-        self.pager.draw(cx);
+    fn deadline(&self) -> Option<Instant> {
+        self.pages.deadline()
     }
-
-    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        if self.pager.on_key(key).is_some() {
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.pages.tick(cx.now) {
             self.place(cx.theme);
             cx.redraw();
         }
         Action::None
     }
-
-    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        cx.redraw();
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
-        }
-        let page = self.pager.page;
-        if let Some(PagerEvent::Changed(_)) = self.pager.on_gesture(&g) {
-            self.place(cx.theme);
-            return Action::None;
-        }
-        if let Gesture::Swipe { dir, .. } = g
-            && self.pager.on_swipe(dir).is_some()
-        {
-            if self.pager.page != page {
-                self.place(cx.theme);
-            }
-            return Action::None;
-        }
-        if self.reset_here && self.reset.on_gesture(&g) {
-            self.save(DRAWER_TILES.to_vec(), cx);
-            return Action::None;
-        }
-        let (shown, more) = (self.tiles.shown(), self.tiles.more());
-        match self.shown.on_gesture(&g) {
-            Some(ListEvent::Lead(i)) => {
-                if let Some(tiles) = self.tiles.without(shown[self.shown_rows[i]]) {
-                    self.save(tiles, cx);
-                }
-            }
-            Some(event @ (ListEvent::Up(i) | ListEvent::Down(i))) => {
-                let tile = shown[self.shown_rows[i]];
-                if let Some(tiles) = self.tiles.shifted(tile, matches!(event, ListEvent::Up(_))) {
-                    self.save(tiles, cx);
-                    self.show_tile(tile, cx.theme);
-                }
-            }
-            _ => {}
-        }
-        if let Some(ListEvent::Lead(i) | ListEvent::Tapped(i)) = self.more.on_gesture(&g) {
-            match self.tiles.with(more[self.more_rows[i]]) {
-                Some(tiles) => self.save(tiles, cx),
-                None => cx.toast(FULL, None),
-            }
-        }
-        Action::None
-    }
-
-    /// The tiles changed elsewhere, or Bluetooth was found.
     fn on_background(&mut self, cx: &mut EventCx) {
-        if self.store.settings_saves() != self.settings_seen
-            || self.store.has_bluetooth() != self.tiles.support.bluetooth
-        {
-            let before = (self.tiles.shown(), self.tiles.more());
-            self.load(cx.theme);
-            if (self.tiles.shown(), self.tiles.more()) != before {
-                // A held press would act on whichever tile moved under it.
-                self.shown.cancel_press();
-                self.more.cancel_press();
-            }
+        let received = self.receive(cx.theme);
+        let support = support(&self.env.store);
+        if support != self.support {
+            self.support = support;
+            self.pages.cancel_gesture();
+            self.place(cx.theme);
             cx.redraw();
         }
+        if !received
+            && self.pending.is_none()
+            && !self.indeterminate
+            && self.env.store.settings_saves() != self.settings_seen
+        {
+            self.settings_seen = self.env.store.settings_saves();
+            self.confirmed = self.env.store.drawer_configuration();
+            self.place(cx.theme);
+            cx.redraw();
+        }
+        if received {
+            cx.redraw();
+        }
+    }
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        let rows: Vec<_> = self.entries.iter().map(|entry| serde_json::json!({"index":entry.index,"rect":shell::rect_json(entry.rect),"action":shell::rect_json(entry.remove_add.rect()),"action_enabled":entry.remove_add.enabled,"up":shell::rect_json(entry.up.rect()),"up_enabled":entry.up.enabled,"down":shell::rect_json(entry.down.rect()),"down_enabled":entry.down.enabled})).collect();
+        serde_json::json!({"screen":"top-drawer-editor","tab":if self.available {"available"}else{"selected"},"enabled":self.confirmed.enabled,"configured":self.confirmed.tiles,"visible":self.visible_count(),"candidates":self.candidates(),"saving":self.pending.is_some(),"error":self.error,"compatibility":self.confirmed.compatibility,"indeterminate":self.indeterminate,"capacity":self.per,"rows":rows,"pagination":self.pages.capture(),"visibility":shell::rect_json(self.visibility_rect),"tabs":[shell::rect_json(self.tabs[0].rect()),shell::rect_json(self.tabs[1].rect())],"retry":shell::rect_json(self.retry_button.rect())})
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::screen::tests::{back, draw, tap};
+    use super::super::screen::tests::{draw, env, tap, with_cx};
     use super::*;
-    use crate::ui::fit::SCREENS;
+    use crate::geom::Point;
+    use crate::store::DRAWER_TILES;
 
-    const PW: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
-
-    /// The touch areas of a row's circle and of its ▲ and ▼.
-    fn lead(list: &List, i: usize, t: &Theme) -> Rect {
-        let r = list.row_rect(i);
-        Rect::new(r.x, r.y, t.target, r.h)
-    }
-    fn up(list: &List, i: usize, t: &Theme) -> Rect {
-        let r = list.row_rect(i);
-        Rect::new(r.right() - 2 * t.target, r.y, t.target, r.h)
-    }
-    fn down(list: &List, i: usize, t: &Theme) -> Rect {
-        let r = list.row_rect(i);
-        Rect::new(r.right() - t.target, r.y, t.target, r.h)
-    }
-
-    /// Turning a tile off moves it to More tiles, and turning one on (its
-    /// circle or its row) puts it just before Settings. Arrows move a tile
-    /// one place and do nothing at the ends; Settings can't be turned off
-    /// or moved. A ninth is refused with a toast, and Reset brings back
-    /// the new-install set. Every change is saved at once.
-    #[test]
-    fn tiles_turn_on_and_off_move_and_reset() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().join("data"));
-        store.set_has_bluetooth();
-        let t = Theme::for_dpi(300);
-        let mut s = DrawerScreen::new(&t, PW, store.clone());
-        draw(&mut s, &t, PW);
-        assert_eq!(summary(&store), "7 tiles");
-        assert!(!s.reset.enabled, "already the default");
-        let more_row = |s: &DrawerScreen, tile| s.tiles.more().iter().position(|&k| k == tile).unwrap();
-        let tap = |s: &mut DrawerScreen, rect| {
-            let toast = tap(s, &t, PW, rect).1;
-            draw(s, &t, PW);
-            toast
-        };
-        // Off: Bluetooth.
-        let r = lead(&s.shown, 1, &t);
-        tap(&mut s, r);
-        let shown = ["Wi-Fi", "Dark mode", "Orientation", "Refresh", "Wi-Fi transfer", "Settings"];
-        assert_eq!(s.shown_names(), shown);
-        assert_eq!(s.tiles.more()[0], Tile::Bluetooth);
-        assert_eq!(store.settings().drawer_tiles, s.tiles.saved);
-        // On: Sleep by its circle, Bluetooth by its row.
-        let r = lead(&s.more, more_row(&s, Tile::Sleep), &t);
-        tap(&mut s, r);
-        let row = s.more.row_rect(more_row(&s, Tile::Bluetooth));
-        tap(&mut s, row);
-        let shown =
-            ["Wi-Fi", "Dark mode", "Orientation", "Refresh", "Wi-Fi transfer", "Sleep", "Bluetooth", "Settings"];
-        assert_eq!(s.shown_names(), shown);
-        // ▲ moves Sleep up one; ▲ on the first and ▼ on the last before
-        // Settings do nothing.
-        let r = up(&s.shown, 5, &t);
-        tap(&mut s, r);
-        assert_eq!(s.shown_names()[4..6], ["Sleep", "Wi-Fi transfer"]);
-        let before = s.tiles.saved.clone();
-        let r = up(&s.shown, 0, &t);
-        tap(&mut s, r);
-        let r = down(&s.shown, 6, &t);
-        tap(&mut s, r);
-        // Settings: its circle, its row and where arrows would be.
-        let settings = [lead(&s.shown, 7, &t), s.shown.row_rect(7), up(&s.shown, 7, &t), down(&s.shown, 7, &t)];
-        for rect in settings {
-            tap(&mut s, rect);
+    fn settle(screen: &mut DrawerScreen, t: &Theme, rect: Rect) {
+        let due = Instant::now() + std::time::Duration::from_secs(2);
+        while screen.pending.is_some() && Instant::now() < due {
+            with_cx(t, rect, &mut false, |cx| screen.on_background(cx));
+            std::thread::yield_now();
         }
-        assert_eq!(s.tiles.saved, before);
-        // The ninth.
-        let r = lead(&s.more, more_row(&s, Tile::Exit), &t);
-        let toast = tap(&mut s, r);
-        assert_eq!(toast.as_deref(), Some(FULL));
-        assert_eq!((s.tiles.saved.clone(), summary(&store)), (before, "8 tiles".into()));
-        // Reset, on the last page: the list no longer fits one.
-        let pages = s.pages.len();
-        s.pager.set(pages - 1, pages);
-        s.place(&t);
-        draw(&mut s, &t, PW);
-        assert!(s.reset_here && s.reset.enabled);
-        let r = s.reset.rect();
-        tap(&mut s, r);
-        assert_eq!(store.settings().drawer_tiles, DRAWER_TILES);
-        assert!(matches!(super::super::screen::tests::tap(&mut s, &t, PW, back(&t)).0, Action::Pop));
+        assert!(screen.pending.is_none(), "widget write must acknowledge");
+        draw(screen, t, rect);
+    }
+    fn tab(screen: &mut DrawerScreen, available: bool, t: &Theme, rect: Rect) {
+        let target = screen.tabs[usize::from(available)].rect();
+        tap(screen, t, rect, target);
+        draw(screen, t, rect);
     }
 
-    /// Until a reading finds Bluetooth it isn't listed or counted, and it
-    /// stays saved where it was through an edit. Page turn animation and Swap
-    /// page buttons are listed only where the device has them, Progress sync
-    /// only while it isn't Off.
     #[test]
-    fn bluetooth_unfound_is_left_out_and_kept() {
+    fn selected_available_limits_order_and_visibility_use_confirmed_store() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().join("data"));
-        let t = Theme::for_dpi(300);
-        let mut s = DrawerScreen::new(&t, PW, store.clone());
-        draw(&mut s, &t, PW);
-        assert_eq!(summary(&store), "6 tiles");
-        assert!(!s.shown_names().contains(&"Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
-        assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
-        assert!(!s.tiles.more().contains(&Tile::SwapPageButtons), "no page buttons, no tile");
-        assert!(!s.tiles.more().contains(&Tile::Sync), "sync Off, no tile");
-        let s2 = DrawerScreen::new(&t, PW, store.clone().with_page_animation(true).with_page_buttons(true));
-        assert!(s2.tiles.more().contains(&Tile::PageAnimation) && s2.tiles.more().contains(&Tile::SwapPageButtons));
-        store.update_settings(|s| s.progress_sync.on = true).unwrap();
-        super::super::screen::tests::settle(&mut s, &t, PW);
-        assert!(s.tiles.more().contains(&Tile::Sync), "listed once sync is on");
-        store.update_settings(|s| s.progress_sync.on = false).unwrap();
-        let wifi = lead(&s.shown, 0, &t);
-        tap(&mut s, &t, PW, wifi);
-        assert_eq!(store.settings().drawer_tiles[0], Tile::Bluetooth, "Wi-Fi off, Bluetooth kept");
-        // Found later, under a held press: listed without reopening, and
-        // the press doesn't land on the tile that moved under it.
-        let first = lead(&s.shown, 0, &t).center();
-        let gesture = |s: &mut DrawerScreen, g| {
-            super::super::screen::tests::with_cx(&t, PW, &mut false, |cx| {
-                s.on_gesture(g, cx);
-            })
-        };
-        gesture(&mut s, Gesture::Down(first));
-        store.set_has_bluetooth();
-        super::super::screen::tests::settle(&mut s, &t, PW);
-        assert_eq!(s.shown_names()[0], "Bluetooth");
-        let saved = store.settings().drawer_tiles;
-        gesture(&mut s, Gesture::Tap(first));
-        assert_eq!(store.settings().drawer_tiles, saved, "nothing turned off");
+        let store = Store::at(dir.path().to_path_buf());
+        let rect = Rect::new(0, 0, 360, 480);
+        let t = Theme::for_dpi(167);
+        let mut screen = DrawerScreen::new(&t, rect, env(&store));
+        draw(&mut screen, &t, rect);
+        assert_eq!(screen.confirmed.tiles, DRAWER_TILES);
+        assert_eq!(screen.per, 7, "measured portrait unpaged capacity");
+        let remove = screen.entries[0].remove_add.rect();
+        tap(&mut screen, &t, rect, remove);
+        assert_eq!(screen.confirmed.tiles, DRAWER_TILES, "never publish an unacknowledged edit");
+        assert!(screen.pending.is_some());
+        assert!(screen.on_quit().is_err() && !screen.can_auto_turn() && !screen.can_relayout());
+        settle(&mut screen, &t, rect);
+        assert_eq!(screen.confirmed.tiles.len(), 3);
+        assert!(screen.entries.iter().all(|entry| !entry.remove_add.enabled));
+        assert!(!screen.entries[0].up.enabled);
+        let config = screen.confirmed.tiles.clone();
+        let visibility = screen.visibility_rect;
+        tap(&mut screen, &t, rect, visibility);
+        settle(&mut screen, &t, rect);
+        assert!(!store.settings().drawer_enabled);
+        assert_eq!(store.settings().drawer_tiles, config);
+        tap(&mut screen, &t, rect, visibility);
+        settle(&mut screen, &t, rect);
+        assert!(store.settings().drawer_enabled);
+        assert_eq!(store.settings().drawer_tiles, config);
+        tab(&mut screen, true, &t, rect);
+        let add = screen.entries[0].remove_add.rect();
+        let candidate = screen.candidates()[0];
+        tap(&mut screen, &t, rect, add);
+        settle(&mut screen, &t, rect);
+        assert!(screen.available, "mutations retain tab");
+        assert_eq!(store.settings().drawer_tiles.last(), Some(&candidate));
     }
 
-    /// Every line is on one page, inside the content and above the pager
-    /// where there is one. A Paperwhite upright needs two pages with
-    /// Bluetooth and 8 shown: adding the About tile put the list one line
-    /// past what a single page holds.
     #[test]
-    fn the_page_fits_or_pages_on_every_screen() {
+    fn measured_pagination_reorder_follows_item_and_capabilities_keep_slots() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().join("data"));
-        store.set_has_bluetooth();
-        store.update_settings(|s| s.drawer_tiles = crate::store::LEGACY_DRAWER_TILES.to_vec()).unwrap();
-        for (w, h, dpi) in SCREENS {
-            let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
-            let mut s = DrawerScreen::new(&t, screen, store.clone());
-            let pages = s.pages.clone();
-            assert_eq!(pages.iter().map(|p| p.len()).sum::<usize>(), s.lines.len(), "{w}x{h}");
-            if (w, h) == (1272, 1696) {
-                assert_eq!(pages.len(), 2);
-            }
-            let bottom = if pages.len() > 1 { s.pager.rect().y } else { s.content.bottom() };
-            for page in 0..pages.len() {
-                s.pager.set(page, pages.len());
-                s.place(&t);
-                let mut parts: Vec<Rect> = s.labels.iter().map(|l| l.0).collect();
-                parts.extend((0..s.shown_rows.len()).map(|i| s.shown.row_rect(i)));
-                parts.extend((0..s.more_rows.len()).map(|i| s.more.row_rect(i)));
-                parts.extend(s.reset_here.then(|| s.reset.rect()));
-                for r in parts {
-                    assert!(r.y >= s.content.y && r.bottom() <= bottom, "{w}x{h} page {page}: {r:?}");
-                }
+        let store = Store::at(dir.path().to_path_buf());
+        let tiles = vec![
+            Tile::DarkMode,
+            Tile::Orientation,
+            Tile::Connections,
+            Tile::Refresh,
+            Tile::Bluetooth,
+            Tile::Sleep,
+            Tile::Exit,
+            Tile::Report,
+            Tile::PageAnimation,
+        ];
+        store.update_drawer_configuration(true, tiles.clone()).unwrap();
+        for (rect, expected) in [(Rect::new(0, 0, 360, 480), 6), (Rect::new(0, 0, 480, 360), 4)] {
+            let t = Theme::for_dpi(167);
+            let mut screen = DrawerScreen::new(&t, rect, env(&store));
+            draw(&mut screen, &t, rect);
+            assert_eq!(screen.per, expected);
+            assert!(screen.pages.ranges.len() > 1);
+            assert_eq!(screen.confirmed.tiles, tiles);
+            assert!(screen.visible_count() < tiles.len());
+            let adapted = shell::theme(&t, rect);
+            for entry in &screen.entries {
+                assert_eq!(entry.rect.h, adapted.px(44.));
+                assert_eq!(entry.rect.h, 44, "reference targets remain 44 logical pixels");
+                assert_eq!(entry.remove_add.rect().w, adapted.px(44.));
+                assert!(entry.rect.bottom() <= screen.pages.list.bottom());
             }
         }
+        let rect = Rect::new(0, 0, 480, 360);
+        let t = Theme::for_dpi(167);
+        let mut screen = DrawerScreen::new(&t, rect, env(&store));
+        draw(&mut screen, &t, rect);
+        // Independent controls own the entire touch, including a swipe that
+        // leaves their target; the collection must not consume its terminal.
+        let action = screen.entries[0].remove_add.rect().center();
+        let page = screen.pages.collection.displayed;
+        with_cx(&t, rect, &mut false, |cx| {
+            screen.on_gesture(Gesture::Down(action), cx);
+            screen.on_gesture(
+                Gesture::Swipe {
+                    dir: crate::ui::gesture::Direction::Left,
+                    from: action,
+                    to: Point::new(action.x - 160, action.y),
+                },
+                cx,
+            );
+        });
+        assert_eq!(screen.pages.collection.displayed, page, "control swipe cannot paginate");
+        assert_eq!(screen.confirmed.tiles, tiles);
+        assert!(screen.pending.is_none());
+        let moved = screen.confirmed.tiles[screen.per - 1];
+        let down = screen.entries.last().unwrap().down.rect();
+        tap(&mut screen, &t, rect, down);
+        settle(&mut screen, &t, rect);
+        assert_eq!(screen.pages.collection.displayed, 2);
+        assert!(screen.entries.iter().any(|entry| screen.confirmed.tiles[entry.index] == moved));
+        assert!(!screen.available);
+        let cfg = store.drawer_configuration();
+        store.set_has_bluetooth();
+        with_cx(&t, rect, &mut false, |cx| screen.on_background(cx));
+        assert_eq!(store.drawer_configuration().tiles, cfg.tiles, "capability changes never save projection");
+    }
+
+    #[test]
+    fn save_failure_retry_and_legacy_recovery_preserve_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf());
+        store.update_settings(|s| s.drawer_tiles = DRAWER_TILES.to_vec()).unwrap();
+        let rect = Rect::new(0, 0, 360, 480);
+        let t = Theme::for_dpi(167);
+        let mut screen = DrawerScreen::new(&t, rect, env(&store));
+        draw(&mut screen, &t, rect);
+        tab(&mut screen, true, &t, rect);
+        // Fail before rename by redirecting the authoritative temporary file to a directory.
+        let tmp = dir.path().join("settings.json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let before = store.settings().drawer_tiles;
+        let add = screen.entries[0].remove_add.rect();
+        tap(&mut screen, &t, rect, add);
+        settle(&mut screen, &t, rect);
+        assert!(screen.available && screen.error.is_some());
+        assert_eq!(screen.confirmed.tiles, before);
+        assert_eq!(store.settings().drawer_tiles, before);
+        assert!(!screen.indeterminate);
+        let mut state = RelayoutState::default();
+        screen.relayout_state(&mut state);
+        let SettingsScreen::Drawer(resume) = state.settings.pop().unwrap() else {
+            panic!("editor snapshot");
+        };
+        let turned = Rect::new(0, 0, 480, 360);
+        let mut rotated = DrawerScreen::restore_resume(&t, turned, env(&store), resume);
+        draw(&mut rotated, &t, turned);
+        assert_eq!(rotated.error, screen.error);
+        assert!(rotated.retry.is_some() && rotated.available);
+        assert_eq!(rotated.confirmed.tiles, before);
+        assert!(rotated.entries.iter().all(|entry| entry.rect.bottom() <= rotated.pages.list.bottom()));
+        std::fs::remove_dir(&tmp).unwrap();
+        let retry = rotated.retry_button.rect();
+        tap(&mut rotated, &t, turned, retry);
+        settle(&mut rotated, &t, turned);
+        assert!(rotated.error.is_none() && rotated.available);
+        assert_eq!(Store::at(dir.path().to_path_buf()).drawer_configuration().tiles.len(), before.len() + 1);
+        let legacy = tempfile::tempdir().unwrap();
+        std::fs::write(
+            legacy.path().join("settings.json"),
+            br#"{"drawer_tiles":["wifi","future",7],"drawer_enabled":false}"#,
+        )
+        .unwrap();
+        let old = Store::at(legacy.path().to_path_buf());
+        let mut recovery = DrawerScreen::new(&t, rect, env(&old));
+        draw(&mut recovery, &t, rect);
+        assert!(recovery.confirmed.compatibility.is_some() && !recovery.can_mutate());
+        assert_eq!(recovery.count(), 3);
+        assert!(recovery.entries.iter().all(|entry| !entry.remove_add.enabled));
+        with_cx(&t, rect, &mut false, |cx| {
+            let p = Point::new(340, 20);
+            recovery.on_gesture(Gesture::Down(p), cx);
+            assert!(matches!(recovery.on_gesture(Gesture::Tap(p), cx), Action::Pop));
+        });
     }
 }
