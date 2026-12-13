@@ -1,3 +1,19 @@
+## I4.8.B Fit/Fill landscape micro-refinement — owner review pending
+
+Only the shared compact illustration changes, against native `36e907f8` / specs
+`dfdf388`. One 96×60 source contains a sun (25,13,r7), mountain ridge and tree at x86.
+The 48×60 target uses proportional contain/center-cover: Fit shows all content with
+white bars; cover exposes source x24–72, partially cropping the sun and excluding
+the tree. Native inverse pixel-center sampling and canonical nested SVG use this
+same geometry. Illustration pixels are black/white only; no assets/dependencies.
+Picker layout, type, targets, guidance, preferences and actual sleep renderer are
+unchanged. Only Sheet C is refreshed; other verification is historical/reused.
+Two focused native tests, strict Clippy/fmt/native build, canonical typecheck/build
+and focused browser checks (both orientations, 166 IDs) verify this scope.
+B remains not owner-accepted. B-R01–B-R06 stay closed to this scope; all recorded
+limitations, Library rebuild failure and I5/I6 investigations remain open, including
+post-rename fsync indeterminacy. No C, push, deployment or packaging. Stop for review.
+
 ## I4.8.B final combined refinement — owner review pending
 
 Final application source **`ebf4433d`**: final workspace **1,855 pass / zero failures /
