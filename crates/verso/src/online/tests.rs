@@ -157,7 +157,7 @@ fn without_wifi_nothing_is_sent() {
 }
 
 #[test]
-fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
+fn automatic_lookup_owns_wifi_but_tabs_and_cached_results_are_passive() {
     use crate::platform::wifi::{Keeper, tests::FakeRadio};
     use crate::screens::dictionary::{Languages, Tab, Tabs};
     let server = Server::answering(|_| found(&[]));
@@ -174,12 +174,12 @@ fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
     radio.connects.store(true, Ordering::SeqCst);
     assert_eq!(receive(&worker).result, Ok(Answer::Found(Found::Hits(Vec::new()))));
     assert!(!keeper.held(), "the request lets go once answered");
-    // An online tab holds Wi-Fi while it shows.
+    // Showing online tabs alone must not acquire demand.
     let tabs = |tab| Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None));
     let mut card = tabs(Tab::Dictionary);
     assert!(!keeper.held());
     card.show(Tab::Translate);
-    assert!(keeper.held());
+    assert!(!keeper.held());
     card.show(Tab::Dictionary);
     assert!(!keeper.held());
     drop((card, tabs(Tab::Wikipedia)));
@@ -465,4 +465,98 @@ fn at_most_three_requests_run_at_once() {
     let mut searches: Vec<String> = (0..b.hits()).map(|i| b.server.request(i).param("srsearch").unwrap()).collect();
     assert_eq!(searches.pop().as_deref(), Some("last"));
     assert_eq!(searches, ["held"; 3]);
+}
+
+/// Simulated radio plus a local HTTP gate, exercising the production worker.
+/// The socket is noninterruptible: cancellation is acknowledged only after it returns.
+#[test]
+fn connectivity_shutdown_cancels_queued_work_and_waits_for_actual_socket_quiescence() {
+    use crate::platform::wifi::{Keeper, tests::FakeRadio};
+    let gate = Gate::default();
+    let held = gate.clone();
+    let server = Server::answering(move |_| {
+        held.pass();
+        found(&[("Fox", None)])
+    });
+    let radio = FakeRadio::new(true);
+    radio.connects.store(true, Ordering::SeqCst);
+    let keeper = Arc::new(Keeper::new(radio.clone(), true));
+    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let workers: Vec<_> = (0..4).map(|_| Worker::new(service.clone(), Waker::new(|| {}))).collect();
+    for worker in &workers {
+        worker.request(lookup("fox"));
+    }
+    wait_until("three active sockets", || server.paths().len() == 3);
+    let operation = keeper.begin_shutdown().unwrap();
+    assert!(!keeper.wait_quiescent(operation, Duration::ZERO), "cancel request is not a socket acknowledgement");
+    assert!(!radio.calls().iter().any(|call| call == "wifi false"));
+    gate.open();
+    wait_until("workers drain", || service.threads() == 0);
+    assert!(keeper.wait_quiescent(operation, Duration::ZERO));
+    for worker in &workers {
+        assert_eq!(receive(worker).result, Err(Error::Cancelled));
+    }
+    assert_eq!(server.paths().len(), 3, "neither queued lookup nor second article may dispatch");
+    assert!(keeper.finish_shutdown(operation));
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(keeper.confirmed_enabled(), Some(false));
+    assert!(keeper.auto(), "Manual Off preserves Automatic preference");
+    // A new explicit request captures the new generation and can reconnect.
+    workers[0].request(translate("fox", None, "de"));
+    let _ = receive(&workers[0]);
+    assert_eq!(server.paths().len(), 4);
+}
+
+#[test]
+fn buffered_online_success_is_cancelled_but_a_newer_request_keeps_its_own_identity() {
+    use crate::platform::wifi::{Keeper, tests::FakeRadio};
+    let server = Server::answering(|_| found(&[]));
+    let radio = FakeRadio::new(true);
+    radio.connects.store(true, Ordering::SeqCst);
+    let keeper = Arc::new(Keeper::new(radio, true));
+    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let worker = Worker::new(service.clone(), Waker::new(|| {}));
+    worker.request(lookup("old"));
+    wait_until("buffered result", || service.threads() == 0 && server.paths().len() == 1);
+    let operation = keeper.begin_shutdown().unwrap();
+    assert_eq!(receive(&worker).result, Err(Error::Cancelled));
+    // An action arriving inside shutdown fails explicitly, and cannot race the Off.
+    let rejected = worker.request(lookup("during shutdown"));
+    let reply = receive(&worker);
+    assert_eq!((reply.id, reply.result), (rejected, Err(Error::Cancelled)));
+    assert_eq!(server.paths().len(), 1);
+    keeper.abort_shutdown(operation, "Synthetic dependency failure");
+    let newer = worker.request(lookup("new"));
+    let reply = receive(&worker);
+    assert_eq!((reply.id, reply.result), (newer, Ok(Answer::Found(Found::Hits(Vec::new())))));
+    assert_eq!(server.paths().len(), 2);
+}
+
+#[test]
+fn existing_connection_lookup_has_a_quiescence_lease_without_radio_activation() {
+    use crate::platform::wifi::{Keeper, tests::FakeRadio};
+    let gate = Gate::default();
+    let held = gate.clone();
+    let server = Server::answering(move |_| {
+        held.pass();
+        found(&[])
+    });
+    let radio = FakeRadio::new(true);
+    *radio.wifi.lock().unwrap() = true; // An actual existing simulated connection, not merely join capability.
+    radio.connects.store(true, Ordering::SeqCst);
+    let keeper = Arc::new(Keeper::new(radio.clone(), false));
+    keeper.refresh();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let worker = Worker::new(service.clone(), Waker::new(|| {}));
+    worker.request(lookup("fox"));
+    wait_until("existing-connection socket", || server.paths().len() == 1);
+    assert!(radio.calls().is_empty());
+    let operation = keeper.begin_shutdown().unwrap();
+    assert!(!keeper.wait_quiescent(operation, Duration::ZERO));
+    gate.open();
+    assert_eq!(receive(&worker).result, Err(Error::Cancelled));
+    wait_until("socket lease released", || keeper.wait_quiescent(operation, Duration::ZERO));
+    keeper.abort_shutdown(operation, "Synthetic stop failure");
+    assert!(!keeper.auto());
 }

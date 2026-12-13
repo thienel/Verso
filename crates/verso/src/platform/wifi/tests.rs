@@ -24,193 +24,172 @@ fn core(auto: bool, wifi: bool, now: Instant) -> Core {
 }
 
 #[test]
-fn the_first_hold_turns_wifi_on_and_later_holds_dont_switch_again() {
+fn automatic_policy_and_direct_radio_intent_are_independent() {
+    let t = Instant::now();
+    for auto in [false, true] {
+        for radio in [false, true] {
+            let mut c = core(auto, radio, t);
+            let first = c.hold();
+            let second = c.hold();
+            assert_eq!(c.status(t).enabled(), Some(radio), "wanted is not confirmed");
+            assert_eq!(step(&mut c, t), (auto && !radio).then_some(true));
+            c.release(first, t);
+            assert_eq!(step(&mut c, t + GRACE), None, "independent second demand");
+            c.release(second, t);
+            assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
+            assert_eq!(step(&mut c, t + GRACE), (auto && (radio || auto)).then_some(false));
+            c.direct(true, t);
+            assert_eq!(c.status(t).auto, auto);
+            assert_eq!(step(&mut c, t), (auto || !radio).then_some(true));
+            assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
+            assert_eq!(step(&mut c, t + GRACE), auto.then_some(false));
+        }
+    }
+}
+
+#[test]
+fn last_demand_release_and_new_demand_own_the_exact_idle_deadline() {
     let t = Instant::now();
     let mut c = core(true, false, t);
-    assert_eq!(c.status(t).state, Some(State::Auto));
-    assert_eq!(step(&mut c, t), None, "nothing holds it");
-    let first = c.hold();
-    assert_eq!((c.status(t).state, c.status(t).pending), (Some(State::Connecting), Some(true)));
+    let old = c.hold();
     assert_eq!(step(&mut c, t), Some(true));
-    assert_eq!(c.status(t).state, Some(State::On));
-    let second = c.hold();
-    c.release(first, t);
-    assert_eq!(step(&mut c, t + GRACE * 2), None, "the second hold keeps it on");
-    c.release(second, t);
-    assert_eq!(step(&mut c, t), None);
-}
-
-#[test]
-fn wifi_goes_off_only_after_the_grace_with_no_holds_and_a_hold_cancels_it() {
-    let t = Instant::now();
-    let mut c = core(true, false, t);
-    let hold = c.hold();
-    step(&mut c, t);
-    c.release(hold, t);
-    assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
-    // A hold within the grace: no switch, and no off after the grace either.
-    let hold = c.hold();
+    c.release(old, t);
+    assert_eq!(step(&mut c, t + Duration::from_secs(179)), None);
+    let new = c.hold();
     assert_eq!(step(&mut c, t + GRACE), None);
-    // Its grace starts when it's dropped.
-    let later = t + Duration::from_secs(100);
-    c.release(hold, later);
-    assert_eq!(step(&mut c, t + GRACE), None);
-    assert_eq!(c.status(later + GRACE).pending, Some(false));
-    assert_eq!(step(&mut c, later + GRACE), Some(false));
-    assert_eq!(c.status(later + GRACE).state, Some(State::Auto));
-    // Wi-Fi left on at launch goes off after a grace too.
-    let mut c = core(true, true, t);
-    c.start_grace(t);
-    assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
-    assert_eq!(step(&mut c, t + GRACE), Some(false));
-}
-
-#[test]
-fn sleep_turns_wifi_off_at_once_and_drops_the_manual_hold() {
-    let t = Instant::now();
-    let mut c = core(true, false, t);
-    c.set_manual(true, t);
-    assert_eq!(step(&mut c, t), Some(true));
-    assert!(c.status(t).manual);
-    assert_eq!(step(&mut c, t + GRACE * 10), None, "the manual hold lasts");
-    // A stopped transfer or an open lookup tab still holds it.
-    let before = c.hold();
-    c.sleep(t);
-    assert!(!c.status(t).manual);
-    assert_eq!(step(&mut c, t), Some(false), "no grace, despite the hold");
-    assert_eq!(c.status(t).state, Some(State::Auto));
-    assert_eq!(step(&mut c, t + GRACE), None, "nothing brings it back after the wake");
-    let after = c.hold();
-    assert_eq!(step(&mut c, t), Some(true), "until a new hold");
-    c.release(before, t);
-    assert_eq!(step(&mut c, t + GRACE), None, "the new one still holds it");
-    c.release(after, t);
-    assert_eq!(step(&mut c, t + GRACE), Some(false));
-}
-
-#[test]
-fn manual_off_keeps_wifi_on_while_a_feature_holds_it() {
-    let t = Instant::now();
-    let mut c = core(true, false, t);
-    c.set_manual(true, t);
-    step(&mut c, t);
-    let hold = c.hold();
-    c.set_manual(false, t);
+    assert!(!c.release(old, t + Duration::from_secs(100)), "duplicate release cannot release new request");
     assert_eq!(step(&mut c, t + GRACE * 2), None);
-    assert_eq!(c.status(t).state, Some(State::On));
-    c.release(hold, t);
-    assert_eq!(step(&mut c, t + GRACE), Some(false), "then the grace as usual");
-    // With nothing holding it, manual off is at once.
-    c.set_manual(true, t);
-    step(&mut c, t);
-    c.set_manual(false, t);
-    assert_eq!(step(&mut c, t), Some(false));
+    let released = t + Duration::from_secs(200);
+    c.release(new, released);
+    assert_eq!(step(&mut c, released + Duration::from_secs(179)), None);
+    assert_eq!(step(&mut c, released + GRACE), Some(false));
 }
 
 #[test]
-fn automatic_off_passes_switches_straight_through() {
+fn manual_off_fences_old_demand_and_rejects_new_work_until_acknowledged() {
     let t = Instant::now();
-    let mut c = core(false, true, t);
-    assert_eq!(c.status(t).state, Some(State::On));
-    assert_eq!(step(&mut c, t + GRACE), None, "no grace off");
-    c.set_manual(false, t);
-    assert_eq!(step(&mut c, t), Some(false));
-    assert_eq!(c.status(t).state, Some(State::Off));
-    c.sleep(t);
-    c.set_manual(true, t);
-    assert_eq!(step(&mut c, t), Some(true));
-    c.sleep(t);
-    assert_eq!(step(&mut c, t), None, "sleep leaves it alone");
-    // A switch asked for runs even while held; holds never switch it back.
-    let hold = c.hold();
-    c.set_manual(false, t);
-    assert_eq!(step(&mut c, t), Some(false));
+    let mut c = core(true, true, t);
+    let old = c.hold();
+    let id = c.begin_shutdown().unwrap();
+    assert!(c.begin_shutdown().is_none());
+    assert_eq!(c.status(t).pending, Some(false));
+    assert_eq!(c.status(t).enabled(), Some(true));
+    assert_eq!(step(&mut c, t + GRACE * 10), None, "dependency acknowledgement precedes radio");
+    assert!(!c.current(old));
+    let rejected = c.hold();
+    assert!(!c.current(rejected));
+    c.direct(true, t);
     assert_eq!(step(&mut c, t), None);
-    c.release(hold, t);
-    // A hold turns Wi-Fi on only when it's off, and back off right after.
-    let hold = c.hold();
+    assert!(!c.finish_shutdown(id + 1));
+    assert!(c.finish_shutdown(id));
+    assert_eq!(step(&mut c, t), Some(false));
+    assert!(c.status(t).auto, "Automatic preference unchanged");
+    assert!(!c.release(old, t));
+    assert_eq!(step(&mut c, t + GRACE * 10), None, "obsolete release starts no grace/retry");
+    let new = c.hold();
     assert_eq!(step(&mut c, t), Some(true));
-    c.release(hold, t);
-    assert_eq!(step(&mut c, t), Some(false));
-    c.set_manual(true, t);
-    step(&mut c, t);
-    let hold = c.hold();
-    c.release(hold, t);
-    assert_eq!(step(&mut c, t), None, "it was already on");
+    c.release(new, t);
+    assert_eq!(step(&mut c, t + GRACE), Some(false));
 }
 
 #[test]
-fn where_the_radio_says_so_sleep_turns_wifi_off_with_automatic_mode_off_too() {
+fn partial_stop_failure_keeps_actual_radio_without_restoring_a_snapshot() {
     let t = Instant::now();
-    let mut c = core(false, true, t);
-    c.off_in_sleep = true;
-    let before = c.hold();
-    c.sleep(t);
-    assert_eq!(step(&mut c, t), Some(false));
-    assert_eq!(step(&mut c, t), None, "the hold from before the sleep doesn't bring it back");
-    c.sleep(t);
-    assert_eq!(step(&mut c, t), None, "already off");
-    c.release(before, t);
-    let after = c.hold();
-    assert_eq!(step(&mut c, t), Some(true), "a new hold does");
-    c.release(after, t);
-    assert_eq!(step(&mut c, t), Some(false));
+    let mut c = core(true, true, t);
+    c.hold();
+    let id = c.begin_shutdown().unwrap();
+    c.apply((Some(false), Some(Link::Off)), t); // external radio change
+    c.abort_shutdown(id, "Transfer stop unconfirmed");
+    assert_eq!(c.status(t).enabled(), Some(false));
+    assert_eq!(c.status(t).pending, None);
+    assert_eq!(step(&mut c, t + GRACE * 2), None);
+    assert_eq!(c.errors, ["Transfer stop unconfirmed"]);
+    assert!(!c.finish_shutdown(id));
 }
 
 #[test]
-fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace() {
+fn radio_write_read_failures_and_unknown_recovery_never_fabricate_success() {
     let t = Instant::now();
-    let failed = |c: &mut Core, now: Instant, wifi: bool| {
-        let on = c.target(now).unwrap();
-        let asked = c.begin(on);
-        let link = if wifi { Link::Connected } else { Link::Off };
-        c.finish(on, &Err(anyhow::anyhow!("no")), (Some(wifi), Some(link)), asked, now);
-        on
-    };
-    let mut c = core(true, false, t);
-    c.set_manual(true, t);
-    assert!(failed(&mut c, t, false));
-    assert!(!c.status(t).manual, "a tap turns it on again");
+    for reading in [(None, None), (Some(false), Some(Link::Off))] {
+        let mut c = core(true, false, t);
+        c.direct(true, t);
+        let asked = c.begin(true);
+        c.finish(true, &Ok(()), reading, asked, t);
+        assert_eq!(c.status(t).enabled(), reading.0);
+        assert_eq!(c.errors, ["Couldn't confirm Wi-Fi on"]);
+        c.apply((Some(true), Some(Link::Connecting)), t + Duration::from_secs(5));
+        assert_eq!(c.status(t).state, Some(State::Connecting));
+        assert!(!c.connected(), "radio on is not a joined network");
+    }
+    let mut c = core(true, true, t);
+    let id = c.begin_shutdown().unwrap();
+    c.finish_shutdown(id);
+    let asked = c.begin(false);
+    c.finish(false, &Err(anyhow::anyhow!("write failed")), (Some(true), Some(Link::Connected)), asked, t);
+    assert_eq!(c.status(t).enabled(), Some(true));
+    assert_eq!(c.status(t).pending, None);
+    assert_eq!(step(&mut c, t + GRACE * 10), None, "explicit failure never silently retries");
+}
+
+#[test]
+fn preference_sleep_restart_and_external_readings_preserve_policy_boundaries() {
+    let t = Instant::now();
     let mut c = core(true, true, t);
     c.start_grace(t);
-    assert!(!failed(&mut c, t + GRACE, true));
+    c.set_auto(false, t + Duration::from_secs(179));
+    assert_eq!(step(&mut c, t + GRACE), None);
+    c.set_auto(true, t + GRACE);
     assert_eq!(step(&mut c, t + GRACE * 2 - Duration::from_secs(1)), None);
-    assert_eq!(step(&mut c, t + GRACE * 2), Some(false), "the off is tried again");
-    // Manual mode: the off after the last hold is retried after a grace and reported once.
-    let mut c = core(false, false, t);
-    let hold = c.hold();
-    assert_eq!(step(&mut c, t), Some(true));
-    c.release(hold, t);
-    assert!(!failed(&mut c, t, true));
-    assert_eq!(c.errors, ["Couldn't turn Wi-Fi off"]);
-    assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
-    assert!(!failed(&mut c, t + GRACE, true));
-    assert_eq!(c.errors.len(), 1, "the retry isn't reported again");
     assert_eq!(step(&mut c, t + GRACE * 2), Some(false));
+    let demand = c.hold();
+    step(&mut c, t);
+    c.set_auto(false, t);
+    c.apply((Some(false), Some(Link::Off)), t);
+    assert_eq!(step(&mut c, t), None, "policy Off prevents activation of existing demand");
+    c.set_auto(true, t);
+    assert_eq!(step(&mut c, t), Some(true));
+    let shutdown = c.begin_shutdown().unwrap();
+    c.sleep(t);
+    assert!(!c.finish_shutdown(shutdown), "sleep invalidates pending shutdown result");
+    assert!(!c.current(demand));
+    assert_eq!(step(&mut c, t), Some(false));
+    c.release(demand, t);
+    assert_eq!(step(&mut c, t + GRACE), None);
+    for auto in [false, true] {
+        let mut restarted = core(auto, true, t);
+        restarted.start_grace(t);
+        assert_eq!(step(&mut restarted, t + GRACE), auto.then_some(false));
+        restarted.apply((None, None), t);
+        assert_eq!(restarted.status(t).enabled(), None);
+        assert!(restarted.poll_due(t + Duration::from_secs(5)), "Unknown is re-probed without UI entry");
+    }
+    let mut kobo = core(false, true, t);
+    kobo.off_in_sleep = true;
+    kobo.sleep(t);
+    assert_eq!(step(&mut kobo, t), Some(false));
+    kobo.hold();
+    assert_eq!(step(&mut kobo, t), None, "new demand still obeys Automatic Off");
 }
 
 #[test]
-fn a_failed_reading_is_retried_and_the_switch_waiting_on_it_still_runs() {
-    let t = Instant::now();
-    let later = t + GRACE;
-    let unread = |c: &mut Core, now: Instant| c.apply((None, None), now);
-    // The off at sleep isn't forgotten.
-    let mut c = core(true, true, t);
-    unread(&mut c, t);
-    c.sleep(t);
-    c.tidy(t);
-    assert_eq!((c.target(t), c.poll_due(t)), (None, false));
-    assert!(c.poll_due(later), "read again");
-    c.apply((Some(true), Some(Link::Connected)), later);
-    c.tidy(later);
-    assert_eq!(step(&mut c, later), Some(false));
-    // A hold still turns Wi-Fi on.
-    unread(&mut c, t);
-    let _hold = c.hold();
-    assert_eq!(c.target(t), None);
-    assert!(c.poll_due(later), "read again");
-    c.apply((Some(false), Some(Link::Off)), later);
-    assert_eq!(step(&mut c, later), Some(true));
+fn requests_have_generation_owned_quiescence_and_existing_link_only_authority() {
+    let radio = FakeRadio::new(true);
+    let keeper = Keeper::new(radio.clone(), false);
+    let epoch = keeper.generation();
+    let first = keeper.request("existing connection", epoch, false).unwrap();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(keeper.confirmed_enabled(), Some(false));
+    assert!(radio.calls().is_empty());
+    let shutdown = keeper.begin_shutdown().unwrap();
+    assert!(first.cancelled());
+    assert!(keeper.request("racing new request", keeper.generation(), true).is_none());
+    assert!(!keeper.wait_quiescent(shutdown, Duration::ZERO));
+    drop(first);
+    assert!(keeper.wait_quiescent(shutdown, Duration::ZERO));
+    assert!(keeper.finish_shutdown(shutdown));
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert!(keeper.request("old retry", epoch, true).is_none());
+    assert!(keeper.request("new explicit request", keeper.generation(), true).is_some());
 }
 
 /// A radio for keeper tests here and for the features that hold Wi-Fi.
@@ -296,7 +275,7 @@ fn an_old_launcher_gets_no_automatic_mode() {
     let keeper = Keeper::new(radio.clone(), true).with_restore_marker(marker.clone()).without_auto();
     keeper.set_auto(true);
     assert!(!keeper.auto());
-    keeper.set_manual(true);
+    keeper.turn_on();
     assert!(keeper.wait_idle(Duration::from_secs(5)));
     assert_eq!(radio.calls(), ["wifi true"]);
     assert!(!marker.exists(), "nothing left for a later launch to apply");
@@ -327,8 +306,8 @@ fn leaving_waits_for_bluetooth_to_be_asked_back_not_for_it_to_be_back() {
     let (gate, rx) = mpsc::channel();
     *radio.restore_gate.lock().unwrap() = Some(rx);
     let keeper = Keeper::new(radio.clone(), true);
-    keeper.set_manual(true);
-    keeper.set_manual(false);
+    keeper.turn_on();
+    keeper.finish_shutdown(keeper.begin_shutdown().unwrap());
     radio.wait_for_call("bluetooth restoring");
     let started = Instant::now();
     keeper.shutdown();
@@ -343,26 +322,29 @@ fn a_hold_taken_while_an_off_restores_bluetooth_ends_with_wifi_on() {
     let (gate, rx) = mpsc::channel();
     *radio.restore_gate.lock().unwrap() = Some(rx);
     let keeper = Keeper::new(radio.clone(), true);
-    keeper.set_manual(true);
-    keeper.set_manual(false);
+    keeper.turn_on();
+    keeper.finish_shutdown(keeper.begin_shutdown().unwrap());
     radio.wait_for_call("bluetooth restoring");
     // No link yet, so the worker turning Wi-Fi on can't race this to On.
     radio.connects.store(false, Ordering::SeqCst);
     let hold = keeper.hold("lookup");
-    assert_eq!(keeper.status().state, Some(State::Connecting), "at once");
+    assert!(hold.wait_enabled(Duration::from_secs(5)).is_ok());
+    assert_eq!(keeper.status().state, Some(State::Connecting));
     assert_eq!(hold.wait_enabled(Duration::from_secs(5)), Ok(()), "not behind the restore");
     assert_eq!(radio.calls(), ["wifi false", "bluetooth restoring", "wifi true"]);
     // An off while Bluetooth is still coming back owes another restore after it.
     drop(hold);
-    keeper.set_manual(true);
-    keeper.set_manual(false);
+    keeper.turn_on();
+    assert!(keeper.begin_shutdown().is_none(), "airplane Off waits for the current Bluetooth restore owner");
+    gate.send(()).unwrap();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    keeper.finish_shutdown(keeper.begin_shutdown().unwrap());
     let offs = || radio.calls().iter().filter(|c| *c == "wifi false").count();
     let start = Instant::now();
     while offs() < 2 {
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", radio.calls());
         std::thread::sleep(Duration::from_millis(5));
     }
-    gate.send(()).unwrap();
     gate.send(()).unwrap();
     assert!(keeper.wait_idle(Duration::from_secs(5)));
     assert_eq!(radio.calls(), ["wifi false", "bluetooth restoring", "wifi true", "wifi false", "bluetooth restoring"]);
@@ -377,22 +359,22 @@ fn the_launch_state_is_noted_before_the_first_automatic_switch_and_forgotten_wit
     // Automatic mode off: switches leave no marker.
     let radio = Arc::new(on());
     let keeper = Keeper::new(radio.clone(), false).with_restore_marker(marker.clone());
-    keeper.set_manual(false);
+    keeper.finish_shutdown(keeper.begin_shutdown().unwrap());
     radio.wait_for_call("wifi false");
     assert!(keeper.wait_idle(Duration::from_secs(5)));
     assert!(!marker.exists());
     // Automatic mode: the state from before the first switch.
     let radio = Arc::new(on());
     let keeper = Keeper::new(radio.clone(), true).with_restore_marker(marker.clone());
-    keeper.set_manual(true);
-    keeper.set_manual(false);
+    keeper.turn_on();
+    keeper.finish_shutdown(keeper.begin_shutdown().unwrap());
     radio.wait_for_call("wifi false");
     assert!(keeper.wait_idle(Duration::from_secs(5)));
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "1 1\n");
     // A restart in the same launcher session keeps the first one.
     let radio = Arc::new(FakeRadio::default());
     let keeper = Keeper::new(radio.clone(), true).with_restore_marker(marker.clone());
-    keeper.set_manual(true);
+    keeper.turn_on();
     radio.wait_for_call("wifi true");
     assert!(keeper.wait_idle(Duration::from_secs(5)));
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "1 1\n");
@@ -459,4 +441,83 @@ fn describes_the_link_without_naming_the_network_or_access_point() {
     assert_eq!(on_eth0, fallback);
     assert_eq!(super::describe_link(&lower, "", wireless, "eth0"), Some(fallback.replace(", signal -48 dBm", "")));
     assert_eq!(super::describe_link("", "", "", "wlan0"), None);
+}
+
+#[test]
+fn dependency_abort_cannot_be_bypassed_by_fresh_idle_policy_or_read_glitches() {
+    let t = Instant::now();
+    let mut c = core(true, true, t);
+    let id = c.begin_shutdown().unwrap();
+    c.abort_shutdown(id, "Required stop unconfirmed");
+    let fresh = c.hold();
+    c.release(fresh, t);
+    assert_eq!(step(&mut c, t + GRACE), None, "a new lookup cannot bypass failed dependency stop");
+    c.set_auto(false, t);
+    c.set_auto(true, t);
+    assert_eq!(step(&mut c, t + GRACE), None);
+    c.sleep(t);
+    let invalid = c.hold();
+    assert_eq!(step(&mut c, t), Some(false), "invalid passive hold cannot erase sleep Off");
+    c.release(invalid, t);
+    c.resume();
+    assert_eq!(step(&mut c, t), None);
+    let id = c.begin_shutdown().unwrap();
+    c.finish_shutdown(id);
+    assert_eq!(step(&mut c, t), Some(false), "a new acknowledged shutdown clears the availability fence");
+
+    let mut c = core(true, true, t);
+    c.direct(true, t);
+    c.apply((None, None), t + Duration::from_secs(179));
+    c.apply((Some(true), Some(Link::Connected)), t + GRACE);
+    assert_eq!(step(&mut c, t + GRACE), Some(false), "Unknown recovery preserves original monotonic deadline");
+}
+
+#[test]
+fn transfer_restoration_debt_waits_for_other_requests_and_survives_only_sleep_cancellation() {
+    for boundary in ["overlap", "sleep", "new direct intent"] {
+        let radio = FakeRadio::new(true);
+        let keeper = Keeper::new(radio.clone(), false);
+        let transfer = keeper.transfer_request(keeper.generation()).unwrap();
+        assert_eq!(transfer.wait_enabled(Duration::from_secs(5)), Ok(()));
+        let other = keeper.request("existing-link request", keeper.generation(), false).unwrap();
+        if boundary == "sleep" {
+            keeper.sleep();
+        }
+        if boundary == "new direct intent" {
+            assert!(keeper.turn_on());
+        }
+        drop(transfer);
+        if boundary == "overlap" {
+            assert!(keeper.wait_idle(Duration::from_secs(5)));
+            assert_eq!(keeper.confirmed_enabled(), Some(true));
+        }
+        drop(other);
+        assert!(keeper.wait_idle(Duration::from_secs(5)));
+        assert_eq!(keeper.confirmed_enabled(), Some(boundary == "new direct intent"), "{boundary}");
+    }
+}
+
+#[test]
+fn wifi_worker_failure_resolves_unsent_pending_and_permits_explicit_retry() {
+    let t = Instant::now();
+    let mut c = core(true, false, t);
+    c.direct(true, t);
+    assert_eq!(c.status(t).pending, Some(true));
+    c.worker_failed();
+    assert_eq!(c.status(t).pending, None);
+    assert_eq!(c.status(t).enabled(), Some(false));
+    assert_eq!(c.errors, ["Wi-Fi worker unavailable"]);
+    c.direct(true, t);
+    assert_eq!(step(&mut c, t), Some(true));
+    for ready in [false, true] {
+        let id = c.begin_shutdown().unwrap();
+        if ready {
+            assert!(c.finish_shutdown(id));
+        }
+        c.worker_failed();
+        assert_eq!(c.status(t).pending, None);
+        assert!(!c.finish_shutdown(id));
+        assert!(c.begin_shutdown().is_some());
+        c.worker_failed();
+    }
 }

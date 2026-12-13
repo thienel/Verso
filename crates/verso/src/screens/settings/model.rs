@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use crate::geom::Rect;
-use crate::gfx::TextRenderer;
+use crate::gfx::{Icon, TextRenderer};
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -57,6 +57,8 @@ pub(super) struct Row {
     pub(super) variants: Vec<String>,
     pub(super) enabled: bool,
     pub(super) compact: bool,
+    /// Shared Connections row geometry, optional for other Settings owners.
+    pub(super) service_icon: Option<Icon>,
     pub(super) value_override: Option<String>,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
@@ -103,6 +105,7 @@ impl Row {
             variants: Vec::new(),
             enabled: true,
             compact: false,
+            service_icon: None,
             value_override: None,
             search: None,
             keywords: &[],
@@ -125,6 +128,11 @@ impl Row {
 
     pub(super) fn button(id: RowId, label: &str, kind: ButtonKind) -> Self {
         Self::new(id, label, Kind::Button { kind })
+    }
+
+    pub(super) fn service_icon(mut self, icon: Icon) -> Self {
+        self.service_icon = Some(icon);
+        self
     }
 
     pub(super) fn compact(mut self) -> Self {

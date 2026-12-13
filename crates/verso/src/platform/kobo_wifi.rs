@@ -114,8 +114,17 @@ pub fn link(present: bool, operstate: Option<&str>, address: bool) -> Link {
 }
 
 /// Whether an interface's sysfs `flags` (`0x1003`) have `IFF_UP`.
+#[cfg(test)]
 pub fn interface_up(flags: Option<&str>) -> bool {
-    flags.and_then(|f| u32::from_str_radix(f.trim().trim_start_matches("0x"), 16).ok()).is_some_and(|f| f & 1 != 0)
+    flags.is_some_and(|flags| confirmed_interface_up(flags) == Ok(true))
+}
+
+/// A failed or malformed sysfs read is Unknown, never confirmation of Off.
+/// The optional legacy helper is retained for non-authoritative diagnostics.
+pub fn confirmed_interface_up(flags: &str) -> Result<bool, &'static str> {
+    u32::from_str_radix(flags.trim().trim_start_matches("0x"), 16)
+        .map(|flags| flags & 1 != 0)
+        .map_err(|_| "Couldn't read Wi-Fi interface flags")
 }
 
 /// Whether /proc/mounts has a devpts at /dev/pts, which SSH sessions need
@@ -195,7 +204,11 @@ mod tests {
         // On needs the interface up: MediaTek's stays after wifi-off.sh takes it down.
         assert!(interface_up(Some("0x1003\n")));
         assert!(!interface_up(Some("0x1002\n")), "down");
-        assert!(!interface_up(None) && !interface_up(Some("")), "unreadable");
+        assert!(!interface_up(None) && !interface_up(Some("")), "legacy diagnostic helper");
+        assert_eq!(confirmed_interface_up("0x1003\n"), Ok(true));
+        assert_eq!(confirmed_interface_up("0x1002\n"), Ok(false));
+        assert!(confirmed_interface_up("").is_err(), "unreadable is not confirmed Off");
+        assert!(confirmed_interface_up("not-hex").is_err());
     }
 
     #[test]

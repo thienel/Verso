@@ -14,7 +14,7 @@ mod keeper;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, State, Wait};
+pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, ServiceRegistration, State, Wait};
 
 use crate::lock::MutexExt;
 use anyhow::Result;
@@ -338,7 +338,12 @@ mod imp {
             // after turning off can still return 1 (measured). Wait until it
             // reports the requested state so the caller's read is current.
             let deadline = Instant::now() + SETTLE_TIMEOUT;
-            while enabled().ok() != Some(on) && Instant::now() < deadline {
+            loop {
+                let actual = enabled().context("confirming Wi-Fi after switch")?;
+                if actual == on {
+                    break;
+                }
+                ensure!(Instant::now() < deadline, "Wi-Fi did not confirm the requested radio state");
                 std::thread::sleep(SETTLE_POLL);
             }
         }
@@ -390,24 +395,28 @@ mod imp {
     /// Wi-Fi is on: the interface exists and is up. `wifi-off.sh` takes it
     /// down on every module, while MediaTek's may stay (its module stays
     /// loaded), and that must read as off for the keeper to turn it on.
-    fn on() -> bool {
-        let flags = std::fs::read_to_string(Path::new("/sys/class/net").join(interface()).join("flags")).ok();
-        present() && kobo_wifi::interface_up(flags.as_deref())
+    fn on() -> Result<bool> {
+        let flags = Path::new("/sys/class/net").join(interface()).join("flags");
+        match std::fs::read_to_string(&flags) {
+            Ok(flags) => kobo_wifi::confirmed_interface_up(&flags).map_err(anyhow::Error::msg),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !present() => Ok(false),
+            Err(error) => Err(error).context("reading Wi-Fi interface flags"),
+        }
     }
 
     pub fn enabled() -> Result<bool> {
-        Ok(on())
+        on()
     }
 
     /// No airplane mode: both are whether Wi-Fi is on.
     pub fn switches() -> Result<(bool, bool)> {
-        let on = on();
+        let on = on()?;
         Ok((on, on))
     }
 
     pub fn link() -> Result<Link> {
         let operstate = std::fs::read_to_string(Path::new("/sys/class/net").join(interface()).join("operstate")).ok();
-        Ok(kobo_wifi::link(on(), operstate.as_deref(), super::address().is_some()))
+        Ok(kobo_wifi::link(on()?, operstate.as_deref(), super::address().is_some()))
     }
 
     pub fn set_enabled(on: bool) -> Result<()> {
@@ -417,7 +426,9 @@ mod imp {
         if !on && !present() {
             return Ok(());
         }
-        run(on)
+        run(on)?;
+        anyhow::ensure!(enabled()? == on, "Wi-Fi did not confirm the requested radio state");
+        Ok(())
     }
 
     pub fn off_now() {

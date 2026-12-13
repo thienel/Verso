@@ -21,6 +21,9 @@ pub const SSH_HOLD: &str = "the SSH server";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub running: bool,
+    /// False if private PID/process ownership cannot be established. Unknown is
+    /// never a confirmed stopped server or permission to start another one.
+    pub known: bool,
     /// Why the server can't be started, if it can't.
     pub unavailable: Option<&'static str>,
     /// This device's address on the local network, if it has one.
@@ -34,7 +37,7 @@ pub fn status() -> Status {
     imp::status()
 }
 
-/// Whether a server runs (ours or KOReader's). A pidfile read: cheap.
+/// Whether the fork-owned server is known running. A private pidfile read.
 pub fn running() -> bool {
     imp::running()
 }
@@ -51,7 +54,7 @@ pub fn stop() -> Result<()> {
 }
 
 /// Advertises a server that's already running (left on when Verso last
-/// exited, or started by KOReader) under `hostname`, unless that's already
+/// exited) under `hostname`, unless that's already
 /// happening. Our server left on an older binary (after an update or a
 /// deploy) is restarted on the new one, in the background. Call at startup.
 pub fn advertise(hostname: &str) {
@@ -91,17 +94,33 @@ fn local_address() -> Option<String> {
     super::wifi::address().map(|ip| ip.to_string())
 }
 
+/// State and start-time identity from Linux procfs; comm may contain spaces or
+/// parentheses, so fields begin after the final closing parenthesis.
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+fn process_state(stat: &str) -> Result<(char, u64)> {
+    let (_, fields) = stat.rsplit_once(')').ok_or_else(|| anyhow::anyhow!("Invalid SSH process identity"))?;
+    let mut fields = fields.split_ascii_whitespace();
+    let state = fields
+        .next()
+        .and_then(|field| field.chars().next())
+        .ok_or_else(|| anyhow::anyhow!("Invalid SSH process state"))?;
+    let started = fields.nth(18).ok_or_else(|| anyhow::anyhow!("Missing SSH process start time"))?.parse()?;
+    Ok((state, started))
+}
+
 #[cfg(any(feature = "kindle", feature = "kobo"))]
 mod imp {
     use super::super::process::{alive, runs_replaced, spawn_detached, wait_until};
     use super::super::{firewall, mdns};
-    use super::{PORT, Status, local_address};
+    use super::{PORT, Status, local_address, process_state};
+    use crate::lock::MutexExt;
     use anyhow::{Context, Result, bail};
     use std::fs;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::time::Duration;
 
     /// The Settings row's reasons, with Verso's folder as people see it
@@ -147,22 +166,33 @@ mod imp {
     /// running: a probe in that gap would drop the server's Wi-Fi hold, and
     /// nothing would take it again.
     static RESTARTING: AtomicBool = AtomicBool::new(false);
+    // Serializes all native ownership changes, including startup advertisement's
+    // background restart. Stop invalidates queued restarts before waiting here.
+    static LIFECYCLE: Mutex<()> = Mutex::new(());
+    static RESTART_EPOCH: AtomicU64 = AtomicU64::new(0);
 
     pub fn running() -> bool {
         RESTARTING.load(Ordering::SeqCst) || running_pid().is_some()
     }
 
     pub fn status() -> Status {
-        let running = running();
+        let state = owned_state();
+        let running = RESTARTING.load(Ordering::SeqCst) || state.as_ref().copied().unwrap_or(false);
         Status {
             running,
-            unavailable: unavailable(),
+            known: state.is_ok(),
+            unavailable: if state.is_err() { Some("SSH process ownership unknown") } else { unavailable() },
             address: local_address(),
             hostname: if running { mdns::hostname() } else { None },
         }
     }
 
     pub fn advertise(hostname: &str) {
+        let _owner = LIFECYCLE.lock_unpoisoned();
+        advertise_owned(hostname);
+    }
+
+    fn advertise_owned(hostname: &str) {
         let Some(pid) = running_pid() else { return };
         if !runs_replaced(pid, &binary().to_string_lossy()) {
             mdns::ensure(hostname, pid, "vrd-dropbear");
@@ -171,12 +201,21 @@ mod imp {
         // Takes a few seconds (the name is claimed again); not on the UI thread.
         let hostname = hostname.to_owned();
         // Before the thread: the caller reads `running` right after this.
-        RESTARTING.store(true, Ordering::SeqCst);
+        if RESTARTING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let epoch = RESTART_EPOCH.load(Ordering::SeqCst);
         let spawned = std::thread::Builder::new().name("ssh-restart".into()).spawn(move || {
-            if let Err(e) = restart(pid, &hostname) {
+            let _owner = LIFECYCLE.lock_unpoisoned();
+            if RESTART_EPOCH.load(Ordering::SeqCst) == epoch
+                && running_pid() == Some(pid)
+                && let Err(e) = restart(pid, &hostname)
+            {
                 log::warn!("SSH: restarting the server on its new binary: {e:#}");
             }
-            RESTARTING.store(false, Ordering::SeqCst);
+            if RESTART_EPOCH.load(Ordering::SeqCst) == epoch {
+                RESTARTING.store(false, Ordering::SeqCst);
+            }
         });
         if let Err(e) = spawned {
             RESTARTING.store(false, Ordering::SeqCst);
@@ -197,7 +236,7 @@ mod imp {
         }
         let _ = fs::remove_file(PIDFILE);
         mdns::wait_stopped();
-        start(hostname)
+        start_owned(hostname)
     }
 
     fn unavailable() -> Option<&'static str> {
@@ -220,15 +259,40 @@ mod imp {
     /// The server's PID only when both comm and executable prove fork ownership.
     fn running_pid() -> Option<i32> {
         let pid: i32 = fs::read_to_string(PIDFILE).ok()?.trim().parse().ok()?;
-        let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-        let exe = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        owned_pid(pid).then_some(pid)
+    }
+
+    fn owned_state() -> Result<bool> {
+        let raw = match fs::read_to_string(PIDFILE) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error).context("Could not read SSH PID ownership"),
+        };
+        let pid: i32 = raw.trim().parse().context("Could not establish SSH PID ownership")?;
+        anyhow::ensure!(pid > 1, "Invalid SSH PID ownership");
+        if !alive(pid) {
+            return Ok(false);
+        }
+        anyhow::ensure!(owned_pid(pid), "Could not establish SSH process ownership");
+        Ok(true)
+    }
+
+    fn owned_pid(pid: i32) -> bool {
+        let Ok(comm) = fs::read_to_string(format!("/proc/{pid}/comm")) else { return false };
+        let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) else { return false };
         let ours = exe == binary() || runs_replaced(pid, &binary().to_string_lossy());
-        (pid > 1 && comm.trim() == "vrd-dropbear" && ours).then_some(pid)
+        pid > 1 && comm.trim() == "vrd-dropbear" && ours
     }
 
     pub fn start(hostname: &str) -> Result<()> {
+        let _owner = LIFECYCLE.lock_unpoisoned();
+        start_owned(hostname)
+    }
+
+    fn start_owned(hostname: &str) -> Result<()> {
+        owned_state()?;
         if running_pid().is_some() {
-            advertise(hostname);
+            advertise_owned(hostname);
             return Ok(());
         }
         if let Some(reason) = unavailable() {
@@ -317,29 +381,128 @@ mod imp {
         }
     }
 
+    /// Freeze only our proven listener while collecting its session children.
+    /// This closes the accept/fork race between enumeration and termination.
+    /// Every error resumes a surviving listener; no partial stop fabricates success.
+    fn stop_listener_and_sessions(pid: i32) -> Result<()> {
+        let listener = Process::read(pid).context("reading SSH listener identity")?;
+        listener.signal(libc::SIGSTOP)?;
+        let stopped = wait_until(Duration::from_secs(2), || listener.quiescent() || listener.stopped());
+        let result = (|| {
+            anyhow::ensure!(stopped, "SSH listener did not pause for shutdown");
+            let children = if listener.quiescent() {
+                Vec::new()
+            } else {
+                let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+                    .context("reading SSH session ownership")?;
+                let mut sessions = Vec::new();
+                for child in children.split_ascii_whitespace() {
+                    let child: i32 = child.parse().context("reading SSH session PID")?;
+                    match Process::read(child) {
+                        Ok(process) => {
+                            if process.quiescent() {
+                                continue;
+                            }
+                            anyhow::ensure!(owned_pid(child), "Could not establish SSH session ownership");
+                            sessions.push(process);
+                        }
+                        Err(_) if !alive(child) => {}
+                        Err(error) => return Err(error).context("reading SSH session identity"),
+                    }
+                }
+                sessions
+            };
+            for session in &children {
+                session.signal(libc::SIGTERM)?;
+            }
+            // A paused listener cannot reap children, so zombies are correctly
+            // acknowledged as quiescent (they cannot dispatch network work).
+            anyhow::ensure!(
+                wait_until(Duration::from_secs(2), || children.iter().all(Process::quiescent)),
+                "SSH sessions did not stop"
+            );
+            listener.signal(libc::SIGTERM)?;
+            listener.signal(libc::SIGCONT)?;
+            anyhow::ensure!(wait_until(Duration::from_secs(2), || listener.quiescent()), "dropbear didn't stop");
+            Ok(())
+        })();
+        if !listener.quiescent() {
+            let _ = listener.signal(libc::SIGCONT);
+        }
+        result
+    }
+
+    /// Linux start time fences PID reuse. The ownership check also requires the
+    /// fork's exact current/deleted/previous executable and short process name.
+    struct Process {
+        pid: i32,
+        started: u64,
+    }
+
+    impl Process {
+        fn read(pid: i32) -> Result<Self> {
+            let (_, started) = process_state(&fs::read_to_string(format!("/proc/{pid}/stat"))?)?;
+            Ok(Self { pid, started })
+        }
+
+        fn state(&self) -> Option<char> {
+            let stat = fs::read_to_string(format!("/proc/{}/stat", self.pid)).ok()?;
+            let (state, started) = process_state(&stat).ok()?;
+            (started == self.started).then_some(state)
+        }
+
+        fn quiescent(&self) -> bool {
+            matches!(self.state(), Some('Z' | 'X')) || !alive(self.pid)
+        }
+
+        fn stopped(&self) -> bool {
+            matches!(self.state(), Some('T' | 't'))
+        }
+
+        fn signal(&self, signal: i32) -> Result<()> {
+            if self.quiescent() {
+                return Ok(());
+            }
+            anyhow::ensure!(self.state().is_some() && owned_pid(self.pid), "SSH process ownership changed");
+            // SAFETY: only the private listener/session whose executable and
+            // start time were checked above is signalled. Linux pidfd validation
+            // remains a physical gate for the check-to-signal race.
+            let result = unsafe { libc::kill(self.pid, signal) };
+            if result != 0 && !self.quiescent() {
+                return Err(std::io::Error::last_os_error()).context("signalling owned SSH process");
+            }
+            Ok(())
+        }
+    }
+
     pub fn stop() -> Result<()> {
+        RESTART_EPOCH.fetch_add(1, Ordering::SeqCst);
+        let _owner = LIFECYCLE.lock_unpoisoned();
+        // A queued restart is fenced; a running restart has completed before
+        // this lock was acquired. It can no longer start after our acknowledgement.
+        RESTARTING.store(false, Ordering::SeqCst);
         let Some(pid) = running_pid() else {
+            match fs::read_to_string(PIDFILE) {
+                Ok(raw) => {
+                    let pid: i32 = raw.trim().parse().context("Could not establish SSH PID ownership")?;
+                    anyhow::ensure!(pid > 1 && !alive(pid), "Could not confirm owned SSH server stopped");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error).context("Could not read SSH PID ownership"),
+            }
             let _ = fs::remove_file(PIDFILE);
             let _ = fs::remove_dir_all(RUN_DIR);
             firewall::set(PORT, false);
             mdns::wait_stopped();
+            anyhow::ensure!(verso_mdns::running_pid().is_none(), "SSH name responder didn't stop");
             return Ok(());
         };
-        // Like KOReader: end open sessions (the server's children), then the server.
-        let _ = Command::new("pkill")
-            .args(["-TERM", "-P", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        // SAFETY: plain kill(2) on a PID we just checked is dropbear.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-        if !wait_until(Duration::from_secs(2), || !alive(pid)) {
-            bail!("dropbear didn't stop");
-        }
+        stop_listener_and_sessions(pid)?;
         let _ = fs::remove_file(PIDFILE);
         let _ = fs::remove_dir_all(RUN_DIR);
         firewall::set(PORT, false);
         mdns::wait_stopped();
+        anyhow::ensure!(verso_mdns::running_pid().is_none(), "SSH name responder didn't stop");
         log::info!("SSH server stopped");
         Ok(())
     }
@@ -362,7 +525,7 @@ mod imp {
         let running = RUNNING.load(Ordering::Relaxed);
         let address = super::super::wifi::enabled().unwrap_or(false).then(|| "192.168.1.42".to_owned());
         let hostname = (running && address.is_some()).then(|| verso_mdns::DEFAULT_LABEL.to_owned());
-        Status { running, unavailable: None, address, hostname }
+        Status { running, known: true, unavailable: None, address, hostname }
     }
 
     pub fn start(_hostname: &str) -> Result<()> {
@@ -382,6 +545,14 @@ mod imp {
 mod tests {
     use super::import_koreader_keys;
     use std::fs;
+
+    #[test]
+    fn process_identity_uses_start_time_and_handles_parentheses_in_comm() {
+        let stat = "42 (vrd-dropbear (session)) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 991 0";
+        assert_eq!(super::process_state(stat).unwrap(), ('S', 991));
+        assert!(super::process_state("invalid").is_err());
+        assert!(super::process_state("42 (server) T 1").is_err());
+    }
 
     #[test]
     fn import_koreader_keys_writes_atomically_and_preserves_existing() {

@@ -77,6 +77,7 @@ pub enum Phase {
     /// Still not connected after NETWORK_WAIT: Try again.
     NoNetwork,
     Ready,
+    Stopping(Stop),
     Stopped(Stop),
     Failed(Failure),
 }
@@ -85,6 +86,8 @@ pub enum Phase {
 pub enum Stop {
     Idle,
     Slept,
+    RadioOff,
+    Done,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +95,7 @@ pub enum Failure {
     Wifi,
     PortInUse,
     Server,
+    Shutdown,
 }
 
 /// A line in the screen's activity list, newest first.
@@ -145,6 +149,7 @@ pub struct Session {
     library: LibraryWorker,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    _connectivity: Arc<wifi::ServiceRegistration>,
     waker: Waker,
     /// The name to advertise (`Settings::hostname`).
     label: String,
@@ -178,10 +183,10 @@ struct State {
     revision: u64,
     stop: bool,
     retry: bool,
+    quiescent: bool,
+    cleanup_error: Option<&'static str>,
     api: Option<Arc<Api>>,
     running: Running,
-    /// Holds Wi-Fi on from the session's start until the screen closes.
-    wifi: Option<wifi::Hold>,
 }
 
 struct SessionActivity {
@@ -256,6 +261,7 @@ impl Session {
         label: String,
         developer: bool,
     ) -> Self {
+        let generation = device.wifi.generation(); // Capture at explicit intent, before owner setup/dispatch.
         let initial_activity: Vec<(u64, Activity)> =
             device.activity.iter().cloned().enumerate().map(|(i, a)| (i as u64 + 1, a)).collect();
         let next_activity_id = initial_activity.len() as u64;
@@ -270,19 +276,49 @@ impl Session {
                 revision: 0,
                 stop: false,
                 retry: false,
+                quiescent: true,
+                cleanup_error: None,
                 api: None,
                 running: Running::default(),
-                wifi: None,
             }),
             wake: Condvar::new(),
             battery: Mutex::new(None),
         });
+        let weak = Arc::downgrade(&shared);
+        let stop_waker = waker.clone();
+        let registration = device.wifi.register_service(
+            "Wi-Fi transfer",
+            Arc::new(move || {
+                let Some(shared) = weak.upgrade() else {
+                    anyhow::bail!("Transfer cleanup owner unavailable");
+                };
+                let mut state = shared.lock();
+                state.stop = true;
+                state.retry = false;
+                state.address = None;
+                state.hostname = None;
+                state.phase =
+                    if state.quiescent { Phase::Stopped(Stop::RadioOff) } else { Phase::Stopping(Stop::RadioOff) };
+                state.revision += 1;
+                shared.wake.notify_all();
+                stop_waker.wake();
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !state.quiescent {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    anyhow::ensure!(!remaining.is_zero(), "Session cleanup not acknowledged");
+                    state = shared.wake.wait_timeout(state, remaining).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                anyhow::ensure!(state.cleanup_error.is_none(), "{}", state.cleanup_error.unwrap_or_default());
+                Ok(())
+            }),
+        );
         let mut session = Self {
             device,
             store,
             library,
             shared,
             thread: None,
+            _connectivity: Arc::new(registration),
             waker,
             label,
             developer,
@@ -290,11 +326,26 @@ impl Session {
             dictionaries_changed: Arc::new(AtomicBool::new(false)),
             library_changed: Arc::new(AtomicBool::new(false)),
         };
-        session.spawn();
+        session.spawn(generation);
         session
     }
 
-    fn spawn(&mut self) {
+    fn spawn(&mut self, generation: u64) {
+        {
+            let mut state = self.shared.lock();
+            if !state.quiescent || state.cleanup_error.is_some() || state.running.responder.is_some() {
+                state.phase = Phase::Failed(Failure::Shutdown);
+                state.revision += 1;
+                return;
+            }
+        }
+        let request = self.device.wifi.transfer_request(generation);
+        if request.is_none() {
+            let mut state = self.shared.lock();
+            state.phase = Phase::Stopped(Stop::RadioOff);
+            state.revision += 1;
+            return;
+        }
         let code = match &self.device.code {
             Some(code) => code.clone(),
             None => loop {
@@ -311,33 +362,60 @@ impl Session {
             let mut state = self.shared.lock();
             state.stop = false;
             state.retry = false;
+            state.quiescent = false;
+            state.cleanup_error = None;
             state.phase = Phase::Starting;
             state.revision += 1;
             state.api = Some(api);
             if let Some(phase) = self.device.forced {
                 // Simulator captures of states that are hard to reach.
                 state.phase = phase;
+                state.quiescent = true;
                 return;
             }
         }
         let (device, shared, waker, label) =
             (self.device.clone(), self.shared.clone(), self.waker.clone(), self.label.clone());
+        let registration = self._connectivity.clone();
         let data = self.store.root();
         let thread = std::thread::Builder::new().name("transfer".into()).spawn(move || {
             // Off the UI thread: scans of Verso's data folder.
             books::sweep_scratch(&data);
             dictionaries::sweep_staging(&data);
-            run(&device, &shared, &waker, &label);
+            let request = request.expect("request accepted before dispatch");
+            run(&device, &shared, &waker, &label, &request);
             // Given back here, not by `stop` on the UI thread: stopping the
             // server joins its connections, and the firewall and responder
             // run commands.
             release(&device, &shared);
+            if shared.lock().cleanup_error.is_some() {
+                registration.mark_failed();
+                device.wifi.service_failure("Wi-Fi transfer cleanup unconfirmed");
+            }
+            drop(request); // Socket workers and cleanup have actually returned.
+            {
+                let mut state = shared.lock();
+                state.quiescent = true;
+                if state.cleanup_error.is_some() {
+                    state.phase = Phase::Failed(Failure::Shutdown);
+                } else if let Phase::Stopping(why) = state.phase {
+                    state.phase = Phase::Stopped(why);
+                }
+                state.address = None;
+                state.hostname = None;
+                state.revision += 1;
+            }
+            shared.wake.notify_all();
+            waker.wake();
         });
         match thread {
             Ok(thread) => self.thread = Some(thread),
             Err(e) => {
                 log::error!("Wi-Fi transfer: starting its thread: {e}");
-                self.shared.lock().phase = Phase::Failed(Failure::Server);
+                let mut state = self.shared.lock();
+                state.phase = Phase::Failed(Failure::Server);
+                state.quiescent = true;
+                self.shared.wake.notify_all();
             }
         }
     }
@@ -416,11 +494,12 @@ impl Session {
 
     pub fn snapshot(&self) -> Snapshot {
         let state = self.shared.lock();
-        let code = state.api.as_ref().map(|api| api.code().0).unwrap_or_default();
+        let serving = matches!(state.phase, Phase::Ready | Phase::Waiting | Phase::NoNetwork);
+        let code = if serving { state.api.as_ref().map(|api| api.code().0).unwrap_or_default() } else { String::new() };
         Snapshot {
             phase: state.phase,
-            address: state.address,
-            hostname: state.hostname.clone(),
+            address: serving.then_some(state.address).flatten(),
+            hostname: if serving { state.hostname.clone() } else { None },
             port: self.device.display_port.unwrap_or(self.device.listen.port()),
             code,
             activity: state.activity.iter().map(|(_, a)| a.clone()).collect(),
@@ -461,9 +540,62 @@ impl Session {
     }
 
     /// Starts again after a stop or a failure, with a new code.
-    pub fn restart(&mut self) {
-        self.halt();
-        self.spawn();
+    pub fn restart(&mut self) -> bool {
+        let generation = self.device.wifi.generation();
+        if !self.close() {
+            self.retry_cleanup();
+            return false;
+        }
+        self.spawn(generation);
+        true
+    }
+
+    pub fn quiescent(&self) -> bool {
+        self.shared.lock().quiescent
+    }
+
+    /// Explicit cleanup retry retains the original responder PID and runs off UI.
+    pub fn retry_cleanup(&mut self) {
+        if !self.quiescent() || self.shared.lock().cleanup_error.is_none() {
+            return;
+        }
+        if let Some(thread) = self.thread.take() {
+            if !thread.is_finished() {
+                self.thread = Some(thread);
+                return;
+            }
+            let _ = thread.join();
+        }
+        {
+            let mut state = self.shared.lock();
+            state.quiescent = false;
+            state.phase = Phase::Stopping(Stop::Done);
+            state.revision += 1;
+        }
+        let (device, shared, waker, registration) =
+            (self.device.clone(), self.shared.clone(), self.waker.clone(), self._connectivity.clone());
+        match std::thread::Builder::new().name("transfer-cleanup".into()).spawn(move || {
+            release(&device, &shared);
+            let mut state = shared.lock();
+            state.quiescent = true;
+            state.phase = if state.cleanup_error.is_some() {
+                registration.mark_failed();
+                Phase::Failed(Failure::Shutdown)
+            } else {
+                registration.mark_resolved();
+                Phase::Stopped(Stop::Done)
+            };
+            state.revision += 1;
+            drop(state);
+            shared.wake.notify_all();
+            waker.wake();
+        }) {
+            Ok(thread) => self.thread = Some(thread),
+            Err(error) => {
+                log::warn!("Transfer cleanup worker: {error}");
+                self.shared.lock().quiescent = true;
+            }
+        }
     }
 
     /// When the idle stop is due: IDLE after the last request ended. None
@@ -486,27 +618,26 @@ impl Session {
         state.stop = true;
         self.shared.wake.notify_all();
         // A failure while the thread ends still shows as one.
-        if !matches!(state.phase, Phase::Stopped(_) | Phase::Failed(_)) {
+        if !matches!(state.phase, Phase::Stopping(_) | Phase::Stopped(_) | Phase::Failed(_)) {
             log::info!("Wi-Fi transfer: stopped ({why:?})");
-            state.phase = Phase::Stopped(why);
+            state.phase = if state.quiescent { Phase::Stopped(why) } else { Phase::Stopping(why) };
             state.revision += 1;
         }
     }
 
-    /// Ends the session: everything given back, and the Wi-Fi hold dropped.
-    pub fn close(&mut self) {
-        self.halt();
-        drop(self.shared.lock().wifi.take());
-    }
-
-    /// Stops the session's thread and gives back what it holds.
-    fn halt(&mut self) {
-        self.shared.lock().stop = true;
-        self.shared.wake.notify_all();
+    /// Requests close without blocking the UI. A true result is actual cleanup
+    /// acknowledgement; only an already-finished thread is joined here.
+    pub fn close(&mut self) -> bool {
+        self.stop(Stop::Done);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            if !thread.is_finished() {
+                self.thread = Some(thread);
+            } else {
+                let _ = thread.join();
+            }
         }
-        release(&self.device, &self.shared);
+        let state = self.shared.lock();
+        state.quiescent && state.cleanup_error.is_none()
     }
 
     /// Adds a line to the activity list (newest first) and redraws.
@@ -531,7 +662,7 @@ impl Drop for Session {
 
 impl Running {
     /// Gives everything back, newest first: the server, the port, the name.
-    fn release(mut self, device: &Device) {
+    fn release(mut self, device: &Device) -> Self {
         if let Some(mut server) = self.server.take() {
             server.stop();
         }
@@ -542,9 +673,13 @@ impl Running {
             (device.firewall)(false);
             remove_marker(&device.markers, FIREWALL_MARKER);
         }
-        if let Some(pid) = self.responder.take() {
+        if let Some(pid) = self.responder {
             (device.stop_responder)(pid);
+            if !(device.responder_alive)(pid) {
+                self.responder = None;
+            }
         }
+        self
     }
 }
 
@@ -555,7 +690,12 @@ fn release(device: &Device, shared: &Shared) {
         let mut state = shared.lock();
         (std::mem::take(&mut state.running), state.api.clone())
     };
-    running.release(device);
+    let remaining = running.release(device);
+    {
+        let mut state = shared.lock();
+        state.cleanup_error = remaining.responder.map(|_| "Transfer responder stop unconfirmed");
+        state.running = remaining;
+    }
     if let Some(api) = api {
         api.cleanup_batches();
     }
@@ -603,30 +743,34 @@ fn status(device: &Device, shared: &Weak<Shared>, developer: bool, store: &Store
 
 /// The session's thread: starts everything, then follows the address until
 /// told to stop.
-fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
-    let stopping = || shared.lock().stop;
+fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str, hold: &wifi::Hold) {
+    let stopping = || shared.lock().stop || hold.cancelled();
     let fail = |failure: Failure| {
         let running = {
             let mut state = shared.lock();
             // A stop meanwhile (sleep, Done) shows as that stop.
-            if !matches!(state.phase, Phase::Stopped(_)) {
+            if !matches!(state.phase, Phase::Stopping(_) | Phase::Stopped(_)) {
                 state.phase = Phase::Failed(failure);
                 state.revision += 1;
             }
             std::mem::take(&mut state.running)
         };
-        running.release(device);
+        let remaining = running.release(device);
+        let mut state = shared.lock();
+        state.cleanup_error = remaining.responder.map(|_| "Transfer responder stop unconfirmed");
+        state.running = remaining;
+        drop(state);
         waker.wake();
     };
 
     // Kept from here until the screen closes, also after a failure once Wi-Fi
     // is on. A stop while Wi-Fi is still turning on, or Wi-Fi that didn't
     // come on, lets go of it.
-    let hold = device.wifi.hold("Wi-Fi transfer");
     let started = Instant::now();
     let enabled = loop {
         match hold.wait_enabled(WIFI_POLL) {
             Ok(()) => break true,
+            Err(wifi::Wait::Cancelled) => return,
             Err(wifi::Wait::Failed) => break false,
             Err(wifi::Wait::TimedOut) if stopping() => return,
             Err(wifi::Wait::TimedOut) if started.elapsed() >= WIFI_WAIT => break false,
@@ -635,10 +779,8 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
     };
     if !enabled {
         log::error!("Wi-Fi transfer: Wi-Fi didn't turn on");
-        drop(hold);
         return fail(Failure::Wifi);
     }
-    shared.lock().wifi = Some(hold);
     if stopping() {
         return;
     }
@@ -681,6 +823,9 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
     // `wpa_cli`).
     let mut described = None;
     loop {
+        if stopping() {
+            return;
+        }
         awake.tick();
         let address = (device.address)();
         if address.is_some() && address != described {
@@ -712,7 +857,7 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
         }
         let hostname = (device.hostname)();
         let mut state = shared.lock();
-        if state.stop {
+        if state.stop || hold.cancelled() {
             return;
         }
         let before = (state.phase, state.address, state.hostname.clone());

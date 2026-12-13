@@ -15,6 +15,7 @@ mod tiles;
 pub(crate) fn status(running: bool, wifi: bool) -> ssh::Status {
     ssh::Status {
         running,
+        known: true,
         unavailable: None,
         address: wifi.then(|| "10.0.0.2".to_owned()),
         hostname: (running && wifi).then(|| "verso-2".to_owned()),
@@ -27,7 +28,11 @@ fn net(wifi: Option<bool>, running: bool) -> NetState {
         probing: false,
         wifi_pending: None,
         wifi_auto: false,
-        wifi_manual: false,
+        wifi_operation: 0,
+        wifi_failure: None,
+        wifi_joined: None,
+        bluetooth_reversible: true,
+        bluetooth_restoring: false,
         bluetooth: None,
         bluetooth_pending: None,
         ssh: status(running, wifi == Some(true)),
@@ -79,10 +84,13 @@ pub(crate) struct FakeNet {
     ssh: Mutex<bool>,
     pub fail_stop: AtomicBool,
     pub fail_wifi: AtomicBool,
+    pub fail_read: AtomicBool,
+    pub unavailable: Mutex<Option<&'static str>>,
     /// None: a device without Bluetooth.
     pub bluetooth: Mutex<Option<bool>>,
     pub calls: Mutex<Vec<String>>,
     gate: Mutex<Option<mpsc::Receiver<()>>>,
+    gate_started: Mutex<Option<mpsc::Sender<String>>>,
 }
 
 impl FakeNet {
@@ -92,18 +100,29 @@ impl FakeNet {
             ssh: Mutex::new(ssh),
             fail_stop: AtomicBool::new(false),
             fail_wifi: AtomicBool::new(false),
+            fail_read: AtomicBool::new(false),
+            unavailable: Mutex::new(None),
             bluetooth: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
             gate: Mutex::new(None),
+            gate_started: Mutex::new(None),
         }
     }
     /// From now on each switch waits for one message on the returned sender.
     pub fn gated(&self) -> mpsc::Sender<()> {
+        self.gated_with_start().0
+    }
+    pub fn gated_with_start(&self) -> (mpsc::Sender<()>, mpsc::Receiver<String>) {
         let (tx, rx) = mpsc::channel();
+        let (started, ready) = mpsc::channel();
         *self.gate.lock().unwrap() = Some(rx);
-        tx
+        *self.gate_started.lock().unwrap() = Some(started);
+        (tx, ready)
     }
     fn pass(&self, call: String) {
+        if let Some(started) = &*self.gate_started.lock().unwrap() {
+            let _ = started.send(call.clone());
+        }
         if let Some(rx) = &*self.gate.lock().unwrap() {
             rx.recv_timeout(Duration::from_secs(10)).expect("permit");
         }
@@ -123,6 +142,7 @@ impl FakeNet {
 
 impl wifi::Radio for FakeNet {
     fn link(&self) -> anyhow::Result<wifi::Link> {
+        anyhow::ensure!(!self.fail_read.load(Ordering::SeqCst), "simulated radio read failure");
         Ok(if *self.wifi.lock().unwrap() { wifi::Link::Connected } else { wifi::Link::Off })
     }
     fn bluetooth_staying_on(&self) -> bool {
@@ -147,7 +167,9 @@ impl NetOps for FakeNet {
         Ok(())
     }
     fn ssh_status(&self) -> ssh::Status {
-        status(*self.ssh.lock().unwrap(), *self.wifi.lock().unwrap())
+        let mut status = status(*self.ssh.lock().unwrap(), *self.wifi.lock().unwrap());
+        status.unavailable = *self.unavailable.lock().unwrap();
+        status
     }
     fn ssh_start(&self, hostname: &str) -> anyhow::Result<()> {
         self.pass(format!("ssh start {hostname}"));

@@ -410,7 +410,18 @@ impl<P: Page> Screen for SettingsPage<P> {
             if !laid.visible.contains(&i) {
                 continue;
             }
+            if let Some(icon) = row.service_icon {
+                let ink = if row.enabled { INK } else { crate::ui::theme::DISABLED_TEXT };
+                cx.icon(icon, Rect::new(placed.rect.x, placed.rect.y, t.px(18.), t.px(44.)), t.px(18.), ink);
+                cx.paragraph(
+                    &row.label,
+                    t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.)).gray(ink),
+                    placed.label,
+                    HAlign::Left,
+                );
+            }
             match row.kind {
+                Kind::Switch { .. } if row.service_icon.is_some() => {}
                 Kind::Choice { .. } => cx.section_label(&row.label, placed.label),
                 // On two lines when it needs them.
                 Kind::Switch { .. } if cx.text.width(&row.label, t.body) > placed.label.w as f32 => {
@@ -437,9 +448,9 @@ impl<P: Page> Screen for SettingsPage<P> {
                     }
                     if self.header.is_some() {
                         cx.hline(
-                            placed.control.bottom(),
-                            placed.control.x,
-                            placed.control.right(),
+                            placed.rect.bottom(),
+                            placed.rect.x,
+                            placed.rect.right(),
                             t.hairline,
                             crate::ui::theme::RULE,
                         );
@@ -453,7 +464,12 @@ impl<P: Page> Screen for SettingsPage<P> {
             if let Some(note) = &row.note
                 && placed.note.h > 0
             {
-                cx.paragraph(note, t.small.gray(INK2), placed.note, HAlign::Left);
+                let style = if row.service_icon.is_some() {
+                    t.text(crate::ui::theme::TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5)
+                } else {
+                    t.small
+                };
+                cx.paragraph(note, style.gray(INK2), placed.note, HAlign::Left);
             }
         }
         if let Some((_, placed)) = self.placed.iter().find(|(id, _)| Some(*id) == self.mark) {
@@ -654,7 +670,7 @@ impl<P: Page> Screen for SettingsPage<P> {
 
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        let rows=self.page.sections().into_iter().flat_map(|s|s.rows).filter_map(|r|self.placed.iter().find(|(id,_)|*id==r.id).map(|(_,p)|serde_json::json!({"id":r.id,"label":r.label,"value":r.current(),"rect":shell::rect_json(p.control)}))).collect::<Vec<_>>();
+        let rows=self.page.sections().into_iter().flat_map(|s|s.rows).filter_map(|r|self.placed.iter().find(|(id,_)|*id==r.id).map(|(_,p)|serde_json::json!({"id":r.id,"label":r.label,"value":r.current(),"enabled":r.enabled,"note":r.note,"rect":shell::rect_json(p.control),"row":shell::rect_json(p.rect)}))).collect::<Vec<_>>();
         serde_json::json!({"screen":"settings-page","id":self.page.id().slug(),"page":self.pages.collection.displayed,"pages":self.pages.collection.bounds.available(),"rows":rows,"focus":self.mark,"picker":self.picker.as_ref().map(|p|p.capture()),"overlay":self.page.capture_state(),"pagination":self.pages.capture()})
     }
 

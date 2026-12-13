@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use crate::platform::ssh;
-use crate::screens::top_drawer::{NetState, SshRecheck};
+use crate::screens::top_drawer::{Connection, NetState, SshRecheck};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
@@ -14,7 +14,7 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, save};
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
-    let state = match store.wifi().status().enabled() {
+    let state = match store.wifi().confirmed_enabled() {
         Some(true) => Some("on".to_owned()),
         Some(false) => Some("off".to_owned()),
         None => None,
@@ -39,10 +39,14 @@ impl WifiPage {
             probing: false,
             wifi_pending: None,
             wifi_auto: false,
-            wifi_manual: false,
+            wifi_operation: 0,
+            wifi_failure: None,
+            wifi_joined: None,
+            bluetooth_reversible: true,
+            bluetooth_restoring: false,
             bluetooth: None,
             bluetooth_pending: None,
-            ssh: ssh::Status { running: false, unavailable: None, address: None, hostname: None },
+            ssh: ssh::Status { running: false, known: false, unavailable: None, address: None, hostname: None },
             ssh_pending: None,
             finished: 0,
         };
@@ -51,7 +55,7 @@ impl WifiPage {
 
     /// Reads Wi-Fi (a fresh reading comes in the background) and SSH.
     pub(super) fn opened(mut self) -> Self {
-        self.env.store.wifi().refresh();
+        self.env.net.probe();
         self.env.net.read_ssh();
         self.net = self.env.net.state();
         self.env.store.remember_hostname(self.net.ssh.hostname.as_deref());
@@ -70,7 +74,7 @@ impl WifiPage {
     #[cfg(test)]
     pub(super) fn with_reachable_ssh(mut self) -> Self {
         let (address, hostname) = (Some("192.168.100.200".into()), Some("verso-2".into()));
-        self.net.ssh = ssh::Status { running: true, unavailable: None, address, hostname };
+        self.net.ssh = ssh::Status { running: true, known: true, unavailable: None, address, hostname };
         self.net.wifi = Some(true);
         self
     }
@@ -99,25 +103,6 @@ impl WifiPage {
     fn switching(&self) -> bool {
         self.net.wifi_pending.is_some() || self.net.ssh_pending.is_some()
     }
-
-    fn wifi_note(&self) -> String {
-        let device = crate::platform::device_name();
-        let note = match (self.net.wifi_pending, self.net.wifi) {
-            (Some(true), _) => "Turning on…",
-            (Some(false), _) => "Turning off…",
-            (None, None) if self.net.probing => "Checking Wi-Fi…",
-            (None, Some(true)) if self.net.wifi_manual => {
-                return format!("On until the {device} sleeps, then Auto.");
-            }
-            (None, Some(true)) if self.net.wifi_auto => "Auto. On while something needs it.",
-            (None, Some(false)) if self.net.wifi_auto => "Auto. Off until something needs it.",
-            (None, Some(true)) if self.net.ssh.running => "On. Turning Wi-Fi off also stops SSH.",
-            (None, Some(true)) => return format!("On. Uses networks saved in {device} settings."),
-            (None, Some(false)) => "Off. Turn on to use a saved Wi-Fi network.",
-            (None, None) => "Couldn't read Wi-Fi state. Reopen Settings to retry.",
-        };
-        note.into()
-    }
 }
 
 impl Page for WifiPage {
@@ -132,32 +117,42 @@ impl Page for WifiPage {
         } else {
             "Starts the next time you open Verso."
         };
-        let ssh_note = ssh_note(self.net.ssh_pending, &self.net.ssh, self.net.wifi, self.ssh_recheck.active(&self.net));
-        let wifi_on = wifi_switch_on(&self.net);
-        let ssh_on = self.net.ssh_pending.unwrap_or(self.net.ssh.running);
+        let mut services = Vec::new();
+        for (connection, id) in
+            [(Connection::Wifi, "wifi"), (Connection::Bluetooth, "bluetooth"), (Connection::Ssh, "ssh")]
+        {
+            if connection == Connection::Bluetooth && !self.env.store.has_bluetooth() && self.net.bluetooth.is_none() {
+                continue;
+            }
+            let view = self.net.connection(connection);
+            let mut row = Row::switch(id, connection.name(), view.confirmed.unwrap_or(false))
+                .service_icon(connection.icon())
+                .enabled(view.enabled);
+            if !view.detail.is_empty() {
+                row = row.note(view.detail);
+            }
+            if view.confirmed.is_none() {
+                row = row.current_value("Unknown");
+            }
+            services.push(row);
+        }
         vec![
-            Section::new(vec![
-                Row::switch("wifi", "Wi-Fi", wifi_on)
-                    .note(self.wifi_note())
-                    .enabled(self.net.wifi.is_some())
-                    .keywords(&["wireless", "network", "internet"]),
-                Row::switch("wifi_auto", "Automatic Wi-Fi", self.net.wifi_auto)
-                    .note(auto_note)
-                    .enabled(keeper.auto_available())
-                    .keywords(&["wireless", "network"]),
-            ]),
-            Section::new(vec![
-                Row::link("transfer", "Wi-Fi transfer")
-                    .enabled(!self.switching())
-                    .keywords(&["upload", "send", "computer", "browser"]),
-            ]),
+            Section::labelled("Radios & services", services),
             Section::labelled(
-                "For developers",
+                "Wi-Fi policy",
                 vec![
-                    Row::switch("ssh", "SSH server", ssh_on)
-                        .keywords(&["terminal", "remote", "developers"])
-                        .note(ssh_note)
-                        .enabled(self.net.ssh.running || self.net.ssh.unavailable.is_none()),
+                    Row::switch("wifi_auto", "Automatic Wi-Fi", self.net.wifi_auto)
+                        .note(auto_note)
+                        .enabled(keeper.auto_available() && self.net.wifi_pending.is_none())
+                        .keywords(&["wireless", "network"]),
+                ],
+            ),
+            Section::labelled(
+                "Transfer",
+                vec![
+                    Row::link("transfer", "Wi-Fi transfer")
+                        .enabled(!self.switching())
+                        .keywords(&["upload", "send", "computer", "browser"]),
                 ],
             ),
         ]
@@ -166,7 +161,11 @@ impl Page for WifiPage {
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
             ("wifi", RowEvent::Switch(on)) if !self.switching() => {
-                self.env.net.set_wifi(on);
+                self.env.net.set_connection(Connection::Wifi, on, String::new());
+                self.sync_net(cx.now);
+            }
+            ("bluetooth", RowEvent::Switch(on)) => {
+                self.env.net.set_connection(Connection::Bluetooth, on, String::new());
                 self.sync_net(cx.now);
             }
             ("wifi_auto", RowEvent::Switch(on)) if !self.switching() => {
@@ -185,7 +184,7 @@ impl Page for WifiPage {
             }
             ("ssh", RowEvent::Switch(on)) if !self.switching() => {
                 let hostname = self.env.store.settings().hostname;
-                self.env.net.set_ssh(on, hostname);
+                self.env.net.set_connection(Connection::Ssh, on, hostname);
                 self.sync_net(cx.now);
             }
             _ => {}
@@ -229,48 +228,26 @@ impl Page for WifiPage {
         self.ssh_recheck.on_sleep();
     }
 
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        let snapshot = self.env.store.wifi().snapshot();
+        serde_json::json!({"wifi_radio":self.net.wifi,"wifi_joined":self.net.wifi_joined,
+            "wifi_auto":self.net.wifi_auto,"wifi_pending":self.net.wifi_pending,
+            "wifi_operation":self.net.wifi_operation,"demands":snapshot.active_demands,
+            "active_requests":snapshot.active_requests,"failure":self.net.wifi_failure,
+            "services":Connection::ALL.iter().map(|connection| {
+                let view=self.net.connection(*connection);
+                serde_json::json!({"service":connection.name(),"confirmed":view.confirmed,"pending":view.pending,
+                    "enabled":view.enabled,"detail":view.detail})
+            }).collect::<Vec<_>>()})
+    }
+
     fn busy(&self) -> bool {
         self.switching()
     }
 
     fn can_auto_turn(&self) -> bool {
         !self.switching()
-    }
-}
-
-/// The Wi-Fi switch: in Automatic mode the reader's own hold (Wi-Fi a
-/// feature turned on leaves it off), otherwise whether Wi-Fi is on.
-fn wifi_switch_on(net: &NetState) -> bool {
-    if net.wifi_auto { net.wifi_manual } else { net.wifi_pending.or(net.wifi).unwrap_or(false) }
-}
-
-/// The note under the SSH switch. `rechecking`: Wi-Fi is on but still
-/// connecting, and the row is waiting for it (see SSH_RECHECK).
-fn ssh_note(pending: Option<bool>, s: &ssh::Status, wifi: Option<bool>, rechecking: bool) -> String {
-    match pending {
-        Some(true) => return "Starting…".into(),
-        Some(false) => return "Stopping…".into(),
-        None => {}
-    }
-    if !s.running {
-        return match s.unavailable {
-            Some(reason) => reason.into(),
-            None => format!("Port {}, key login only", ssh::PORT),
-        };
-    }
-    match (&s.hostname, &s.address) {
-        (Some(host), Some(ip)) => format!(
-            "ssh -p {} root@{host}.local\nor root@{ip}. Keeps running after Verso closes. Turn it off to save battery.",
-            ssh::PORT
-        ),
-        (None, Some(ip)) => {
-            format!("ssh -p {} root@{ip}\nKeeps running after Verso closes. Turn it off to save battery.", ssh::PORT)
-        }
-        (_, None) if wifi == Some(true) && rechecking => "On. Waiting for Wi-Fi to connect…".into(),
-        (_, None) if wifi == Some(true) => {
-            format!("On, but Wi-Fi hasn’t connected. Check the network in {} settings.", crate::platform::device_name())
-        }
-        (_, None) => "On, but there’s no network. Turn on Wi-Fi to connect.".into(),
     }
 }
 
@@ -316,10 +293,14 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let ops = Arc::new(FakeNet::new(true, false));
         let waker = Waker::new(|| {});
-        let worker = Arc::new(DrawerWorker::new(ops.clone(), ops.keeper(), waker.clone()));
+        let keeper = ops.keeper();
+        keeper.refresh();
+        assert!(keeper.wait_idle(std::time::Duration::from_secs(5)), "authoritative initial radio read");
+        let worker = Arc::new(DrawerWorker::new(ops.clone(), keeper, waker.clone()));
         let env = Env { store: store.clone(), waker, net: worker.clone(), open_book: None };
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
         let mut page = SettingsPage::new(&t, screen, store.clone(), WifiPage::new(env).opened());
+        settle(&mut page, &t, screen); // Wait for the real initial radio probe before tapping an enabled start.
         draw(&mut page, &t, screen);
 
         let hostname = store.settings().hostname;
@@ -345,31 +326,5 @@ mod tests {
         settle(&mut page, &t, screen);
         assert!(!page.busy() && !page.page.net.ssh.running && page.page.net.ssh_pending.is_none());
         assert_eq!(ops.calls(), [format!("ssh start {hostname}"), "ssh stop".into()]);
-    }
-
-    fn on(address: Option<&str>, hostname: Option<&str>) -> ssh::Status {
-        ssh::Status {
-            running: true,
-            unavailable: None,
-            address: address.map(str::to_owned),
-            hostname: hostname.map(str::to_owned),
-        }
-    }
-    #[test]
-    fn ssh_note_waits_for_wifi_to_connect() {
-        let status = on(None, None);
-        assert_eq!(ssh_note(None, &status, Some(true), true), "On. Waiting for Wi-Fi to connect…");
-        assert!(ssh_note(None, &status, Some(true), false).contains("Wi-Fi hasn’t connected"));
-        assert!(ssh_note(None, &status, Some(false), true).contains("Turn on Wi-Fi"));
-        assert!(ssh_note(None, &status, None, true).contains("Turn on Wi-Fi"));
-    }
-
-    #[test]
-    fn ssh_note_shows_how_to_connect() {
-        let named = ssh_note(None, &on(Some("192.168.1.42"), Some("verso")), Some(true), false);
-        assert!(named.starts_with("ssh -p 2222 root@verso.local\nor root@192.168.1.42."));
-        let unnamed = ssh_note(None, &on(Some("192.168.1.42"), None), Some(true), true);
-        assert!(unnamed.starts_with("ssh -p 2222 root@192.168.1.42\n"));
-        assert_eq!(ssh_note(Some(true), &on(None, None), Some(true), true), "Starting…");
     }
 }

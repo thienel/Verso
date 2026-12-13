@@ -3,8 +3,8 @@
 //!
 //! [`Service`] runs each lookup on a short-lived thread and checks Wi-Fi there
 //! before opening a socket; a [`Worker`] is one tab's view of it (`worker.rs`).
-//! In Automatic Wi-Fi mode an open online tab holds Wi-Fi, and a request
-//! holds it too and waits for a network instead of failing.
+//! Requests own generation-scoped network leases until socket completion.
+//! Automatic Wi-Fi may activate for an explicit request; cached tabs are passive.
 //! `wikipedia.rs` and `translate.rs` know the servers' formats.
 //!
 //! What is looked up comes from someone's book, so it never goes into the log.
@@ -28,6 +28,8 @@ const MAX_REPLY_BYTES: u64 = 512 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     WifiOff,
+    /// Global connectivity shutdown invalidated this request. Retry is new work.
+    Cancelled,
     /// Wi-Fi is on but hasn't joined a network.
     Connecting,
     /// Automatic Wi-Fi didn't join a network in time.
@@ -67,6 +69,7 @@ impl Error {
         use FetchError as F;
         match self {
             Error::WifiOff => "Wi-Fi is off".into(),
+            Error::Cancelled => "Lookup cancelled".into(),
             Error::Connecting => "Wi-Fi is still connecting".into(),
             Error::NoConnection => "Couldn’t connect to Wi-Fi".into(),
             Error::Fetch(F::Tls(_)) => "Couldn’t make a secure connection".into(),
@@ -91,6 +94,7 @@ impl Error {
         use FetchError as F;
         match self {
             Error::WifiOff => format!("Turn it on from the top drawer or {} settings, then retry.", crate::platform::device_name()),
+            Error::Cancelled => "Connectivity changed. Retry to start a new request.".into(),
             Error::Connecting => "Try again in a moment.".into(),
             Error::NoConnection => "Check that a saved network is in range, then retry.".into(),
             Error::Fetch(F::Tls(_)) => format!("Check that the {}’s date and time are right, then retry.", crate::platform::device_name()),
@@ -117,7 +121,12 @@ impl Error {
     /// Whether the same request may work later.
     pub fn retryable(&self) -> bool {
         match self {
-            Error::WifiOff | Error::Connecting | Error::NoConnection | Error::Refused(_) | Error::Unreadable => true,
+            Error::Cancelled
+            | Error::WifiOff
+            | Error::Connecting
+            | Error::NoConnection
+            | Error::Refused(_)
+            | Error::Unreadable => true,
             Error::Fetch(e) => !matches!(e, FetchError::TooLarge(_)),
             Error::Unauthorized | Error::QuotaExceeded => false,
             Error::NoArticle | Error::QueryTooLong | Error::TextTooLong => false,

@@ -1,19 +1,13 @@
 //! The one owner of Wi-Fi switches. Anything that needs the network takes a
 //! `Hold`; screens read `Status` and never wait.
 //!
-//! In Automatic mode (`Settings::wifi_auto`) the first hold turns Wi-Fi on.
-//! Once the last one is dropped, a `GRACE` starts; Wi-Fi goes off at its end
-//! unless a hold came back. The manual switch (the drawer tile, Settings) is
-//! a hold of its own until `sleep`, which also turns Wi-Fi off at once: holds
-//! taken before a sleep no longer count, so nothing brings Wi-Fi back after
-//! the wake until a new hold. Where the radio says so (`off_in_sleep`, the
-//! Kobo), `sleep` turns Wi-Fi off with Automatic mode off too. With Automatic mode off, `set_manual` switches
-//! straight through, and a hold turns Wi-Fi on only when it was off, and
-//! back off without a grace once the last hold is dropped (Wi-Fi transfer).
-//! `keep` holds for what runs until stopped (the SSH server), taken again
-//! after a sleep; `start_grace` at startup lets Wi-Fi left on go off; and
-//! `take_joined` tells when Wi-Fi joined a network for a hold, so a due
-//! update check can run on it.
+//! Automatic demand and direct radio intent are independent. Direct On without
+//! demand starts the same 180-second grace; no manual hold exists. Direct Off
+//! fences the request generation before dependent owners are asked to stop.
+//! New requests during that transaction are rejected (the caller can submit a
+//! new explicit request after completion); old requests never renew themselves.
+//! Request leases survive invalidation until their actual work has quiesced.
+//! Sleep invalidates without waiting for sockets or service cleanup.
 //!
 //! Before its first switch in Automatic mode, the keeper writes the launch
 //! state to the restore marker (`with_restore_marker`, unless one is there
@@ -30,8 +24,9 @@
 //! connected yet, the link is read every `LINK_POLL`.
 
 use crate::lock::MutexExt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -96,7 +91,7 @@ pub enum State {
     Off,
     /// Off in Automatic mode, until something needs it.
     Auto,
-    /// On, or about to be, without a network yet.
+    /// Confirmed radio On, without a joined network yet.
     Connecting,
     /// Joined a network.
     On,
@@ -108,18 +103,31 @@ pub struct Status {
     pub state: Option<State>,
     /// A switch on (true) or off is running or about to.
     pub pending: Option<bool>,
-    /// The manual hold (Automatic mode only).
-    pub manual: bool,
     pub auto: bool,
     /// The first reading is on its way.
     pub reading: bool,
 }
 
 impl Status {
-    /// Whether Wi-Fi is on (or turning on for a hold).
+    /// Whether the radio is confirmed On, independent of desired state.
     pub fn enabled(&self) -> Option<bool> {
         self.state.map(|s| matches!(s, State::Connecting | State::On))
     }
+}
+
+/// One atomic observation shared by every presentation entry point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub status: Status,
+    pub radio: Option<bool>,
+    pub joined: Option<bool>,
+    pub operation: u64,
+    pub generation: u64,
+    pub active_demands: usize,
+    pub active_requests: usize,
+    pub failure: Option<&'static str>,
+    pub bluetooth_restoring: bool,
+    pub bluetooth_revision: u64,
 }
 
 /// Why a wait for Wi-Fi ended without it.
@@ -128,6 +136,8 @@ pub enum Wait {
     /// Turning Wi-Fi on failed.
     Failed,
     TimedOut,
+    /// The owning request was invalidated by shutdown or sleep.
+    Cancelled,
 }
 
 /// A reading: whether Wi-Fi is on, and its link.
@@ -140,21 +150,28 @@ pub(super) struct Core {
     /// The `epoch` each hold was taken in.
     holds: BTreeMap<u64, u64>,
     next_hold: u64,
+    /// Request leases, including invalidated work still using a socket.
+    operations: BTreeMap<u64, u64>,
+    /// Demands permitted to activate the radio (existing-link work is excluded).
+    activating: BTreeMap<u64, bool>,
+    explicit_restore: BTreeMap<u64, Option<bool>>,
+    restore_operation: BTreeMap<u64, u64>,
+    /// Manual Off fences all new demand until dependency and radio readback finish.
+    shutdown: Option<u64>,
+    shutdown_ready: bool,
+    next_operation: u64,
+    operation: u64,
+    failure: Option<&'static str>,
+    /// An unresolved required dependency must not be bypassed by later idle policy.
+    shutdown_failure_fence: bool,
+    restore_debt: bool,
+    bluetooth_active: bool,
     /// Counts sleeps in Automatic mode: holds from before the last one no
     /// longer keep Wi-Fi on.
     epoch: u64,
-    /// Automatic mode: the manual hold.
-    manual: bool,
-    /// Automatic mode: the manual hold was dropped, so the off it causes is
-    /// the reader's (and a failure is shown).
-    manual_off: bool,
-    /// Automatic mode off: a switch asked for, passed straight through.
+    slept: bool,
+    /// A direct radio request, independent of Automatic preference.
     request: Option<bool>,
-    /// Automatic mode off: holds turned Wi-Fi on, so it goes off after them.
-    turned_on: bool,
-    /// Manual mode: the last off nobody asked for failed, and the reader has
-    /// been told once (cleared by the next off that works).
-    off_failed: bool,
     wifi: Option<bool>,
     link: Option<Link>,
     read_once: bool,
@@ -172,6 +189,7 @@ pub(super) struct Core {
     /// Bluetooth is on its way back after an off, and whether another
     /// restore is owed after it.
     restoring: bool,
+    bluetooth_revision: u64,
     restore_owed: bool,
     /// The restore running hasn't asked for Bluetooth yet.
     restore_unasked: bool,
@@ -195,12 +213,21 @@ impl Core {
             auto,
             holds: BTreeMap::new(),
             next_hold: 0,
+            operations: BTreeMap::new(),
+            activating: BTreeMap::new(),
+            explicit_restore: BTreeMap::new(),
+            restore_operation: BTreeMap::new(),
+            shutdown: None,
+            shutdown_ready: false,
+            next_operation: 0,
+            operation: 0,
+            failure: None,
+            shutdown_failure_fence: false,
+            restore_debt: false,
+            bluetooth_active: false,
             epoch: 0,
-            manual: false,
-            manual_off: false,
+            slept: false,
             request: None,
-            turned_on: false,
-            off_failed: false,
             wifi: None,
             link: None,
             read_once: false,
@@ -211,6 +238,7 @@ impl Core {
             blocked: false,
             failed: 0,
             restoring: false,
+            bluetooth_revision: 0,
             restore_unasked: false,
             restore_owed: false,
             waiters: 0,
@@ -229,34 +257,43 @@ impl Core {
 
     /// Automatic mode, and something holds Wi-Fi.
     fn wanted(&self) -> bool {
-        self.auto && (self.manual || self.held())
+        self.auto && self.held()
     }
 
-    fn connected(&self) -> bool {
+    pub(super) fn connected(&self) -> bool {
         self.wifi == Some(true) && self.link == Some(Link::Connected)
     }
 
-    /// The switch to run now, if any.
+    /// One serialized switch owner. An incomplete dependency transaction blocks
+    /// every new switch, including an automatic activation.
     pub(super) fn target(&self, now: Instant) -> Option<bool> {
-        if self.switching.is_some() {
+        if self.switching.is_some() || (self.shutdown.is_some() && !self.shutdown_ready) {
             return None;
         }
-        if !self.auto {
-            if let Some(on) = self.request {
-                return Some(on);
-            }
-            return if self.held() {
-                (self.wifi == Some(false) && !self.turned_on && !self.blocked).then_some(true)
-            } else {
-                // After a failed off, `off_at` is when to try again.
-                (self.turned_on && self.off_at.is_none_or(|at| now >= at)).then_some(false)
-            };
+        if let Some(on) = self.request {
+            return ((!self.bluetooth_active && !self.restoring) || on).then_some(on);
         }
-        if self.wanted() {
-            return (self.wifi == Some(false) && !self.blocked).then_some(true);
+        if !self.auto
+            && !self.blocked
+            && self.wifi == Some(false)
+            && self.explicit_restore.iter().any(|(id, restore)| *restore == Some(true) && self.current(*id))
+        {
+            return Some(true);
         }
-        let due = self.off_at.is_some_and(|at| now >= at);
-        (due && self.wifi == Some(true)).then_some(false)
+        if self.auto && self.held() {
+            let activating = self
+                .holds
+                .iter()
+                .any(|(id, epoch)| *epoch == self.epoch && self.activating.get(id).copied().unwrap_or(true));
+            return (activating && self.wifi == Some(false) && !self.blocked).then_some(true);
+        }
+        (self.auto
+            && self.off_at.is_some_and(|at| now >= at)
+            && self.wifi == Some(true)
+            && !self.bluetooth_active
+            && !self.restoring
+            && (self.slept || (!self.shutdown_failure_fence && self.operations.is_empty())))
+        .then_some(false)
     }
 
     /// Forgets an off that's due but has nothing to switch. Not while Wi-Fi
@@ -272,51 +309,66 @@ impl Core {
     pub(super) fn begin(&mut self, on: bool) -> bool {
         self.switching = Some(on);
         self.off_at = None;
-        if self.auto {
-            (on && self.manual) || (!on && std::mem::take(&mut self.manual_off))
-        } else {
-            let asked = self.request.take().is_some();
-            self.turned_on = on && !asked;
-            asked
-        }
+        self.request.take().is_some()
     }
 
     pub(super) fn finish(&mut self, on: bool, result: &Result<()>, reading: Reading, asked: bool, now: Instant) {
         self.switching = None;
         self.apply(reading, now);
-        if result.is_ok() && !on {
-            self.off_failed = false;
+        let confirmed = self.wifi == Some(on);
+        if result.is_err() || !confirmed {
+            let error = if on { "Couldn't confirm Wi-Fi on" } else { "Couldn't confirm Wi-Fi off" };
+            self.failure = Some(error);
+            self.blocked = true;
+            self.failed += 1;
+            if asked || !on {
+                self.errors.push(error);
+            }
+        } else {
+            if !self.shutdown_failure_fence {
+                self.failure = None;
+            }
+            self.blocked = false;
         }
-        if result.is_err() {
-            if on {
-                self.blocked = true;
-                self.failed += 1;
-                // The reader's switch shows off again, so a tap tries again
-                // instead of turning the manual hold off.
-                if self.auto && asked {
-                    self.manual = false;
-                }
-            } else if self.auto && !self.wanted() {
-                // `begin` forgot the off: try again after a grace.
-                self.off_at = Some(now + GRACE);
-            } else if !self.auto && !asked {
-                // The off after the last hold: Wi-Fi is still on, so try again
-                // after a grace, and say so once.
-                self.turned_on = true;
-                self.off_at = Some(now + GRACE);
-                if !std::mem::replace(&mut self.off_failed, true) {
-                    self.errors.push("Couldn't turn Wi-Fi off");
-                }
-            }
-            if asked {
-                self.errors.push(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });
-            }
+        if !on && self.shutdown_ready {
+            self.shutdown = None;
+            self.shutdown_ready = false;
+        }
+        // Explicit Off never creates a grace/retry. A failed idle Off may be
+        // retried after a fresh grace; stopped dependencies are never restarted.
+        if !asked && !on && !confirmed && self.auto {
+            self.off_at = Some(now + GRACE);
+        } else if on && self.auto && !self.held() && self.request.is_none() {
+            self.off_at = Some(if self.slept { now } else { now + GRACE });
         }
     }
 
     pub(super) fn apply(&mut self, (wifi, link): Reading, now: Instant) {
         let was = self.connected();
+        let radio_was_on = self.wifi == Some(true);
         (self.wifi, self.link) = (wifi, link);
+        if !radio_was_on
+            && wifi == Some(true)
+            && self.auto
+            && !self.held()
+            && self.shutdown.is_none()
+            && self.switching.is_none()
+            && self.request.is_none()
+            && !self.slept
+            && self.off_at.is_none()
+        {
+            self.off_at = Some(now + GRACE);
+        }
+        if wifi == Some(true) && self.request == Some(true) && self.switching.is_none() {
+            self.request = None; // Fresh hardware reading already confirms the requested On.
+        }
+        if let Some(on) = wifi {
+            for restore in self.explicit_restore.values_mut() {
+                if restore.is_none() {
+                    *restore = Some(!on);
+                }
+            }
+        }
         self.joined |= !was && self.connected() && self.wanted();
         self.read_once = true;
         self.last_read = Some(now);
@@ -324,21 +376,26 @@ impl Core {
 
     pub(super) fn hold(&mut self) -> u64 {
         self.next_hold += 1;
-        self.holds.insert(self.next_hold, self.epoch);
+        if self.shutdown.is_some() || self.slept {
+            self.holds.insert(self.next_hold, u64::MAX);
+            return self.next_hold;
+        }
+        self.holds.insert(self.next_hold, if self.shutdown.is_none() && !self.slept { self.epoch } else { u64::MAX });
+        self.activating.insert(self.next_hold, true);
         self.blocked = false;
         self.off_at = None;
         self.next_hold
     }
 
     /// The hold still counts: it was taken since the last sleep.
-    fn current(&self, id: u64) -> bool {
+    pub(super) fn current(&self, id: u64) -> bool {
         self.holds.get(&id) == Some(&self.epoch)
     }
 
     /// At startup in Automatic mode: Wi-Fi left on goes off after a grace,
     /// unless something holds it by then.
     pub(super) fn start_grace(&mut self, now: Instant) {
-        if self.auto && !self.manual && !self.held() && self.off_at.is_none() {
+        if self.auto && !self.held() && self.off_at.is_none() {
             self.off_at = Some(now + GRACE);
         }
     }
@@ -351,40 +408,124 @@ impl Core {
     pub(super) fn release(&mut self, id: u64, now: Instant) -> bool {
         let current = self.current(id);
         self.holds.remove(&id);
-        if self.auto && !self.held() && !self.manual {
+        self.activating.remove(&id);
+        self.operations.remove(&id);
+        let restore_current = self.restore_operation.remove(&id) == Some(self.operation);
+        if self.explicit_restore.remove(&id) == Some(Some(true)) && restore_current && !self.auto {
+            self.restore_debt = true;
+        }
+        if self.restore_debt
+            && !self.auto
+            && self.wifi == Some(true)
+            && !self.held()
+            && self.shutdown.is_none()
+            && !self.shutdown_failure_fence
+            && self.operations.is_empty()
+        {
+            self.request = Some(false);
+            self.restore_debt = false;
+        }
+        if current && self.auto && !self.held() && self.shutdown.is_none() {
             self.off_at = Some(now + GRACE);
         }
         current
     }
 
-    pub(super) fn set_manual(&mut self, on: bool, now: Instant) {
-        if !self.auto {
-            self.request = Some(on);
-            self.blocked = true;
+    /// Direct activation; Off is admitted only through the shutdown transaction.
+    pub(super) fn direct(&mut self, on: bool, now: Instant) {
+        if on {
+            if self.shutdown.is_some() {
+                return;
+            }
+            self.next_operation += 1;
+            self.operation = self.next_operation;
+            if !self.shutdown_failure_fence {
+                self.failure = None;
+            }
+            self.restore_debt = false;
+            // A newer explicit radio intent supersedes Transfer's original-state restoration.
+            for restore in self.explicit_restore.values_mut() {
+                *restore = Some(false);
+            }
+            self.request = (self.wifi != Some(true)).then_some(true);
+            self.blocked = false;
+            if self.auto && !self.held() {
+                self.off_at = Some(now + GRACE);
+            }
+        } else if let Some(id) = self.begin_shutdown() {
+            // Core callers are deterministic tests. Production first establishes
+            // all dependency acknowledgements through Keeper::finish_shutdown.
+            self.finish_shutdown(id);
+        }
+    }
+
+    pub(super) fn begin_shutdown(&mut self) -> Option<u64> {
+        if self.shutdown.is_some() || self.bluetooth_active || self.restoring {
+            return None;
+        }
+        self.next_operation += 1;
+        self.operation = self.next_operation;
+        self.shutdown = Some(self.operation);
+        self.shutdown_ready = false;
+        self.restore_debt = false;
+        self.epoch += 1;
+        self.slept = false;
+        self.request = None;
+        self.off_at = None;
+        self.blocked = true;
+        self.joined = false;
+        self.failure = None;
+        Some(self.operation)
+    }
+
+    pub(super) fn finish_shutdown(&mut self, id: u64) -> bool {
+        if self.shutdown != Some(id) {
+            return false;
+        }
+        self.shutdown_ready = true;
+        self.shutdown_failure_fence = false;
+        self.request = Some(false);
+        true
+    }
+
+    pub(super) fn abort_shutdown(&mut self, id: u64, reason: &'static str) {
+        if self.shutdown != Some(id) {
             return;
         }
-        self.blocked = false;
-        self.manual = on;
-        self.manual_off = !on && !self.held();
-        self.off_at = self.manual_off.then_some(now);
+        self.shutdown = None;
+        self.shutdown_ready = false;
+        self.request = None;
+        self.off_at = None;
+        self.failure = Some(reason);
+        self.shutdown_failure_fence = true;
+        self.refresh = true;
+        self.errors.push(reason);
     }
 
     pub(super) fn sleep(&mut self, now: Instant) {
-        if !self.auto {
-            if self.off_in_sleep {
-                // As the reader's switch would, so holds from before the
-                // sleep don't turn it back on.
-                self.epoch += 1;
-                self.turned_on = false;
-                if self.wifi != Some(false) {
-                    self.request = Some(false);
-                }
-            }
-            return;
-        }
-        self.manual = false;
         self.epoch += 1;
-        self.off_at = Some(now);
+        self.slept = true;
+        self.request = None;
+        self.joined = false;
+        self.blocked = true;
+        if self.shutdown.is_some() {
+            // The off transaction may complete cleanup, but its radio request
+            // is invalid after this lifecycle boundary.
+            self.shutdown = None;
+            self.shutdown_ready = false;
+        }
+        self.off_at = (self.auto || self.off_in_sleep).then_some(now);
+        if !self.auto && self.off_in_sleep {
+            self.request = Some(false);
+        }
+        self.refresh = true;
+    }
+
+    pub(super) fn resume(&mut self) -> bool {
+        let asleep = self.slept;
+        self.slept = false;
+        self.refresh = true;
+        asleep
     }
 
     pub(super) fn set_auto(&mut self, auto: bool, now: Instant) {
@@ -393,8 +534,7 @@ impl Core {
         }
         self.auto = auto;
         self.forget_launch_state = !auto;
-        (self.manual, self.manual_off, self.request, self.turned_on) = (false, false, None, false);
-        self.off_at = (auto && !self.held()).then_some(now + GRACE);
+        self.off_at = (auto && !self.held() && self.shutdown.is_none()).then_some(now + GRACE);
     }
 
     pub(super) fn status(&self, now: Instant) -> Status {
@@ -404,11 +544,10 @@ impl Core {
             (false, _) if self.auto => State::Auto,
             (false, _) => State::Off,
         };
-        let state = if self.wanted() && !self.blocked { Some(shown(true)) } else { self.wifi.map(shown) };
+        let state = self.wifi.map(shown);
         Status {
             state,
-            pending: self.switching.or_else(|| self.target(now)),
-            manual: self.auto && self.manual,
+            pending: self.shutdown.map(|_| false).or(self.switching).or(self.request).or_else(|| self.target(now)),
             auto: self.auto,
             reading: !self.read_once,
         }
@@ -421,16 +560,12 @@ impl Core {
             && (self.wanted() || self.held() || self.waiters > 0)
     }
 
-    /// A reading failed, and a switch on or off waits on knowing Wi-Fi.
-    fn unknown(&self) -> bool {
-        self.read_once
-            && self.wifi.is_none()
-            && (self.wanted() || self.held() || self.waiters > 0 || self.off_at.is_some())
-    }
-
     /// How often Wi-Fi is read by itself now, if at all.
     fn read_every(&self) -> Option<Duration> {
-        if self.polling() { Some(LINK_POLL) } else { self.unknown().then_some(READ_RETRY) }
+        if self.slept {
+            return None;
+        }
+        if self.polling() { Some(LINK_POLL) } else { Some(READ_RETRY) }
     }
 
     pub(super) fn poll_due(&self, now: Instant) -> bool {
@@ -441,13 +576,39 @@ impl Core {
     /// a reading while Wi-Fi isn't known.
     fn deadline(&self) -> Option<Instant> {
         let poll = self.read_every().map(|every| self.last_read.map_or(Instant::now(), |at| at + every));
-        let off = self.off_at.filter(|_| self.wifi.is_some());
+        let off = self.off_at.filter(|_| {
+            self.wifi.is_some()
+                && self.shutdown.is_none()
+                && !self.bluetooth_active
+                && !self.restoring
+                && (self.slept || (!self.shutdown_failure_fence && self.operations.is_empty()))
+        });
         [off, poll].into_iter().flatten().min()
+    }
+
+    pub(super) fn worker_failed(&mut self) {
+        if self.shutdown.take().is_some() {
+            self.shutdown_failure_fence = true;
+        }
+        self.shutdown_ready = false;
+        self.request = None;
+        self.off_at = None;
+        self.refresh = false;
+        self.read_once = true;
+        self.blocked = true;
+        self.failed += 1;
+        self.failure = Some("Wi-Fi worker unavailable");
+        self.errors.push("Wi-Fi worker unavailable");
     }
 
     #[cfg(test)]
     fn idle(&self, now: Instant) -> bool {
-        self.switching.is_none() && self.target(now).is_none() && !self.restoring
+        self.read_once
+            && !self.refresh
+            && self.shutdown.is_none()
+            && self.switching.is_none()
+            && self.target(now).is_none()
+            && !self.restoring
     }
 }
 
@@ -478,6 +639,38 @@ impl Shared {
 
 /// Owns Wi-Fi switching; one per process, in `Store` (`Store::wifi`). Its
 /// thread starts with the first call that asks for anything.
+type StopCallback = Arc<dyn Fn() -> Result<()> + Send + Sync>;
+type StopRegistry = Arc<Mutex<BTreeMap<u64, (&'static str, StopCallback, bool)>>>;
+
+/// Registration does not retain the service. Its callback must use a weak owner.
+pub struct ServiceRegistration {
+    id: u64,
+    registry: StopRegistry,
+}
+impl ServiceRegistration {
+    pub fn mark_resolved(&self) {
+        if let Some(entry) = self.registry.lock_unpoisoned().get_mut(&self.id) {
+            entry.2 = false;
+        }
+    }
+    pub fn mark_failed(&self) {
+        if let Some(entry) = self.registry.lock_unpoisoned().get_mut(&self.id) {
+            entry.2 = true;
+        }
+    }
+}
+
+impl Drop for ServiceRegistration {
+    fn drop(&mut self) {
+        let mut registry = self.registry.lock_unpoisoned();
+        // Keep failed cleanup registered. Losing the weak owner is an explicit
+        // unacknowledged dependency, never permission to pretend it stopped.
+        if registry.get(&self.id).is_some_and(|(_, _, failed)| !failed) {
+            registry.remove(&self.id);
+        }
+    }
+}
+
 pub struct Keeper {
     shared: Arc<Shared>,
     /// False under a launcher too old for Automatic mode (`without_auto`).
@@ -485,6 +678,9 @@ pub struct Keeper {
     thread: Mutex<Option<JoinHandle<()>>>,
     /// Holds for things that run until stopped (`keep`), by reason.
     kept: Mutex<BTreeMap<&'static str, Hold>>,
+    suppressed_services: Mutex<BTreeSet<&'static str>>,
+    stoppers: StopRegistry,
+    next_stopper: AtomicU64,
 }
 
 impl Keeper {
@@ -498,6 +694,9 @@ impl Keeper {
             auto_available: true,
             thread: Mutex::new(None),
             kept: Mutex::new(BTreeMap::new()),
+            suppressed_services: Mutex::new(BTreeSet::new()),
+            stoppers: Arc::new(Mutex::new(BTreeMap::new())),
+            next_stopper: AtomicU64::new(1),
         }
     }
 
@@ -531,14 +730,146 @@ impl Keeper {
         self.shared.lock().status(Instant::now())
     }
 
+    pub fn snapshot(&self) -> Snapshot {
+        let core = self.shared.lock();
+        Snapshot {
+            status: core.status(Instant::now()),
+            radio: core.wifi,
+            joined: core.link.map(|link| link == Link::Connected),
+            operation: core.operation,
+            generation: core.epoch,
+            active_demands: core.holds.values().filter(|epoch| **epoch == core.epoch).count(),
+            active_requests: core.operations.len(),
+            failure: core.failure,
+            bluetooth_restoring: core.restoring,
+            bluetooth_revision: core.bluetooth_revision,
+        }
+    }
+
+    /// Wake is the only boundary allowed to renew service demand invalidated
+    /// by sleep. Manual Off does not set this flag; probes cannot renew it.
+    pub fn resume(&self) {
+        let was_asleep = self.change(|core, _| core.resume());
+        if was_asleep {
+            self.kept.lock_unpoisoned().clear();
+        }
+    }
+
     /// Last successful radio reading, independent of policy or requested state.
     /// A missing read is Unknown; wanted state is never hardware confirmation.
     pub fn confirmed_enabled(&self) -> Option<bool> {
-        self.shared.lock().wifi
+        self.status().enabled()
     }
 
     pub fn auto(&self) -> bool {
         self.shared.lock().auto
+    }
+
+    /// Cancellation generation captured by a producer when submitting work.
+    pub fn generation(&self) -> u64 {
+        self.shared.lock().epoch
+    }
+
+    /// Register actual request work, including existing-connection-only work.
+    /// Rejected during shutdown; callers must not retry old work with a new epoch.
+    pub fn request(&self, reason: &'static str, generation: u64, activate: bool) -> Option<Hold> {
+        let accepted = self.change(|core, _| {
+            if core.epoch != generation || core.shutdown.is_some() || core.slept {
+                return None;
+            }
+            let id = core.hold();
+            core.activating.insert(id, activate);
+            core.operations.insert(id, generation);
+            Some((id, core.failed))
+        });
+        accepted.map(|(id, failed)| Hold { shared: self.shared.clone(), id, failed, reason })
+    }
+
+    /// Explicit Transfer activation is authorized by V8.2 independently of
+    /// Automatic. Its lease is submitted before the worker starts and restores
+    /// an initially Off manual radio only after acknowledged session cleanup.
+    pub fn transfer_request(&self, generation: u64) -> Option<Hold> {
+        let accepted = self.change(|core, _| {
+            if core.epoch != generation || core.shutdown.is_some() || core.slept {
+                return None;
+            }
+            let restore = core.wifi.map(|on| !on);
+            let id = core.hold();
+            core.operations.insert(id, generation);
+            core.explicit_restore.insert(id, restore);
+            core.restore_operation.insert(id, core.operation);
+            Some((id, core.failed))
+        });
+        accepted.map(|(id, failed)| Hold { shared: self.shared.clone(), id, failed, reason: "Wi-Fi transfer" })
+    }
+
+    pub fn operation(&self) -> u64 {
+        self.shared.lock().operation
+    }
+    pub fn register_service(&self, name: &'static str, stop: StopCallback) -> ServiceRegistration {
+        let id = self.next_stopper.fetch_add(1, Ordering::Relaxed);
+        self.stoppers.lock_unpoisoned().insert(id, (name, stop, false));
+        ServiceRegistration { id, registry: self.stoppers.clone() }
+    }
+
+    /// Call every existing service owner without holding keeper or registry locks.
+    pub fn stop_services(&self, id: u64) -> Result<()> {
+        anyhow::ensure!(self.shared.lock().shutdown == Some(id), "Shutdown superseded");
+        let callbacks: Vec<_> =
+            self.stoppers.lock_unpoisoned().iter().map(|(id, entry)| (*id, entry.clone())).collect();
+        let mut failed = None;
+        for (registration, (name, stop, _)) in callbacks {
+            let result = stop();
+            if let Some(entry) = self.stoppers.lock_unpoisoned().get_mut(&registration) {
+                entry.2 = result.is_err();
+            }
+            if let Err(error) = result {
+                failed.get_or_insert_with(|| anyhow::anyhow!("{name}: {error}"));
+            }
+        }
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// Direct On is independent of Automatic preference and carries no hold.
+    pub fn turn_on(&self) -> bool {
+        self.change(|core, now| {
+            if core.shutdown.is_some() || core.switching.is_some() || core.request.is_some() {
+                return false;
+            }
+            core.direct(true, now);
+            true
+        })
+    }
+
+    pub fn begin_shutdown(&self) -> Option<u64> {
+        let kept = self.kept.lock_unpoisoned();
+        let id = self.change(|core, _| core.begin_shutdown());
+        if id.is_some() {
+            self.suppressed_services.lock_unpoisoned().extend(kept.keys().copied());
+        }
+        id
+    }
+    pub fn shutdown_current(&self, id: u64) -> bool {
+        self.shared.lock().shutdown == Some(id)
+    }
+
+    pub fn finish_shutdown(&self, id: u64) -> bool {
+        self.change(|core, _| core.finish_shutdown(id))
+    }
+    pub fn abort_shutdown(&self, id: u64, reason: &'static str) {
+        self.change(|core, _| core.abort_shutdown(id, reason));
+    }
+
+    /// True acknowledgement means no registered request can dispatch or still
+    /// owns a socket. Noninterruptible requests retain their lease until return.
+    pub fn wait_quiescent(&self, id: u64, timeout: Duration) -> bool {
+        self.wait_until(timeout, |core, _| core.shutdown != Some(id) || core.operations.is_empty()) && {
+            let core = self.shared.lock();
+            core.shutdown == Some(id) && core.operations.is_empty()
+        }
     }
 
     /// Reads Wi-Fi again in the background.
@@ -553,21 +884,78 @@ impl Keeper {
         Hold { shared: self.shared.clone(), id, failed, reason }
     }
 
-    /// Holds Wi-Fi for `reason` while `on`, in Automatic mode only: for
-    /// what runs until it's stopped, like the SSH server. A hold from before
-    /// a sleep is taken again, so Wi-Fi comes back on for it.
+    /// Demand for an active service. Automatic policy controls activation;
+    /// manual-radio services still prevent Transfer from restoring over them.
+    /// Passive probes cannot renew an invalidated hold; wake explicitly renews.
     pub fn keep(&self, reason: &'static str, on: bool) {
         let mut kept = self.kept.lock_unpoisoned();
-        if !on || !self.auto() {
+        if !on {
+            self.suppressed_services.lock_unpoisoned().remove(reason);
             kept.remove(reason);
             return;
+        }
+        {
+            let core = self.shared.lock();
+            if core.slept || core.shutdown.is_some() {
+                return;
+            }
         }
         if kept.get(reason).is_some_and(|hold| self.shared.lock().current(hold.id)) {
             return;
         }
-        // The new one first, so dropping the old one starts no grace.
-        let hold = self.hold(reason);
-        kept.insert(reason, hold);
+        // Passive probes must never renew a demand invalidated by Manual Off.
+        if kept.contains_key(reason) {
+            return;
+        }
+        let suppressed = self.suppressed_services.lock_unpoisoned().contains(reason);
+        let admitted = self.change(|core, _| {
+            if core.slept || core.shutdown.is_some() {
+                return None;
+            }
+            let id = core.hold();
+            core.activating.insert(id, !suppressed);
+            Some((id, core.failed))
+        });
+        if let Some((id, failed)) = admitted {
+            kept.insert(reason, Hold { shared: self.shared.clone(), id, failed, reason });
+        }
+    }
+
+    pub fn service_failure(&self, reason: &'static str) {
+        self.change(|core, _| {
+            core.shutdown_failure_fence = true;
+            core.failure = Some(reason);
+            core.errors.push(reason);
+        });
+    }
+
+    pub fn suppress_service(&self, reason: &'static str) {
+        self.suppressed_services.lock_unpoisoned().insert(reason);
+    }
+
+    /// UI acceptance and the radio scheduler serialize on the same Core lock.
+    /// Airplane Off never overlaps independent Bluetooth work. A rejected action
+    /// stays truthful; it can be explicitly retried after the other owner finishes.
+    pub fn begin_bluetooth(&self) -> bool {
+        self.change(|core, now| {
+            if core.bluetooth_active
+                || core.shutdown.is_some()
+                || core.switching == Some(false)
+                || core.target(now) == Some(false)
+                || core.restoring
+            {
+                return false;
+            }
+            core.bluetooth_active = true;
+            true
+        })
+    }
+    pub fn end_bluetooth(&self) {
+        self.change(|core, _| core.bluetooth_active = false);
+    }
+    pub fn bluetooth_conflict(&self) -> bool {
+        let core = self.shared.lock();
+        core.bluetooth_active || core.restoring
     }
 
     /// At startup: in Automatic mode, Wi-Fi that's on goes off after the
@@ -586,13 +974,6 @@ impl Keeper {
     #[cfg(test)]
     pub fn held(&self) -> bool {
         self.shared.lock().held()
-    }
-
-    /// The reader's switch: the manual hold in Automatic mode, otherwise
-    /// straight through.
-    pub fn set_manual(&self, on: bool) {
-        log::info!("Wi-Fi: turned {} by hand", if on { "on" } else { "off" });
-        self.change(|core, now| core.set_manual(on, now));
     }
 
     /// The device is going to sleep: in Automatic mode (and on a Kobo in
@@ -618,6 +999,7 @@ impl Keeper {
     /// if that happened within `timeout`.
     #[cfg(test)]
     pub fn wait_idle(&self, timeout: Duration) -> bool {
+        self.start();
         self.wait_until(timeout, Core::idle)
     }
 
@@ -665,7 +1047,11 @@ impl Keeper {
         let shared = self.shared.clone();
         match std::thread::Builder::new().name("verso-wifi".into()).spawn(move || run(shared)) {
             Ok(join) => *thread = Some(join),
-            Err(e) => log::error!("starting the Wi-Fi thread: {e:#}"),
+            Err(e) => {
+                log::error!("starting the Wi-Fi thread: {e:#}");
+                self.shared.lock().worker_failed();
+                self.shared.wake();
+            }
         }
     }
 }
@@ -686,6 +1072,10 @@ pub struct Hold {
 }
 
 impl Hold {
+    pub fn cancelled(&self) -> bool {
+        !self.shared.lock().current(self.id)
+    }
+
     /// Blocks until Wi-Fi is on. Off the UI thread only.
     pub fn wait_enabled(&self, timeout: Duration) -> Result<(), Wait> {
         self.wait(timeout, |core| core.wifi == Some(true))
@@ -697,9 +1087,12 @@ impl Hold {
         self.wait(timeout, Core::connected)?;
         let deadline = Instant::now() + ROUTE_WAIT;
         while !self.shared.radio.has_default_route() && Instant::now() < deadline {
+            if self.cancelled() {
+                return Err(Wait::Cancelled);
+            }
             std::thread::sleep(ROUTE_POLL);
         }
-        Ok(())
+        if self.cancelled() { Err(Wait::Cancelled) } else { Ok(()) }
     }
 
     fn wait(&self, timeout: Duration, reached: impl Fn(&Core) -> bool) -> Result<(), Wait> {
@@ -708,6 +1101,9 @@ impl Hold {
         core.waiters += 1;
         self.shared.changed.notify_all();
         let result = loop {
+            if !core.current(self.id) {
+                break Err(Wait::Cancelled);
+            }
             if reached(&core) {
                 break Ok(());
             }
@@ -791,7 +1187,7 @@ fn run(shared: Arc<Shared>) {
             let word = if on { "on" } else { "off" };
             log::info!("Wi-Fi: turning {word}");
             // Bluetooth on its way back reads as off: that restore is owed again.
-            let bluetooth = !on && (restoring || shared.radio.bluetooth_staying_on());
+            let bluetooth = if !on { shared.radio.bluetooth_staying_on() || restoring } else { false };
             let result = shared.radio.set_wifi(on);
             if let Err(e) = &result {
                 log::error!("Wi-Fi: turning {word}: {e:#}");
@@ -869,6 +1265,7 @@ fn restore(shared: &Shared) {
             let mut core = shared.lock();
             if !std::mem::take(&mut core.restore_owed) {
                 core.restoring = false;
+                core.bluetooth_revision += 1;
                 core.restore_unasked = false;
                 drop(core);
                 shared.wake();

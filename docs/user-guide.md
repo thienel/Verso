@@ -489,10 +489,11 @@ sync is enabled. Older saved About shortcuts remain usable.
 
 Connections opens the shared Wi-Fi, Bluetooth and SSH controls. Unknown readings
 stay Unknown. Bluetooth keeps its last confirmed state while switching; a pending
-shutdown can offer a request to keep it on. SSH can start with confirmed Wi-Fi,
-and a running server can be stopped even if prerequisites later disappear.
-Direct Wi-Fi control, the drawer's Sync action and Transfer show unavailable
-integration states. Existing Settings destinations retain their current owners.
+shutdown can offer a request to keep it on. Wi-Fi directly controls the radio;
+it does not change Automatic Wi-Fi. SSH waits for a joined network and a running
+server can be stopped even if its startup prerequisites later disappear.
+The drawer's Sync and Transfer shortcuts retain their disclosed integration limits;
+Wi-Fi transfer remains available through its existing Settings destination.
 
 Choose **Settings → Display & interface → Top Drawer** to edit Quick controls.
 The master switch hides the widgets while retaining their order. Selected lists
@@ -529,12 +530,16 @@ closes after successful application; a failed save or rotation retains the panel
 and reports the error. The widget reads **Portrait** or **Landscape** from the
 current display direction when locked, and **Auto** for any enabled sensor policy.
 
-**Automatic Wi-Fi** (on by default, in **Settings → Connections**) keeps
-Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
-downloads and a running SSH server turn it on when they need it. It goes off
-again 3 minutes after the last of them is done, and whenever the Kindle
-sleeps. The Wi-Fi tile then reads **Auto**. Tap it to keep Wi-Fi on until the
-Kindle sleeps (the tile reads **On**), and tap it again to go back to Auto.
+**Automatic Wi-Fi** is on by default in **Settings → Connections → Wi-Fi
+policy**. Eligible lookup requests and active services keep the radio available.
+It turns off after 3 minutes without demand. Direct On with no demand starts the
+same countdown. Direct Off cancels old requests and stops SSH and Wi-Fi transfer
+before requesting radio Off; if a required stop cannot be confirmed, shutdown
+is aborted and the actual state stays visible. A fresh eligible request can
+reconnect later. Cached results and opening Settings or the drawer create no demand.
+With Automatic off, lookups and SSH need an existing connection. Explicit Wi-Fi
+transfer can turn the radio on for its session. Updates and dictionary downloads
+remain unavailable in this development build.
 
 When you leave Verso, even through a crash, Wi-Fi goes back to how it was
 before, unless that would cut off a running SSH server. Bluetooth stays on, but
@@ -932,10 +937,10 @@ same horizontal/vertical preference as other collection lists.
 
 ### Wikipedia and Translate
 
-These tabs send the word or passage to Wikipedia or Google only when you open
-them. If the request fails, tap **Retry**. With Automatic Wi-Fi on, opening a
-tab turns Wi-Fi on (“Connecting to Wi-Fi…”). With it off, the tabs only work
-when Wi-Fi is already on.
+A new lookup request sends the word or passage to its provider. If it fails,
+tap **Retry**. With Automatic Wi-Fi on, the request can activate the radio;
+with it off, a joined connection is required. Showing a cached result creates
+no demand. After Manual Off cancels a request, Retry starts a fresh request.
 
 - **Wikipedia** opens the article when there's a clear match, and otherwise
   lists the results; **Other matches** switches between them. It searches in
@@ -1038,92 +1043,11 @@ imported, or bring back items you removed in Verso.
 
 ## 9. Syncing your reading position
 
-Progress sync keeps your place in a book the same on every device that reads
-against the same server: Verso on this Kindle, KOReader on another reader, and
-BookOrbit's web reader in a browser. Only reading positions are synced. Books,
-highlights, bookmarks and reading statistics never leave the Kindle.
-
-Turn it on in **Settings → Reading → Progress sync** by setting **Sync** to
-**On**. The page then shows the two directions of sync, each **Automatic** (the
-default) or **Manual**:
-
-- **Check the server** looks for a place in the book that another device read
-  further to.
-- **Send my position** sends your place in the book to the server.
-
-Below them are the **Server** page, the **Sync options** page and **Sync now**.
-**Sync now** sends your place in the open book, sends any other positions that
-haven't been sent yet, and checks the open book. The line under it shows the last result. Turning sync Off keeps your
-choices for when you turn it on again.
-
-On the **Server** page:
-
-- **Server:** *BookOrbit* (add `/api/v1/koreader` to its address for you),
-  *KOReader* (the public server KOReader's own plugin uses), or *Other* for any
-  server that speaks the same protocol.
-- **Address, username and password:** create the account on the server itself
-  (in BookOrbit's settings, or in KOReader for the public server); Verso never
-  creates one. The password is saved only as a hash, never itself. **Test
-  connection** checks the address and login without syncing. If the server
-  says the login is wrong, automatic sync waits until you change it.
-
-You can also paste the address, username and password from a phone or computer
-in the Wi-Fi transfer web app's **Sync** tab, which never shows them again.
-
-With **Check the server** on Automatic, Verso checks when you open a book and
-when the Kindle wakes with a book open. With **Send my position** on Automatic,
-it sends your position when you close the book, when the Kindle sleeps, and
-while you read. Sends while you read only use Wi-Fi that's already connected.
-Sleep never waits for the network. Positions that couldn't be sent wait, and go
-out the next time Wi-Fi connects or the Kindle wakes. A direction on **Manual**
-does nothing by itself: **Sync now** in Settings does both a send and a check.
-The Top Drawer shortcut retains its selection but currently shows a deferred state.
-
-The **Sync options** page sets when the Automatic directions run:
-
-- **Check when a book opens** and **Check when the Kindle wakes** are both on by
-  default. With both off, only **Sync now** checks.
-- **Send while reading** sets how often your position is sent while you read:
-  *Off*, *1 min*, *5 min* (the default) or *15 min*. The send happens on the
-  first page turn after that time. Closing the book and sleeping always send.
-- **Turn Wi-Fi on to sync** works with Automatic Wi-Fi (**Settings → Wi-Fi &
-  transfer**). Opening, waking and closing a book turn Wi-Fi on for the sync
-  when the battery is at the level you pick or charging: *Never*, *10%+*,
-  *20%+* (the default), *30%+* or *Always*. Wi-Fi goes off again about 3
-  minutes later. **Sync now** always turns Wi-Fi on. Without Automatic Wi-Fi,
-  this option is greyed out and sync uses Wi-Fi only when it's already on.
-
-When another device read further, Verso shows the same card KOReader's own
-progress check uses: *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
-and **Go there**. An answer that arrives after you've turned the page, or after
-the Kindle wakes, shows as a small pill over the page instead, which goes away
-on the next turn. Verso never jumps on its own: **Go there** is the only thing
-that moves you, and it leaves a way back.
-
-Verso never overwrites a position another device read further to. When a send
-stops for that reason, Verso remembers the other device's position. It offers
-it the next time you open the book, even with checking on Manual or without a
-network.
-
-The first **Sync now** for an account also sends the position of every book
-you've opened before, the most recently opened first. Books that another device
-read further are skipped and show the card when you next open them. Later taps
-send only what changed. After you switch to another server or account, its
-first **Sync now** sends all your books again.
-
-A book is matched by its content, not its name: the server compares the first
-few kilobytes of the file, so only byte-identical copies of the same book sync
-with each other. On a plain kosync server that's all it takes. BookOrbit syncs
-only books uploaded to its own library, so upload the book there too. Verso
-skips a book BookOrbit doesn't have and goes on with the others. Only EPUB,
-PDF, CBZ and CBT books sync.
-
-An `http://` address (one without encryption) works, with a warning under the
-field: your login and reading positions can be read on the network. Only
-progress sync accepts such an address; everything else in Verso that talks to
-a server stays encrypted.
-
----
+Progress-sync transport is unavailable in this development build pending consent,
+account isolation and credential hardening. Saved configuration and local pending
+records are retained. An imported On preference does not start uploads, retries,
+Test connection or Sync now. Reading and local position saves continue normally.
+The complete sync lifecycle remains a later milestone.
 
 ## 10. Updates, downloads and rollback
 
@@ -1284,12 +1208,12 @@ Display preferences use the same native owners:
 - **Pagination swipe**, under Display & interface, offers Horizontal, Vertical
   or Both (default) for paginated lists and panels. Reader page turns, Calendar
   months and Web scrolling keep their own gestures.
-- **Connections** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
-  server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
-  accepts only key logins, with the keys in
-  `/mnt/us/verso/ssh/authorized_keys`, and announces itself as `verso.local`.
-  Turning Wi-Fi off here also stops SSH, and turning Wi-Fi back on doesn't
-  restart it.
+- **Connections** groups Wi-Fi, supported Bluetooth and SSH under Radios &
+  services, Automatic Wi-Fi under Wi-Fi policy, and Wi-Fi transfer separately.
+  SSH is the fork-owned Dropbear with `sftp-server`, on port 2222, using key-only
+  login and explicitly provisioned keys in `/mnt/us/verso-redesign/ssh/authorized_keys`.
+  The row shows its actual advertised endpoint. Turning Wi-Fi off stops dependent
+  services first; turning it back on does not restart them.
 
 **Developer mode:** tap the version line on **Updates & downloads** five times
 to turn it on or off. It lets you edit Verso's live data in Wi-Fi transfer's

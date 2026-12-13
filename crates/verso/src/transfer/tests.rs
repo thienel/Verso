@@ -66,6 +66,19 @@ fn wait_for(session: &Session, what: &str, done: impl Fn(&Snapshot) -> bool) -> 
     }
 }
 
+fn close(session: &mut Session) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !session.close() {
+        assert!(Instant::now() < deadline, "actual cleanup acknowledgement");
+        std::thread::yield_now();
+    }
+}
+
+fn restart(session: &mut Session) {
+    close(session);
+    assert!(session.restart());
+}
+
 /// GET /api/status (signed out: 401) on the session's port.
 fn request(port: u16) -> std::io::Result<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
@@ -98,7 +111,7 @@ fn starts_everything_and_puts_it_all_back() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    session.close();
+    close(&mut session);
     assert_eq!(f.calls(), ["firewall false", "stop responder 4242", "wifi false"]);
     assert!(!f.marker());
     let postponed = f.postponed();
@@ -106,7 +119,7 @@ fn starts_everything_and_puts_it_all_back() {
     assert_eq!(f.postponed(), postponed, "and no longer once closed");
     // The server's own state: once released, its port may go to another test.
     assert!(session.shared.lock().running.server.is_none(), "nothing serves after closing");
-    session.close();
+    close(&mut session);
     assert!(f.calls().is_empty(), "closing twice does nothing more");
 }
 
@@ -117,7 +130,7 @@ fn leaves_wifi_and_another_responder_alone() {
     let mut session = f.start(f.device());
     let ready = wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
     assert_eq!(ready.hostname.as_deref(), Some("verso-2"));
-    session.close();
+    close(&mut session);
     assert_eq!(f.calls(), ["firewall true", "firewall false"]);
     assert!(!f.marker());
 }
@@ -136,7 +149,7 @@ fn waits_for_wifi_then_offers_try_again() {
     // Wi-Fi drops: back to waiting.
     f.net.lock().unwrap().address = None;
     wait_for(&session, "waiting after a drop", |s| s.phase == Phase::Waiting);
-    session.close();
+    close(&mut session);
 }
 
 #[test]
@@ -145,12 +158,8 @@ fn reports_wifi_and_port_failures() {
     let mut session = f.start(f.device());
     wait_for(&session, "no Wi-Fi", |s| s.phase == Phase::Failed(Failure::Wifi));
     // Nothing is kept on for the failure screen.
-    let started = Instant::now();
-    while f.calls() != ["wifi true", "wifi false"] {
-        assert!(started.elapsed() < Duration::from_secs(5), "Wi-Fi is put back at the failure: {:?}", f.calls());
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    session.close();
+    assert_eq!(f.calls(), ["wifi true"], "a failed On readback stays Off; no fabricated restore write");
+    close(&mut session);
 
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
@@ -161,9 +170,9 @@ fn reports_wifi_and_port_failures() {
     assert!(f.calls().is_empty(), "the port is never opened");
     assert!(!f.marker());
     drop(taken);
-    session.restart();
+    restart(&mut session);
     wait_for(&session, "ready after trying again", |s| s.phase == Phase::Ready);
-    session.close();
+    close(&mut session);
 
     // Crash recovery needs the marker: without it the port stays shut.
     let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
@@ -173,11 +182,11 @@ fn reports_wifi_and_port_failures() {
     let mut session = f.start(device);
     wait_for(&session, "no marker", |s| s.phase == Phase::Failed(Failure::Server));
     assert!(f.calls().is_empty(), "the port is never opened");
-    session.close();
+    close(&mut session);
 }
 
 #[test]
-fn sleep_stops_everything_but_wifi_and_a_new_start_has_a_new_code() {
+fn sleep_acknowledges_cleanup_releases_demand_and_a_new_start_has_a_new_code() {
     let f = Fixture::new(Net { address: Some(IP), ..Net::default() });
     let device = f.device();
     let mut session = f.start(device);
@@ -188,14 +197,15 @@ fn sleep_stops_everything_but_wifi_and_a_new_start_has_a_new_code() {
     let start = Instant::now();
     session.stop(Stop::Slept);
     assert!(start.elapsed() < Duration::from_millis(400), "stop waited {:?}", start.elapsed());
-    assert_eq!(session.snapshot().phase, Phase::Stopped(Stop::Slept));
+    assert_eq!(session.snapshot().phase, Phase::Stopping(Stop::Slept));
     assert!(session.idle_deadline().is_none());
     while !session.thread.as_ref().is_none_or(|t| t.is_finished()) {
         assert!(start.elapsed() < Duration::from_secs(5), "the session's thread didn't end");
         std::thread::sleep(Duration::from_millis(10));
     }
     f.net.lock().unwrap().slow_firewall = Duration::ZERO;
-    assert_eq!(f.calls(), ["firewall false", "stop responder 4242"]);
+    assert_eq!(session.snapshot().phase, Phase::Stopped(Stop::Slept));
+    assert_eq!(f.calls(), ["firewall false", "stop responder 4242", "wifi false"]);
     assert!(!f.marker());
     let postponed = f.postponed();
     std::thread::sleep(Duration::from_millis(100));
@@ -203,11 +213,15 @@ fn sleep_stops_everything_but_wifi_and_a_new_start_has_a_new_code() {
     // The server's own state: once released, its port may go to another test.
     assert!(session.shared.lock().running.server.is_none(), "the server is stopped");
 
-    session.restart();
+    restart(&mut session);
     let second = wait_for(&session, "ready again", |s| s.phase == Phase::Ready && s.hostname.is_some());
     assert_ne!(first.code, second.code);
-    assert_eq!(f.calls(), ["firewall true", "responder verso"], "Wi-Fi is still on");
-    session.close();
+    assert_eq!(
+        f.calls(),
+        ["wifi true", "firewall true", "responder verso"],
+        "a new explicit session restores its required radio"
+    );
+    close(&mut session);
     assert_eq!(f.calls(), ["firewall false", "stop responder 4242", "wifi false"]);
 }
 
@@ -226,8 +240,8 @@ fn idle_deadline_follows_requests() {
     let after = session.idle_deadline().unwrap();
     assert!(after > first, "a request restarts the idle time");
     session.stop(Stop::Idle);
-    assert_eq!(session.snapshot().phase, Phase::Stopped(Stop::Idle));
-    session.close();
+    wait_for(&session, "idle cleanup acknowledged", |s| s.phase == Phase::Stopped(Stop::Idle));
+    close(&mut session);
 }
 
 #[test]
@@ -248,7 +262,112 @@ fn dropping_the_session_closes_it() {
     let session = f.start(f.device());
     wait_for(&session, "ready", |s| s.phase == Phase::Ready);
     drop(session);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while f.wifi.snapshot().active_requests > 0 {
+        assert!(Instant::now() < deadline, "detached cleanup retains its operation lease until ack");
+        std::thread::yield_now();
+    }
     let calls = f.calls();
     assert_eq!(calls.last().map(String::as_str), Some("wifi false"), "{calls:?}");
     assert!(!f.marker());
+}
+
+#[test]
+fn manual_wifi_shutdown_waits_for_real_session_cleanup_and_hides_stale_credentials() {
+    let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
+    let device = f.device();
+    let port = device.listen.port();
+    let mut session = f.start(device);
+    wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
+    let epoch = f.wifi.generation();
+    assert_eq!(f.wifi.snapshot().active_requests, 1);
+    let id = f.wifi.begin_shutdown().unwrap();
+    assert!(f.wifi.transfer_request(f.wifi.generation()).is_none());
+    assert!(!f.wifi.wait_quiescent(id, Duration::ZERO));
+    f.wifi.stop_services(id).unwrap();
+    assert!(f.wifi.wait_quiescent(id, Duration::ZERO));
+    let stopped = session.snapshot();
+    assert_eq!(stopped.phase, Phase::Stopped(Stop::RadioOff));
+    assert!(stopped.address.is_none() && stopped.hostname.is_none() && stopped.code.is_empty());
+    assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err(), "actual socket owner has returned");
+    assert!(!f.marker());
+    assert!(f.net.lock().unwrap().wifi, "radio has not switched before dependency ack");
+    assert!(f.wifi.finish_shutdown(id));
+    assert!(f.wifi.wait_idle(Duration::from_secs(5)));
+    assert!(!f.net.lock().unwrap().wifi);
+    assert!(f.wifi.request("old retry", epoch, true).is_none());
+    restart(&mut session);
+    wait_for(&session, "new explicit session", |s| s.phase == Phase::Ready);
+    close(&mut session);
+}
+
+#[test]
+fn unconfirmed_transfer_responder_stop_aborts_radio_shutdown_without_false_cleanup_success() {
+    let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
+    let mut device = f.device();
+    device.stop_responder = Box::new(|_| {}); // Physical stop failed; alive() remains true.
+    let mut session = f.start(device);
+    wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
+    let id = f.wifi.begin_shutdown().unwrap();
+    assert!(f.wifi.stop_services(id).is_err());
+    f.wifi.abort_shutdown(id, "Transfer stop unconfirmed");
+    assert!(f.wifi.wait_idle(Duration::from_secs(5)));
+    assert_eq!(session.snapshot().phase, Phase::Failed(Failure::Shutdown));
+    assert_eq!(f.wifi.confirmed_enabled(), Some(true));
+    assert!(f.net.lock().unwrap().ours.is_some(), "actual failed dependency is retained");
+    assert!(!f.calls().contains(&"wifi false".into()));
+    assert!(!session.close(), "failed dependency cannot be discarded by close");
+    assert!(!session.restart(), "restart cannot erase failed responder ownership");
+    assert_eq!(session.shared.lock().running.responder, Some(4242));
+    assert_eq!(f.wifi.confirmed_enabled(), Some(true));
+}
+
+#[test]
+fn close_never_joins_a_blocked_cleanup_on_ui_and_retry_keeps_failed_resource_identity() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
+    let mut device = f.device();
+    let (started, waiting) = mpsc::channel();
+    let (release, permits) = mpsc::channel();
+    let permits = Mutex::new(permits);
+    device.firewall = Box::new(move |on| {
+        if !on {
+            started.send(()).unwrap();
+            permits.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+    });
+    let allow_stop = Arc::new(AtomicBool::new(false));
+    let allowed = allow_stop.clone();
+    let net = f.net.clone();
+    device.stop_responder = Box::new(move |_| {
+        if allowed.load(Ordering::SeqCst) {
+            net.lock().unwrap().ours = None;
+        }
+    });
+    let mut session = f.start(device);
+    wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
+    let start = Instant::now();
+    assert!(!session.close());
+    assert!(start.elapsed() < Duration::from_millis(400), "UI close does not join network cleanup");
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!session.quiescent());
+    assert!(session.snapshot().code.is_empty());
+    release.send(()).unwrap();
+    wait_for(&session, "failed responder cleanup", |s| s.phase == Phase::Failed(Failure::Shutdown));
+    assert_eq!(session.shared.lock().running.responder, Some(4242));
+    assert!(!session.restart(), "an old failed PID cannot be erased by a fresh session");
+    wait_for(&session, "retry still fails", |s| s.phase == Phase::Failed(Failure::Shutdown));
+    assert_eq!(session.shared.lock().running.responder, Some(4242));
+    allow_stop.store(true, Ordering::SeqCst);
+    session.retry_cleanup();
+    wait_for(&session, "actual cleanup retry acknowledgement", |s| s.phase == Phase::Stopped(Stop::Done));
+    close(&mut session);
+    drop(session);
+    let id = f.wifi.begin_shutdown().unwrap();
+    f.wifi.stop_services(id).unwrap();
+    assert!(f.wifi.wait_quiescent(id, Duration::ZERO));
+    assert!(f.wifi.finish_shutdown(id));
+    assert!(f.wifi.wait_idle(Duration::from_secs(5)));
+    assert_eq!(f.wifi.confirmed_enabled(), Some(false));
 }

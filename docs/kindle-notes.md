@@ -256,11 +256,14 @@ rather than stopping it:
   a crash), and `verso-mdns` manages UDP 5353 on `wlan0`. Older kernels lack
   `conntrack` (`-m state` instead) and older `iptables` lacks `-C` (exit 2);
   `verso_mdns::iptables` falls back for both.
-- **Dropbear keys workaround (measured):** `/mnt/us` (FUSE `0777`), `/tmp` and
-  `/tmp/root` all fail Dropbear's strict ancestor permission check, so Verso
-  copies `verso/ssh/authorized_keys` into a `0700` `/tmp/verso-ssh` and runs
-  upstream Dropbear detached with `-F -D .`, sharing `/tmp/dropbear_koreader.pid`
-  on port 2222 so Verso and KOReader can stop each other's server.
+- **Fork SSH ownership:** current code uses `vrd-dropbear`, private
+  `/tmp/verso-redesign/ssh/dropbear.pid` and runtime keys; explicitly provisioned
+  keys come from `verso-redesign/ssh`. Port 2222 is key-only; an occupied port or
+  another reader's executable is refused. Start/advertise/restart/stop serialize.
+  Shutdown pauses the proven listener, checks child identities/start times and
+  acknowledges process quiescence. Real Linux PID/lock/session behavior and the
+  check-to-signal PID-reuse race remain physical gates. Older shared-KOReader-PID
+  observations describe historical upstream, not current fork ownership.
 - **Diagnostics:** [collect-diagnostics.sh](../scripts/collect-diagnostics.sh)
   is POSIX `sh`, bounds queries to 3 s, works without Verso installed, and with
   `--identity` takes only the non-PII model code and firmware string, never full

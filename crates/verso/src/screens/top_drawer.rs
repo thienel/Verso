@@ -114,6 +114,8 @@ pub enum DrawerEvent {
     Light(Frontlight),
     /// Restore a vertical slider touch before dismissing the parent drawer.
     LightAndClose(Frontlight),
+    /// Direct Wi-Fi radio intent, independent of Automatic policy.
+    Wifi(bool),
     /// Turn Bluetooth on or off.
     Bluetooth(bool),
     /// Start or stop the SSH server.
@@ -197,7 +199,11 @@ pub struct NetState {
     pub wifi_pending: Option<bool>,
     /// Automatic Wi-Fi mode, and whether the reader's manual hold is on in it.
     pub wifi_auto: bool,
-    pub wifi_manual: bool,
+    pub wifi_operation: u64,
+    pub wifi_failure: Option<&'static str>,
+    pub wifi_joined: Option<bool>,
+    pub bluetooth_reversible: bool,
+    pub bluetooth_restoring: bool,
     /// Whether Bluetooth is on. None until a reading succeeds, so for good on
     /// a device without it.
     pub bluetooth: Option<bool>,
@@ -214,6 +220,10 @@ pub struct NetState {
 /// through the `wifi::Keeper`.
 pub trait NetOps: Send + Sync {
     fn bluetooth_enabled(&self) -> Option<bool>;
+    fn bluetooth_reversible(&self) -> bool {
+        true
+    }
+    fn bluetooth_intent(&self) {}
     fn set_bluetooth(&self, on: bool) -> anyhow::Result<()>;
     fn ssh_status(&self) -> ssh::Status;
     fn ssh_start(&self, hostname: &str) -> anyhow::Result<()>;
@@ -226,11 +236,13 @@ pub struct DeviceNet;
 enum Job {
     Probe,
     /// Turns Wi-Fi off by hand with Automatic mode off, stopping SSH first.
-    WifiOff,
+    WifiOff {
+        id: u64,
+    },
     Ssh {
         on: bool,
         hostname: String,
-        require_wifi: bool,
+        request: Option<wifi::Hold>,
     },
 }
 
@@ -238,6 +250,8 @@ struct Shared {
     state: NetState,
     /// Failures to show as toasts.
     errors: Vec<&'static str>,
+    bluetooth_revision: u64,
+    verify_restore: bool,
 }
 
 struct WorkerThread {

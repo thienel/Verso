@@ -62,8 +62,6 @@ impl TopDrawer {
             };
             let detail = if view.pending.is_none() && view.confirmed.is_none() {
                 "Unknown".into()
-            } else if connection == Connection::Wifi && view.pending.is_none() {
-                "Unavailable".into()
             } else if connection == Connection::Bluetooth && view.pending == Some(false) {
                 "Turning off…".into()
             } else {
@@ -348,11 +346,21 @@ impl TopDrawer {
         let (state, icon, title, sub) = self.tile_view(*tile);
         let pressed =
             press.is_down() && !matches!(state, TileState::Pending | TileState::Unavailable | TileState::Unknown);
-        let inverted = (state == TileState::On) != pressed;
+        let confirmed_pending = match tile {
+            Tile::Wifi => self.net.wifi == Some(true),
+            Tile::Bluetooth => self.net.bluetooth == Some(true),
+            Tile::Ssh => self.net.ssh.running,
+            _ => false,
+        };
+        let inverted = (state == TileState::On || (state == TileState::Pending && confirmed_pending)) != pressed;
         let (fill, ink, secondary, border) = if state == TileState::Unavailable {
             (colors.row, colors.disabled_text, colors.disabled_text, colors.disabled_border)
         } else if state == TileState::Pending {
-            (colors.row, INK, colors.secondary, colors.secondary)
+            if inverted {
+                (INK_FILL, PAPER, PAPER, colors.disabled_border)
+            } else {
+                (PAPER, colors.secondary, colors.secondary, colors.disabled_border)
+            }
         } else if state == TileState::Unknown {
             (PAPER, colors.secondary, colors.secondary, colors.secondary)
         } else if inverted {
@@ -361,7 +369,7 @@ impl TopDrawer {
             (PAPER, INK, colors.secondary, colors.outline)
         };
         cx.canvas.fill_rounded_rect(rect, t.px_f32(3.), fill);
-        if matches!(state, TileState::Pending | TileState::Unknown) {
+        if state == TileState::Unknown {
             cx.canvas.stroke_dashed_rounded_rect(
                 rect,
                 t.px_f32(3.),
