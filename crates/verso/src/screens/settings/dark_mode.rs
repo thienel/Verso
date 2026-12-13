@@ -1,4 +1,4 @@
-//! Settings → Display → Interface → Dark mode: the switch, the refresh presets and the
+//! Settings → Display & interface → Dark mode: the switch, refresh presets and the
 //! rows they set.
 use crate::screens::{Action, EventCx};
 use crate::store::{DarkPictures, Settings, Store};
@@ -9,14 +9,16 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 /// Dark mode's full-refresh intervals (`None` = as in light mode, 0 = never).
 const DARK_FLASH_CHOICES: [Option<u32>; 5] = [None, Some(6), Some(12), Some(24), Some(0)];
 
-/// The offered dark interval closest to `every`, for hand-edited settings.
-fn dark_flash_choice(every: Option<u32>) -> usize {
+/// Exact matching keeps unsupported saved cadences visible until explicitly replaced.
+fn dark_flash_choice(every: Option<u32>) -> Option<usize> {
+    DARK_FLASH_CHOICES.iter().position(|&choice| choice == every)
+}
+
+pub(super) fn cadence_summary(every: Option<u32>) -> String {
     match every {
-        None => 0,
-        Some(0) => DARK_FLASH_CHOICES.len() - 1,
-        Some(n) => (1..DARK_FLASH_CHOICES.len() - 1)
-            .min_by_key(|&i| DARK_FLASH_CHOICES[i].unwrap_or(0).abs_diff(n))
-            .unwrap_or(1),
+        None => "As light".into(),
+        Some(0) => "Never".into(),
+        Some(n) => format!("Every {n}"),
     }
 }
 
@@ -137,23 +139,25 @@ impl Page for DarkModePage {
         vec![
             Section::new(vec![Row::switch("dark_mode", "Use dark mode", settings.dark_mode).keywords(&["night"])]),
             Section::new(vec![
-                Row::choice("preset", "Preset", DARK_PRESETS.map(|p| p.name).to_vec(), preset)
+                Row::picker("preset", "Preset", DARK_PRESETS.map(|p| p.name).to_vec(), preset)
+                    .current_value(preset.map_or("Custom", |i| DARK_PRESETS[i].name))
                     .search("Dark mode preset")
                     .note(note)
                     .variants(DARK_PRESETS.map(|p| p.note).into_iter().chain([DARK_CUSTOM_NOTE])),
             ]),
             Section::new(vec![
-                Row::choice(
+                Row::picker(
                     "page_flash",
                     "Full refresh",
                     vec!["As light", "Every 6", "Every 12", "Every 24", "Never"],
-                    Some(dark_flash_choice(dark.page_flash)),
+                    dark_flash_choice(dark.page_flash),
                 )
+                .current_value(cadence_summary(dark.page_flash))
                 .search("Full refresh in dark mode")
                 .keywords(&["ghosting", "flash"]),
                 Row::switch("chapter_flash", "Flash chapter starts", dark.chapter_flash)
                     .search("Flash chapter starts in dark mode"),
-                Row::choice(
+                Row::picker(
                     "pictures",
                     "Pictures and covers",
                     vec!["No flash", "Changed area", "Full flash"],
@@ -176,10 +180,12 @@ impl Page for DarkModePage {
         let before = self.store.settings();
         let mut dark = DarkSettings::of(&before);
         match (id, event) {
-            ("preset", RowEvent::Choose(i)) => dark = DARK_PRESETS[i].settings(),
-            ("page_flash", RowEvent::Choose(i)) => dark.page_flash = DARK_FLASH_CHOICES[i],
+            ("preset", RowEvent::Choose(i)) if i < DARK_PRESETS.len() => dark = DARK_PRESETS[i].settings(),
+            ("page_flash", RowEvent::Choose(i)) if i < DARK_FLASH_CHOICES.len() => {
+                dark.page_flash = DARK_FLASH_CHOICES[i]
+            }
             ("chapter_flash", RowEvent::Switch(on)) => dark.chapter_flash = on,
-            ("pictures", RowEvent::Choose(i)) => dark.pictures = DARK_PICTURES[i],
+            ("pictures", RowEvent::Choose(i)) if i < DARK_PICTURES.len() => dark.pictures = DARK_PICTURES[i],
             _ => return Action::None,
         }
         let saved = super::save(&self.store, cx, "dark mode", |s| dark.apply(s));
@@ -190,93 +196,72 @@ impl Page for DarkModePage {
 
 #[cfg(test)]
 mod tests {
-    use super::super::interface::InterfacePage;
-    use super::super::model::Kind;
-    use super::super::screen::SettingsPage;
-    use super::super::screen::tests::{draw, tap};
     use super::*;
-    use crate::geom::Rect;
-    use crate::ui::theme::Theme;
 
-    /// The preset the page shows (None: Custom) and its note.
-    fn preset(page: &DarkModePage) -> (Option<usize>, String) {
-        let row = &page.sections()[1].rows[0];
-        let Kind::Choice { selected, .. } = row.kind else { panic!("Preset is a choice") };
-        (selected, row.note.clone().unwrap())
+    #[test]
+    fn presets_own_four_fields_and_matching_observes_eclipse_only() {
+        let mut settings = Settings { dark_mode: false, page_flash: 7, ..Settings::default() };
+        for (i, preset) in DARK_PRESETS.iter().enumerate() {
+            preset.settings().apply(&mut settings);
+            assert_eq!(DarkSettings::of(&settings), preset.settings());
+            assert_eq!(DarkSettings::of(&settings).preset(true), Some(i));
+            assert!(!settings.dark_mode);
+            assert_eq!(settings.page_flash, 7, "dark presets never own the light cadence");
+        }
+        settings.dark_page_flash = Some(19);
+        assert_eq!(DarkSettings::of(&settings).preset(true), None);
+        assert_eq!(dark_flash_choice(Some(19)), None);
+        assert_eq!(cadence_summary(Some(19)), "Every 19");
+        let balanced_hidden = Settings { dark_full_updates: true, ..Settings::default() };
+        assert_eq!(
+            (dark_summary(&balanced_hidden, false), dark_summary(&balanced_hidden, true)),
+            ("Balanced", "Custom")
+        );
     }
 
     #[test]
-    fn dark_mode_page_applies_presets_shows_custom_and_the_stored_value() {
+    fn page_events_apply_presets_preserve_manual_values_and_retain_failed_intent() {
+        use super::super::screen::tests::with_cx;
+        use crate::geom::Rect;
+        use crate::ui::theme::Theme;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data")).with_eclipse_waveforms(true);
-        let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 800, 600));
-        // Every summary fits Interface's row in narrow landscape, beside its label.
-        let env = super::super::screen::tests::env(&store);
-        let mut interface = SettingsPage::new(&t, screen, store.clone(), InterfacePage::new(env));
-        draw(&mut interface, &t, screen);
-        let row = interface.control("dark_mode");
-        let mut text = crate::gfx::TextRenderer::new();
-        for summary in DARK_PRESETS.iter().map(|p| p.name).chain(["Custom", "Off"]) {
-            let need = text.width("Dark mode", t.body)
-                + t.mm(3.0) as f32
-                + text.width(summary, t.body)
-                + t.icon_small as f32
-                + t.mm(2.0) as f32;
-            assert!(need <= row.w as f32, "{summary} overflows the row: {need} > {}", row.w);
-        }
-        assert_eq!(PageId::DarkMode.summary(&store), "Off");
-        let (Action::Push(pushed), _) = tap(&mut interface, &t, screen, row) else { panic!("the row opens the page") };
-        assert_eq!(pushed.name(), "Dark mode");
-
-        let mut page = SettingsPage::new(&t, screen, store.clone(), DarkModePage::new(store.clone()));
-        draw(&mut page, &t, screen);
-        // The switch saves and sends the app to the other polarity.
-        let on = page.control("dark_mode");
-        assert!(matches!(tap(&mut page, &t, screen, on).0, Action::DarkMode(true)));
-        assert!(store.settings().dark_mode);
-        draw(&mut page, &t, screen);
-        assert!(matches!(tap(&mut page, &t, screen, on).0, Action::DarkMode(false)));
-        assert!(!store.settings().dark_mode);
-        store.update_settings(|s| s.dark_mode = true).unwrap();
-
-        // A preset writes its four fields, full updates included, and sends
-        // the waveform change to the platform.
-        let less = page.control("preset").columns(3, 0)[2];
-        let (action, _) = tap(&mut page, &t, screen, less);
-        let settings = store.settings();
-        assert_eq!(
-            (settings.dark_page_flash, settings.dark_chapter_flash, settings.dark_pictures, settings.dark_full_updates),
-            (Some(12), true, DarkPictures::Full, true)
-        );
-        assert!(matches!(action, Action::DarkRefresh(d) if d == settings.dark_refresh()));
-        assert_eq!(PageId::DarkMode.summary(&store), "Less ghosting");
-        assert_eq!(preset(&page.page), (Some(2), DARK_PRESETS[2].note.into()));
-
-        // A hand-made mix is Custom; a cadence change needs no platform call.
-        draw(&mut page, &t, screen);
-        let every_6 = page.control("page_flash").columns(5, 0)[1];
-        assert!(matches!(tap(&mut page, &t, screen, every_6).0, Action::None));
-        assert_eq!(store.settings().dark_page_flash, Some(6));
-        assert_eq!(preset(&page.page), (None, DARK_CUSTOM_NOTE.into()));
-
-        // Back on the preset's rows, Less ghosting matches again. Full updates
-        // count only with eclipse waveforms.
-        draw(&mut page, &t, screen);
-        let every_12 = page.control("page_flash").columns(5, 0)[2];
-        assert!(matches!(tap(&mut page, &t, screen, every_12).0, Action::None));
-        assert_eq!(PageId::DarkMode.summary(&store), "Less ghosting");
-        let plain = Settings { dark_full_updates: true, ..Settings::default() };
-        assert_eq!((dark_summary(&plain, false), dark_summary(&plain, true)), ("Balanced", "Custom"));
-
-        // A save that fails says so, and the page shows what is stored.
-        let file = dir.path().join("data/settings.json");
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir_all(file.join("in-the-way")).unwrap();
-        draw(&mut page, &t, screen);
-        let fewer = page.control("preset").columns(3, 0)[0];
-        let (action, toast) = tap(&mut page, &t, screen, fewer);
-        assert!(matches!(action, Action::None));
+        store
+            .update_settings(|s| {
+                s.dark_page_flash = Some(19);
+                s.dark_full_updates = true;
+                s.page_flash = 7;
+            })
+            .unwrap();
+        let mut page = DarkModePage::new(store.clone());
+        let t = Theme::for_dpi(167);
+        let screen = Rect::new(0, 0, 600, 800);
+        with_cx(&t, screen, &mut false, |cx| {
+            assert!(matches!(page.on_row("dark_mode", RowEvent::Switch(true), cx), Action::DarkMode(true)));
+            page.on_row("chapter_flash", RowEvent::Switch(true), cx);
+            assert_eq!((store.settings().dark_page_flash, store.settings().dark_full_updates), (Some(19), true));
+            assert_eq!(page.sections()[2].rows[0].current().as_deref(), Some("Every 19"));
+            for (i, preset) in DARK_PRESETS.iter().enumerate() {
+                page.on_row("preset", RowEvent::Choose(i), cx);
+                assert_eq!(DarkSettings::of(&store.settings()), preset.settings());
+                assert_eq!(store.settings().page_flash, 7);
+            }
+            page.on_row("page_flash", RowEvent::Choose(1), cx);
+            page.on_row("pictures", RowEvent::Choose(0), cx);
+            assert!(store.settings().dark_full_updates, "manual edits do not own the hidden field");
+            assert_eq!(page.sections()[1].rows[0].current().as_deref(), Some("Custom"));
+            assert!(matches!(page.on_row("dark_mode", RowEvent::Switch(false), cx), Action::DarkMode(false)));
+        });
+        let before = store.settings();
+        let path = dir.path().join("data/settings.json");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir_all(path.join("blocked")).unwrap();
+        let toast = with_cx(&t, screen, &mut false, |cx| {
+            assert!(matches!(page.on_row("preset", RowEvent::Choose(0), cx), Action::None));
+        });
         assert_eq!(toast.as_deref(), Some("Couldn't save dark mode"));
-        assert_eq!(preset(&page.page).0, Some(2));
+        assert_eq!(DarkSettings::of(&store.settings()), DarkSettings::of(&before));
+        assert!(!store.settings().dark_mode);
+        assert_eq!(page.sections()[1].rows[0].current().as_deref(), Some("Custom"));
     }
 }

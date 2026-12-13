@@ -12,6 +12,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub mod bulk;
+pub mod progress_import;
 
 /// The last KOReader position offered, taken or imported for a book.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

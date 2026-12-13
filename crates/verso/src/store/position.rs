@@ -4,6 +4,7 @@
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
 use super::{BookState, BookWrite, HiddenSection, Store};
+use crate::lock::MutexExt;
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{
     document::Position, document::pdf::PdfView, library::language::DetectedLanguage, platform::Waker,
@@ -49,6 +50,7 @@ pub enum Status {
 }
 enum Command {
     Save(Presented),
+    ImportProgress(Box<crate::koreader::progress_import::WriteRequest>, mpsc::Sender<Result<bool>>),
     /// Saved in order with positions, so a page-turn save never writes back
     /// an older label.
     Status(Status),
@@ -82,6 +84,9 @@ enum Command {
     Stop,
 }
 trait Backend: Send + 'static {
+    fn import_progress(&mut self, _request: &crate::koreader::progress_import::WriteRequest) -> Result<bool> {
+        Ok(false)
+    }
     fn save(&mut self, p: &Presented) -> Result<()>;
     fn flush_home(&mut self) {}
     fn seed(&mut self, _speed: &ReadingSpeed) -> Result<()> {
@@ -175,6 +180,60 @@ impl StoreBackend {
     }
 }
 impl Backend for StoreBackend {
+    fn import_progress(&mut self, request: &crate::koreader::progress_import::WriteRequest) -> Result<bool> {
+        use crate::koreader::progress_import::file_hash;
+        anyhow::ensure!(request.id == self.id, "import book identity changed");
+        let settings_guard = self.store.settings_write.lock_unpoisoned();
+        let lock = self.store.lock_books();
+        if self.store.reading_revision() != request.expected_book_saves {
+            return Ok(false);
+        }
+        let mut state = self.store.book_checked(&self.id)?;
+        if serde_json::to_value(&state)? != request.expected
+            || state.finished
+            || state.rereading
+            || state.did_not_finish
+        {
+            return Ok(false);
+        }
+        if file_hash(&request.source_path)? != request.source_hash
+            || file_hash(&request.history_path)? != request.history_hash
+            || crate::library::worker::stamp(&std::fs::metadata(&request.book_path)?)? != request.book_stamp
+        {
+            return Ok(false);
+        }
+        if !state.position.0.is_empty() && request.source_read_at <= state.last_opened.max(state.status_at) {
+            return Ok(false);
+        }
+        // Freeze preference scope through the atomic commit. The worker receipt is
+        // checked after source hashing, immediately before claiming this write.
+        if self.store.library_folders() != request.scope.roots
+            || self.store.settings().text_files() != request.scope.text
+            || request.scope.worker.progress_import_revision() != request.scope.revision
+        {
+            return Ok(false);
+        }
+        let readers = self.store.active_readers.lock_unpoisoned();
+        if readers.contains_key(&self.id) {
+            return Ok(false);
+        }
+        state.position = request.position.clone();
+        state.progress = request.progress;
+        state.raw_progress = None;
+        state.page = 0;
+        state.koreader_seen = Some(request.source.clone());
+        state.extra.insert("koreader_import_read_at".into(), request.source_read_at.into());
+        self.store.write_book(&lock, &self.id, &state)?;
+        self.store.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        drop(lock);
+        drop(readers);
+        drop(settings_guard);
+        self.cached = None;
+        // Import is not an open or a reading session. Only derived current progress changes.
+        self.store.sync_home(&self.id, &state);
+        Ok(true)
+    }
+
     fn save(&mut self, p: &Presented) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.presented(p, self.fresh_open);
@@ -353,9 +412,17 @@ pub struct Writer {
     tx: mpsc::Sender<Command>,
     results: mpsc::Receiver<Result<()>>,
     join: Option<JoinHandle<()>>,
+    reader_owner: Option<(Store, String)>,
 }
 impl Writer {
     pub fn new(store: Store, id: String, waker: Waker) -> Self {
+        *store.active_readers.lock_unpoisoned().entry(id.clone()).or_default() += 1;
+        let mut writer = Self::start_backend(waker, StoreBackend::new(store.clone(), id.clone()));
+        writer.reader_owner = Some((store, id));
+        writer
+    }
+    /// A conditional importer joins the same FIFO implementation without claiming a Reader.
+    pub(crate) fn for_import(store: Store, id: String, waker: Waker) -> Self {
         Self::start_backend(waker, StoreBackend::new(store, id))
     }
     #[cfg(test)]
@@ -412,6 +479,10 @@ impl Writer {
                         },
                     };
                     match coalesce(command, &commands, &mut pending) {
+                        Command::ImportProgress(request, done) => {
+                            let _ = done.send(backend.import_progress(&request));
+                            waker.wake();
+                        }
                         Command::Save(p) => {
                             let result = backend.save(&p);
                             failed = result.is_err().then_some(p);
@@ -502,7 +573,16 @@ impl Writer {
                 backend.idle();
             })
             .expect("start position thread");
-        Self { tx, results: rx, join: Some(join) }
+        Self { tx, results: rx, join: Some(join), reader_owner: None }
+    }
+    /// One conditional import, acknowledged after its atomic write. Only a job worker waits.
+    pub fn import_progress(
+        &self,
+        request: crate::koreader::progress_import::WriteRequest,
+    ) -> Result<mpsc::Receiver<Result<bool>>> {
+        let (done, result) = mpsc::channel();
+        self.tx.send(Command::ImportProgress(Box::new(request), done)).context("position worker stopped")?;
+        Ok(result)
     }
     pub fn save(&self, position: Presented) -> Result<()> {
         self.tx.send(Command::Save(position)).context("position worker stopped")
@@ -571,6 +651,15 @@ impl Drop for Writer {
         let _ = self.tx.send(Command::Stop);
         if let Some(join) = self.join.take() {
             let _ = join.join();
+        }
+        if let Some((store, id)) = self.reader_owner.take() {
+            let mut owners = store.active_readers.lock_unpoisoned();
+            if let Some(count) = owners.get_mut(&id) {
+                *count -= 1;
+                if *count == 0 {
+                    owners.remove(&id);
+                }
+            }
         }
     }
 }

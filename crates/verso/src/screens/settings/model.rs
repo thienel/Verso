@@ -50,6 +50,7 @@ pub(super) struct Row {
     /// the rows below it.
     pub(super) variants: Vec<String>,
     pub(super) enabled: bool,
+    pub(super) value_override: Option<String>,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
     pub(super) search: Option<&'static str>,
@@ -94,6 +95,7 @@ impl Row {
             note: None,
             variants: Vec::new(),
             enabled: true,
+            value_override: None,
             search: None,
             keywords: &[],
             opens: None,
@@ -176,8 +178,11 @@ impl Row {
     /// or a link's value. None while disabled, when it may not apply (Order
     /// for a book cover) or isn't known yet (Wi-Fi).
     pub(super) fn current(&self) -> Option<String> {
-        if !self.enabled {
+        if !self.enabled && !matches!(self.kind, Kind::Switch { .. }) {
             return None;
+        }
+        if let Some(value) = &self.value_override {
+            return Some(value.clone());
         }
         match &self.kind {
             Kind::Choice { options, selected, .. } | Kind::Picker { options, selected } => {
@@ -189,18 +194,15 @@ impl Row {
         }
     }
 
+    pub(super) fn current_value(mut self, value: impl Into<String>) -> Self {
+        self.value_override = Some(value.into());
+        self
+    }
+
     /// A link's value on the right.
     pub(super) fn value(mut self, text: impl Into<String>) -> Self {
         if let Kind::Link { value, .. } = &mut self.kind {
             *value = Some(text.into());
-        }
-        self
-    }
-
-    /// Gives longer labels wider segments instead of equal columns.
-    pub(super) fn proportional(mut self) -> Self {
-        if let Kind::Choice { proportional, .. } = &mut self.kind {
-            *proportional = true;
         }
         self
     }

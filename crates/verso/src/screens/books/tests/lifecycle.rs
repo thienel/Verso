@@ -131,7 +131,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let pages = [
         SettingsScreen::List,
         SettingsScreen::PageState { id: PageId::Display, page: 1, focus: None },
-        SettingsScreen::Page(PageId::DarkMode),
+        SettingsScreen::PageState { id: PageId::DarkMode, page: 1, focus: None },
     ];
     assert_eq!(state.settings, pages);
     assert_eq!(state.open_book.as_deref(), Some(id.as_str()));
@@ -175,7 +175,10 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
     assert_eq!(after, state, "the same pages and book, in the same generation");
-    assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
+    assert_eq!(
+        after.settings.last(),
+        Some(&SettingsScreen::PageState { id: PageId::InterfaceFont, page: 1, focus: None })
+    );
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. } | Command::Layout { .. })));
     drop(stack);
     std::fs::remove_dir_all(root)?;

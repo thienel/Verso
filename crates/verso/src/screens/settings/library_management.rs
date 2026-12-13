@@ -25,6 +25,9 @@ enum Control {
     Recent,
     Progress,
     Rescan,
+    Discovery,
+    TextFiles,
+    ProgressImport,
 }
 
 impl Control {
@@ -39,6 +42,9 @@ impl Control {
             Self::Recent => "recent",
             Self::Progress => "progress",
             Self::Rescan => "rescan",
+            Self::Discovery => "discovery",
+            Self::TextFiles => "text_files",
+            Self::ProgressImport => "progress_import",
         }
     }
 
@@ -53,6 +59,9 @@ impl Control {
             Self::Recent => "Show recent books on Home".into(),
             Self::Progress => "Home progress".into(),
             Self::Rescan => "Rescan Library".into(),
+            Self::Discovery => "Discovery & import".into(),
+            Self::TextFiles => "Text files".into(),
+            Self::ProgressImport => "Import KOReader reading progress".into(),
         }
     }
 }
@@ -68,17 +77,20 @@ fn controls(store: &Store) -> Vec<Control> {
         Control::Recent,
         Control::Progress,
         Control::Rescan,
+        Control::Discovery,
+        Control::TextFiles,
+        Control::ProgressImport,
     ]);
     controls
 }
 
 /// Search describes the accepted 62A owner, using its exact control IDs and labels.
-/// Discovery/import and removed legacy Home/Covers editors are intentionally absent.
+/// Discovery/import links share this owner; removed Home/Covers editors stay absent.
 pub(super) fn sections(store: &Store) -> Vec<Section> {
     let s = store.settings();
     let rows = controls(store)
         .into_iter()
-        .filter(|c| !matches!(c, Control::Root(_)))
+        .filter(|c| !matches!(c, Control::Root(_) | Control::Discovery))
         .map(|c| {
             let label = c.label();
             match c {
@@ -89,6 +101,10 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
                 Control::Style => model::Row::link(c.id(), label).value(
                     if s.library_progress_style == crate::store::ProgressStyle::Solid { "Solid" } else { "Dotted" },
                 ),
+                Control::TextFiles => {
+                    model::Row::link(c.id(), label).value(PageId::TextFiles.summary(store)).opens(PageId::TextFiles)
+                }
+                Control::ProgressImport => model::Row::link(c.id(), label).opens(PageId::ProgressImport),
                 Control::Progress => model::Row::link(c.id(), label)
                     .value(["Page position", "Pages left", "Time left"][s.home_progress_mode.min(2)])
                     .keywords(&["page position", "pages left", "time left", "remaining"]),
@@ -207,6 +223,9 @@ impl LibraryManagement {
         for (i, (control, button)) in self.controls.iter_mut().enumerate().skip(start).take(capacity) {
             let rect = Rect::new(self.body.x, self.body.y + (i - start) as i32 * t.px(44.), self.body.w, t.px(44.));
             button.place(rect, &t);
+            if matches!(control, Control::Discovery) {
+                button.enabled = false;
+            }
             if matches!(control, Control::Rescan) {
                 button.kind = ButtonKind::Secondary;
                 button.place_with_hit(Rect::new(rect.x, rect.y + t.px(4.), t.px(122.), t.px(36.)), rect);
@@ -321,6 +340,11 @@ impl Screen for LibraryManagement {
                         Rect { w: r.w - if progress { t.px(16.) } else { 0 }, ..r },
                         HAlign::Right,
                     );
+                }
+                Control::Discovery => cx.line(&button.label, t.section, r, HAlign::Left),
+                Control::TextFiles | Control::ProgressImport => {
+                    cx.line(&button.label, t.body, Rect { w: r.w - t.px(20.), ..r }, HAlign::Left);
+                    cx.icon(Icon::ChevronRight, Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h), t.px(12.), INK);
                 }
                 Control::Rescan => button.draw_with_style(&mut cx, t.body.weight(crate::gfx::Weight::Medium)),
             }
@@ -444,6 +468,13 @@ impl Screen for LibraryManagement {
                         self.roots.clone(),
                     )));
                 }
+                Control::TextFiles | Control::ProgressImport => {
+                    self.focus = Some(control.id());
+                    let page =
+                        if matches!(control, Control::TextFiles) { PageId::TextFiles } else { PageId::ProgressImport };
+                    return Action::Push(page.open(cx.theme, cx.screen, &self.env));
+                }
+                Control::Discovery => {}
                 Control::Progress => {
                     self.progress = Some(crate::ui::widgets::PopupMenu::reference(
                         ["Page position", "Pages left", "Time left", "Chapter scope", "Book scope"]
@@ -512,8 +543,12 @@ mod tests {
         assert_eq!(wide.collection.displayed, index / wide.capacity + 1);
         let registry = sections(&store);
         let registered: Vec<_> = registry.iter().flat_map(|s| &s.rows).map(|r| r.id).collect();
-        let actual: Vec<_> =
-            page.controls.iter().filter(|(c, _)| !matches!(c, Control::Root(_))).map(|(c, _)| c.id()).collect();
+        let actual: Vec<_> = page
+            .controls
+            .iter()
+            .filter(|(c, _)| !matches!(c, Control::Root(_) | Control::Discovery))
+            .map(|(c, _)| c.id())
+            .collect();
         assert_eq!(registered, actual);
         let button = page.controls.iter().find(|(c, _)| c.id() == "progress").unwrap().1.rect();
         tap(&mut page, &t, portrait, button);
@@ -547,9 +582,11 @@ mod tests {
         tap(&mut page, &t, screen, disabled);
         assert_eq!(store.library_folders().as_slice(), std::slice::from_ref(&b));
         assert!(a.join("sentinel.epub").exists());
-        // The second page retains its page after a field-wise preference save.
+        // Reveal the actual owning page; discovery rows may add later pages.
+        let progress_page =
+            page.controls.iter().position(|(c, _)| matches!(c, Control::Progress)).unwrap() / page.capacity + 1;
         page.collection
-            .navigate(crate::ui::widgets::pager::collection::Navigation::Page(2))
+            .navigate(crate::ui::widgets::pager::collection::Navigation::Page(progress_page))
             .map(|ticket| page.collection.accept(ticket));
         page.reload(&t);
         let progress = page.controls.iter().find(|(c, _)| matches!(c, Control::Progress)).unwrap().1.rect();

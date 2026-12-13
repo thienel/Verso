@@ -1313,6 +1313,13 @@ impl App {
             }
             Action::AutoRotate(mode) => self.auto_rotate_changed(mode),
             Action::UiFont(font) => {
+                if self.stack.len() > 1 && self.stack.last().is_some_and(|s| s.name() == "Interface font") {
+                    self.stack.pop();
+                    self.with_screen(|screen, cx| {
+                        screen.on_return(cx);
+                        Action::None
+                    });
+                }
                 self.relayout_blocked = false;
                 self.ui_font_request = Some(font);
             }

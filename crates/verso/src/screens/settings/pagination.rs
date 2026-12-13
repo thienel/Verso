@@ -44,6 +44,12 @@ impl Pages {
             self.collection.accept(t);
         }
     }
+    /// A preference save changes values within the same owner, not the caller's page.
+    pub fn count_keep_page(&mut self, area: Rect, count: usize, revision: u64, t: &Theme) {
+        let shown = self.collection.displayed;
+        self.count(area, count, revision, t);
+        self.show_first(shown.min(count.max(1)).saturating_sub(1));
+    }
     pub fn count(&mut self, area: Rect, count: usize, revision: u64, t: &Theme) {
         self.area = area;
         self.revision = revision;

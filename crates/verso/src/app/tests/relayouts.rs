@@ -67,6 +67,67 @@ fn an_interface_font_change_saves_and_rebuilds_the_screens_at_the_same_size() {
 }
 
 #[test]
+fn choosing_interface_font_returns_to_category_without_losing_search_or_reader_snapshot() {
+    use crate::screens::settings::{Env, PageId, SettingsScreen};
+    use crate::store::{Store, UiFont};
+    use std::sync::{Arc, Mutex};
+
+    struct ReaderSnapshot(Rc<Cell<usize>>);
+    impl Screen for ReaderSnapshot {
+        fn draw(&mut self, _: &mut DrawCx) {}
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+        fn relayout_state(&self, state: &mut RelayoutState) {
+            state.open_book = Some("active-book".into());
+            state.book_generation = 19;
+            state.reader_menu = true;
+            state.reader_advanced_typography = Some((crate::document::TextShaping::Light, true));
+        }
+        fn on_quit(&mut self) -> anyhow::Result<()> {
+            self.0.set(self.0.get() + 1);
+            Ok(())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data")).with_fonts(Arc::new(Mutex::new(Some(vec![]))));
+    store
+        .update_settings(|settings| {
+            settings.ui_font = Some(UiFont { name: "Intended".into(), file: "/fonts/intended.ttf".into() })
+        })
+        .unwrap();
+    let waker = crate::platform::Waker::new(|| {});
+    let net = Arc::new(crate::screens::top_drawer::DrawerWorker::new(
+        Arc::new(crate::screens::top_drawer::DeviceNet),
+        store.wifi(),
+        waker.clone(),
+    ));
+    let env = Env { store: store.clone(), waker, net, open_book: Some("active-book".into()) };
+    let info =
+        DeviceInfo { name: "test".into(), width: 1272, height: 1696, dpi: 300, color: crate::gfx::ColorMode::Gray8 };
+    let theme = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, info.width as i32, info.height as i32);
+    let saves = Rc::new(Cell::new(0));
+    let mut app = App::new(&info, theme.clone(), Box::new(ReaderSnapshot(saves.clone())));
+    let settings = vec![
+        SettingsScreen::List,
+        SettingsScreen::SearchState { query: "interface font".into(), page: 1 },
+        SettingsScreen::PageState { id: PageId::Display, page: 1, focus: Some("ui_font") },
+        SettingsScreen::PageState { id: PageId::InterfaceFont, page: 1, focus: None },
+    ];
+    app.stack.extend(crate::screens::settings::rebuild(&settings, &theme, screen, &env));
+    let before = app.relayout_state();
+    app.frame();
+    let reference = theme.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+    tap(&mut app, Point::new(reference.px(80.), reference.px(66.)));
+    assert_eq!(store.settings().ui_font, None, "production Inter row acknowledges the save");
+    assert_eq!(app.stack.last().unwrap().name(), PageId::Display.title());
+    let prepared = app.prepare_rebuild().expect("acknowledged font action rebuilds the interface");
+    assert_eq!(prepared, RelayoutState { settings: settings[..3].to_vec(), ..before });
+    assert_eq!(saves.get(), 1, "the underlying Reader saves once at the existing rebuild barrier");
+}
+
+#[test]
 fn a_color_device_draws_on_a_color_canvas_through_relayout() {
     struct Square;
     impl Screen for Square {

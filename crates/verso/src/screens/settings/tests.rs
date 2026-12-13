@@ -69,7 +69,7 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::CoversPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
-        errors.extend(fit(&t, screen, &store, text_files::TextFilesPage::new(&t, screen, store.clone())));
+        errors.extend(fit(&t, screen, &store, text_files::TextFilesPage::new(&t, screen, env.clone())));
         errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, wifi::WifiPage::new(env.clone()).with_reachable_ssh()));
         let mut status = store.updates().status();
@@ -191,7 +191,7 @@ fn opens<P: Page>(parent: &mut SettingsPage<P>, row: RowId, id: PageId, t: &Them
                 page.as_mut(),
                 t,
                 screen,
-                if id.reference() {
+                if id.reference() || id == PageId::InterfaceFont {
                     crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)
                 } else {
                     back(t)
@@ -217,7 +217,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
         let (Action::Push(mut page), _) = tap(&mut list, &t, screen, row) else { panic!("row {i} opens {id:?}") };
         assert_eq!(page.name(), id.title());
         draw(page.as_mut(), &t, screen);
-        let back_target = if id.reference() {
+        let back_target = if id.reference() || id == PageId::InterfaceFont {
             // The approved 62A slice has trailing Back; other Settings owners
             // retain their existing header until their own implementation batch.
             crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)
@@ -275,7 +275,11 @@ fn settings_screens_turn_with_the_screen() {
     let screens = rebuild(&stack, &t, screen, &env);
     let mut state = crate::screens::RelayoutState::default();
     for s in &screens {
-        assert!(s.can_auto_turn(), "{}", s.name());
+        if s.name() == PageId::ProgressImport.title() {
+            assert!(!s.can_auto_turn(), "preview work retains its owner until complete");
+        } else {
+            assert!(s.can_auto_turn(), "{}", s.name());
+        }
         s.relayout_state(&mut state);
     }
     let restored = rebuild(&state.settings, &t, screen, &env);
@@ -340,7 +344,7 @@ fn summaries_follow_the_settings() {
     // Each category's summary starts with a capital, and a deeper page's
     // shows on its parent's link.
     store.update_settings(|s| (s.page_flash, s.dark_mode) = (0, true)).unwrap();
-    assert_eq!(PageId::Display.summary(&store), "Portrait · no full refresh · dark mode");
+    assert_eq!(PageId::Display.summary(&store), "Portrait · Never · dark mode");
     assert_eq!(PageId::DarkMode.summary(&store), "Balanced");
     assert_eq!(PageId::Advanced.summary(&store), "");
     assert_eq!(PageId::Covers.summary(&store), "Stacked covers · series numbers");

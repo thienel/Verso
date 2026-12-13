@@ -1,3 +1,17 @@
+## I4.8.B Display, Interface & Library Preferences — local implementation
+
+B adopts canonical 70A/70C/70D/71A/71B through existing Settings/PageId,
+Store changed-leaf persistence, shared pagination and native display/sleep owners.
+Discovery edits are drafts until atomic Save & rescan. Bulk KOReader progress is
+separate from legacy setup/annotation import: revisioned consent and conditional
+position FIFO writes preserve status, opened times, pins and statistics. Active
+Reader ownership wins. Native checksum/DOM/syntax gates are conservative; actual
+flowing-location resolution remains an open-time check, not offline proof.
+Exactly **166 IDs** remain; 70B stays retired. B is not owner-accepted. C/D,
+I4.9/I4.10 and physical I6 gates remain deferred. Keep all three I5 investigations
+open. Main centralizes final tests/captures and records source/binary provenance in
+the design workspace execution record. No push, deployment or packaging.
+
 ## I4.8.A local owner acceptance — 13 December 2026
 
 Owner “Implement I4.8.B — Display, Interface & Library Preferences” accepts native

@@ -1,23 +1,24 @@
-//! Settings → Display → Interface: links to the Interface font, Dark mode,
-//! Top Drawer and Keyboard layouts pages; plus the Keyboard layouts page.
-//! Interface font is the font list (`FontList::page`)
-//! with "Inter (default)" first and no "Publisher font". A tap saves the
-//! font's name and file (Inter saves `None`) and returns `Action::UiFont`;
-//! the app then rebuilds every screen in the new font and lands back here.
+//! Settings → Display & interface: installed interface fonts and seven approved
+//! keyboard choices. Hidden native keyboard values remain intact. Interface fonts
+//! reuse registered discovery and shared Settings pagination, with Inter first.
+//! A tap saves the name/file (Inter saves `None`) and emits `Action::UiFont`;
+//! the app rebuilds the interface and returns to the owning category.
 use crate::document::FontFace;
 use crate::geom::Rect;
-use crate::platform::KeyAction;
+use crate::gfx::HAlign;
+use crate::platform::{KeyAction, TextInput};
 use crate::screens::downloads::DownloadsScreen;
-use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, INTER, MoreFonts};
+use crate::screens::text_sheet::{INTER, MoreFonts, interface_fonts};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{Settings, Store, UiFont};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{PAPER, Theme};
+use crate::ui::theme::{INK2, PAPER, RULE, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{KeyboardLayout, TopBar, fix_keyboard_layouts};
+use crate::ui::widgets::{KeyboardLayout, List, ListEvent, fix_keyboard_layouts, list};
+use std::time::Instant;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{Env, PageId, SettingsScreen, join, save};
+use super::{Env, PageId, SettingsScreen, join, pagination, save, shell};
 
 /// The interface font's name, for its row and search.
 pub(super) fn font_summary(s: &Settings) -> String {
@@ -86,7 +87,11 @@ impl Page for InterfacePage {
 
 /// The layouts' names, in the keyboard's order.
 pub(super) fn keyboard_summary(s: &Settings) -> String {
-    s.keyboard_layouts.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")
+    s.keyboard_layouts
+        .iter()
+        .map(|layout| LAYOUTS.iter().find(|(l, _)| l == layout).map_or(layout.name(), |(_, name)| *name))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Settings → Display → Interface → Keyboard layouts: a switch per layout. The last
@@ -100,6 +105,18 @@ impl KeyboardLayoutsPage {
         Self { store }
     }
 }
+
+/// Product-visible layouts retain the frozen seven choices. Native legacy layouts
+/// remain readable and usable; editing one of these never drops hidden layouts.
+const LAYOUTS: [(KeyboardLayout, &str); 7] = [
+    (KeyboardLayout::En, "English"),
+    (KeyboardLayout::De, "German"),
+    (KeyboardLayout::Da, "Danish"),
+    (KeyboardLayout::No, "Norwegian"),
+    (KeyboardLayout::Sv, "Swedish"),
+    (KeyboardLayout::Ru, "Russian"),
+    (KeyboardLayout::Uk, "Ukrainian"),
+];
 
 /// A layout's row.
 fn layout_row(layout: KeyboardLayout) -> RowId {
@@ -123,26 +140,23 @@ impl Page for KeyboardLayoutsPage {
 
     fn sections(&self) -> Vec<Section> {
         let on = self.store.settings().keyboard_layouts;
-        let mut rows: Vec<_> = KeyboardLayout::ALL
+        let mut rows: Vec<_> = LAYOUTS
             .into_iter()
-            .map(|layout| {
+            .map(|(layout, name)| {
                 let enabled = on.contains(&layout);
-                Row::switch(layout_row(layout), layout.name(), enabled)
+                Row::switch(layout_row(layout), name, enabled)
                     .enabled(!(enabled && on.len() == 1))
                     .keywords(&["keyboard", "layout", "language"])
             })
             .collect();
-        rows.push(Row::text(
-            "keyboard_note",
-            "With more than one on, the globe key on the keyboard switches between them.",
-        ));
-        let mid = rows.len().div_ceil(2);
-        let second = rows.split_off(mid);
-        vec![Section::new(rows), Section::new(second)]
+        if let Some(last) = rows.last_mut() {
+            last.note = Some("Keep at least one layout on. With multiple layouts, use the globe key to switch.".into());
+        }
+        vec![Section::new(rows)]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
-        let layout = KeyboardLayout::ALL.into_iter().find(|&l| layout_row(l) == id);
+        let layout = LAYOUTS.into_iter().map(|(layout, _)| layout).find(|&l| layout_row(l) == id);
         if let (Some(layout), RowEvent::Switch(on)) = (layout, event) {
             save(&self.store, cx, "keyboard layouts", |s| {
                 let others = s.keyboard_layouts.iter().copied().filter(|&l| l != layout);
@@ -156,42 +170,115 @@ impl Page for KeyboardLayoutsPage {
     }
 }
 
+/// Registered interface fonts use the same collection owner as Settings pages.
+/// Loading/fallback never replace the stored intended font.
 pub(super) struct InterfaceFontScreen {
     env: Env,
     screen: Rect,
-    top: TopBar,
-    list: FontList,
+    header: shell::Header,
+    list: List,
+    pages: pagination::Pages,
     fonts: Vec<FontFace>,
     fonts_pending: bool,
+    more: bool,
+    per: usize,
+    restored: Option<usize>,
 }
 
 impl InterfaceFontScreen {
+    #[cfg(test)]
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new(PageId::InterfaceFont.title(), true);
-        top.show_battery = true;
-        top.place(screen, t);
-        let (list, fonts, fonts_pending) = Self::list(t, screen, &top, &env.store);
-        Self { env, screen, top, list, fonts, fonts_pending }
+        Self::restore(t, screen, env, 1)
     }
 
-    /// The list as the store has it now: the fonts registered so far and
-    /// the saved font chosen.
-    fn list(t: &Theme, screen: Rect, top: &TopBar, store: &Store) -> (FontList, Vec<FontFace>, bool) {
-        let fonts = store.fonts();
-        let pending = store.fonts_pending();
-        let more = MoreFonts::new(&store.updates().offers());
-        let current = font_summary(&store.settings());
-        let list = FontList::page(t, screen, top.rect().bottom(), &fonts, FirstFont::Inter, &current, more)
-            .with_loading(pending);
-        (list, fonts, pending)
+    pub(super) fn restore(t: &Theme, screen: Rect, env: Env, page: usize) -> Self {
+        let adapted = shell::theme(t, screen);
+        let mut this = Self {
+            env,
+            screen,
+            header: shell::Header::new(PageId::InterfaceFont.title(), false, screen, &adapted),
+            list: List::new(vec![]),
+            pages: pagination::Pages::new(0x7049),
+            fonts: vec![],
+            fonts_pending: false,
+            more: false,
+            per: 1,
+            restored: Some(page),
+        };
+        this.reload(t);
+        this
+    }
+
+    fn recovery(&self) -> Option<String> {
+        let settings = self.env.store.settings();
+        settings.ui_font.filter(|_| self.env.store.ui_font_failed()).map(|font| {
+            format!(
+                "{} could not be loaded. Using Inter. Choose Inter or Get fonts. Saved file: {}",
+                font.name,
+                font.file.display()
+            )
+        })
     }
 
     fn reload(&mut self, t: &Theme) {
-        (self.list, self.fonts, self.fonts_pending) = Self::list(t, self.screen, &self.top, &self.env.store);
+        let store = &self.env.store;
+        self.pages.cancel_gesture();
+        self.fonts = interface_fonts(&store.fonts(), &font_summary(&store.settings()));
+        self.fonts_pending = store.fonts_pending();
+        self.more = MoreFonts::new(&store.updates().offers()).is_some() || self.recovery().is_some();
+        self.place(t);
     }
 
-    /// Saves the font named `name` (Inter: `None`) and asks the app to
-    /// apply it; nothing when it is the font already saved.
+    fn place(&mut self, base: &Theme) {
+        let t = shell::theme(base, self.screen);
+        let s = self.screen;
+        // Keep recovery beside its owner and visible with the intended file.
+        let recovery = if self.recovery().is_some() {
+            t.px(88.)
+        } else if self.fonts_pending && self.fonts.len() == 1 {
+            t.px(44.)
+        } else {
+            0
+        };
+        let top = s.y + t.px(44.) + recovery;
+        let area = Rect::new(s.x + t.px(16.), top, s.w - t.px(32.), s.bottom() - top);
+        let count = self.fonts.len() + usize::from(self.more);
+        let rows = (area.h / t.px(44.)).max(1) as usize;
+        self.per = if count > rows { ((area.h - t.px(44.)) / t.px(44.)).max(1) as usize } else { rows };
+        self.pages.count_keep_page(area, count.div_ceil(self.per).max(1), self.env.store.settings_saves(), &t);
+        if let Some(page) = self.restored.take() {
+            self.pages.show_first(page.saturating_sub(1));
+        }
+        let current = self.env.store.settings().ui_font;
+        let first = self.first();
+        let rows = (first..(first + self.per).min(count))
+            .map(|i| {
+                let Some(font) = self.fonts.get(i) else { return list::Row::new("Get fonts").chevron() };
+                let label = if i == 0 { "Inter (default)" } else { &font.name };
+                let selected = current
+                    .as_ref()
+                    .map_or(i == 0, |choice| font.name == choice.name && font.file.as_ref() == Some(&choice.file));
+                let mut row = list::Row::new(label);
+                if selected {
+                    if let Some(file) = current.as_ref().and_then(|font| font.file.file_name()) {
+                        row = row.sub(file.to_string_lossy());
+                    }
+                    row.check()
+                } else {
+                    row
+                }
+            })
+            .collect();
+        self.list = List::new(rows);
+        self.list.place(self.pages.list, t.px(44.), 0);
+    }
+
+    fn first(&self) -> usize {
+        (self.pages.collection.displayed - 1) * self.per
+    }
+
+    /// The app applies the acknowledged preference and rebuilds the owning
+    /// category, preserving the active Reader and its exact position.
     fn choose(&mut self, name: &str, cx: &mut EventCx) -> Action {
         let font = if name == INTER {
             None
@@ -221,50 +308,112 @@ impl Screen for InterfaceFontScreen {
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
-        state.settings.push(SettingsScreen::Page(PageId::InterfaceFont));
+        state.settings.push(SettingsScreen::PageState {
+            id: PageId::InterfaceFont,
+            page: self.pages.collection.displayed,
+            focus: None,
+        });
     }
 
     fn can_auto_turn(&self) -> bool {
-        true
+        !self.pages.active()
     }
 
     fn busy(&self) -> bool {
         self.fonts_pending
     }
 
-    fn draw(&mut self, cx: &mut DrawCx) {
+    fn draw(&mut self, original: &mut DrawCx) {
+        let t = shell::theme(original.theme, self.screen);
+        let mut hints = vec![];
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
         cx.fill(self.screen, PAPER);
-        self.top.draw(cx);
-        self.list.draw(cx);
+        self.header.draw(&mut cx);
+        if let Some(note) = self.recovery() {
+            cx.paragraph(
+                &note,
+                t.small.gray(INK2),
+                Rect::new(self.screen.x + t.px(16.), self.screen.y + t.px(50.), self.screen.w - t.px(32.), t.px(76.)),
+                HAlign::Left,
+            );
+        }
+        self.list.draw_with_rule(&mut cx, RULE);
+        if self.recovery().is_none() && self.fonts_pending && self.fonts.len() == 1 {
+            cx.line(
+                "Loading fonts…",
+                t.small.gray(INK2),
+                Rect::new(self.pages.list.x, self.screen.y + t.px(44.), self.pages.list.w, t.px(44.)),
+                HAlign::Left,
+            );
+        }
+        self.pages.draw(self.screen, &mut cx);
     }
 
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
-        if self.list.on_key(key) {
-            cx.redraw();
+        self.pages.key(key);
+        self.place(cx.theme);
+        cx.redraw();
+        Action::None
+    }
+
+    fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
+        let t = shell::theme(original.theme, self.screen);
+        let mut local = EventCx {
+            theme: &t,
+            screen: original.screen,
+            now: original.now,
+            toast: original.toast,
+            forced: original.forced,
+            needs_redraw: original.needs_redraw,
+            swipe: original.swipe,
+            battery: original.battery,
+            dark: original.dark,
+        };
+        let cx = &mut local;
+        cx.redraw();
+        if self.pages.gesture(&g, self.screen, self.env.store.settings().pagination_swipe, cx) {
+            self.place(&t);
+            return Action::None;
+        }
+        if self.header.on_gesture(&g) {
+            return Action::Pop;
+        }
+        if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(&g) {
+            let index = self.first() + i;
+            if let Some(font) = self.fonts.get(index) {
+                return self.choose(&font.name.clone(), cx);
+            }
+            if self.more {
+                return Action::Push(Box::new(DownloadsScreen::new(
+                    &t,
+                    self.screen,
+                    self.env.store.clone(),
+                    self.env.waker.clone(),
+                )));
+            }
         }
         Action::None
     }
 
-    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+    fn on_text_input(&mut self, input: &TextInput, original: &mut EventCx) -> bool {
+        if !self.pages.active() {
+            return false;
         }
-        let before = self.list.visual_state();
-        let event = self.list.on_gesture(&g);
-        if event.is_some() || self.list.visual_state() != before {
+        self.pages.text(input, original);
+        self.place(original.theme);
+        true
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.pages.deadline()
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.pages.tick(cx.now) {
+            self.place(cx.theme);
             cx.redraw();
         }
-        match event {
-            Some(FontEvent::Chosen(name)) => self.choose(&name, cx),
-            Some(FontEvent::More) => Action::Push(Box::new(DownloadsScreen::new(
-                cx.theme,
-                self.screen,
-                self.env.store.clone(),
-                self.env.waker.clone(),
-            ))),
-            // A page's list has no header to go back or close with.
-            Some(FontEvent::Back | FontEvent::Close) | None => Action::None,
-        }
+        Action::None
     }
 
     fn on_background(&mut self, cx: &mut EventCx) {
@@ -274,10 +423,14 @@ impl Screen for InterfaceFontScreen {
         }
     }
 
-    /// Back from Downloads, maybe with a font pack installed.
     fn on_return(&mut self, cx: &mut EventCx) {
         self.reload(cx.theme);
         cx.redraw();
+    }
+
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"screen":"interface-font","fonts":self.fonts.iter().map(|font|&font.name).collect::<Vec<_>>(),"selected":self.env.store.settings().ui_font,"loading":self.fonts_pending,"recovery":self.recovery(),"pagination":self.pages.capture()})
     }
 }
 
@@ -287,7 +440,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::super::screen::SettingsPage;
-    use super::super::screen::tests::{back, draw, env, tap};
+    use super::super::screen::tests::{draw, env, tap};
     use super::*;
 
     const PW: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
@@ -305,7 +458,7 @@ mod tests {
         let mut s = InterfaceFontScreen::new(&t, PW, env(&store));
         draw(&mut s, &t, PW);
         // Inter first, once (not the installed copy too), and no Publisher font.
-        assert_eq!(s.list.names(), ["Inter", "Bookerly", "Literata"]);
+        assert_eq!(s.fonts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Inter", "Bookerly", "Literata"]);
 
         let bookerly = s.list.row_rect(1);
         let Action::UiFont(chosen) = tap(&mut s, &t, PW, bookerly).0 else { panic!("no UiFont action") };
@@ -326,7 +479,11 @@ mod tests {
         assert!(matches!(tap(&mut s, &t, PW, bookerly).0, Action::None));
         assert!(matches!(tap(&mut s, &t, PW, inter).0, Action::UiFont(None)));
         assert_eq!(store.settings().ui_font, None);
-        assert!(matches!(tap(&mut s, &t, PW, back(&t)).0, Action::Pop));
+        let adapted = shell::theme(&t, PW);
+        assert!(matches!(
+            tap(&mut s, &t, PW, Rect::new(PW.right() - adapted.px(50.), 0, adapted.px(44.), adapted.px(44.))).0,
+            Action::Pop
+        ));
     }
 
     #[test]
@@ -346,6 +503,52 @@ mod tests {
         assert_eq!(flip("da"), [En, Da]);
         assert_eq!(flip("en"), [Da]);
         assert_eq!(flip("da"), [Da], "the last one on can't go");
-        assert_eq!(PageId::KeyboardLayouts.summary(&store), "Dansk");
+        assert_eq!(PageId::KeyboardLayouts.summary(&store), "Danish");
+    }
+
+    #[test]
+    fn keyboard_choices_keep_hidden_native_layouts_and_restart_durably() {
+        use KeyboardLayout::{Ar, En, He};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        store.update_settings(|settings| settings.keyboard_layouts = vec![Ar, He]).unwrap();
+        let (t, screen) = (Theme::for_dpi(300), PW);
+        let mut page = SettingsPage::new(&t, screen, store.clone(), KeyboardLayoutsPage::new(store.clone()));
+        let choices = page.page.sections();
+        assert_eq!(
+            choices[0].rows.iter().map(|row| row.label.as_str()).collect::<Vec<_>>(),
+            ["English", "German", "Danish", "Norwegian", "Swedish", "Russian", "Ukrainian"]
+        );
+        draw(&mut page, &t, screen);
+        let at = page.control("en");
+        tap(&mut page, &t, screen, at);
+        assert_eq!(Store::at(store.root().to_owned()).settings().keyboard_layouts, [En, Ar, He]);
+    }
+
+    #[test]
+    fn font_collection_restores_its_page_and_failed_save_preserves_intent() {
+        let dir = tempfile::tempdir().unwrap();
+        let fonts = (0..24)
+            .map(|n| FontFace { name: format!("Font {n:02}"), file: Some(format!("/fonts/font-{n}.ttf").into()) })
+            .collect();
+        let store = Store::at(dir.path().join("data")).with_fonts(Arc::new(Mutex::new(Some(fonts))));
+        let t = Theme::for_dpi(300);
+        let mut screen = InterfaceFontScreen::restore(&t, PW, env(&store), 2);
+        assert_eq!(screen.pages.collection.displayed, 2);
+        let mut state = RelayoutState::default();
+        screen.relayout_state(&mut state);
+        assert!(matches!(
+            state.settings.last(),
+            Some(SettingsScreen::PageState { id: PageId::InterfaceFont, page: 2, .. })
+        ));
+        std::fs::create_dir_all(store.root()).unwrap();
+        std::fs::create_dir(store.root().join("settings.json.tmp")).unwrap();
+        draw(&mut screen, &t, PW);
+        let at = screen.list.row_rect(0);
+        assert!(matches!(tap(&mut screen, &t, PW, at).0, Action::None));
+        assert_eq!(store.settings().ui_font, None);
+        std::fs::remove_dir(store.root().join("settings.json.tmp")).unwrap();
+        let Action::UiFont(Some(choice)) = tap(&mut screen, &t, PW, at).0 else { panic!("retry did not save font") };
+        assert_eq!(Store::at(store.root().to_owned()).settings().ui_font, Some(choice));
     }
 }

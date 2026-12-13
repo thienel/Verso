@@ -23,7 +23,7 @@ use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, To
 
 use super::layout::{self, PageLayout, Placed};
 use super::model::{Kind, Opt, Page, Row, RowEvent, RowId, Section};
-use super::{SettingsScreen, pagination, shell};
+use super::{PageId, SettingsScreen, pagination, shell};
 
 pub(super) struct SettingsPage<P: Page> {
     top: TopBar,
@@ -161,7 +161,12 @@ impl<P: Page> SettingsPage<P> {
                 None if placed.control.h == 0 => None,
                 None => match self.page.custom_gesture(id, placed.control, g, cx) {
                     Action::None => None,
-                    action => return (action, true),
+                    action => {
+                        if matches!(action, Action::Push(_)) {
+                            self.return_focus = Some(id);
+                        }
+                        return (action, true);
+                    }
                 },
             };
             if let Some(event) = event {
@@ -170,7 +175,9 @@ impl<P: Page> SettingsPage<P> {
                     if let Some(row) = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id)
                         && matches!(&row.kind, Kind::Picker { .. })
                     {
-                        self.picker = Some(shell::Picker::new(row, self.screen, cx.theme));
+                        self.picker = Some(shell::Picker::new(row, self.screen, cx.theme).with_fit_preview(
+                            self.page.id() == PageId::SleepScreen && matches!(row.id, "cover_fit" | "fit"),
+                        ));
                         return (Action::None, true);
                     }
                 }
@@ -259,7 +266,11 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme, referen
             Widget::Button(button)
         }
         (Kind::Picker { options, selected }, widget) => {
-            let row = Row::link(row.id, &row.label).value(selected.and_then(|i| options.get(i)).map_or("", |o| o.name));
+            let value = row
+                .value_override
+                .clone()
+                .unwrap_or_else(|| selected.and_then(|i| options.get(i)).map_or("", |o| o.name).to_owned());
+            let row = Row::link(row.id, &row.label).value(value).enabled(row.enabled);
             return update(widget, &row, placed, t, reference);
         }
         (Kind::Link { value, sub }, widget) => {
@@ -336,10 +347,15 @@ impl<P: Page> Screen for SettingsPage<P> {
             let mut visible: Vec<_> = (0..layout.rows.len()).collect();
             if self.header.is_some() {
                 let page = &self.page;
-                let all = layout::editorial(t, cx.text, &sections, self.content, &mut |id, w, text| {
-                    page.custom_height(id, w, t, text)
-                });
-                self.pages.count(self.content, all.len(), self.store.settings_saves(), t);
+                let all = layout::editorial(
+                    t,
+                    cx.text,
+                    &sections,
+                    self.content,
+                    self.page.id().inline_guidance(),
+                    &mut |id, w, text| page.custom_height(id, w, t, text),
+                );
+                self.pages.count_keep_page(self.content, all.len(), self.store.settings_saves(), t);
                 if self.reveal_focus
                     && let Some(mark) = self.mark
                     && let Some(i) = sections.iter().flat_map(|s| &s.rows).position(|r| r.id == mark)
@@ -493,7 +509,8 @@ impl<P: Page> Screen for SettingsPage<P> {
             self.control_touch = self.placed.iter().any(|(id, placed)| {
                 placed.control.contains(p)
                     && (matches!(self.widgets.get(id), Some(Widget::Switch(_) | Widget::Choice(_)))
-                        || (self.page.id() == super::PageId::Highlights && !self.widgets.contains_key(id)))
+                        || (matches!(self.page.id(), super::PageId::Highlights | super::PageId::Display)
+                            && !self.widgets.contains_key(id)))
             });
             if self.control_touch {
                 self.pages.cancel_gesture();
@@ -872,9 +889,14 @@ pub(super) mod tests {
             if self.header.is_some() {
                 let t = shell::theme(t, screen);
                 let sections = self.page.sections();
-                let pages = layout::editorial(&t, &mut text, &sections, self.content, &mut |id, w, text| {
-                    self.page.custom_height(id, w, &t, text)
-                });
+                let pages = layout::editorial(
+                    &t,
+                    &mut text,
+                    &sections,
+                    self.content,
+                    self.page.id().inline_guidance(),
+                    &mut |id, w, text| self.page.custom_height(id, w, &t, text),
+                );
                 let paged = pages.len() > 1;
                 let mut errors = vec![];
                 for (visible, layout) in pages {
