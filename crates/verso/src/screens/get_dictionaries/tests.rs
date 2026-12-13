@@ -274,12 +274,14 @@ fn signed_catalog_fixture_renders_native_catalog_and_pack_with_truthful_service_
     assert_eq!(page.list.rows.len(), 3);
     assert!(verified.packs.iter().all(|p| page.list.rows.iter().any(|r| r.label == p.name)));
     let catalog_state = page.capture_state();
+    let catalog_pixels = catalog_canvas.gray_data().to_vec();
     assert_eq!(catalog_state["service_available"], false);
     let chosen = verified.pack("en-wordnet").unwrap();
     let index = page.items.iter().position(|item| matches!(item,Item::Pack(i)if page.packs[*i].id==chosen.id)).unwrap();
     let target = page.list.visible().find(|(i, _)| *i == index).unwrap().1.center();
     with_event(&t, screen, |cx| page.on_gesture(Gesture::Down(target), cx));
     // A production presentation between Down/Tap preserves the actual catalog row owner.
+    catalog_canvas = Canvas::new(screen.w as u32, screen.h as u32);
     page.draw(&mut DrawCx::new(&mut catalog_canvas, &mut text, &mut icons, &t, &mut vec![]));
     with_event(&t, screen, |cx| page.on_gesture(Gesture::Tap(target), cx));
     let mut pack_canvas = Canvas::new(screen.w as u32, screen.h as u32);
@@ -304,8 +306,7 @@ fn signed_catalog_fixture_renders_native_catalog_and_pack_with_truthful_service_
     if let Some(output) = std::env::var_os("VERSO_I48D_EVIDENCE") {
         let output = std::path::PathBuf::from(output);
         std::fs::create_dir_all(&output).unwrap();
-        save_gray_png(&output.join("catalog.png"), screen.w as u32, screen.h as u32, catalog_canvas.gray_data())
-            .unwrap();
+        save_gray_png(&output.join("catalog.png"), screen.w as u32, screen.h as u32, &catalog_pixels).unwrap();
         save_gray_png(&output.join("pack.png"), screen.w as u32, screen.h as u32, pack_canvas.gray_data()).unwrap();
         let pack_state = page.capture_state();
         let wide_screen = Rect::new(0, 0, 960, 720);
@@ -317,6 +318,7 @@ fn signed_catalog_fixture_renders_native_catalog_and_pack_with_truthful_service_
         assert!(!details.fit_error);
         let license = details.rows.rows.iter().position(|r| r.label == "License & source").unwrap();
         details.rows.page = details.rows.page_of_index(license);
+        wide_canvas = Canvas::new(wide_screen.w as u32, wide_screen.h as u32);
         page.draw(&mut DrawCx::new(&mut wide_canvas, &mut text, &mut icons, &t, &mut vec![]));
         save_gray_png(
             &output.join("pack-wide.png"),
