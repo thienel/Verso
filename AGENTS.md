@@ -1,12 +1,13 @@
 ## I4.8.B final combined refinement — owner review pending
 
-Application source **`e5217e02`**: 53 final-binary scenarios, strict Clippy/fmt/build,
-75 Settings, seven progress-import and 11 position-owner tests pass. Final workspace:
-**1,854 pass / one failure / six ignored**. The unchanged Library rebuild test
-`moving.rs:1043` saw zero versus nine empty folders; an isolated rerun passes,
-but its cause remains unresolved. Do not substitute an earlier all-pass run.
-Binary SHA-256 and fresh B/C/D sheets are recorded in the design workspace's
-I4.8.B final combined refinement execution record. A and unaffected evidence stay
+Final application source **`ebf4433d`**: final workspace **1,855 pass / zero failures /
+six ignored**; strict Clippy/fmt/build and **53 final-binary scenarios** pass.
+All 75 Settings, seven progress-import
+and 11 position-owner tests pass. Earlier `e5217e02` reproduced an unchanged Library
+rebuild assertion (`moving.rs:1043`, zero versus nine empty folders): 1,854 pass,
+one fail, six ignored. An isolated rerun and the final full suite pass, but its cause
+remains unresolved. Binary receipts and fresh B/C/D sheets live in the design
+workspace's I4.8.B final combined refinement record. A and unaffected evidence stay
 historical at application source `46ae1312`.
 
 B-R01–B-R05 restore the approved font/keyboard, shared Fit/Fill and compact
