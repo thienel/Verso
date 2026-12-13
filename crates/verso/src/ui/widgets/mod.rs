@@ -26,7 +26,6 @@ pub use grid::{Grid, GridEvent};
 pub use list::{List, ListEvent, Row};
 pub use pager::{Pager, PagerEvent};
 pub use popup_menu::{MenuEvent, PopupMenu};
-pub use rotation_picker::RotationPicker;
 pub use segmented::{Segment, Segmented};
 pub use sheet::Sheet;
 pub use slider::{Slider, SliderEvent};

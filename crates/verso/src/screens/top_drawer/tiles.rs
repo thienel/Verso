@@ -17,26 +17,26 @@ impl TileSupport {
 }
 
 /// The saved tiles (`Settings::drawer_tiles`) the drawer shows, in order:
-/// those the device can't show left out. A saved list can hold more than
-/// fit when it has tiles only some Kindles show (`store::fix_drawer_tiles`):
-/// the last ones before Settings give way.
+/// those the device can't show left out. This projection never caps or mutates
+/// the saved choices. The host explicitly selects the incumbent compatibility
+/// projection for incompatible legacy records.
+/// Fixed Settings is removed from the grid without consuming a slot.
 pub fn shown_tiles(saved: &[Tile], support: TileSupport) -> Vec<Tile> {
-    let mut shown: Vec<Tile> = saved.iter().copied().filter(|&k| support.has(k)).collect();
-    if shown.len() > MAX_DRAWER_TILES {
-        shown.drain(MAX_DRAWER_TILES - 1..shown.len() - 1);
-    }
-    shown
+    saved.iter().copied().filter(|&k| k != Tile::Settings && support.has(k)).collect()
 }
 
 impl Tile {
     /// Every tile, in the order the Top Drawer editor lists those not shown.
-    pub const ALL: [Tile; 15] = [
+    /// About remains readable in legacy configurations, but is not a candidate
+    /// in the approved 14-entry inventory. Settings is a fixed header action.
+    pub const ALL: [Tile; 14] = [
         Tile::Wifi,
         Tile::Bluetooth,
         Tile::Ssh,
         Tile::DarkMode,
         Tile::Orientation,
         Tile::Refresh,
+        Tile::Connections,
         Tile::PageAnimation,
         Tile::SwapPageButtons,
         Tile::Sync,
@@ -44,8 +44,6 @@ impl Tile {
         Tile::Sleep,
         Tile::Exit,
         Tile::Report,
-        Tile::About,
-        Tile::Settings,
     ];
 
     /// Its name in the Top Drawer editor.
@@ -57,6 +55,7 @@ impl Tile {
             Tile::DarkMode => "Dark mode",
             Tile::Orientation => "Orientation",
             Tile::Refresh => "Refresh",
+            Tile::Connections => "Connections",
             Tile::Transfer => "Wi-Fi transfer",
             Tile::Settings => "Settings",
             Tile::Sleep => "Sleep",
@@ -64,7 +63,7 @@ impl Tile {
             Tile::Report => "Report",
             Tile::PageAnimation => "Page turn animation",
             Tile::SwapPageButtons => "Swap page buttons",
-            Tile::Sync => "Progress sync",
+            Tile::Sync => "Sync",
             Tile::About => "About",
         }
     }
@@ -78,6 +77,7 @@ impl Tile {
             Tile::DarkMode => Icon::Moon,
             Tile::Orientation => Icon::Portrait,
             Tile::Refresh => Icon::Refresh,
+            Tile::Connections => Icon::Wifi,
             Tile::Transfer => Icon::Transfer,
             Tile::Settings => Icon::Settings,
             Tile::Sleep => Icon::Power,

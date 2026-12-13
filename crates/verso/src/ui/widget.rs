@@ -129,18 +129,7 @@ impl<'a> DrawCx<'a> {
         self.battery_with_label(rect, battery, &battery_label(battery));
     }
 
-    /// The battery indicator ending at `right` in the row `y`..`y + h`, as
-    /// wide as its label needs. Returns its left edge; None without a battery.
-    pub fn battery_indicator_right(&mut self, right: i32, y: i32, h: i32) -> Option<i32> {
-        let battery = self.battery?;
-        let t = self.theme;
-        let label = battery_label(battery);
-        let w = t.mm(BATTERY_ICON_MM) + t.mm(BATTERY_GAP_MM) + self.text.width(&label, t.small).ceil() as i32 + 2;
-        let rect = Rect::new(right - w, y, w, h);
-        self.battery_with_label(rect, battery, &label);
-        Some(rect.x)
-    }
-
+    #[cfg(test)]
     fn battery_with_label(&mut self, rect: Rect, battery: crate::platform::Battery, label: &str) {
         if rect.is_empty() {
             return;
@@ -158,9 +147,12 @@ impl<'a> DrawCx<'a> {
 }
 
 /// The battery indicator's icon, and the gap between it and its label.
+#[cfg(test)]
 const BATTERY_ICON_MM: f32 = 5.4;
+#[cfg(test)]
 const BATTERY_GAP_MM: f32 = 0.8;
 
+#[cfg(test)]
 fn battery_label(battery: crate::platform::Battery) -> String {
     format!("{}%", battery.percent.min(100))
 }

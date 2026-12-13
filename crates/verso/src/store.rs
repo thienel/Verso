@@ -11,6 +11,7 @@
 //! writes before `EXIT_RESTART` after developer live-data edits.
 mod atomic;
 mod dictionary_folders;
+mod drawer;
 mod home;
 pub mod navigation;
 pub mod position;
@@ -31,11 +32,11 @@ pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
 };
+pub use drawer::DrawerConfiguration;
 use serde::{Deserialize, Serialize};
 pub use settings::{
     AutoRotate, DRAWER_TILES, FolderPreview, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
     PaginationSwipe, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont,
-    fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};

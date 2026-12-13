@@ -1,369 +1,269 @@
-//! Tiles: which show, their states and actions, the rotation panel,
-//! closing, the light sliders and drawing.
+//! Configuration projection, existing actions and contextual gesture ownership.
 
 use super::*;
+use crate::ui::layout::ReferenceViewport;
 
 #[test]
-fn saved_tiles_show_in_their_order_and_ask_for_their_actions() {
+fn saved_order_visibility_and_capability_projection_never_rewrite_configuration() {
     let (t, mut d) = drawer(net(Some(true), false));
-    d.chosen = vec![Tile::Report, Tile::Bluetooth, Tile::Sleep, Tile::Wifi, Tile::Exit, Tile::Settings];
+    d.chosen = vec![Tile::Bluetooth, Tile::PageAnimation, Tile::Sync];
+    let saved = d.chosen.clone();
     d.place(&t);
-    // No Bluetooth reading: its tile stays out.
-    assert_eq!(d.tile_kinds(), [Tile::Report, Tile::Sleep, Tile::Wifi, Tile::Exit, Tile::Settings]);
-    assert_eq!(d.layout().tiles.len(), 5);
-    let (report, sleep) = (tile_at(&d, Tile::Report), tile_at(&d, Tile::Sleep));
-    assert!(report.y == sleep.y && report.x < sleep.x, "in reading order");
+    assert!(d.tile_kinds().is_empty());
+    d = d.with_sync(&t, true);
+    assert_eq!(d.tile_kinds(), [Tile::Sync]);
+    d = d.with_page_animation(&t, Some(false));
+    assert_eq!(d.tile_kinds(), [Tile::PageAnimation, Tile::Sync]);
+    d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
+    assert_eq!(d.tile_kinds(), saved);
+    d.set_net(&t, net(Some(true), false), Instant::now());
+    assert_eq!(d.tile_kinds(), saved, "a missing later reading does not remove known hardware");
+    assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Unknown);
+    d = d.with_quick_controls(&t, false);
+    assert!(d.tile_kinds().is_empty() && d.layout.tiles.is_empty());
+    assert_eq!(d.chosen, saved);
+    d = d.with_quick_controls(&t, true);
+    assert_eq!(d.tile_kinds(), saved);
+    assert_eq!(d.chosen, saved);
+}
+
+#[test]
+fn fixed_settings_is_excluded_and_complete_inventory_is_not_capacity_limited() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    d.chosen = vec![Tile::Report, Tile::Settings, Tile::Sleep, Tile::Exit];
+    d.place(&t);
+    assert_eq!(d.tile_kinds(), [Tile::Report, Tile::Sleep, Tile::Exit]);
+    assert_eq!(Tile::ALL.len(), 14);
+    assert!(!Tile::ALL.contains(&Tile::Settings));
+    assert!(!Tile::ALL.contains(&Tile::About));
+    assert!(Tile::ALL.contains(&Tile::Connections));
+    assert_eq!(tap_tile(&mut d, Tile::Report), Some(DrawerEvent::Report));
     assert_eq!(tap_tile(&mut d, Tile::Sleep), Some(DrawerEvent::Sleep));
     assert_eq!(tap_tile(&mut d, Tile::Exit), Some(DrawerEvent::Exit));
-    assert_eq!(tap_tile(&mut d, Tile::Report), Some(DrawerEvent::Report));
-    let mut canvas = Canvas::new(1272, 1696);
-    let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-    d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-    // Eight besides Bluetooth: with a radio the last before Settings gives way.
-    d.chosen = crate::store::fix_drawer_tiles([
-        Tile::Bluetooth,
-        Tile::Wifi,
-        Tile::Ssh,
-        Tile::DarkMode,
-        Tile::Orientation,
-        Tile::Refresh,
-        Tile::Transfer,
-        Tile::Sleep,
-    ]);
-    assert_eq!(d.chosen.len(), 9);
-    d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
-    let kinds = d.tile_kinds();
-    assert_eq!(kinds.len(), MAX_DRAWER_TILES);
-    assert_eq!((kinds[0], kinds[6], kinds[7]), (Tile::Bluetooth, Tile::Transfer, Tile::Settings));
-    assert_eq!(d.layout().tiles.len(), MAX_DRAWER_TILES);
+    assert_eq!(tap_tile(&mut d, Tile::Settings), Some(DrawerEvent::Settings));
 }
 
 #[test]
-fn ssh_tile_is_always_shown_and_stays_when_the_server_stops() {
+fn supported_non_network_actions_keep_values_and_restore_failed_preferences() {
     let (t, mut d) = drawer(net(Some(true), false));
-    assert_eq!(
-        d.tile_kinds(),
-        [Tile::Wifi, Tile::Ssh, Tile::DarkMode, Tile::Orientation, Tile::Refresh, Tile::Transfer, Tile::Settings]
-    );
-    assert_eq!(d.tile_view(Tile::Transfer).2, "Transfer");
-    let height = d.rect().h;
-    d.set_net(&t, net(Some(true), true), Instant::now());
-    assert_eq!(d.tile_kinds().len(), 7);
-    assert_eq!(d.rect().h, height);
-    d.set_net(&t, net(Some(true), false), Instant::now());
-    assert_eq!(d.tile_kinds().len(), 7);
-}
-
-#[test]
-fn device_only_tiles_appear_only_on_devices_with_them() {
-    let (t, mut d) = drawer(net(Some(true), false));
-    assert!(!d.tile_kinds().contains(&Tile::Bluetooth));
-    d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
-    assert_eq!(d.tile_kinds()[..3], [Tile::Wifi, Tile::Bluetooth, Tile::Ssh]);
-    assert_eq!(d.layout().tiles.len(), 8);
-    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
-    let pending = NetState { bluetooth: Some(false), bluetooth_pending: Some(true), ..net(Some(true), false) };
-    d.set_net(&t, pending, Instant::now());
-    assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Pending);
-    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), None, "turning on ignores taps");
-    let pending = NetState { bluetooth: Some(true), bluetooth_pending: Some(false), ..net(Some(true), false) };
-    d.set_net(&t, pending, Instant::now());
-    let view = d.tile_view(Tile::Bluetooth);
-    assert_eq!((view.0, view.3.as_ref()), (TileState::Off, "Off"), "turning off shows as off at once");
-    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
-    // Page turn animation: saved, but shown only where the display can.
-    d.chosen = vec![Tile::Wifi, Tile::PageAnimation, Tile::Settings];
+    d.chosen = vec![Tile::DarkMode, Tile::Refresh, Tile::PageAnimation, Tile::SwapPageButtons];
     d.place(&t);
-    assert_eq!(d.tile_kinds(), [Tile::Wifi, Tile::Settings]);
-    let mut d = d.with_page_animation(&t, Some(false));
-    assert_eq!(d.tile_kinds(), [Tile::Wifi, Tile::PageAnimation, Tile::Settings]);
-    assert_eq!(d.tile_view(Tile::PageAnimation), (TileState::Off, Icon::BookOpen, "Animation", "Off".into()));
-    assert_eq!(tap_tile(&mut d, Tile::PageAnimation), Some(DrawerEvent::PageAnimation(true)));
-    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::On, "switches at once");
-    d.set_page_animation(false);
-    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::Off, "back after a failed save");
-    // Swap page buttons: only with page buttons.
-    d.chosen = vec![Tile::SwapPageButtons, Tile::Settings];
-    d.place(&t);
-    assert_eq!(d.tile_kinds(), [Tile::Settings]);
-    let mut d = d.with_swap_page_buttons(&t, Some(false));
-    assert_eq!(d.tile_view(Tile::SwapPageButtons), (TileState::Off, Icon::Sort, "Swap keys", "Off".into()));
-    assert_eq!(tap_tile(&mut d, Tile::SwapPageButtons), Some(DrawerEvent::SwapPageButtons(true)));
-    assert_eq!(d.tile_view(Tile::SwapPageButtons).0, TileState::On);
-}
-
-#[test]
-fn tile_states_follow_wifi_ssh_and_orientation() {
-    let (_, mut d) = drawer(net(None, false));
-    d.net.probing = true;
-    assert_eq!(d.tile_view(Tile::Wifi).0, TileState::Off);
-    assert_eq!(d.tile_view(Tile::Wifi).3, "Checking…");
-    d.net.probing = false;
-    assert_eq!(d.tile_view(Tile::Wifi).3, "Unknown");
-    d.net = net(Some(false), false);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::Off, "Off"));
-    d.net.wifi_pending = Some(true);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::Pending, "Turning on…"));
-    d.net = net(Some(true), false);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::On, "On"));
-    d.net.wifi_pending = Some(false);
-    assert_eq!(d.tile_view(Tile::Wifi).3, "Turning off…");
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::Off, "Off"));
-    d.net.ssh_pending = Some(true);
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::Pending, "Starting…"));
-    d.net = net(Some(true), true);
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::On, "On · :2222"));
-    d.net.ssh_pending = Some(false);
-    assert_eq!(d.tile_view(Tile::Ssh).3, "Stopping…");
-    assert_eq!(d.tile_view(Tile::DarkMode), (TileState::Off, Icon::Moon, "Dark mode", "Off".into()));
-    d.dark = true;
-    assert_eq!(d.tile_view(Tile::DarkMode), (TileState::On, Icon::Moon, "Dark mode", "On".into()));
-    assert_eq!(d.tile_view(Tile::Orientation).0, TileState::Off);
-    assert_eq!(d.tile_view(Tile::Orientation).1, Icon::Portrait);
-    assert_eq!(d.tile_view(Tile::Orientation).3, "Portrait");
-    for (o, icon, name) in [
-        (Orientation::Landscape, Icon::Landscape, "Landscape"),
-        (Orientation::PortraitFlipped, Icon::Portrait, "Upside down"),
-        (Orientation::LandscapeFlipped, Icon::Landscape, "Landscape left"),
-    ] {
-        d.orientation = o;
-        assert_eq!(d.tile_view(Tile::Orientation), (TileState::Off, icon, "Orientation", name.into()));
-    }
-    assert_eq!(d.tile_view(Tile::Refresh).0, TileState::Off);
-}
-
-#[test]
-fn status_strip_names_the_ssh_address_while_it_runs() {
-    let (_, mut d) = drawer(net(Some(true), false));
-    assert_eq!(d.net_note(), None);
-    d.net = net(Some(true), true);
-    assert_eq!(d.net_note().as_deref(), Some("verso-2.local · 10.0.0.2"));
-    d.net.ssh.hostname = None;
-    assert_eq!(d.net_note().as_deref(), Some("10.0.0.2"));
-    d.net.ssh.address = None;
-    assert_eq!(d.net_note().as_deref(), Some("Waiting for Wi-Fi…"));
-    d.net.wifi = Some(false);
-    assert_eq!(d.net_note().as_deref(), Some("Wi-Fi is off"));
-}
-
-#[test]
-fn orientation_tile_opens_the_rotation_panel_whose_arrows_turn_the_screen() {
-    use crate::platform::Edge;
-    let (t, mut d) = drawer(net(Some(true), false));
-    let tiles = d.rect();
-    assert_eq!(tap_tile(&mut d, Tile::Orientation), None, "opens the panel, no event");
-    let left = d.rotation_arrow(Edge::Left).expect("panel open");
-    assert!(left.w >= t.target && left.h >= t.target);
-    assert_eq!(d.rect(), tiles, "portrait: in the tiles' place");
-    // Tiles don't take taps under the panel; back returns to them.
-    let back = d.rotation_back().unwrap();
-    assert_eq!(tap(&mut d, back.center()), None);
-    assert_eq!(d.rotation_arrow(Edge::Left), None);
-    assert_eq!(tap_tile(&mut d, Tile::Orientation), None);
-    assert_eq!(tap(&mut d, left.center()), Some(DrawerEvent::Orientation(Orientation::Landscape)));
-    // From upside-down landscape, the bottom edge turns it to Landscape.
-    d.orientation = Orientation::LandscapeFlipped;
-    d.place(&t);
-    let bottom = d.rotation_arrow(Edge::Bottom).unwrap();
-    assert_eq!(tap(&mut d, bottom.center()), Some(DrawerEvent::Orientation(Orientation::Landscape)));
-    // Landscape's single row of tiles makes room for the picker, and the
-    // panel ends above the handle.
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1696, 1272);
-    let mut l = DrawerLayout::new(&t, screen, 2, 7, false, false);
-    let closed = l.clone();
-    l.show_rotation(true, screen);
-    assert!(l.rotation.h >= RotationPicker::size(&t).1 && l.rotation.bottom() < l.handle.y);
-    assert!(l.panel.h > closed.panel.h);
-    l.show_rotation(false, screen);
-    assert_eq!(l, closed);
-}
-
-#[test]
-fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
-    let (t, mut d) = drawer(net(Some(false), false));
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)));
-    assert_eq!(tap_tile(&mut d, Tile::Ssh), Some(DrawerEvent::Ssh(true)));
+    assert_eq!(d.tile_kinds(), [Tile::DarkMode, Tile::Refresh]);
     assert_eq!(tap_tile(&mut d, Tile::DarkMode), Some(DrawerEvent::DarkMode(true)));
     d.dark = true;
+    assert_eq!(d.tile_view(Tile::DarkMode).0, TileState::On);
     assert_eq!(tap_tile(&mut d, Tile::DarkMode), Some(DrawerEvent::DarkMode(false)));
     assert_eq!(tap_tile(&mut d, Tile::Refresh), Some(DrawerEvent::Refresh));
-    assert_eq!(tap_tile(&mut d, Tile::Transfer), Some(DrawerEvent::Transfer));
-    assert_eq!(tap_tile(&mut d, Tile::Settings), Some(DrawerEvent::Settings));
-    d.net.wifi_pending = Some(true);
-    d.net.ssh_pending = Some(true);
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), None, "a switch in flight ignores taps");
-    assert_eq!(tap_tile(&mut d, Tile::Ssh), None);
-    d.net = net(None, false);
-    d.net.probing = true;
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), None, "still checking");
-    d.net.probing = false;
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Probe), "unreadable: read again");
-    d.net = net(Some(true), true);
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(false)));
-    assert_eq!(tap_tile(&mut d, Tile::Ssh), Some(DrawerEvent::Ssh(false)));
-    d.net = net(Some(true), false);
-    d.net.ssh.unavailable = Some("not installed");
-    assert_eq!(tap_tile(&mut d, Tile::Ssh), None);
-    // A switch finishing under a held press doesn't turn a dashed tile live.
-    d.net = net(Some(false), false);
-    d.net.wifi_pending = Some(true);
-    let p = tile_at(&d, Tile::Wifi);
-    d.on_gesture(&Gesture::Down(p));
-    d.net.wifi_pending = None;
-    assert_eq!(d.on_gesture(&Gesture::Tap(p)), None, "acts on the state at Down");
-    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)), "the next press is live");
-    // Sliding off a tile cancels it.
-    let p = tile_at(&d, Tile::Refresh);
-    d.on_gesture(&Gesture::Down(p));
-    d.on_gesture(&Gesture::Move(Point::new(p.x + 200, p.y)));
-    assert_eq!(d.on_gesture(&Gesture::Cancel(Point::new(p.x + 200, p.y))), None);
-    // About is opt-in, so it is tapped only once it has been chosen.
-    d.chosen = vec![Tile::About, Tile::Settings];
-    d.place(&t);
-    assert_eq!(tap_tile(&mut d, Tile::About), Some(DrawerEvent::About));
+    d = d.with_page_animation(&t, Some(false)).with_swap_page_buttons(&t, Some(false));
+    assert_eq!(tap_tile(&mut d, Tile::PageAnimation), Some(DrawerEvent::PageAnimation(true)));
+    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::On);
+    d.set_page_animation(false);
+    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::Off);
+    assert_eq!(tap_tile(&mut d, Tile::SwapPageButtons), Some(DrawerEvent::SwapPageButtons(true)));
+    d.set_swap_page_buttons(false);
+    assert_eq!(d.tile_view(Tile::SwapPageButtons).0, TileState::Off);
 }
 
 #[test]
-fn swipe_up_and_taps_below_close_but_taps_on_the_panel_do_not() {
-    let (_, mut d) = drawer(net(Some(true), false));
-    let panel = d.rect();
-    assert_eq!(tap(&mut d, Point::new(600, panel.bottom() + 200)), Some(DrawerEvent::Close));
-    let (status, handle) = (d.layout().status.center().y, d.layout().handle.y);
-    assert_eq!(tap(&mut d, Point::new(600, status)), None);
-    assert_eq!(tap(&mut d, Point::new(600, handle)), None);
-    let up = |from: Point| Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 10) };
-    for from in [Point::new(600, panel.bottom() - 20), Point::new(600, panel.bottom() + 300)] {
-        d.on_gesture(&Gesture::Down(from));
-        assert_eq!(d.on_gesture(&up(from)), Some(DrawerEvent::Close), "from {from:?}");
-    }
-    let from = Point::new(600, 50);
-    d.on_gesture(&Gesture::Down(from));
-    let down = Gesture::Swipe { dir: Direction::Down, from, to: Point::new(600, 900) };
-    assert_eq!(d.on_gesture(&down), None, "pulling down again does nothing");
-}
-
-#[test]
-fn light_sliders_drag_and_report_the_frontlight() {
+fn deferred_service_widgets_do_not_dispatch_existing_incompatible_lifecycles() {
     let (t, mut d) = drawer(net(Some(true), false));
-    let light = row_parts(&t, d.layout().sliders[0], false).slider;
-    let warmth = row_parts(&t, d.layout().sliders[1], false).slider;
-    let right = Point::new(light.right() - 2, light.center().y);
-    assert_eq!(
-        d.on_gesture(&Gesture::Down(right)),
-        Some(DrawerEvent::Light(Frontlight { brightness: 24, warmth: Some(6) }))
-    );
-    let left = Point::new(light.x + 2, light.center().y);
-    assert_eq!(
-        d.on_gesture(&Gesture::Move(left)),
-        Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(6) }))
-    );
-    // Lifting with an upward flick finishes the drag; it doesn't close.
-    let lift = Gesture::Swipe { dir: Direction::Up, from: right, to: Point::new(left.x, 10) };
-    assert_eq!(d.on_gesture(&lift), Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(6) })));
-    // Swiping up across a slider puts the light back and closes the drawer.
-    let above = Point::new(right.x, right.y - 60);
-    d.on_gesture(&Gesture::Down(right));
-    let back = Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(6) }));
-    assert_eq!(d.on_gesture(&Gesture::Move(above)), back);
-    let swipe = Gesture::Swipe { dir: Direction::Up, from: right, to: Point::new(right.x, 10) };
-    assert_eq!(d.on_gesture(&swipe), Some(DrawerEvent::Close));
-    let mid = Point::new(warmth.center().x, warmth.center().y);
-    assert_eq!(
-        d.on_gesture(&Gesture::Down(mid)),
-        Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(12) }))
-    );
-    assert_eq!(
-        d.on_gesture(&Gesture::Tap(mid)),
-        Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(12) }))
-    );
+    d.chosen = vec![Tile::Wifi, Tile::Transfer, Tile::Sync];
+    d = d.with_sync(&t, true);
+    for tile in [Tile::Wifi, Tile::Transfer, Tile::Sync] {
+        assert_eq!(d.tile_view(tile).0, TileState::Unavailable);
+        assert_eq!(tap_tile(&mut d, tile), None);
+    }
+    assert!(d.tile_view(Tile::Wifi).3.contains("I4.9"));
+    assert!(d.tile_view(Tile::Transfer).3.contains("I4.10"));
 }
 
 #[test]
-fn light_sliders_follow_the_model_range() {
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1272, 1696);
-    let range = LightRange { brightness: 10, warmth: 5 };
+fn grouped_and_individual_services_share_confirmed_pending_and_action_guards() {
+    let (t, mut d) = drawer(NetState { bluetooth: Some(true), ..net(Some(true), false) });
+    d.chosen = vec![Tile::Connections, Tile::Bluetooth, Tile::Ssh];
+    d.place(&t);
+    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(false)));
+    d.set_net(
+        &t,
+        NetState { bluetooth: Some(true), bluetooth_pending: Some(false), ..net(Some(true), false) },
+        Instant::now(),
+    );
+    assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Pending);
+    assert_eq!(d.net.connection(Connection::Bluetooth).confirmed, Some(true));
+    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
+    assert_eq!(tap_tile(&mut d, Tile::Connections), None);
+    assert!(d.connections_open);
+    let (_, _, toggle) = d.connections.rows.iter().find(|(c, _, _)| *c == Connection::Bluetooth).unwrap();
+    assert!(toggle.on, "pending Off retains last confirmed On");
+    let at = toggle.hit_rect().center();
+    assert_eq!(tap(&mut d, at), Some(DrawerEvent::Bluetooth(true)));
+    let (_, _, toggle) = d.connections.rows.iter().find(|(c, _, _)| *c == Connection::Wifi).unwrap();
+    assert!(!toggle.enabled);
+    let at = toggle.hit_rect().center();
+    assert_eq!(tap(&mut d, at), None);
+}
+
+#[test]
+fn child_outside_up_and_escape_restore_exactly_one_level() {
+    for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+        let t = Theme::for_dpi(300);
+        let mut d = TopDrawer::new(
+            &t,
+            screen,
+            Orientation::Portrait,
+            false,
+            Some(LIGHT),
+            LightRange::default(),
+            net(Some(true), false),
+            vec![Tile::Orientation, Tile::Connections, Tile::Refresh],
+            None,
+            Instant::now(),
+        );
+        let parent = d.rect();
+        for child in [Tile::Orientation, Tile::Connections] {
+            assert_eq!(tap_tile(&mut d, child), None);
+            let outside = if screen.w > screen.h { Point::new(10, 50) } else { Point::new(50, screen.h - 1) };
+            assert_eq!(tap(&mut d, outside), None, "outside restores parent and consumes tap");
+            assert_eq!(d.rect(), parent);
+            assert!(!d.rotation_open && !d.connections_open);
+            tap_tile(&mut d, child);
+            assert!(d.dismiss_child(), "Escape consumes the active child");
+            assert!(!d.dismiss_child(), "parent dismissal is a separate action");
+            tap_tile(&mut d, child);
+            let from = d.rect().center();
+            d.on_gesture(&Gesture::Down(from));
+            assert_eq!(d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) }), None);
+            assert_eq!(d.rect(), parent);
+        }
+        let outside = if screen.w > screen.h { Point::new(10, 50) } else { Point::new(50, screen.h - 1) };
+        assert_eq!(tap(&mut d, outside), Some(DrawerEvent::Close));
+    }
+}
+
+#[test]
+fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner() {
+    for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+        let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
+        let mut d = TopDrawer::new(
+            &t,
+            screen,
+            Orientation::Portrait,
+            false,
+            None,
+            LightRange::default(),
+            net(None, false),
+            vec![Tile::Orientation, Tile::Refresh, Tile::Sleep],
+            None,
+            Instant::now(),
+        );
+        tap_tile(&mut d, Tile::Orientation);
+        assert!(d.rotation.auto.is_none());
+        for (edge, to) in [
+            (Edge::Top, Orientation::Portrait),
+            (Edge::Right, Orientation::LandscapeFlipped),
+            (Edge::Bottom, Orientation::PortraitFlipped),
+            (Edge::Left, Orientation::Landscape),
+        ] {
+            let rect = d.rotation_arrow(edge).unwrap();
+            assert_eq!((rect.w, rect.h), (44, 44));
+            assert!(d.rect().contains_rect(&rect));
+            assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::Orientation(to)));
+        }
+        d = d.with_auto_rotate(&t, Some(AutoRotate::All));
+        for mode in AutoRotate::ALL {
+            let rect = d.auto_rotate_choice(mode).unwrap();
+            assert_eq!(rect.h, 44);
+            assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::AutoRotate(mode)));
+            assert_eq!(d.auto_rotate, Some(mode));
+            assert!(d.rotation_open, "policy choice stays in the child");
+        }
+        d.set_auto_rotate(AutoRotate::All);
+        assert_eq!(d.auto_rotate, Some(AutoRotate::All));
+    }
+}
+
+#[test]
+fn sliders_use_native_integer_ranges_and_preserve_warmth_at_zero_light() {
+    let screen = Rect::new(0, 0, 480, 360);
+    let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
     let mut d = TopDrawer::new(
         &t,
         screen,
-        Orientation::Portrait,
+        Orientation::Landscape,
         false,
         Some(LIGHT),
-        range,
-        net(Some(true), false),
-        LEGACY_DRAWER_TILES.to_vec(),
+        LightRange { brightness: 10, warmth: 5 },
+        net(None, false),
+        vec![],
         None,
         Instant::now(),
     );
-    let light = row_parts(&t, d.layout().sliders[0], false).slider;
-    let warmth = row_parts(&t, d.layout().sliders[1], false).slider;
-    // A reading above the range starts at the top step; the far right is the top step.
-    let left = Point::new(light.x + 2, light.center().y);
-    let right = Point::new(light.right() - 2, light.center().y);
+    let light = row_parts(&t, d.layout.sliders[0], true).slider;
+    let left = Point::new(light.x, light.center().y);
     assert_eq!(
         d.on_gesture(&Gesture::Down(left)),
         Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(5) }))
     );
+    d.on_gesture(&Gesture::Tap(left));
+    let right = Point::new(light.right() - 1, light.center().y);
     assert_eq!(
-        d.on_gesture(&Gesture::Move(right)),
+        d.on_gesture(&Gesture::Down(right)),
         Some(DrawerEvent::Light(Frontlight { brightness: 10, warmth: Some(5) }))
     );
     d.on_gesture(&Gesture::Tap(right));
-    let mid = Point::new(warmth.center().x, warmth.center().y);
-    let Some(DrawerEvent::Light(l)) = d.on_gesture(&Gesture::Down(mid)) else { panic!("no light event") };
-    assert!((2..=3).contains(&l.warmth.unwrap()), "{l:?}");
+    assert_eq!(d.warmth.as_ref().unwrap().value, 5.);
 }
 
 #[test]
-fn late_frontlight_reading_adds_the_sliders_once() {
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1272, 1696);
-    let mut d = TopDrawer::new(
-        &t,
-        screen,
-        Orientation::Portrait,
-        false,
-        None,
-        LightRange::default(),
-        net(Some(true), false),
-        LEGACY_DRAWER_TILES.to_vec(),
-        None,
-        Instant::now(),
+fn vertical_slider_dismissal_restores_before_touch_even_without_move_event() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    let t = t.with_reference(ReferenceViewport::new(d.screen));
+    let light = row_parts(&t, d.layout.sliders[0], false).slider;
+    let from = Point::new(light.right() - 1, light.center().y);
+    let original = Frontlight { brightness: 12, warmth: Some(6) };
+    assert_eq!(
+        d.on_gesture(&Gesture::Down(from)),
+        Some(DrawerEvent::Light(Frontlight { brightness: 24, warmth: Some(6) }))
     );
-    assert!(d.layout().sliders.is_empty());
-    let short = d.rect().h;
-    assert!(d.set_frontlight(&t, LIGHT));
-    assert_eq!(d.layout().sliders.len(), 2);
-    assert!(d.rect().h > short);
-    assert!(!d.set_frontlight(&t, Frontlight { brightness: 1, warmth: None }));
-    assert_eq!(d.light.as_ref().unwrap().value, 12.0);
+    assert_eq!(
+        d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) }),
+        Some(DrawerEvent::LightAndClose(original))
+    );
+    assert_eq!(d.light.as_ref().unwrap().value, 12.);
+    d.on_gesture(&Gesture::Down(from));
+    let to = Point::new(from.x, from.y - t.px(20.));
+    assert_eq!(d.on_gesture(&Gesture::Move(to)), Some(DrawerEvent::Light(original)));
+    assert_eq!(
+        d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) }),
+        Some(DrawerEvent::Close)
+    );
 }
 
 #[test]
-fn drawing_shows_on_pending_and_pressed_tiles() {
-    let (t, mut d) = drawer(net(Some(true), true));
-    d.net.ssh_pending = Some(false);
-    let mut canvas = Canvas::new(1272, 1696);
-    canvas.fill(0x77);
-    let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-    let refresh = tile_at(&d, Tile::Refresh);
-    d.on_gesture(&Gesture::Down(refresh));
-    {
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
-        d.draw(&mut cx);
-    }
-    let px = |p: Point| canvas.gray_data()[p.y as usize * 1272 + p.x as usize];
-    let corner = |tile: Tile| {
-        let i = d.tile_kinds().iter().position(|&k| k == tile).unwrap();
-        let r = d.layout().tiles[i];
-        Point::new(r.x + t.mm(2.0), r.y + t.mm(1.0))
-    };
-    assert_eq!(px(corner(Tile::Wifi)), INK_FILL, "Wi-Fi on: dark gray, never 0 (i.MX skips unchanged pixels)");
-    assert_eq!(px(corner(Tile::Ssh)), FILL, "SSH stopping: light gray");
-    assert_eq!(px(corner(Tile::Orientation)), PAPER, "portrait: white");
-    assert_eq!(px(corner(Tile::Refresh)), INK_FILL, "pressed: inverted");
-    assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast && h.rect.contains(refresh)));
-    assert_eq!(px(Point::new(600, d.rect().bottom() + 10)), 0x77, "nothing below the drawer");
-    assert_eq!(px(Point::new(600, d.rect().bottom() - 2)), INK, "bottom border");
+fn horizontal_slider_drag_retains_release_ownership_after_vertical_motion() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    let t = t.with_reference(ReferenceViewport::new(d.screen));
+    let light = row_parts(&t, d.layout.sliders[0], false).slider;
+    let from = light.center();
+    d.on_gesture(&Gesture::Down(from));
+    let moved = Point::new(from.x + t.px(20.), from.y);
+    d.on_gesture(&Gesture::Move(moved));
+    let outcome = d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(moved.x, 0) });
+    assert!(
+        matches!(outcome, Some(DrawerEvent::Light(_))),
+        "horizontal ownership survives upward release: {outcome:?}"
+    );
+}
+
+#[test]
+fn dismissing_a_child_clears_pressed_targets_before_reopening() {
+    let (_, mut d) = drawer(net(Some(true), false));
+    tap_tile(&mut d, Tile::Orientation);
+    let arrow = d.rotation_arrow(Edge::Top).unwrap();
+    d.on_gesture(&Gesture::Down(arrow.center()));
+    assert!(d.rotation.presses[0].is_down());
+    let from = arrow.center();
+    d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) });
+    tap_tile(&mut d, Tile::Orientation);
+    assert!(d.rotation.presses.iter().all(|p| !p.is_down()));
 }

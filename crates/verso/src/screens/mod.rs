@@ -139,12 +139,13 @@ pub struct TopDrawerBook {
     pub searchable: bool,
 }
 
-/// Actions triggered from the Top Drawer's in-book header.
+/// Fixed Home dispatch, with the retained historical search test adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TopDrawerBookAction {
     /// Close the book and return to Home/Library (saving position).
     CloseBook,
     /// Open in-book search.
+    #[cfg(test)]
     Search,
 }
 

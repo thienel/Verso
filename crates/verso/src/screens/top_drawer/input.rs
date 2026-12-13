@@ -5,26 +5,75 @@ use super::*;
 impl TopDrawer {
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<DrawerEvent> {
         if let Gesture::Down(p) = *g {
-            self.outside = !self.layout.panel.contains(p);
+            self.outside = !self.rect().contains(p);
             self.press_net = Some(self.net.clone());
         }
-        // A slider owns a drag that started on it, wherever it ends (a vertical
-        // swipe across it isn't a drag: that closes the drawer). Their touch
-        // areas can overlap a little: light takes the touch first.
+        if self.rotation_open || self.connections_open {
+            if self.outside && matches!(g, Gesture::Tap(_)) || matches!(g, Gesture::Swipe { dir: Direction::Up, .. }) {
+                self.dismiss_child();
+                return None;
+            }
+            if self.rotation_open {
+                for (i, press) in self.rotation.presses.iter_mut().enumerate() {
+                    if press.on_gesture(g, self.rotation.arrows[i]) == Some(PressEvent::Tap) {
+                        let edge = [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][i];
+                        return Some(DrawerEvent::Orientation(self.orientation.with_top(edge)));
+                    }
+                }
+                if let Some((_, cells, presses)) = &mut self.rotation.auto {
+                    for (i, press) in presses.iter_mut().enumerate() {
+                        if press.on_gesture(g, cells[i]) == Some(PressEvent::Tap) {
+                            let mode = AutoRotate::ALL[i];
+                            self.auto_rotate = Some(mode);
+                            return Some(DrawerEvent::AutoRotate(mode));
+                        }
+                    }
+                }
+            } else {
+                for (connection, _, toggle) in &mut self.connections.rows {
+                    if toggle.on_gesture(g).is_some() {
+                        let net = self.press_net.take().unwrap_or_else(|| self.net.clone());
+                        // Activation never publishes a guessed successful state.
+                        toggle.on = self.net.connection(*connection).confirmed.unwrap_or(false);
+                        return net.connection_action(*connection);
+                    }
+                }
+            }
+            return None;
+        }
+        // The native slider owns horizontal drags through release. A vertical
+        // cancellation restores its before-touch level even on a terminal Swipe.
         let mut moved = false;
+        let mut restored = false;
         if let Some(s) = &mut self.light {
-            moved |= s.on_gesture(g).is_some();
+            let event = s.on_gesture(g);
+            moved |= event.is_some();
+            restored |= matches!(event, Some(crate::ui::widgets::SliderEvent::Moved(_))) && g.ends_touch();
         }
         if !self.light.as_ref().is_some_and(Slider::is_dragging)
             && let Some(s) = &mut self.warmth
         {
-            moved |= s.on_gesture(g).is_some();
+            let event = s.on_gesture(g);
+            moved |= event.is_some();
+            restored |= matches!(event, Some(crate::ui::widgets::SliderEvent::Moved(_))) && g.ends_touch();
         }
         if moved {
-            return Some(DrawerEvent::Light(Frontlight {
+            let light = Frontlight {
                 brightness: self.light.as_ref().map_or(0, |s| s.value as u8),
                 warmth: self.warmth.as_ref().map(|s| s.value as u8),
-            }));
+            };
+            return Some(
+                if restored
+                    && matches!(g, Gesture::Swipe { dir: Direction::Up, .. })
+                    && !self.light.as_ref().is_some_and(Slider::is_dragging)
+                    && !self.warmth.as_ref().is_some_and(Slider::is_dragging)
+                    && matches!(g, Gesture::Swipe { from, to, .. } if (to.y-from.y).abs() > (to.x-from.x).abs())
+                {
+                    DrawerEvent::LightAndClose(light)
+                } else {
+                    DrawerEvent::Light(light)
+                },
+            );
         }
         if self.light.as_ref().is_some_and(Slider::is_dragging) || self.warmth.as_ref().is_some_and(Slider::is_dragging)
         {
@@ -37,30 +86,13 @@ impl TopDrawer {
         if matches!(g, Gesture::Swipe { dir: Direction::Up, .. }) {
             return Some(DrawerEvent::Close);
         }
-        if let Some(back) = &mut self.back
-            && back.on_gesture(g)
+        if let Some(home) = &mut self.back
+            && home.on_gesture(g)
         {
             return Some(DrawerEvent::CloseBook);
         }
-        if let Some(search) = &mut self.search
-            && search.on_gesture(g)
-        {
-            return Some(DrawerEvent::Search);
-        }
-        if self.rotation_open {
-            if self.rotation.back.on_gesture(g) {
-                self.rotation_open = false;
-                self.layout.show_rotation(false, self.screen);
-                return None;
-            }
-            if let Some((modes, _)) = &mut self.rotation.auto
-                && let Some(i) = modes.on_gesture(g)
-            {
-                let mode = AutoRotate::ALL[i];
-                self.auto_rotate = Some(mode);
-                return Some(DrawerEvent::AutoRotate(mode));
-            }
-            return self.rotation.picker.on_gesture(g).map(DrawerEvent::Orientation);
+        if self.settings.on_gesture(g) {
+            return Some(DrawerEvent::Settings);
         }
         let mut tapped = None;
         for (i, (tile, press)) in self.tiles.iter_mut().enumerate() {
@@ -75,30 +107,20 @@ impl TopDrawer {
     fn activate(&mut self, tile: Tile) -> Option<DrawerEvent> {
         let net = &self.press_net.take().unwrap_or_else(|| self.net.clone());
         match tile {
-            Tile::Wifi if net.wifi_pending.is_some() => None,
-            Tile::Wifi => match net.wifi {
-                // Automatic mode: take the manual hold, or drop it (back to Auto).
-                Some(_) if net.wifi_auto => Some(DrawerEvent::Wifi(!net.wifi_manual)),
-                Some(on) => Some(DrawerEvent::Wifi(!on)),
-                None if net.probing => None,
-                None => Some(DrawerEvent::Probe),
-            },
-            Tile::Bluetooth => match net.bluetooth_pending {
-                Some(true) => None,
-                Some(false) => Some(DrawerEvent::Bluetooth(true)),
-                None => net.bluetooth.map(|on| DrawerEvent::Bluetooth(!on)),
-            },
-            Tile::Ssh if net.ssh_pending.is_some() => None,
-            Tile::Ssh if !net.ssh.running && net.ssh.unavailable.is_some() => None,
-            Tile::Ssh => Some(DrawerEvent::Ssh(!net.ssh.running)),
+            Tile::Connections => {
+                self.connections_open = true;
+                None
+            }
+            Tile::Wifi => net.connection_action(Connection::Wifi),
+            Tile::Bluetooth => net.connection_action(Connection::Bluetooth),
+            Tile::Ssh => net.connection_action(Connection::Ssh),
             Tile::DarkMode => Some(DrawerEvent::DarkMode(!self.dark)),
             Tile::Orientation => {
                 self.rotation_open = true;
-                self.layout.show_rotation(true, self.screen);
                 None
             }
             Tile::Refresh => Some(DrawerEvent::Refresh),
-            Tile::Transfer => Some(DrawerEvent::Transfer),
+            Tile::Transfer => None,
             Tile::Settings => Some(DrawerEvent::Settings),
             Tile::Sleep => Some(DrawerEvent::Sleep),
             Tile::Exit => Some(DrawerEvent::Exit),
@@ -114,7 +136,23 @@ impl TopDrawer {
                 self.swap_page_buttons = Some(on);
                 Some(DrawerEvent::SwapPageButtons(on))
             }
-            Tile::Sync => Some(DrawerEvent::Sync),
+            Tile::Sync => None,
         }
+    }
+    /// Escape and outside gestures restore exactly one contextual level.
+    pub fn dismiss_child(&mut self) -> bool {
+        let active = self.rotation_open || self.connections_open;
+        self.rotation_open = false;
+        self.connections_open = false;
+        self.outside = false;
+        self.press_net = None;
+        self.rotation.presses = std::array::from_fn(|_| Press::default());
+        if let Some((_, _, presses)) = &mut self.rotation.auto {
+            *presses = std::array::from_fn(|_| Press::default());
+        }
+        for (_, _, toggle) in &mut self.connections.rows {
+            toggle.on_gesture(&Gesture::Cancel(Point::new(-1, -1)));
+        }
+        active
     }
 }

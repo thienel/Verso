@@ -1,23 +1,11 @@
-//! The Top Drawer: quick settings pulled down from the top edge over Home,
-//! Library and the reader.
-//!
-//! The app owns the drawer (`App`), drawn above the screen stack and below
-//! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
-//! a grid of up to 8 tiles the reader chooses in Settings → Display → Interface →
-//! Top Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
-//! Settings always last. A Bluetooth tile shows
-//! once a reading finds the device has it, a Page turn animation tile
-//! where the display can animate, and a Swap page buttons tile on Kindles
-//! with page buttons; a Sync tile while progress sync isn't Off
-//! (`TileSupport`). The Orientation tile swaps the
-//! grid for the rotation panel (`RotationPicker`) in place, growing the drawer only where the tiles are
-//! shorter than the picker; on devices with a motion sensor a row below
-//! the picker chooses Auto-rotate's mode, and the tile reads Locked, Auto,
-//! Portrait or Landscape. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
-//! opening the drawer or tapping a tile never waits on `lipc` or the mDNS
-//! responder. Bluetooth switches on a thread of its own: it can take tens of
-//! seconds, and mustn't hold up the others.
+//! Shared adaptive Top Drawer over Reader, Home and Library. The App owns one
+//! overlay and the existing device/service actions. Reference-scaled geometry
+//! keeps a content-sized portrait stack and a full-height 288 px right stack
+//! in landscape. Fixed Home/Settings never consume saved widget slots. Child
+//! panels replace the drawer and consumed dismissal restores one parent level.
+//! Hardware readings remain optional; capability projection never edits choices.
 
+mod connections;
 mod draw;
 mod input;
 mod layout;
@@ -26,6 +14,7 @@ mod state;
 mod tiles;
 mod worker;
 
+pub use connections::Connection;
 use layout::row_parts;
 pub use tiles::shown_tiles;
 
@@ -40,11 +29,13 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::TopDrawerBook;
-use crate::store::{AutoRotate, MAX_DRAWER_TILES};
+use crate::store::AutoRotate;
 use crate::ui::gesture::{Direction, Gesture};
-use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, DIVIDER, TypeRole};
+use crate::ui::theme::{FILL, INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, rotation_picker};
+use crate::ui::widgets::{IconButton, Slider, Toggle};
 
 /// While the server runs and Wi-Fi is on but the SSH address or name isn't
 /// there yet (Wi-Fi still connecting), the status is read again this often,
@@ -66,6 +57,7 @@ pub struct SshRecheck {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tile {
+    Connections,
     Wifi,
     Bluetooth,
     Ssh,
@@ -108,6 +100,8 @@ pub enum TileState {
     On,
     /// Light gray with a dashed outline: switching; taps are ignored.
     Pending,
+    Unknown,
+    Unavailable,
 }
 
 /// What a touch on the drawer asks the app to do.
@@ -116,16 +110,12 @@ pub enum DrawerEvent {
     Close,
     /// Close the open book and return to Home/Library.
     CloseBook,
-    /// Open in-book search.
-    Search,
     /// Light or warmth moved: set the frontlight.
     Light(Frontlight),
-    /// Turn Wi-Fi on or off.
-    Wifi(bool),
+    /// Restore a vertical slider touch before dismissing the parent drawer.
+    LightAndClose(Frontlight),
     /// Turn Bluetooth on or off.
     Bluetooth(bool),
-    /// Read the Wi-Fi state again (it couldn't be read).
-    Probe,
     /// Start or stop the SSH server.
     Ssh(bool),
     /// Switch dark mode on or off.
@@ -134,16 +124,12 @@ pub enum DrawerEvent {
     PageAnimation(bool),
     /// Swap the page buttons or put them back.
     SwapPageButtons(bool),
-    /// Progress sync's *Sync now*.
-    Sync,
     /// Turn the screen.
     Orientation(Orientation),
     /// The rotation panel's Auto-rotate choice.
     AutoRotate(AutoRotate),
     /// Flash the whole screen to clear ghosting.
     Refresh,
-    /// Open Wi-Fi transfer.
-    Transfer,
     /// Open Settings.
     Settings,
     /// Put the Kindle to sleep, as the power button does.
@@ -159,36 +145,36 @@ pub enum DrawerEvent {
 /// Where everything in the drawer goes, from the screen size alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawerLayout {
-    /// The visible panel, flush with the top, left and right edges.
+    /// The parent top/content-sized or right/full-height panel.
     pub panel: Rect,
-    /// Status strip (Home/Library) or book header (in a book).
+    /// Shared fixed 44 px header.
     pub status: Rect,
-    /// Compact SSH address line below the book header while SSH runs.
+    /// Retained empty layout slot for incumbent capture compatibility.
     pub ssh_note: Option<Rect>,
-    /// Top edges of the hairlines below the status strip and the sliders.
+    /// No internal dividers in the approved parent composition.
     pub dividers: Vec<i32>,
     /// Whole slider rows (icon, label, slider, value): Light, then Warmth.
     pub sliders: Vec<Rect>,
     pub tiles: Vec<Rect>,
-    /// Where the rotation panel replaces the tiles: their area, made tall
-    /// enough for the picker (`show_rotation` makes room for it).
+    /// Contextual Orientation child bounds.
     pub rotation: Rect,
     /// The pill above the bottom edge.
     pub handle: Rect,
-    /// How far `show_rotation` moved the handle down.
-    shifted: i32,
 }
 
-/// The rotation panel, in place of the tiles while open: a back arrow and
-/// title, the hint below them, and the picker. With a motion sensor, a row
-/// across the bottom has the Auto-rotate label and its four modes.
+/// Contextual Orientation child with four manual targets and optional policy.
 struct RotationPanel {
-    back: IconButton,
+    panel: Rect,
     title: Rect,
     hint: Rect,
-    picker: RotationPicker,
-    /// The modes and their label, on devices with the sensor.
-    auto: Option<(Segmented, Rect)>,
+    arrows: [Rect; 4],
+    presses: [Press; 4],
+    auto: Option<(Rect, [Rect; 4], [Press; 4])>,
+}
+
+struct ConnectionsPanel {
+    panel: Rect,
+    rows: Vec<(Connection, Rect, Toggle)>,
 }
 
 /// The parts of one slider row.
@@ -244,6 +230,7 @@ enum Job {
     Ssh {
         on: bool,
         hostname: String,
+        require_wifi: bool,
     },
 }
 
@@ -278,12 +265,9 @@ pub struct TopDrawer {
     orientation: Orientation,
     dark: bool,
     /// Open book context when pulled down inside a book; None on Home/Library.
-    book: Option<TopDrawerBook>,
+    _book: Option<TopDrawerBook>,
     back: Option<IconButton>,
-    search: Option<IconButton>,
-    /// Where the in-book search button sits, also without one (a comic):
-    /// the clock and title keep their places.
-    search_slot: Rect,
+    settings: IconButton,
     layout: DrawerLayout,
     light: Option<Slider>,
     warmth: Option<Slider>,
@@ -291,11 +275,16 @@ pub struct TopDrawer {
     range: LightRange,
     /// The saved tiles (`Settings::drawer_tiles`); `tiles` is what shows.
     chosen: Vec<Tile>,
+    quick_controls: bool,
+    legacy_projection: bool,
+    bluetooth_seen: bool,
     tiles: Vec<(Tile, Press)>,
     /// The rotation panel, placed with the rest and shown in place of the
     /// tiles while `rotation_open`. The drawer always opens on the tiles.
     rotation: RotationPanel,
     rotation_open: bool,
+    connections: ConnectionsPanel,
+    connections_open: bool,
     /// Auto-rotate's mode; `None` without a motion sensor.
     auto_rotate: Option<AutoRotate>,
     /// Page turn animation on or off; `None` where the display can't.

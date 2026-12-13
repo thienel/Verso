@@ -383,11 +383,20 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(env.names("verso-redesign", false), ["bin", "data", "sleep", "verso-redesign.sh"]);
     assert_eq!(
         env.names("verso-redesign/data", false),
-        ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json", "settings.json"]
+        [
+            "annotations",
+            "books",
+            "dictionaries",
+            "exports",
+            "dictionary-folders.json",
+            "settings.drawer-v1.original.json",
+            "settings.json"
+        ]
     );
     let (_, data) = env.list("verso-redesign/data");
     assert_eq!(data["writable"], false);
     assert_eq!(env.entry("verso-redesign/data", "settings.json")["writable"], false);
+    assert_eq!(env.entry("verso-redesign/data", "settings.drawer-v1.original.json")["writable"], false);
     assert_eq!(env.entry("verso-redesign/data", "dictionaries")["writable"], false, "pinned");
     assert_eq!(env.entry("verso-redesign/data", "dictionaries")["readonly"], false, "but files go in");
     assert_eq!(env.entry("verso-redesign/data", "settings.json")["readonly"], true);

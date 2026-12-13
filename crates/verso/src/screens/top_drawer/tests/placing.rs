@@ -1,7 +1,7 @@
-//! Drawer layouts: grids per device and orientation, tile counts, the
-//! in-book header and tile labels that fit.
+//! Frozen drawer composition, reference scaling and truthful optional readings.
 
 use super::*;
+use crate::ui::layout::ReferenceViewport;
 
 fn rows(l: &DrawerLayout) -> Vec<Vec<Rect>> {
     let mut rows: Vec<Vec<Rect>> = Vec::new();
@@ -14,299 +14,191 @@ fn rows(l: &DrawerLayout) -> Vec<Vec<Rect>> {
     rows
 }
 
-fn check_layout(t: &Theme, l: &DrawerLayout, screen: Rect) {
-    let last_divider = *l.dividers.last().unwrap();
-    for (i, a) in l.tiles.iter().enumerate() {
-        assert!(a.x >= l.status.x && a.right() <= l.status.right(), "{a:?} inside the margins");
-        assert!(a.y > last_divider && a.bottom() < l.handle.y, "{a:?} between divider and handle");
-        assert_eq!(a.h, t.mm(13.4));
-        for b in &l.tiles[i + 1..] {
-            assert!(a.intersect(b).is_none(), "{a:?} overlaps {b:?}");
-        }
-    }
-    for row in rows(l) {
-        let (min, max) = (row.iter().map(|r| r.w).min().unwrap(), row.iter().map(|r| r.w).max().unwrap());
-        assert!(max - min <= 1, "equal tiles in a row: {row:?}");
-        assert_eq!(row.first().unwrap().x, l.status.x, "rows start at the margin");
-        assert!((row.last().unwrap().right() - l.status.right()).abs() <= 1, "rows end at the margin");
-    }
-    for s in &l.sliders {
-        assert!(s.y > l.dividers[0] && s.bottom() < last_divider);
-    }
-    assert_eq!(l.panel.y, screen.y);
-    assert!(l.panel.bottom() <= screen.bottom());
-    assert!(l.handle.bottom() < l.panel.bottom());
-    assert_eq!(l.handle.center().x, screen.center().x);
-}
-
 #[test]
-fn paperwhite_portrait_grids_have_the_same_height() {
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1272, 1696);
-    let seven = DrawerLayout::new(&t, screen, 2, 7, false, false);
-    check_layout(&t, &seven, screen);
-    let h = mm(&t, seven.panel.h);
-    assert!((62.0..=66.0).contains(&h), "about 65 mm, not {h}");
-    assert!(seven.panel.h * 2 < screen.h, "over half the page stays visible below");
-    let r7 = rows(&seven);
-    assert_eq!(r7.iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
-    assert!(r7[1][0].w > r7[0][0].w, "the second row has three wider tiles");
-    // Stacked sliders, about 8.5 mm apart.
-    assert_eq!(seven.sliders.len(), 2);
-    assert_eq!(seven.sliders[0].x, seven.sliders[1].x);
-    let pitch = mm(&t, seven.sliders[1].y - seven.sliders[0].y);
-    assert!((8.0..=9.0).contains(&pitch), "{pitch}");
-    assert_eq!(seven.dividers.len(), 2);
-    assert!((7.5..=8.6).contains(&mm(&t, seven.dividers[0])), "status strip about 8 mm");
-}
-
-#[test]
-fn paperwhite_landscape_puts_sliders_side_by_side_and_tiles_in_one_row() {
-    let t = Theme::for_dpi(300);
-    for screen in [Rect::new(0, 0, 1696, 1272), Rect::new(0, 0, 1648, 1236)] {
-        let l = DrawerLayout::new(&t, screen, 2, 7, false, false);
-        check_layout(&t, &l, screen);
-        assert_eq!(rows(&l).len(), 1, "7 tiles in one row on {screen:?}");
-        assert!(mm(&t, l.tiles[0].w) >= MIN_ROW_TILE_MM);
-        assert_eq!(l.sliders[0].y, l.sliders[1].y, "light and warmth side by side");
-        assert!(l.sliders[0].right() < l.sliders[1].x);
-        let h = mm(&t, l.panel.h);
-        assert!((36.0..=41.0).contains(&h), "about 40 mm, not {h}");
-        assert!(l.panel.h * 2 < screen.h, "less than half height on {screen:?}");
-    }
-    // Without warmth, light takes the whole row.
-    let screen = Rect::new(0, 0, 1696, 1272);
-    let l = DrawerLayout::new(&t, screen, 1, 7, false, false);
-    assert_eq!(l.sliders.len(), 1);
-    assert_eq!(l.sliders[0].w, l.status.w);
-}
-
-#[test]
-fn small_screens_scale_and_narrow_landscape_rows_wrap() {
-    let t = Theme::for_dpi(167);
-    let portrait = Rect::new(0, 0, 600, 800);
-    let l = DrawerLayout::new(&t, portrait, 2, 7, false, false);
-    check_layout(&t, &l, portrait);
-    assert_eq!(rows(&l).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
-    assert!(l.panel.h * 100 / portrait.h < 60, "{}", l.panel.h);
-    let landscape = Rect::new(0, 0, 800, 600);
-    let seven = DrawerLayout::new(&t, landscape, 2, 7, false, false);
-    check_layout(&t, &seven, landscape);
-    assert_eq!(rows(&seven).len(), 2, "seven tiles on 6\" landscape are under 17 mm wide: wrap to 4 + 3");
-    assert_eq!(rows(&seven).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
-    assert!(seven.panel.h * 100 / landscape.h < 65);
-    // 6" at 300 dpi.
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1072, 1448);
-    let p300 = DrawerLayout::new(&t, screen, 1, 7, false, false);
-    check_layout(&t, &p300, screen);
-    assert_eq!(rows(&p300).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
-}
-
-#[test]
-fn scribe_portrait_keeps_the_tiles_in_one_row() {
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1860, 2480);
-    let l = DrawerLayout::new(&t, screen, 2, 7, false, false);
-    check_layout(&t, &l, screen);
-    assert_eq!(rows(&l).len(), 1, "7 tiles in one row on 10.2\"");
-    assert!(mm(&t, l.tiles[0].w) >= MIN_ROW_TILE_MM);
-    assert!(l.panel.h * 100 / screen.h < 25, "{}", l.panel.h);
-    // Paperwhite portrait balances into 4 + 3.
-    let l = DrawerLayout::new(&t, Rect::new(0, 0, 1272, 1696), 2, 7, false, false);
-    assert_eq!(rows(&l).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
-}
-
-#[test]
-fn no_frontlight_reading_leaves_out_the_slider_rows() {
-    let t = Theme::for_dpi(300);
-    let screen = Rect::new(0, 0, 1272, 1696);
-    let none = DrawerLayout::new(&t, screen, 0, 7, false, false);
-    check_layout(&t, &none, screen);
-    assert!(none.sliders.is_empty());
-    assert_eq!(none.dividers.len(), 1);
-    assert!(none.panel.h < DrawerLayout::new(&t, screen, 1, 7, false, false).panel.h);
-}
-
-#[test]
-fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
-    for (dpi, screen) in [
-        (300, Rect::new(0, 0, 1272, 1696)),
-        (300, Rect::new(0, 0, 1696, 1272)),
-        (300, Rect::new(0, 0, 1072, 1448)),
-        (300, Rect::new(0, 0, 1448, 1072)),
-        (167, Rect::new(0, 0, 600, 800)),
-        (167, Rect::new(0, 0, 800, 600)),
-    ] {
-        let t = Theme::for_dpi(dpi);
-        let picker = RotationPicker::size(&t);
-        for (book, n) in [false, true].into_iter().flat_map(|b| (1..=MAX_DRAWER_TILES).map(move |n| (b, n))) {
-            let at = format!("{screen:?} book {book}, {n} tiles");
-            let mut l = DrawerLayout::new(&t, screen, 2, n, book, false);
-            // With the sensor's Auto-rotate row, as `TopDrawer::place` grows it.
-            l.rotation.h = l.rotation.h.max(RotationPanel::height(&t, true));
-            check_layout(&t, &l, screen);
-            let sizes: Vec<usize> = rows(&l).iter().map(Vec::len).collect();
-            assert_eq!(sizes.iter().sum::<usize>(), n, "{at}");
-            assert!(sizes.len() <= 2 && sizes[0] >= *sizes.last().unwrap(), "{at}: {sizes:?}");
-            assert!(sizes[0] - sizes.last().unwrap() <= 1, "{at}: balanced rows {sizes:?}");
-            let closed = l.clone();
-            l.show_rotation(true, screen);
-            assert!(l.rotation.h >= picker.1 && l.rotation.bottom() < l.handle.y, "{at}");
-            assert!(l.handle.bottom() < l.panel.bottom() && l.panel.bottom() <= screen.bottom(), "{at}");
-            if sizes.len() == 1 && closed.tiles[0].h < picker.1 {
-                assert!(l.panel.h > closed.panel.h, "{at}: one row grows the drawer");
-            }
-            let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All));
-            let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
-            assert!(l.rotation.contains_rect(&p), "{at}");
-            assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
-            let mut text = TextRenderer::new();
-            assert!(text.width(rotation_picker::AUTO, t.body) <= label.w as f32, "{at}: label overflows");
-            for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
-                assert!(
-                    Segmented::label_fits(&t, &mut text, mode.label(), seg),
-                    "{at}: {:?} doesn't fit {}x{}",
-                    mode.label(),
-                    seg.w,
-                    seg.h
+fn approved_counts_and_lighting_fit_complete_rows_at_native_scales() {
+    let expected_p =
+        [vec![], vec![1], vec![2], vec![3], vec![4], vec![3, 2], vec![3, 3], vec![4, 3], vec![4, 4], vec![3, 3, 3]];
+    let expected_l = [
+        vec![],
+        vec![1],
+        vec![2],
+        vec![3],
+        vec![2, 2],
+        vec![3, 2],
+        vec![3, 3],
+        vec![3, 2, 2],
+        vec![3, 3, 2],
+        vec![3, 3, 3],
+    ];
+    for (dpi, w, h) in
+        [(300, 1236, 1648), (300, 1648, 1236), (167, 600, 800), (167, 800, 600), (300, 1860, 2480), (300, 2480, 1860)]
+    {
+        let screen = Rect::new(0, 0, w, h);
+        let v = ReferenceViewport::new(screen);
+        let t = Theme::for_dpi(dpi).with_reference(v);
+        for count in 0..=9 {
+            for lights in 0..=2 {
+                let l = DrawerLayout::new(&t, screen, lights, count, false, false);
+                let wide = w > h;
+                let actual = rows(&l);
+                assert_eq!(
+                    actual.iter().map(Vec::len).collect::<Vec<_>>(),
+                    if wide { &expected_l[count] } else { &expected_p[count] }.clone()
                 );
+                assert_eq!(l.panel.y, screen.y);
+                assert!(screen.contains_rect(&l.panel));
+                if wide {
+                    assert_eq!(l.panel, v.rect(192., 0., 288., 360.));
+                } else {
+                    assert_eq!(l.panel.w, screen.w);
+                }
+                assert_eq!(l.sliders.len(), lights);
+                for pair in l.sliders.windows(2) {
+                    assert_eq!(pair[0].x, pair[1].x);
+                    assert_eq!(pair[0].bottom(), pair[1].y);
+                }
+                for row in actual {
+                    assert_eq!(row.first().unwrap().x, l.panel.x + t.px(16.));
+                    assert!((row.last().unwrap().right() - (l.panel.right() - t.px(16.))).abs() <= 1);
+                    for (i, a) in row.iter().enumerate() {
+                        assert!((a.h - t.px(56.)).abs() <= 1);
+                        assert!(l.panel.contains_rect(a));
+                        assert!(a.bottom() <= l.handle.y);
+                        for b in &row[i + 1..] {
+                            assert!(a.intersect(b).is_none());
+                            assert!((a.w - b.w).abs() <= 1);
+                        }
+                    }
+                }
+                assert_eq!(l.handle.center().x, l.panel.center().x);
+                assert!(l.panel.contains_rect(&l.handle));
             }
-            let m = modes.rect();
-            assert!(
-                l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
-                "{at}: modes below the picker"
-            );
-            l.show_rotation(false, screen);
-            assert_eq!(l, closed, "{at}");
         }
     }
 }
 
 #[test]
-fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() {
-    let book = || Some(TopDrawerBook { title: "Ender's Game".into(), searchable: true });
-    for (dpi, screen, orientation, head_range) in [
-        (300, Rect::new(0, 0, 1272, 1696), Orientation::Portrait, 11.0..=12.0),
-        (300, Rect::new(0, 0, 1696, 1272), Orientation::Landscape, 9.3..=10.0),
-        (167, Rect::new(0, 0, 600, 800), Orientation::Portrait, 11.0..=12.0),
-    ] {
-        let t = Theme::for_dpi(dpi);
-        let mut d = TopDrawer::new(
-            &t,
-            screen,
-            orientation,
-            false,
-            Some(LIGHT),
-            LightRange::default(),
-            net(Some(true), false),
-            LEGACY_DRAWER_TILES.to_vec(),
-            book(),
-            Instant::now(),
-        );
-        check_layout(&t, d.layout(), screen);
-        let head_mm = mm(&t, d.layout().status.h);
-        assert!(head_range.contains(&head_mm), "{screen:?}: head {head_mm} mm");
-        assert!(d.layout().ssh_note.is_none());
-        let back = d.back_rect().expect("back button");
-        let search = d.search_rect().expect("search button");
-        assert!(back.right() < search.x && search.right() < d.layout().status.right());
-        assert!(back.y >= 0 && back.bottom() <= d.layout().dividers[0]);
-        assert!(search.y >= 0 && search.bottom() <= d.layout().dividers[0]);
-        assert_eq!(tap(&mut d, back.center()), Some(DrawerEvent::CloseBook));
-        assert_eq!(tap(&mut d, search.center()), Some(DrawerEvent::Search));
-        // Over half the page stays visible in Paperwhite portrait and landscape.
-        if dpi == 300 {
-            assert!(d.rect().h * 2 < screen.h, "{screen:?}: panel {}", d.rect().h);
-        }
-        // Enabling SSH in developer mode adds the compact subline below the header.
-        let before_h = d.rect().h;
-        d.set_net(&t, net(Some(true), true), Instant::now());
-        let note = d.layout().ssh_note.expect("SSH subline appears while running");
-        assert!(note.y >= d.layout().status.bottom() && note.bottom() <= d.layout().dividers[0]);
-        assert!(d.rect().h > before_h);
-        // Drawing succeeds cleanly with book header, battery, clock, and SSH subline.
-        let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
-        let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
-        cx.battery = Some(crate::platform::Battery { percent: 82, charging: false });
-        d.draw(&mut cx);
-    }
-    // A comic has nothing to search.
+fn reference_panel_heights_header_and_slider_columns_match_frozen_contract() {
     let t = Theme::for_dpi(300);
-    let comic = TopDrawer::new(
+    let p = Rect::new(0, 0, 360, 480);
+    assert_eq!(DrawerLayout::new(&t, p, 2, 4, false, false).panel.h, 207);
+    assert_eq!(DrawerLayout::new(&t, p, 2, 9, false, false).panel.h, 331);
+    assert_eq!(DrawerLayout::new(&t, p, 0, 0, false, false).panel.h, 53);
+    let screen = Rect::new(0, 0, 480, 360);
+    let t = t.with_reference(ReferenceViewport::new(screen));
+    let l = DrawerLayout::new(&t, screen, 2, 9, false, false);
+    assert_eq!(l.status.h, 44);
+    assert_eq!(l.sliders[0], Rect::new(208, 48, 256, 44));
+    let parts = row_parts(&t, l.sliders[0], true);
+    assert_eq!(parts.slider, Rect::new(292, 48, 140, 44));
+    assert_eq!(parts.value, Rect::new(440, 48, 24, 44));
+    let grid_bottom = l.tiles.last().unwrap().bottom();
+    assert_eq!(grid_bottom, 322);
+    assert_eq!(grid_bottom + 8, 330, "minimal content includes the complete handle band");
+    // Canonical browser devices have a 358px interior inside their 1px
+    // frame: 358 - 8 - 322 = 28px. Native has no browser frame, so its
+    // full-height 360px panel retains two additional pixels of breathing.
+    assert_eq!(358 - 8 - grid_bottom, 28);
+    assert_eq!(l.panel.bottom() - 8 - grid_bottom, 30);
+    assert_eq!(l.handle, Rect::new(320, 355, 32, 3));
+}
+
+#[test]
+fn fixed_header_is_independent_of_caller_widgets_and_network_state() {
+    for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+        let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
+        for book in [None, Some(TopDrawerBook { title: "An open book".into(), searchable: true })] {
+            let mut d = TopDrawer::new(
+                &t,
+                screen,
+                Orientation::Portrait,
+                false,
+                None,
+                LightRange::default(),
+                net(Some(true), false),
+                vec![],
+                book,
+                Instant::now(),
+            );
+            let home = d.back_rect().unwrap();
+            let settings = d.settings_rect().unwrap();
+            let panel = d.rect();
+            assert_eq!(home, Rect::new(panel.x + 3, 0, 44, 44));
+            assert_eq!(settings, Rect::new(panel.right() - 47, 0, 44, 44));
+            assert!(home.intersect(&settings).is_none());
+            assert_eq!(tap(&mut d, home.center()), Some(DrawerEvent::CloseBook));
+            assert_eq!(tap(&mut d, settings.center()), Some(DrawerEvent::Settings));
+            let header = d.layout.status;
+            d.set_net(&t, net(Some(true), true), Instant::now());
+            assert_eq!(d.layout.status, header, "running SSH never moves centered clock/header");
+        }
+    }
+}
+
+#[test]
+fn lighting_readings_can_arrive_in_stages_without_resetting_existing_levels() {
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 360, 480);
+    let mut d = TopDrawer::new(
         &t,
-        Rect::new(0, 0, 1272, 1696),
+        screen,
         Orientation::Portrait,
         false,
-        Some(LIGHT),
+        None,
         LightRange::default(),
-        net(Some(true), false),
-        LEGACY_DRAWER_TILES.to_vec(),
-        Some(TopDrawerBook { title: "Saga 12".into(), searchable: false }),
+        net(None, false),
+        vec![],
+        None,
         Instant::now(),
     );
-    assert!(comic.back_rect().is_some() && comic.search_rect().is_none());
-    // Home/Library drawer has no back/search buttons.
-    let (_, home) = drawer(net(Some(true), false));
-    assert!(home.back_rect().is_none() && home.search_rect().is_none());
+    assert!(d.layout.sliders.is_empty());
+    assert!(d.set_frontlight(&t, Frontlight { brightness: 0, warmth: None }));
+    assert_eq!(d.layout.sliders.len(), 1);
+    assert!(d.set_frontlight(&t, Frontlight { brightness: 8, warmth: Some(9) }));
+    assert_eq!(d.layout.sliders.len(), 2);
+    assert_eq!(d.light.as_ref().unwrap().value, 0., "late warmth does not replace an existing brightness value");
+    assert_eq!(d.warmth.as_ref().unwrap().value, 9.);
+    assert!(!d.set_frontlight(&t, Frontlight { brightness: 1, warmth: None }));
+    assert_eq!(d.warmth.as_ref().unwrap().value, 9.);
 }
 
 #[test]
-fn tile_labels_fit_across_devices() {
-    let mut text = TextRenderer::new();
-    for (name, dpi, screen) in [
-        ("pw5-l", 300, Rect::new(0, 0, 1648, 1236)),
-        ("pw6-l", 300, Rect::new(0, 0, 1696, 1272)),
-        ("pw6-p", 300, Rect::new(0, 0, 1272, 1696)),
-        ("basic-167-p", 167, Rect::new(0, 0, 600, 800)),
-        ("basic-167-l", 167, Rect::new(0, 0, 800, 600)),
-        ("basic-300-p", 300, Rect::new(0, 0, 1072, 1448)),
-        ("basic-300-l", 300, Rect::new(0, 0, 1448, 1072)),
-    ] {
-        let t = Theme::for_dpi(dpi);
-        let d = TopDrawer::new(
-            &t,
-            screen,
-            if screen.w > screen.h { Orientation::Landscape } else { Orientation::Portrait },
-            false,
-            Some(LIGHT),
-            LightRange::default(),
-            // Eight: the narrowest tiles there can be.
-            NetState { bluetooth: Some(false), ..net(Some(true), false) },
-            LEGACY_DRAWER_TILES.to_vec(),
-            None,
-            Instant::now(),
-        );
-        let title_style = t.small.weight(Weight::SemiBold);
-        let sub_style = t.caption;
-        // The narrowest tiles, at whichever count makes them (a full row).
-        let min_tile_w = (1..=MAX_DRAWER_TILES)
-            .flat_map(|n| DrawerLayout::new(&t, screen, 2, n, false, false).tiles)
-            .map(|r| r.w)
-            .min()
-            .unwrap();
-        let inner = (min_tile_w - 2 * t.mm(1.2)) as f32;
-        for tile in Tile::ALL {
-            let (_, _, title, _) = d.tile_view(tile);
-            let w = text.width(title, title_style);
-            assert!(w <= inner, "{name} title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)");
-        }
-        for sub in [
-            "Turning off…",
-            "Unavailable",
-            "Checking…",
-            "Clear screen",
-            "All options",
-            "Landscape",
-            "Portrait",
-            "Now",
-            "To Kindle",
-            "Problems",
-            "RAM & CPU",
-        ] {
-            let w = text.width(sub, sub_style);
-            assert!(w <= inner, "{name} sub {sub:?} width {w} > inner {inner} (tile {min_tile_w}px)");
+fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
+    for (w, h) in [(360, 480), (480, 360)] {
+        let t = Theme::for_dpi(300);
+        for dark in [false, true] {
+            let mut d = TopDrawer::new(
+                &t,
+                Rect::new(0, 0, w, h),
+                Orientation::Portrait,
+                dark,
+                Some(LIGHT),
+                LightRange::default(),
+                net(None, false),
+                vec![Tile::DarkMode, Tile::Orientation, Tile::Refresh],
+                None,
+                Instant::now(),
+            );
+            for battery in [
+                None,
+                Some(crate::platform::Battery { percent: 0, charging: false }),
+                Some(crate::platform::Battery { percent: 82, charging: true }),
+            ] {
+                let mut canvas = Canvas::new(w as u32, h as u32);
+                canvas.fill(0x77);
+                let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+                let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+                cx.battery = battery;
+                d.draw(&mut cx);
+                let outside = if w > h { Point::new(10, h / 2) } else { Point::new(w / 2, h - 10) };
+                assert_eq!(canvas.gray_data()[(outside.y * w + outside.x) as usize], 0x77);
+                let value = d.capture_state();
+                let clock = value["clock"]["rect"].as_array().unwrap();
+                assert_eq!(
+                    clock[0].as_i64().unwrap() * 2 + clock[2].as_i64().unwrap(),
+                    d.layout.panel.center().x as i64 * 2
+                );
+            }
         }
     }
 }

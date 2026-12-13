@@ -639,6 +639,8 @@ impl Screen for Books {
                 Action::Pop => self.returned(cx),
                 action => return action,
             }
+        } else if action == TopDrawerBookAction::CloseBook {
+            self.open_home(cx);
         }
         Action::None
     }

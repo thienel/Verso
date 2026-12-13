@@ -210,6 +210,9 @@ impl App {
     /// The orientation the canvas is drawn in (set at startup or by `relayout`).
     pub fn set_orientation(&mut self, orientation: Orientation) {
         self.orientation = orientation;
+        if let Some(services) = &self.services {
+            services.store.set_orientation_shown(orientation);
+        }
     }
 
     /// Draws the interface in `font` instead of Inter (`None`); false when
@@ -349,27 +352,6 @@ impl App {
             && self.exit_prompt.is_none()
             && self.notices.is_empty()
             && self.stack.iter().all(|s| s.can_auto_turn())
-    }
-
-    /// Saves auto-rotate's mode. Off saves the current orientation as the
-    /// manual one, so the screen stays where it is.
-    fn switch_auto_rotate(&mut self, mode: AutoRotate) -> bool {
-        let Some(services) = &self.services else { return false };
-        let orientation = self.orientation;
-        let saved = services.store.update_settings(|s| {
-            s.auto_rotate = mode;
-            if !mode.is_on() {
-                s.orientation = orientation;
-            }
-        });
-        if let Err(e) = saved {
-            log::error!("saving auto-rotate: {e:#}");
-            self.toast = Some(Toast::new("Couldn't save auto-rotate", None, Instant::now()));
-            self.needs_redraw = true;
-            return false;
-        }
-        self.auto_rotate_changed(mode);
-        true
     }
 
     /// Auto-rotate's mode changed (saved already). Switching on starts the
@@ -841,9 +823,13 @@ impl App {
             }
             return true;
         }
-        if self.drawer.is_some() {
+        if let Some(drawer) = &mut self.drawer {
             if matches!(input, TextInput::Dismiss) {
-                self.close_drawer();
+                if drawer.dismiss_child() {
+                    self.needs_redraw = true;
+                } else {
+                    self.close_drawer();
+                }
             }
             return true;
         }

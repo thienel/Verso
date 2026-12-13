@@ -102,7 +102,7 @@ impl Page for DisplayPage {
 
 /// Shared native preference adapter for Settings and future drawer adoption.
 /// Selecting the current direction still disables a stored Auto-rotate value.
-pub(super) fn select_orientation(store: &Store, orientation: Orientation, cx: &mut EventCx) -> Action {
+pub(crate) fn select_orientation(store: &Store, orientation: Orientation, cx: &mut EventCx) -> Action {
     if save(store, cx, "orientation", |s| {
         s.orientation = orientation;
         s.auto_rotate = AutoRotate::Off;
@@ -114,7 +114,7 @@ pub(super) fn select_orientation(store: &Store, orientation: Orientation, cx: &m
 }
 
 /// Sensor capability controls exposure, while Off preserves the shown direction.
-pub(super) fn select_auto_rotate(store: &Store, mode: AutoRotate, cx: &mut EventCx) -> Action {
+pub(crate) fn select_auto_rotate(store: &Store, mode: AutoRotate, cx: &mut EventCx) -> Action {
     if !store.has_accelerometer() {
         return Action::None;
     }

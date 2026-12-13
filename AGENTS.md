@@ -1,3 +1,20 @@
+## I4.8.C Adaptive Top Drawer — local implementation, owner review pending
+
+The shared native App drawer adopts frozen 25A/25B and 66A–67C with top portrait /
+288 px right landscape geometry, fixed Home/Settings, native lighting and complete
+0–9 visible widget grids. Store retains independent visibility, valid 3–9 choices,
+raw/versioned original preferences and unknown fields. Selected/Available edits use
+one asynchronous acknowledged atomic Store write, measured Universal Pagination,
+retry and rotation context. Incompatible legacy writes remain deferred with incumbent
+reading projection; post-rename indeterminate outcomes remain quarantined for the
+session. The shared connection adapter never relabels manual Wi-Fi hold as direct
+radio control. I4.9 owns direct Wi-Fi/remote Sync; I4.10 owns Transfer integration.
+B acceptance is separately recorded against `8bc6b941` / specs `d8bf37d`.
+Exactly 166 canonical IDs remain. C is **not owner-accepted**; D is unstarted.
+Retain Reader grayscale restoration, Finished worker timeout, position-writer async
+waker, intermittent Library rebuild and indeterminate post-rename fsync investigations,
+and every physical I6 gate. No push, deployment or packaging. Stop for owner review.
+
 ## I4.8.B local owner acceptance — 13 December 2026
 
 Owner “Implement I4.8.C — Adaptive Top Drawer” accepts native I4.8.B
