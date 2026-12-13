@@ -23,6 +23,7 @@ def opening(wide=False):return ['--swipe','720,10,720,700'if wide else'540,10,54
 def tile(r,id):return next(x['rect']for x in r['drawer']['tiles']if x['id']==id)
 def run(name,steps=(),state=None,screen='settings/wifi',env=None,checkpoints=None):
  state=state or clone(name)
+ assert hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()==REPORT['binary_sha256'],'Binary changed during scenario collection'
  png=OUT/(name+'.png');sim.run(png,[*steps,'--settle'],state,LIB,size=((1080,1440),300),screen=screen,env=env,checkpoints=checkpoints,log=OUT/(name+'.log'))
  r=json.loads(png.with_suffix('.state.json').read_text());REPORT['cases'].append({'name':name,'state':r})
  if name not in KEEP:png.unlink(missing_ok=True)
@@ -30,30 +31,35 @@ def run(name,steps=(),state=None,screen='settings/wifi',env=None,checkpoints=Non
 for wide in [False,True]:
  suffix='-wide'if wide else'';st=clone('settings'+suffix,{'orientation':'landscape'if wide else'portrait'})
  r=run('settings'+suffix,state=st);ov=r['overlay']
- assert ov['wifi_radio']is False and ov['wifi_auto']is True and ov['demands']==0 and ov['active_requests']==0
- assert [x['id']for x in r['rows']]==['wifi','bluetooth','ssh','wifi_auto','transfer']
- assert all(row(r,id)['rect'][2:]==[132,132]for id in ['wifi','bluetooth','ssh'])
+ assert ov['wifi_radio']is True and ov['wifi_auto']is True and ov['demands']==0 and ov['active_requests']==0
+ assert [x['id']for x in r['rows']]==(['wifi','bluetooth','ssh','wifi_auto']if wide else['wifi','bluetooth','ssh','wifi_auto','transfer'])
+ assert all([row(r,id)['rect']['w'],row(r,id)['rect']['h']]==[132,132]for id in ['wifi','bluetooth','ssh'])
  assert all(row(r,id)['note']is None for id in ['wifi','bluetooth','ssh'])
- on=tap(row(r,'wifi')['rect']);r=run('direct-on'+suffix,on,st);assert r['overlay']['wifi_radio']is True
- assert raw(st)['wifi_auto']is True and r['overlay']['demands']==0
- off=on+tap(row(r,'wifi')['rect']);r=run('direct-off'+suffix,off,st);assert r['overlay']['wifi_radio']is False
- assert raw(st)['wifi_auto']is True and r['overlay']['wifi_pending']is None
+ if wide:
+  transfer_page=run('settings-transfer-page',['--swipe','1200,700,300,700'],st)
+  assert transfer_page['page']==2 and [x['id']for x in transfer_page['rows']]==['transfer']
+  assert transfer_page['overlay']['demands']==0 and transfer_page['overlay']['active_requests']==0
+ toggle=tap(row(r,'wifi')['rect']);off=toggle;on=toggle+toggle;policy_bytes=(st/'settings.json').read_bytes();r=run('direct-on'+suffix,on,st);assert r['overlay']['wifi_radio']is True
+ assert raw(st).get('wifi_auto',True)is True and r['overlay']['demands']==0
+ r=run('direct-off'+suffix,off,st);assert r['overlay']['wifi_radio']is False
+ assert raw(st).get('wifi_auto',True)is True and r['overlay']['wifi_pending']is None
+ assert (st/'settings.json').read_bytes()==policy_bytes,'Direct radio actions must not rewrite raw policy/preferences'
  # Automatic policy is a Settings-only preference; direct radio works with it Off.
  st2=clone('policy'+suffix,{'orientation':'landscape'if wide else'portrait'})
  policy=tap(row(r,'wifi_auto')['rect']);r=run('automatic-off'+suffix,policy,st2)
- assert raw(st2)['wifi_auto']is False and r['overlay']['wifi_radio']is False and r['overlay']['demands']==0
- r=run('manual-radio-policy-off'+suffix,policy+on,st2)
+ assert raw(st2)['wifi_auto']is False and r['overlay']['wifi_radio']is True and r['overlay']['demands']==0
+ r=run('manual-radio-policy-off'+suffix,on,st2)
  assert raw(st2)['wifi_auto']is False and r['overlay']['wifi_radio']is True
  # New explicit SSH start under Automatic activates/joins before server start; Manual Off stops it.
  st3=clone('ssh'+suffix,{'orientation':'landscape'if wide else'portrait'})
- ssh=tap(row(r,'ssh')['rect']);active=run('ssh-demand'+suffix,ssh,st3)
+ ssh=off+tap(row(r,'ssh')['rect']);active=run('ssh-demand'+suffix,ssh,st3)
  assert active['overlay']['wifi_radio']is True and active['overlay']['wifi_joined']is True
  assert next(x for x in active['overlay']['services']if x['service']=='SSH')['confirmed']is True
  stopped=run('ssh-dependency-off'+suffix,ssh+tap(row(active,'wifi')['rect']),st3)
  assert stopped['overlay']['wifi_radio']is False and next(x for x in stopped['overlay']['services']if x['service']=='SSH')['confirmed']is False
- assert raw(st3)['wifi_auto']is True
+ assert raw(st3).get('wifi_auto',True)is True
  # Independent Bluetooth intent survives direct Wi-Fi control in the simulated adapter.
- bt=tap(row(r,'bluetooth')['rect']);r=run('bluetooth-independent'+suffix,bt+on+on,clone('bt'+suffix,{'orientation':'landscape'if wide else'portrait'}))
+ bt=tap(row(r,'bluetooth')['rect']);r=run('bluetooth-independent'+suffix,bt+off,clone('bt'+suffix,{'orientation':'landscape'if wide else'portrait'}))
  assert next(x for x in r['overlay']['services']if x['service']=='Bluetooth')['confirmed']is True
  assert r['overlay']['wifi_radio']is False
  # Group and individual widget share the same worker; outside dismissal is consumed one level.
@@ -62,16 +68,16 @@ for wide in [False,True]:
  child=opening(wide)+tap(tile(parent,'connections'));group=run('grouped'+suffix,child,st,None)
  assert group['drawer']['child']=='connections'
  services=group['drawer']['connections'];assert all(x['target'][2:]==[132,132]for x in services)
- assert all(x['confirmed']is False and x['pending']is None for x in services)
+ assert all(x['confirmed']is (x['service']=='Wi-Fi') and x['pending']is None for x in services)
  assert all(x['detail']==''for x in services)
  if wide:assert group['drawer']['rect']==[576,0,864,1080]
- wifi=next(x for x in services if x['service']=='Wi-Fi');r=run('group-direct-on'+suffix,child+tap(wifi['target']),st,None)
+ wifi=next(x for x in services if x['service']=='Wi-Fi');r=run('group-direct-on'+suffix,child+tap(wifi['target'])+tap(wifi['target']),st,None)
  assert r['drawer']['wifi_radio']is True and r['drawer']['wifi_auto']is True
  assert next(x for x in r['drawer']['connections']if x['service']=='Wi-Fi')['confirmed']is True
  outside=['--tap','20,950'if wide else'20,1300']
  restored=run('outside-parent'+suffix,child+outside,st,None);assert restored['drawer']['child']=='none'
  closed=run('outside-caller'+suffix,child+outside+outside,st,None);assert closed['drawer']is None
- widget=run('widget-direct-on'+suffix,opening(wide)+tap(tile(parent,'wifi')),st,None)
+ widget=run('widget-direct-on'+suffix,opening(wide)+tap(tile(parent,'wifi'))+tap(tile(parent,'wifi')),st,None)
  assert widget['drawer']['wifi_radio']is True and next(x for x in widget['drawer']['tiles']if x['id']=='wifi')['state']=='On'
  print('PASS',suffix or'portrait')
 # Existing font/theme and preference compatibility boundaries use the same source owner.

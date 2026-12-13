@@ -9,12 +9,20 @@ and all C/D security/raw-preference protections remain. Exactly **166 IDs** rema
 
 Fresh source: **1,907 workspace pass / zero failures / six existing ignored**;
 strict Clippy/fmt/diff pass. Independent read-only review's eight finding groups
-are corrected with production-owner regressions. Final binary/evidence handoff
-follows separately. Kindle build is blocked by missing cargo-zigbuild/incomplete
+are corrected with production-owner regressions. Final application **`3df13a24`**
+and desktop binary SHA-256
+`5a224d858e9532a836e067d62c5c8bd57796fa8992f9c576a2a453ded12e57f7`
+pass **37 final-binary scenarios**. Two comparison sheets separate runtime from
+injected native fixture rendering; fresh design/pagination/widget checks pass.
+Final independent source/receipt/hash/visual seal is complete at `3df13a24`,
+with no remaining material in-scope finding.
+Kindle build is blocked by missing cargo-zigbuild/incomplete
 Rustup; desktop simulation does not prove Kindle radios, Bluetooth or Linux PID/
 process/lock cleanup. All I5 and I6 gates and later I4.9/I4.10 product work stay open.
 I4.8.D and overall I4.8 acceptance are separately recorded below. I4.9.A is **not
 owner-accepted**. No push, deployment or packaging. Stop for owner review.
+
+[Authoritative ownership, review, receipts and open gates](<../Verso Reader Redesign/specs/native-implementation-plan.md#i49a--connectivity-foundation>).
 
 ## I4.8.D local owner acceptance — 14 December 2026
 
