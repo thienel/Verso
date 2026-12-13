@@ -27,15 +27,21 @@ pub(super) struct Section {
     /// A section label above the rows.
     pub(super) label: Option<&'static str>,
     pub(super) rows: Vec<Row>,
+    pub(super) bottom: bool,
 }
 
 impl Section {
     pub(super) fn new(rows: Vec<Row>) -> Self {
-        Self { label: None, rows }
+        Self { label: None, rows, bottom: false }
+    }
+
+    pub(super) fn at_bottom(mut self) -> Self {
+        self.bottom = true;
+        self
     }
 
     pub(super) fn labelled(label: &'static str, rows: Vec<Row>) -> Self {
-        Self { label: Some(label), rows }
+        Self { label: Some(label), rows, bottom: false }
     }
 }
 
@@ -50,6 +56,7 @@ pub(super) struct Row {
     /// the rows below it.
     pub(super) variants: Vec<String>,
     pub(super) enabled: bool,
+    pub(super) compact: bool,
     pub(super) value_override: Option<String>,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
@@ -95,6 +102,7 @@ impl Row {
             note: None,
             variants: Vec::new(),
             enabled: true,
+            compact: false,
             value_override: None,
             search: None,
             keywords: &[],
@@ -117,6 +125,11 @@ impl Row {
 
     pub(super) fn button(id: RowId, label: &str, kind: ButtonKind) -> Self {
         Self::new(id, label, Kind::Button { kind })
+    }
+
+    pub(super) fn compact(mut self) -> Self {
+        self.compact = true;
+        self
     }
 
     pub(super) fn link(id: RowId, label: impl Into<String>) -> Self {

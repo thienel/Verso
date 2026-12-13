@@ -136,11 +136,7 @@ impl Page for TextFilesPage {
         }
         let discovery = Section::labelled("Discovery", rows);
         let excluded = Section::labelled("Always excluded", vec![Row::text("exclusions", NOTE)]);
-        let mut rows = vec![
-            Row::button("save_rescan", "Save & rescan", ButtonKind::Primary)
-                .enabled(self.draft != self.saved && !self.scanning)
-                .note("Rescans Library. Files stay on disk."),
-        ];
+        let mut rows = vec![];
         if self.scanning {
             rows.push(Row::text("scan_status", "Rescanning Library… Derived counts are being updated."));
         }
@@ -150,7 +146,13 @@ impl Page for TextFilesPage {
                     .note(format!("Preferences are saved. Library results are stale or unavailable. {error}")),
             );
         }
-        vec![discovery, excluded, Section::new(rows)]
+        rows.push(
+            Row::button("save_rescan", "Save & rescan", ButtonKind::Primary)
+                .compact()
+                .enabled(self.draft != self.saved && !self.scanning && !self.input_error)
+                .note("Rescans Library. Files stay on disk."),
+        );
+        vec![discovery, excluded, Section::new(rows).at_bottom()]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {

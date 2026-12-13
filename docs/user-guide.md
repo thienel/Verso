@@ -991,6 +991,9 @@ KOReader's files.
   recent/opened times, pins and reading statistics stay as they were. Cancellation
   keeps completed writes. Retry prepares a fresh preview. Source files stay intact.
   Sidecars without sufficient identity, time or version evidence need attention.
+  Changed EPUB, FB2 and text-file locations also need attention: Library import
+  cannot safely verify their exact document locations. Their saved Verso positions
+  stay intact. PDF and comic imports retain their native page mapping.
 - **One book:** open it and choose **Reader Menu → Notes → Import from
   KOReader** to preview and import its highlights and bookmarks.
 

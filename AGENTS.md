@@ -1,3 +1,15 @@
+## I4.8.B final combined refinement — owner review pending
+
+B-R01–B-R05 restore the approved font/keyboard, shared Fit/Fill and compact
+Library-action presentation. B-R06 conservatively classifies changed EPUB/FB2/TXT
+locations as Need attention: no existing bounded, cancellable offline resolver
+can prove an exact location without full pagination or interactive mutations.
+PDF/comic mappings retain their existing adapter and conditional position FIFO.
+The prior checksum/DOM/syntax-only Ready policy is superseded. Exactly **166 IDs**
+remain. B is **not owner-accepted**; C/D are unstarted. All three I5 investigations,
+post-rename fsync indeterminacy (I5.2), and every physical I6 gate remain open.
+No push, deployment or packaging. Stop for final owner review.
+
 ## I4.8.B Display, Interface & Library Preferences — local implementation
 
 Final application source **`46ae1312`**: 1,853 workspace tests pass (six ignored),

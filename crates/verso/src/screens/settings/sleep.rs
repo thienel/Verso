@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use crate::geom::Rect;
-use crate::gfx::HAlign;
 use crate::library::sleep;
 use crate::screens::{Action, EventCx};
 use crate::store::{SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
@@ -186,32 +185,31 @@ fn sleep_note(ready: usize, skipped: usize, preparing: bool) -> String {
     format!("{ready}{skipped}. {SLEEP_FOLDER_NOTE}")
 }
 
-/// One compact explanation shared by both fit pickers. The same landscape image
-/// is contained in Fit and proportionally enlarged then center-cropped in Fill.
-/// It is a diagram, independent of native sleep decoding and cache rendering.
-pub(super) fn draw_fit_preview(cx: &mut DrawCx, rect: Rect) {
+/// Shared canonical diagram: a 96:60 source in the same 48:60 frame.
+/// Fill doubles both dimensions and center-crops; the subject never stretches.
+pub(super) fn draw_fit_preview(cx: &mut DrawCx, viewport: Rect, fill: bool) {
     let t = cx.theme;
-    let gap = t.px(16.);
-    let cell_w = (rect.w - gap) / 2;
-    for (i, label) in ["Fit", "Fill"].iter().enumerate() {
-        let cell = Rect::new(rect.x + i as i32 * (cell_w + gap), rect.y, cell_w, rect.h);
-        let h = (rect.h - t.px(20.)).max(t.px(20.));
-        let w = (h * 3 / 4).min(cell_w);
-        let viewport = Rect::new(cell.x + (cell_w - w) / 2, cell.y, w, h);
-        cx.fill(viewport, PAPER);
-        let image =
-            if i == 0 { Rect::new(viewport.x, viewport.y + (h - w * 2 / 3) / 2, w, w * 2 / 3) } else { viewport };
-        cx.fill(image, ROW);
-        // A centered subject stays recognizable in both representations; Fill
-        // scales it with the image and clips the landscape edges to the viewport.
-        let subject = if i == 0 { (image.h / 2).max(1) } else { (h / 2).max(1) };
-        cx.fill(
-            Rect::new(image.x + (image.w - subject) / 2, image.y + (image.h - subject) / 2, subject, subject),
-            INK2,
-        );
-        cx.canvas.stroke_rounded_rect(viewport, 0., t.hairline.max(1) as f32, RULE);
-        cx.line(label, t.small, Rect::new(cell.x, viewport.bottom() + t.px(3.), cell.w, t.px(17.)), HAlign::Center);
-    }
+    cx.fill(viewport, PAPER);
+    let image =
+        if fill { viewport } else { Rect::new(viewport.x, viewport.y + viewport.h / 4, viewport.w, viewport.h / 2) };
+    cx.fill(image, ROW);
+    // The canonical source has a circle at x42%, y15% and a line at y80%.
+    let scale = if fill { 2. } else { 1. };
+    let source_w = viewport.w as f32 * scale;
+    let source_h = viewport.h as f32 / 2. * scale;
+    let source_x = viewport.x as f32 + (viewport.w as f32 - source_w) / 2.;
+    let source_y = viewport.y as f32 + (viewport.h as f32 - source_h) / 2.;
+    cx.canvas.stroke_circle(
+        source_x + source_w * 0.52,
+        source_y + source_h * 0.15 + source_w * 0.10,
+        source_w * 0.10,
+        t.hairline as f32,
+        crate::ui::theme::INK,
+    );
+    let line_y = (source_y + source_h * 0.80).round() as i32;
+    cx.hline(line_y, viewport.x, viewport.right(), t.hairline, crate::ui::theme::INK);
+    cx.canvas.stroke_rounded_rect(image, 0., t.hairline.max(1) as f32, INK2);
+    cx.canvas.stroke_rounded_rect(viewport, 0., t.hairline.max(1) as f32, RULE);
 }
 
 #[cfg(test)]

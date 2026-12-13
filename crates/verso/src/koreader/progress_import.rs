@@ -72,6 +72,7 @@ pub enum Attention {
     AmbiguousIdentity,
     Incomparable,
     UntrustedTime,
+    UnverifiableLocation,
     ActiveReader,
     ProtectedStatus,
 }
@@ -86,6 +87,7 @@ impl Attention {
             Self::AmbiguousIdentity => "ambiguous_identity",
             Self::Incomparable => "incomparable",
             Self::UntrustedTime => "untrusted_time",
+            Self::UnverifiableLocation => "unverifiable_location",
             Self::ActiveReader => "active_reader",
             Self::ProtectedStatus => "protected_status",
         }
@@ -99,6 +101,7 @@ impl Attention {
             Self::AmbiguousIdentity => "Ambiguous book identity",
             Self::Incomparable => "Incomparable location",
             Self::UntrustedTime => "Missing or untrusted reading timestamp",
+            Self::UnverifiableLocation => "Flowing location cannot be verified offline",
             Self::ActiveReader => "Open in Reader",
             Self::ProtectedStatus => "Finished, rereading or did not finish",
         }
@@ -298,7 +301,11 @@ fn prepare_at(
         }
     }
     if !index.uncertain_paths.is_empty() {
-        preview.incomplete.push(format!("{} folders could not be checked.", index.uncertain_paths.len()));
+        preview.incomplete.push(format!(
+            "{} {} could not be checked.",
+            index.uncertain_paths.len(),
+            if index.uncertain_paths.len() == 1 { "folder" } else { "folders" }
+        ));
     }
     let history_hash = file_hash(history_path).ok();
     let history = super::history(history_path, cancelled).unwrap_or_default();
@@ -396,6 +403,14 @@ fn prepare_at(
             preview.attention(Attention::Incomparable);
             continue;
         }
+        // The existing document open path performs full pagination without a
+        // bounded cancellation/resource contract. Its restore also permits
+        // compatibility recovery. Syntax is not proof of an exact DOM location;
+        // never launch that engine or authorize a changed flowing write here.
+        if matches!(BookFormat::from_path(&book.path), Some(BookFormat::Epub | BookFormat::Fb2 | BookFormat::Text)) {
+            preview.attention(Attention::UnverifiableLocation);
+            continue;
+        }
         preview.entries.push(Entry {
             book: book.clone(),
             request: WriteRequest {
@@ -438,6 +453,7 @@ pub struct Imported {
     pub unchanged: usize,
     pub skipped: usize,
     pub failed: usize,
+    pub attention: BTreeMap<Attention, usize>,
     pub cancelled: bool,
     pub scope_changed: bool,
     pub errors: Vec<String>,
@@ -452,7 +468,12 @@ pub fn execute(
     open: Option<&str>,
     cancelled: &dyn Fn() -> bool,
 ) -> Imported {
-    let mut result = Imported { unchanged: preview.unchanged, skipped: preview.need_attention(), ..Default::default() };
+    let mut result = Imported {
+        unchanged: preview.unchanged,
+        skipped: preview.need_attention(),
+        attention: preview.attention.clone(),
+        ..Default::default()
+    };
     let mut revision = preview.reading_revision;
     if !preview.importable() {
         result.skipped += preview.ready();
@@ -582,11 +603,18 @@ mod tests {
         store: Store,
         history: PathBuf,
         root: PathBuf,
+        paged: bool,
         _dir: tempfile::TempDir,
     }
 
     impl Fixture {
         fn new(names: &[&str]) -> Result<Self> {
+            Self::build(names, false)
+        }
+        fn fixed(names: &[&str]) -> Result<Self> {
+            Self::build(names, true)
+        }
+        fn build(names: &[&str], paged: bool) -> Result<Self> {
             let dir = tempfile::tempdir()?;
             let root = dir.path().join("books");
             std::fs::create_dir(&root)?;
@@ -595,15 +623,23 @@ mod tests {
             store.update_settings(|s| s.text_files_min_kb = 0)?;
             let mut history = String::from("return {\n");
             for (i, name) in names.iter().enumerate() {
-                let path = root.join(format!("{name}.txt"));
-                std::fs::write(&path, format!("{name}\n\nAn isolated book for progress import.\n"))?;
+                let path = root.join(format!("{name}.{}", if paged { "pdf" } else { "txt" }));
+                if paged {
+                    let mut bytes =
+                        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text.pdf"))?;
+                    bytes.extend_from_slice(format!("\n% isolated {name}\n").as_bytes());
+                    std::fs::write(&path, bytes)?;
+                } else {
+                    std::fs::write(&path, format!("{name}\n\nAn isolated book for progress import.\n"))?;
+                }
                 let source = super::super::metadata_path(&path).unwrap();
                 std::fs::create_dir_all(source.parent().unwrap())?;
                 let checksum = crate::sync::kosync::partial_md5(&path)?.0;
                 std::fs::write(
                     source,
                     format!(
-                        "return {{ last_xpointer='/body/p[2]', percent_finished=0.5, partial_md5_checksum='{checksum}', cre_dom_version={DOM_VERSION} }}"
+                        "return {{ {}, percent_finished=0.5, partial_md5_checksum='{checksum}', cre_dom_version={DOM_VERSION} }}",
+                        if paged { "last_page=2" } else { "last_xpointer='/body/p[2]'" }
                     ),
                 )?;
                 history.push_str(&format!("[{}]={{file={:?}, time=1000}},\n", i + 1, path.to_string_lossy()));
@@ -624,7 +660,7 @@ mod tests {
                 ensure!(started.elapsed() < std::time::Duration::from_secs(10), "fixture scan did not finish");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            Ok(Self { worker, store, history: history_path, root, _dir: dir })
+            Ok(Self { worker, store, history: history_path, root, paged, _dir: dir })
         }
         fn preview(&self) -> Result<Preview> {
             prepare_at(&self.store, &self.worker, None, &self.history, &|| false)
@@ -634,7 +670,7 @@ mod tests {
                 .current()
                 .books
                 .iter()
-                .find(|b| b.path == self.root.join(format!("{name}.txt")))
+                .find(|b| b.path == self.root.join(format!("{name}.{}", if self.paged { "pdf" } else { "txt" })))
                 .unwrap()
                 .clone()
         }
@@ -666,8 +702,9 @@ mod tests {
         let before = fixture.store.reading_revision();
         let preview = fixture.preview()?;
         assert!(preview.incomplete.is_empty(), "{:?}", preview.incomplete);
-        assert_eq!((preview.checked, preview.ready(), preview.unchanged, preview.need_attention()), (8, 1, 3, 4));
+        assert_eq!((preview.checked, preview.ready(), preview.unchanged, preview.need_attention()), (8, 0, 3, 5));
         assert_eq!(fixture.store.reading_revision(), before, "preview writes nothing");
+        assert_eq!(preview.attention.get(&Attention::UnverifiableLocation), Some(&1));
         assert_eq!(preview.attention.get(&Attention::Malformed), Some(&1));
         assert_eq!(preview.attention.get(&Attention::UnsupportedVersion), Some(&1));
         assert_eq!(preview.attention.get(&Attention::UntrustedTime), Some(&1));
@@ -677,10 +714,10 @@ mod tests {
 
     #[test]
     fn actual_fifo_import_preserves_non_position_state_and_repeat_is_unchanged() -> Result<()> {
-        let fixture = Fixture::new(&["ready"])?;
+        let fixture = Fixture::fixed(&["ready"])?;
         let book = fixture.book("ready");
         let mut state = BookState {
-            position: Position("/body/p[1]".into()),
+            position: Position("pdf:0".into()),
             last_opened: 900,
             pinned_at: 800,
             hidden_from_continue: true,
@@ -701,7 +738,7 @@ mod tests {
         let result = execute(&fixture.store, &fixture.worker, preview, None, &|| false);
         assert_eq!((result.imported, result.skipped, result.failed), (1, 0, 0), "{:?}", result);
         let mut after = fixture.store.book_checked(&book.id)?;
-        assert_eq!(after.position, Position("/body/p[2]".into()));
+        assert_eq!(after.position, Position("pdf:1".into()));
         assert_eq!(after.extra.remove("koreader_import_read_at"), Some(1000.into()));
         after.position = state.position.clone();
         after.progress = state.progress;
@@ -726,7 +763,7 @@ mod tests {
 
     #[test]
     fn conflicts_stale_sources_scope_and_cancel_are_revalidated() -> Result<()> {
-        let fixture = Fixture::new(&["first", "second"])?;
+        let fixture = Fixture::fixed(&["first", "second"])?;
         let preview = fixture.preview()?;
         let result = execute(&fixture.store, &fixture.worker, preview, None, &|| true);
         assert!(result.cancelled);
@@ -736,7 +773,7 @@ mod tests {
         let result = execute(&fixture.store, &fixture.worker, preview, None, &|| false);
         assert_eq!((result.imported, result.skipped), (0, 2));
         let preview = fixture.preview()?;
-        std::fs::write(fixture.sidecar("second"), "return {last_xpointer='/body/p[3]'}")?;
+        std::fs::write(fixture.sidecar("second"), "return {last_page=3}")?;
         let result = execute(&fixture.store, &fixture.worker, preview, None, &|| false);
         assert_eq!((result.imported, result.skipped), (0, 2));
         let preview = fixture.preview()?;
@@ -748,7 +785,7 @@ mod tests {
 
     #[test]
     fn active_reader_protected_status_and_incomplete_roots_never_write() -> Result<()> {
-        let fixture = Fixture::new(&["open", "finished"])?;
+        let fixture = Fixture::fixed(&["open", "finished"])?;
         fixture.store.save_book(
             &fixture.book("finished").id,
             &BookState { finished: true, rereading: true, ..Default::default() },
@@ -767,7 +804,7 @@ mod tests {
 
     #[test]
     fn cancellation_keeps_acknowledged_prefix_and_write_failure_retries_fresh() -> Result<()> {
-        let fixture = Fixture::new(&["first", "second"])?;
+        let fixture = Fixture::fixed(&["first", "second"])?;
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let result = execute(&fixture.store, &fixture.worker, fixture.preview()?, None, &|| {
             calls.fetch_add(1, Ordering::Relaxed) > 0
@@ -791,7 +828,7 @@ mod tests {
 
     #[test]
     fn a_reader_acquired_after_consent_wins_at_the_position_owner() -> Result<()> {
-        let fixture = Fixture::new(&["book"])?;
+        let fixture = Fixture::fixed(&["book"])?;
         let preview = fixture.preview()?;
         let id = fixture.book("book").id;
         let _reader = crate::store::position::Writer::new(fixture.store.clone(), id.clone(), Waker::new(|| {}));
@@ -802,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn original_epub_native_indexed_position_is_ready_and_written() -> Result<()> {
+    fn original_epub_resolvable_and_nonexistent_locations_are_never_authorized_by_syntax() -> Result<()> {
         let fixture = Fixture::new(&[])?;
         let path = fixture.root.join("selection.epub");
         std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/selection.epub"), &path)?;
@@ -829,12 +866,48 @@ mod tests {
             ensure!(started.elapsed() < std::time::Duration::from_secs(10), "native fixture scan did not finish");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let preview = fixture.preview()?;
-        assert_eq!(preview.ready(), 1, "{:?}", preview.attention);
-        let result = execute(&fixture.store, &fixture.worker, preview, None, &|| false);
-        assert_eq!(result.imported, 1, "{:?}", result);
         let id = fixture.worker.current().books.iter().find(|book| book.path == path).unwrap().id.clone();
-        assert_eq!(fixture.store.book(&id).position.0, position);
+        // This original fixture location is covered by the native Reader's
+        // indexed-selection tests; preview still cannot prove it offline.
+        let state = BookState {
+            position: Position(position.replace(".6200", ".6199")),
+            last_opened: 900,
+            ..Default::default()
+        };
+        fixture.store.save_book(&id, &state)?;
+        let before = std::fs::read(fixture.store.root().join("books").join(format!("{id}.json")))?;
+        for candidate in [position, "/body/p[999999]"] {
+            let original = std::fs::read_to_string(&source)?;
+            let mut fields = original.clone();
+            let start = fields.find("last_xpointer='").unwrap() + "last_xpointer='".len();
+            let end = start + fields[start..].find('\'').unwrap();
+            fields.replace_range(start..end, candidate);
+            std::fs::write(&source, fields)?;
+            for _ in 0..2 {
+                let preview = fixture.preview()?;
+                assert_eq!(preview.ready(), 0);
+                assert_eq!(preview.attention.get(&Attention::UnverifiableLocation), Some(&1));
+                let result = execute(&fixture.store, &fixture.worker, preview, None, &|| false);
+                assert_eq!(result.imported, 0);
+                assert_eq!(std::fs::read(fixture.store.root().join("books").join(format!("{id}.json")))?, before);
+            }
+        }
+        let document = std::fs::read(&path)?;
+        std::fs::write(&path, b"different document revision")?;
+        assert_eq!(fixture.preview()?.attention.get(&Attention::AmbiguousIdentity), Some(&1));
+        std::fs::write(&path, document)?;
+        let history = std::fs::read(&fixture.history)?;
+        for time in [0, u64::MAX] {
+            std::fs::write(&fixture.history, format!("return {{{{file={:?},time={time}}}}}", path.to_string_lossy()))?;
+            assert_eq!(fixture.preview()?.attention.get(&Attention::UntrustedTime), Some(&1));
+        }
+        std::fs::write(&fixture.history, history)?;
+        assert!(prepare_at(&fixture.store, &fixture.worker, None, &fixture.history, &|| true).is_err());
+        // Source size and Lua-parser limits cannot authorize a location either.
+        std::fs::File::create(&source)?.set_len(MAX_SOURCE + 1)?;
+        assert_eq!(fixture.preview()?.attention.get(&Attention::Malformed), Some(&1));
+        std::fs::write(&source, format!("return {{ {} }}", "nested={".repeat(300)))?;
+        assert_eq!(fixture.preview()?.attention.get(&Attention::Malformed), Some(&1));
         Ok(())
     }
 }

@@ -5,10 +5,10 @@
 //! the app rebuilds the interface and returns to the owning category.
 use crate::document::FontFace;
 use crate::geom::Rect;
-use crate::gfx::HAlign;
+use crate::gfx::{HAlign, Weight};
 use crate::platform::{KeyAction, TextInput};
 use crate::screens::downloads::DownloadsScreen;
-use crate::screens::text_sheet::{INTER, MoreFonts, interface_fonts};
+use crate::screens::text_sheet::{INTER, interface_fonts};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{Settings, Store, UiFont};
 use crate::ui::gesture::Gesture;
@@ -225,7 +225,10 @@ impl InterfaceFontScreen {
         self.pages.cancel_gesture();
         self.fonts = interface_fonts(&store.fonts(), &font_summary(&store.settings()));
         self.fonts_pending = store.fonts_pending();
-        self.more = MoreFonts::new(&store.updates().offers()).is_some() || self.recovery().is_some();
+        // The existing Downloads destination checks the signed native catalog and
+        // owns availability, compatibility, confirmation and installation. An
+        // empty cached offer list is not absence of that safe destination.
+        self.more = true;
         self.place(t);
     }
 
@@ -242,30 +245,24 @@ impl InterfaceFontScreen {
         };
         let top = s.y + t.px(76.) + recovery;
         let area = Rect::new(s.x + t.px(16.), top, s.w - t.px(32.), s.bottom() - top);
-        let count = self.fonts.len() + usize::from(self.more);
+        let count = self.fonts.len() + 1 + 2 * usize::from(self.more);
         let rows = (area.h / t.px(44.)).max(1) as usize;
         self.per = if count > rows { ((area.h - t.px(44.)) / t.px(44.)).max(1) as usize } else { rows };
         self.pages.count_keep_page(area, count.div_ceil(self.per).max(1), self.env.store.settings_saves(), &t);
         if let Some(page) = self.restored.take() {
             self.pages.show_first(page.saturating_sub(1));
         }
-        let current = self.env.store.settings().ui_font;
         let first = self.first();
         let rows = (first..(first + self.per).min(count))
             .map(|i| {
-                let Some(font) = self.fonts.get(i) else { return list::Row::new("Get fonts").chevron() };
-                let label = if i == 0 { "Inter (default)" } else { &font.name };
-                let selected = current
-                    .as_ref()
-                    .map_or(i == 0, |choice| font.name == choice.name && font.file.as_ref() == Some(&choice.file));
-                let mut row = list::Row::new(label);
-                if selected {
-                    if let Some(file) = current.as_ref().and_then(|font| font.file.file_name()) {
-                        row = row.sub(file.to_string_lossy());
-                    }
-                    row.check()
+                if i == 1 || i == self.fonts.len() + 1 {
+                    list::Row::new("").inert()
+                } else if i == self.fonts.len() + 2 {
+                    list::Row::new("Get fonts").chevron()
                 } else {
-                    row
+                    // The native List owns full-row input. Labels/previews are
+                    // drawn below with each registered font's actual family.
+                    list::Row::new("")
                 }
             })
             .collect();
@@ -342,7 +339,45 @@ impl Screen for InterfaceFontScreen {
             Rect::new(self.pages.list.x, self.pages.list.y - t.px(32.), self.pages.list.w, t.px(32.)),
             &mut cx,
         );
-        self.list.draw_with_rule(&mut cx, RULE);
+        let current = self.env.store.settings().ui_font;
+        for (slot, rect) in self.list.visible() {
+            let index = self.first() + slot;
+            if index == 1 {
+                cx.paragraph(
+                    "Changes menus and interface text.\nBook typography stays in the Reader.",
+                    t.small.gray(INK2),
+                    Rect { y: rect.y + t.px(4.), ..rect },
+                    HAlign::Left,
+                );
+            } else if index == self.fonts.len() + 1 {
+                shell::heading("More fonts", rect, &mut cx);
+            } else if index == self.fonts.len() + 2 {
+                cx.line("Get fonts", t.body, rect, HAlign::Left);
+                cx.icon(
+                    crate::gfx::Icon::ChevronRight,
+                    Rect::new(rect.right() - t.px(13.), rect.y, t.px(13.), rect.h),
+                    t.px(13.),
+                    crate::ui::theme::INK,
+                );
+                cx.hline(rect.bottom(), rect.x, rect.right(), t.hairline, RULE);
+            } else {
+                let font = &self.fonts[index - usize::from(index > 1)];
+                let selected = current
+                    .as_ref()
+                    .map_or(index == 0, |choice| font.name == choice.name && font.file.as_ref() == Some(&choice.file));
+                if selected || self.list.is_pressed(slot) {
+                    shell::mark(rect, &mut cx);
+                }
+                let family = cx.text.book_family(&font.name, font.file.as_deref());
+                cx.line(
+                    if index == 0 { "Inter (default)" } else { &font.name },
+                    t.body.family(family).weight(if selected { Weight::SemiBold } else { Weight::Regular }),
+                    rect,
+                    HAlign::Left,
+                );
+                cx.hline(rect.bottom(), rect.x, rect.right(), t.hairline, RULE);
+            }
+        }
         if self.recovery().is_none() && self.fonts_pending && self.fonts.len() == 1 {
             cx.line(
                 "Loading fonts…",
@@ -385,10 +420,13 @@ impl Screen for InterfaceFontScreen {
         }
         if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(&g) {
             let index = self.first() + i;
-            if let Some(font) = self.fonts.get(index) {
+            if index != 1
+                && index <= self.fonts.len()
+                && let Some(font) = self.fonts.get(index - usize::from(index > 1))
+            {
                 return self.choose(&font.name.clone(), cx);
             }
-            if self.more {
+            if self.more && index == self.fonts.len() + 2 {
                 return Action::Push(Box::new(DownloadsScreen::new(
                     &t,
                     self.screen,
@@ -435,7 +473,26 @@ impl Screen for InterfaceFontScreen {
 
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"screen":"interface-font","fonts":self.fonts.iter().map(|font|&font.name).collect::<Vec<_>>(),"selected":self.env.store.settings().ui_font,"loading":self.fonts_pending,"recovery":self.recovery(),"pagination":self.pages.capture()})
+        let rows: Vec<_> = self
+            .list
+            .visible()
+            .map(|(slot, rect)| {
+                let index = self.first() + slot;
+                let label = if index == 1 {
+                    "Changes menus and interface text. Book typography stays in the Reader."
+                } else if index == self.fonts.len() + 1 {
+                    "More fonts"
+                } else if index == self.fonts.len() + 2 {
+                    "Get fonts"
+                } else if index == 0 {
+                    "Inter (default)"
+                } else {
+                    &self.fonts[index - 1].name
+                };
+                serde_json::json!({"index":index,"label":label,"rect":shell::rect_json(rect)})
+            })
+            .collect();
+        serde_json::json!({"screen":"interface-font","rows":rows,"fonts":self.fonts.iter().map(|font|&font.name).collect::<Vec<_>>(),"selected":self.env.store.settings().ui_font,"loading":self.fonts_pending,"recovery":self.recovery(),"pagination":self.pages.capture()})
     }
 }
 
@@ -465,7 +522,7 @@ mod tests {
         // Inter first, once (not the installed copy too), and no Publisher font.
         assert_eq!(s.fonts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Inter", "Bookerly", "Literata"]);
 
-        let bookerly = s.list.row_rect(1);
+        let bookerly = s.list.row_rect(2);
         let Action::UiFont(chosen) = tap(&mut s, &t, PW, bookerly).0 else { panic!("no UiFont action") };
         let expected = UiFont { name: "Bookerly".into(), file: PathBuf::from("/fonts/Bookerly.ttf") };
         assert_eq!((chosen.as_ref(), store.settings().ui_font.as_ref()), (Some(&expected), Some(&expected)));
@@ -480,7 +537,7 @@ mod tests {
         // The same font again changes nothing; Inter saves None.
         let mut s = InterfaceFontScreen::new(&t, PW, env(&store));
         draw(&mut s, &t, PW);
-        let (inter, bookerly) = (s.list.row_rect(0), s.list.row_rect(1));
+        let (inter, bookerly) = (s.list.row_rect(0), s.list.row_rect(2));
         assert!(matches!(tap(&mut s, &t, PW, bookerly).0, Action::None));
         assert!(matches!(tap(&mut s, &t, PW, inter).0, Action::UiFont(None)));
         assert_eq!(store.settings().ui_font, None);
