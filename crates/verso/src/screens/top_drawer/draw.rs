@@ -23,11 +23,14 @@ impl TopDrawer {
             } else {
                 TileState::Off
             };
-            let detail = if connection == Connection::Wifi && view.pending.is_none() && view.confirmed.is_some() {
-                "Unavailable · I4.9".into()
-            } else if view.detail.len() > 25 {
-                if view.pending == Some(false) { "Turning off…".into() } else { "Unavailable".into() }
+            let detail = if view.pending.is_none() && view.confirmed.is_none() {
+                "Unknown".into()
+            } else if connection == Connection::Wifi && view.pending.is_none() {
+                "Unavailable".into()
+            } else if connection == Connection::Bluetooth && view.pending == Some(false) {
+                "Turning off…".into()
             } else {
+                // Keep an actual endpoint/reason; the native text owner bounds it.
                 view.detail.into()
             };
             return (state, connection.icon(), connection.name(), detail);
@@ -44,13 +47,13 @@ impl TopDrawer {
                     Some(AutoRotate::Off) => "Locked",
                     Some(AutoRotate::All) => "Auto",
                     Some(mode) => mode.label(),
-                    None => orientation_name(self.orientation, true),
+                    None => "Locked",
                 }
                 .into(),
             ),
             Tile::Refresh => (off, tile.icon(), "Refresh", "".into()),
-            Tile::Transfer => (TileState::Unavailable, tile.icon(), "Transfer", "Deferred · I4.10".into()),
-            Tile::Sync => (TileState::Unavailable, tile.icon(), "Sync", "Deferred · I4.9".into()),
+            Tile::Transfer => (TileState::Unavailable, tile.icon(), "Transfer", "Unavailable".into()),
+            Tile::Sync => (TileState::Unavailable, tile.icon(), "Sync", "Unavailable".into()),
             Tile::Sleep => (off, tile.icon(), "Sleep", "".into()),
             Tile::Exit => (off, tile.icon(), "Exit", format!("To {}", crate::platform::device_name()).into()),
             Tile::Report => (off, tile.icon(), "Report", "".into()),
@@ -194,7 +197,7 @@ impl TopDrawer {
             INK,
         );
         if let Some((label, cells, presses)) = &r.auto {
-            cx.fill(Rect::new(label.x, label.y - t.px(8.), label.w, t.px(1.)), DIVIDER);
+            cx.fill(Rect::new(label.x, label.y - t.px(9.), label.w, t.px(1.)), DIVIDER);
             cx.line("Auto-rotate", t.text(TypeRole::Label).size(t.px_f32(12.)), *label, HAlign::Left);
             for (i, mode) in AutoRotate::ALL.into_iter().enumerate() {
                 let active = self.auto_rotate == Some(mode);
@@ -302,16 +305,5 @@ impl TopDrawer {
         if pressed {
             cx.hint(rect, RefreshMode::Fast);
         }
-    }
-}
-
-pub(super) fn orientation_name(o: Orientation, short: bool) -> &'static str {
-    match o {
-        Orientation::Portrait => "Portrait",
-        Orientation::Landscape => "Landscape",
-        Orientation::PortraitFlipped if short => "Flipped",
-        Orientation::PortraitFlipped => "Upside down",
-        Orientation::LandscapeFlipped if short => "Left",
-        Orientation::LandscapeFlipped => "Landscape left",
     }
 }

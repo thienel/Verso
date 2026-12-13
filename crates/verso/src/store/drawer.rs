@@ -14,11 +14,13 @@ const ORIGINAL: &str = "settings.drawer-v1.original.json";
 // A failed durability barrier cannot be cleared by closing/reopening an editor
 // or by constructing a new Store in the same process. Only app restart rereads
 // the filesystem into a new session. This never writes a migration marker.
-static INDETERMINATE: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static INDETERMINATE: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, DrawerConfiguration>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 pub(super) fn preserve_original(path: &Path) -> Result<()> {
+    anyhow::ensure!(verso_update::identity::writable(path), "unsafe original preferences path");
     let archive = path.with_file_name(ORIGINAL);
+    anyhow::ensure!(verso_update::identity::writable(&archive), "unsafe original preferences archive");
     if archive.try_exists()? {
         return Ok(());
     }
@@ -94,6 +96,12 @@ impl Store {
     /// Inspect the raw authoritative record before its lenient runtime projection.
     pub fn drawer_configuration(&self) -> DrawerConfiguration {
         let path = self.root.join("settings.json");
+        if !verso_update::identity::writable(&path) {
+            return DrawerConfiguration {
+                compatibility: Some("Preferences path needs recovery. Editing is deferred.".into()),
+                ..DrawerConfiguration::fresh()
+            };
+        }
         let mut configuration = match std::fs::read(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if path.with_file_name(ORIGINAL).exists() || path.with_file_name("settings.json.bad").exists() {
@@ -133,7 +141,10 @@ impl Store {
         if path.with_file_name("settings.json.bad").exists() {
             configuration.compatibility = Some("Original preferences need recovery. Editing is deferred.".into());
         }
-        if INDETERMINATE.lock_unpoisoned().contains(&self.root) {
+        if let Some(confirmed) = INDETERMINATE.lock_unpoisoned().get(&self.root) {
+            // Visible post-rename bytes do not acknowledge durability. Reopening
+            // keeps the prior confirmed view while explicitly quarantined.
+            configuration = confirmed.clone();
             configuration.compatibility = Some("Save outcome is unknown. Restart before editing again.".into());
         }
         configuration
@@ -170,7 +181,7 @@ impl Store {
         // uncertainty at Store/session scope so reopening cannot erase it.
         let observed = self.drawer_configuration();
         if observed.enabled == enabled && observed.tiles == tiles && *confirmed != observed {
-            INDETERMINATE.lock_unpoisoned().insert(self.root.clone());
+            INDETERMINATE.lock_unpoisoned().insert(self.root.clone(), confirmed.clone());
             error.context("Storage outcome is indeterminate; restart before editing again")
         } else {
             error
@@ -273,12 +284,42 @@ mod tests {
             store.drawer_write_failed(anyhow::anyhow!("post-rename fsync failed"), &confirmed, false, &confirmed.tiles);
         assert!(error.to_string().contains("indeterminate"));
         let reopened = Store::at(dir.path().to_path_buf());
+        assert_eq!(reopened.drawer_configuration().enabled, confirmed.enabled);
+        assert_eq!(reopened.drawer_configuration().tiles, confirmed.tiles);
         assert!(
             reopened.drawer_configuration().compatibility.as_deref().is_some_and(|message| message.contains("unknown"))
         );
         assert!(reopened.update_drawer_configuration(true, confirmed.tiles).is_err());
         let still: Value = serde_json::from_slice(&std::fs::read(dir.path().join("settings.json"))?)?;
         assert_eq!(still["drawer_enabled"], false);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn redirected_preferences_are_not_read_or_archived_by_the_new_owner() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("state");
+        std::fs::create_dir(&root)?;
+        let foreign = dir.path().join("foreign.json");
+        let bytes = br#"{"drawer_tiles":["wifi","ssh","refresh"],"future":"kept"}"#;
+        std::fs::write(&foreign, bytes)?;
+        let path = root.join("settings.json");
+        std::os::unix::fs::symlink(&foreign, &path)?;
+        assert!(preserve_original(&path).is_err());
+        let store = Store::at(root.clone());
+        assert!(store.drawer_configuration().compatibility.is_some());
+        assert!(store.update_drawer_configuration(true, DRAWER_TILES.to_vec()).is_err());
+        assert!(!root.join(ORIGINAL).exists());
+        assert_eq!(std::fs::read(&foreign)?, bytes);
+        std::fs::remove_file(&path)?;
+        std::fs::write(&path, bytes)?;
+        std::os::unix::fs::symlink(&foreign, root.join(ORIGINAL))?;
+        assert!(preserve_original(&path).is_err());
+        assert!(store.drawer_configuration().compatibility.is_some());
+        assert!(store.update_drawer_configuration(true, DRAWER_TILES.to_vec()).is_err());
+        assert_eq!(std::fs::read(&path)?, bytes);
+        assert_eq!(std::fs::read(foreign)?, bytes);
         Ok(())
     }
 

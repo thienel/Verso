@@ -27,12 +27,15 @@ fn support(store: &Store) -> TileSupport {
 }
 
 pub(super) fn summary(store: &Store) -> String {
-    let settings = store.settings();
-    if !settings.drawer_enabled {
+    let configuration = store.drawer_configuration();
+    if configuration.compatibility.is_some() {
+        return "Needs attention".into();
+    }
+    if !configuration.enabled {
         return "Off · widgets kept".into();
     }
     let support = support(store);
-    let count = settings.drawer_tiles.iter().filter(|&&tile| tile != Tile::Settings && support.has(tile)).count();
+    let count = configuration.tiles.iter().filter(|&&tile| tile != Tile::Settings && support.has(tile)).count();
     format!("{count} widgets")
 }
 
@@ -232,7 +235,15 @@ impl DrawerScreen {
             })
             .collect();
         self.retry_button.enabled = self.can_mutate() && self.retry.is_some();
-        self.retry_button.place(Rect::new(area.right() - t.px(44.), tab_y + t.px(44.), t.px(44.), notice_h), &t);
+        self.retry_button.place(
+            Rect::new(
+                area.right() - t.px(64.),
+                tab_y + t.px(44.) + (notice_h - t.px(44.)).max(0) / 2,
+                t.px(64.),
+                t.px(44.),
+            ),
+            &t,
+        );
     }
     fn start(&mut self, change: Mutation, t: &Theme) {
         if !self.can_mutate() {
@@ -334,7 +345,7 @@ impl Screen for DrawerScreen {
         let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
         let error_h = self.notice().map_or(0, |note| {
             let width =
-                self.visibility_rect.w - if self.retry.is_some() && !self.indeterminate { t.px(52.) } else { 0 };
+                self.visibility_rect.w - if self.retry.is_some() && !self.indeterminate { t.px(72.) } else { 0 };
             cx.text.measure(note, t.small, Some(width.max(1) as f32)).1.ceil() as i32 + t.px(16.)
         });
         if error_h != self.error_height {
@@ -383,7 +394,7 @@ impl Screen for DrawerScreen {
             );
         }
         if let Some(note) = self.notice() {
-            let width = q.w - if self.retry.is_some() && !self.indeterminate { t.px(52.) } else { 0 };
+            let width = q.w - if self.retry.is_some() && !self.indeterminate { t.px(72.) } else { 0 };
             cx.paragraph(
                 note,
                 t.small.gray(INK2),
@@ -440,7 +451,7 @@ impl Screen for DrawerScreen {
             let top = if note.is_some() { r.y + t.px(7.) } else { r.y };
             cx.line(
                 label,
-                t.small,
+                t.small.gray(INK),
                 Rect::new(label_x, top, label_w, if note.is_some() { t.px(15.) } else { r.h }),
                 HAlign::Left,
             );

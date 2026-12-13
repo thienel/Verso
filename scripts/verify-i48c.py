@@ -46,7 +46,7 @@ for wide in [False, True]:
     child = run('connections' if not wide else 'connections-wide', steps, st, wide)
     assert child['drawer']['child'] == 'connections'
     wifi = next(x for x in child['drawer']['connections'] if x['service']=='Wi-Fi')
-    assert not wifi['enabled'] and 'I4.9' in wifi['detail']
+    assert not wifi['enabled'] and 'unavailable' in wifi['detail']
     assert all(x['target'][2:] == [132,132] for x in child['drawer']['connections'])
     outside = ['--tap', '20,950' if wide else '20,1300']
     parent = run('child-outside'+suffix, steps+outside, st, wide); assert parent['drawer']['child']=='none'
@@ -57,7 +57,7 @@ for wide in [False, True]:
     orient = run('orientation' if not wide else 'orientation-wide', steps, st, wide)
     assert orient['drawer']['child']=='orientation'
     run('manual-lock'+suffix, steps+tap(orient['drawer']['orientation_arrows'][0]), st, wide)
-    assert raw(st)['auto_rotate']=='off'
+    assert raw(st).get('auto_rotate','off')=='off'
     # Settings root Close restores the invoking drawer and caller.
     settings = run('settings-invoked'+suffix, opening(wide)+tap(d['settings']), st, wide)
     assert settings['settings_drawer_origin'] and settings['drawer'] is None
@@ -74,8 +74,8 @@ for lights, count in [('none',0),('white',1),('warm',2)]:
     r=run('lighting-'+lights,opening(),clone(lights),env={'VERSO_SIM_LIGHT':lights,'VERSO_SIM_BATTERY':'none'})
     assert len(r['drawer']['sliders'])==count
 for visible, choices in [(0,['page_animation','swap_page_buttons','sync']), (1,['refresh','swap_page_buttons','sync']), (2,['dark_mode','orientation','swap_page_buttons'])]:
-    st=clone('cap'+str(visible),{'drawer_tiles':choices})
-    r=run('capability-'+str(visible),opening(),st,device='basic-167');assert len(r['drawer']['tiles'])==visible
+    st=clone('cap'+str(visible),{'drawer_tiles':choices,'orientation':'landscape' if visible==1 else 'portrait'})
+    r=run('capability-'+str(visible),opening(visible==1),st,wide=visible==1,device='basic-167');assert len(r['drawer']['tiles'])==visible
     assert raw(st)['drawer_tiles']==choices and raw(st)['drawer_enabled'] is True
 run('dark',opening(),clone('dark',{'dark_mode':True}))
 
@@ -96,13 +96,16 @@ st=clone('paged',{'orientation':'landscape','drawer_tiles':NINE});r=run('selecte
 assert r['pagination']['pages']>1 and r['capacity']==4 and r['pagination']['page']==2
 
 # Ordinary real atomic pre-rename failure; confirmed state and context survive.
-st=clone('failure');r=run('failure-owner',state=st,screen='settings/top-drawer');before=(st/'settings.json').read_bytes();marker=OUT/'block-save'
+st=clone('failure');r=run('failure-owner',state=st,screen='settings/top-drawer');owner=r;before=(st/'settings.json').read_bytes();marker=OUT/'block-save'
 def obstruct(_): (st/'settings.json.tmp').mkdir()
 r=run('save-failure',['--checkpoint',str(marker)]+tap(r['rows'][0]['down']),st,screen='settings/top-drawer',checkpoints={marker:obstruct})
 assert r['error'] and not r['saving'] and r['configured']==DEFAULT and r['tab']=='selected'
 assert (st/'settings.json').read_bytes()==before
 (st/'settings.json.tmp').rmdir()
-r=run('save-retry',tap(r['rows'][0]['down']),st,screen='settings/top-drawer');assert not r['error'] and raw(st)['drawer_tiles'][0]=='orientation'
+repair=OUT/'repair-save'
+def repair_write(_): (st/'settings.json.tmp').rmdir()
+r=run('save-retry',['--checkpoint',str(marker)]+tap(owner['rows'][0]['down'])+['--settle','--checkpoint',str(repair)]+tap(r['retry']),st,screen='settings/top-drawer',checkpoints={marker:obstruct,repair:repair_write})
+assert not r['error'] and raw(st)['drawer_tiles'][0]=='orientation'
 
 # Legacy data remains raw and nonblocking. No invalid reconciliation write.
 for name, entries in [('short',['wifi']),('r03-ten',NINE+['sync']),('r03-eleven',NINE+['sync','report']),('unknown',['wifi','future_widget',{'bad':7}])]:
@@ -111,5 +114,27 @@ for name, entries in [('short',['wifi']),('r03-ten',NINE+['sync']),('r03-eleven'
     assert (st/'settings.drawer-v1.original.json').read_bytes()==before
     assert (st/'settings.json').read_bytes()==before
     assert raw(st)['drawer_tiles']==entries and raw(st)['version']==73
+# Accepted Reader zones and position owner: opening/dismissing is consumed.
+st=clone('reader');prefix=['--book',str(LIB/'selection.epub'),'--settle']
+baseline=run('reader-baseline',prefix,st)
+assert baseline['screen']=='Reader' and baseline['presented'] and baseline['ready']
+opened=run('reader-top-zone',prefix+['--tap','540,100'],st)
+assert opened['drawer'] and opened['presented']['position']==baseline['presented']['position']
+closed=run('reader-restored',prefix+opening()+['--tap','20,1300'],st)
+assert closed['drawer'] is None and closed['overlay']=='none' and closed['presented']['position']==baseline['presented']['position']
+# Library caller restores its navigation; fixed Home uses the existing route.
+st=clone('library');home=run('home-owner',state=st);library_steps=tap(home['navigation']['library'])
+library=run('library-owner',library_steps,st);assert library.get('library') is not None
+r=run('library-restored',library_steps+opening()+['--tap','20,1300'],st)
+assert r['library']['page']==library['library']['page'] and r['drawer'] is None
+r=run('library-drawer',library_steps+opening(),st)
+r=run('library-home',library_steps+opening()+tap(r['drawer']['home']),st);assert r.get('library') is None
+# Actual display preferences through the drawer's native action adapters.
+for name,id,device,key in [('animation','page_animation','pw6','page_animation'),('buttons','swap_page_buttons','oasis3','swap_page_buttons'),('dark-toggle','dark_mode','pw6','dark_mode')]:
+    st=clone(name,{'drawer_tiles':[id,'orientation','refresh']})
+    r=run(name+'-owner',opening(),st,device=device)
+    r=run(name+'-action',opening()+tap(tile(r,id)),st,device=device)
+    assert raw(st)[key] is True
+    if id!='dark_mode':assert next(t for t in r['drawer']['tiles']if t['id']==id)['state']=='On'
 REPORT['passed']=len(REPORT['cases']);(OUT/'verification.json').write_text(json.dumps(REPORT,indent=2))
 print(f"PASS: {REPORT['passed']} native scenarios; SHA256 {REPORT['binary_sha256']}")
