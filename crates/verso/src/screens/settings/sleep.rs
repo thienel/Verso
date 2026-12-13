@@ -74,7 +74,7 @@ impl Page for SleepPage {
                 )
                 .search("Sleep cover fit")
                 .keywords(&["screensaver", "crop", "zoom", "scale", "bars", "fit"])
-                .note(FIT_NOTE),
+                .variants([FIT_NOTE, FIT_NOTE]),
             );
         }
         if pictures {
@@ -82,7 +82,7 @@ impl Page for SleepPage {
                 Row::picker("fit", "Picture fit", names(&SLEEP_FITS), Some(choice_index(&SLEEP_FITS, s.sleep_fit)))
                     .search("Sleep picture fit")
                     .keywords(&["screensaver", "crop", "scale"])
-                    .note(FIT_NOTE),
+                    .variants([FIT_NOTE, FIT_NOTE]),
                 Row::picker(
                     "order",
                     "Picture order",
@@ -91,7 +91,10 @@ impl Page for SleepPage {
                 )
                 .search("Sleep picture order")
                 .keywords(&["screensaver", "shuffle", "random"])
-                .note("In order follows natural filename order."),
+                .variants([
+                    "Shuffle shows every picture before repeating.",
+                    "In order follows natural filename order.",
+                ]),
                 Row::picker(
                     "background",
                     "Background",
@@ -100,14 +103,25 @@ impl Page for SleepPage {
                 )
                 .search("Sleep picture background")
                 .keywords(&["screensaver", "transparent", "overlay", "white", "black"])
-                .note("Shows through transparent pixels and Fit’s bars. Transparent keeps the screen you left."),
+                .variants([
+                    "Transparent keeps the screen you left through transparent pixels and Fit bars.",
+                    "White shows through transparent pixels and Fit bars.",
+                    "Black shows through transparent pixels and Fit bars.",
+                ]),
                 Row::text(
                     "pictures_ready",
                     sleep_note(self.pictures.ready.len(), self.pictures.skipped, self.preparing),
                 ),
             ]);
         }
-        vec![Section::new(rows)]
+        let picture_start = rows.iter().position(|row| row.id == "fit");
+        if let Some(start) = picture_start {
+            let mut pictures = rows.split_off(start);
+            pictures.swap(0, 1);
+            vec![Section::labelled("Sleep image", rows), Section::labelled("Pictures", pictures)]
+        } else {
+            vec![Section::labelled("Sleep image", rows)]
+        }
     }
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let RowEvent::Choose(i) = event else { return Action::None };
@@ -211,7 +225,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let mut page = SleepPage::new(store.clone());
-        let ids = |page: &SleepPage| page.sections()[0].rows.iter().map(|r| r.id).collect::<Vec<_>>();
+        let ids = |page: &SleepPage| page.sections().iter().flat_map(|s| &s.rows).map(|r| r.id).collect::<Vec<_>>();
         assert_eq!(ids(&page), vec!["show", "cover_fit"]);
         let t = Theme::for_dpi(167);
         with_cx(&t, Rect::new(0, 0, 600, 800), &mut false, |cx| {
@@ -221,7 +235,7 @@ mod tests {
             page.on_row("background", RowEvent::Choose(2), cx);
             page.on_row("show", RowEvent::Choose(1), cx);
         });
-        assert_eq!(ids(&page), vec!["show", "fit", "order", "background", "pictures_ready"]);
+        assert_eq!(ids(&page), vec!["show", "order", "fit", "background", "pictures_ready"]);
         assert_eq!((store.settings().sleep_cover_fit, store.settings().sleep_fit), (SleepFit::Fill, SleepFit::Fit));
         with_cx(&t, Rect::new(0, 0, 600, 800), &mut false, |cx| {
             page.on_row("cover_fit", RowEvent::Choose(0), cx); // stale hidden control cannot edit

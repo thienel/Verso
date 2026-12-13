@@ -125,6 +125,9 @@ pub struct Preview {
 }
 
 impl Preview {
+    pub fn scope_was_pending(&self) -> bool {
+        self.worker_revision.2
+    }
     pub fn ready(&self) -> usize {
         self.entries.len()
     }

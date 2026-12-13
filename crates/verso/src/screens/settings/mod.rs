@@ -137,7 +137,7 @@ impl PageId {
             Self::Display => "Display & interface",
             Self::ScreenControls => "Screen refresh",
             Self::Orientation => "Orientation",
-            Self::ProgressImport => "Import KOReader progress",
+            Self::ProgressImport => "Import KOReader reading progress",
             Self::Library => "Library & Home",
             Self::Lookup => "Dictionaries & translation",
             Self::Wifi => "Connections",
@@ -171,6 +171,7 @@ impl PageId {
     /// don't fit beside the battery.
     fn short_title(self) -> &'static str {
         match self {
+            Self::ProgressImport => "Import KOReader progress",
             Self::Lookup => "Dictionaries",
             Self::Updates => "Updates",
             Self::About => "About",

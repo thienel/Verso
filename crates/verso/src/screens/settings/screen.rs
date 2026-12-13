@@ -93,7 +93,18 @@ impl<P: Page> SettingsPage<P> {
         top.show_battery = true;
         top.place(screen, t);
         Self {
-            header: reference.then(|| shell::Header::new(page.id().title(), false, screen, t)),
+            header: reference.then(|| {
+                shell::Header::new(
+                    if page.id() == PageId::ProgressImport && screen.w <= screen.h {
+                        page.id().short_title()
+                    } else {
+                        page.id().title()
+                    },
+                    false,
+                    screen,
+                    t,
+                )
+            }),
             screen,
             pages: pagination::Pages::new(0x6800 + page.id() as u64),
             restored_page: None,
