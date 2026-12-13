@@ -133,6 +133,9 @@ pub struct App {
     /// Existing drawer session to resume when its Settings root closes.
     /// The stack depth survives rotation; geometry is rebuilt by open_drawer.
     settings_drawer_caller_depth: Option<usize>,
+    drawer_manual_rotation: bool,
+    drawer_rotation_before: Option<(Orientation, AutoRotate)>,
+    drawer_restore_rotation: bool,
     /// Switches Wi-Fi, Bluetooth and SSH for the Top Drawer and Settings →
     /// Wi-Fi & transfer; made on first use and kept, so a switch finishes
     /// (and its result is kept) after either screen closes.
@@ -194,6 +197,9 @@ impl App {
             services: None,
             drawer: None,
             settings_drawer_caller_depth: None,
+            drawer_manual_rotation: false,
+            drawer_rotation_before: None,
+            drawer_restore_rotation: false,
             net: None,
             net_seen: 0,
             sleep_request: false,
@@ -320,6 +326,8 @@ impl App {
             self.relayout_blocked = true;
             return None;
         }
+        self.drawer_restore_rotation =
+            !self.drawer_manual_rotation && self.drawer.as_ref().is_some_and(|d| d.rotation_is_open());
         (self.orientation_request, self.turn) = (None, None);
         Some((orientation, state))
     }
@@ -401,6 +409,9 @@ impl App {
     /// off): auto-rotate stops, and the screen turns unless it's there.
     fn lock_orientation(&mut self, orientation: Orientation) {
         self.auto_rotate_changed(AutoRotate::Off);
+        if orientation == self.orientation && self.drawer_manual_rotation {
+            self.close_drawer();
+        }
         if orientation != self.orientation {
             self.relayout_blocked = false;
             self.orientation_request = Some(orientation);
@@ -423,7 +434,6 @@ impl App {
             self.commit_dark_switch(dark);
         }
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
-        self.drop_drawer();
         for s in &mut self.stack {
             if let Err(e) = s.on_relayout() {
                 log::error!("before turning the screen: {e:#}");
@@ -455,6 +465,33 @@ impl App {
         self.diff = FrameDiff::new(&self.canvas);
         let stack = build(&self.theme, self.canvas.bounds());
         self.replace_stack(stack);
+        if self.drawer_restore_rotation {
+            self.open_drawer();
+            if let Some(drawer) = &mut self.drawer {
+                drawer.open_rotation();
+            }
+        }
+        self.drawer_restore_rotation = false;
+        self.drawer_manual_rotation = false;
+        self.drawer_rotation_before = None;
+    }
+
+    /// Failed physical application retains the current drawer and confirmed display.
+    pub fn orientation_failed(&mut self) {
+        if let (Some((orientation, auto)), Some(services)) = (self.drawer_rotation_before.take(), &self.services) {
+            if let Err(error) = services.store.update_settings(|s| {
+                s.orientation = orientation;
+                s.auto_rotate = auto;
+            }) {
+                log::error!("restoring orientation preferences: {error:#}");
+            } else {
+                self.auto_rotate_changed(auto);
+            }
+        }
+        self.drawer_manual_rotation = false;
+        self.drawer_restore_rotation = false;
+        self.toast = Some(Toast::new("Couldn't rotate the screen", None, Instant::now()));
+        self.needs_redraw = true;
     }
 
     /// Replaces the screens with ones built at the same size in the new

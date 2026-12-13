@@ -52,7 +52,7 @@ impl DrawerLayout {
             dividers: Vec::new(),
             sliders: rows,
             tiles: rects,
-            rotation: v.rect(x, 0., width, if wide { 360. } else { 228. }),
+            rotation: v.rect(x, 0., width, if wide { 360. } else { 208. }),
             handle,
         }
     }
@@ -64,12 +64,12 @@ impl RotationPanel {
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
         let auto = auto_rotate.map(|_| {
-            let label = v.rect(x + 16., 236., width - 32., 18.);
-            let cells =
-                std::array::from_fn(|i| v.rect(x + 16. + i as f32 * (width - 32.) / 4., 260., (width - 32.) / 4., 44.));
+            let label = v.rect(x + 16., if wide { 192. } else { 216. }, width - 32., 18.);
+            let cells = std::array::from_fn(|i| {
+                v.rect(x + 16. + i as f32 * (width - 32.) / 4., if wide { 216. } else { 240. }, (width - 32.) / 4., 44.)
+            });
             (label, cells, std::array::from_fn(|_| Press::default()))
         });
-        let center = x + width / 2.;
         Self {
             panel: v.rect(
                 x,
@@ -78,19 +78,20 @@ impl RotationPanel {
                 if wide {
                     360.
                 } else if auto.is_some() {
-                    317.
+                    297.
                 } else {
-                    228.
+                    208.
                 },
             ),
             title: v.rect(x + 16., 0., width - 32., 36.),
             hint: v.rect(x + 16., 48., width - 32., 15.),
-            arrows: [
-                v.rect(center - 22., 79., 44., 44.),
-                v.rect(center + 22., 123., 44., 44.),
-                v.rect(center - 22., 167., 44., 44.),
-                v.rect(center - 66., 123., 44., 44.),
-            ],
+            arrows: std::array::from_fn(|i| {
+                if i == 3 {
+                    return Rect::default();
+                }
+                let cell = (width - 32. - 12.) / 3.;
+                v.rect(x + 16. + i as f32 * (cell + 6.), 79., cell, if wide { 88. } else { 112. })
+            }),
             presses: std::array::from_fn(|_| Press::default()),
             auto,
         }

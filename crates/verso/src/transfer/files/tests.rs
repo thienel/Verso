@@ -383,20 +383,12 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(env.names("verso-redesign", false), ["bin", "data", "sleep", "verso-redesign.sh"]);
     assert_eq!(
         env.names("verso-redesign/data", false),
-        [
-            "annotations",
-            "books",
-            "dictionaries",
-            "exports",
-            "dictionary-folders.json",
-            "settings.drawer-v1.original.json",
-            "settings.json"
-        ]
+        ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json", "settings.json"]
     );
     let (_, data) = env.list("verso-redesign/data");
     assert_eq!(data["writable"], false);
     assert_eq!(env.entry("verso-redesign/data", "settings.json")["writable"], false);
-    assert_eq!(env.entry("verso-redesign/data", "settings.drawer-v1.original.json")["writable"], false);
+    assert!(!env.names("verso-redesign/data", true).contains(&"settings.drawer-v1.original.json".into()));
     assert_eq!(env.entry("verso-redesign/data", "dictionaries")["writable"], false, "pinned");
     assert_eq!(env.entry("verso-redesign/data", "dictionaries")["readonly"], false, "but files go in");
     assert_eq!(env.entry("verso-redesign/data", "settings.json")["readonly"], true);
@@ -1146,4 +1138,38 @@ fn fork_scope_protects_stock_even_in_developer_mode_and_through_links() {
     assert_ne!(env.delete("", true).0, 200);
     assert_eq!(fs::read(&stock).unwrap(), b"notes");
     assert_eq!(env.put("verso-redesign/data/exports/copy.txt", false, b"copy").0, 201);
+}
+
+#[test]
+fn raw_recovery_archive_is_confidential_in_every_transfer_mode() {
+    let env = Env::new();
+    let bytes = br#"{"deepl_api_key":"synthetic-not-a-key","progress_sync":{"key":"synthetic-old-token"},"future_secret":"synthetic"}"#;
+    let name = "settings.drawer-v1.original.json";
+    let path = env.root.join("verso-redesign/data").join(name);
+    fs::write(&path, bytes).unwrap();
+    for developer in [false, true] {
+        env.store.update_settings(|s| s.developer = developer).unwrap();
+        for suffix in ["", ".tmp", ".bad", ".backup"] {
+            let leaf = format!("{name}{suffix}");
+            fs::write(path.with_file_name(&leaf), bytes).unwrap();
+            assert!(!env.names("verso-redesign/data", true).contains(&leaf));
+            let url = format!("/api/files/download?path=verso-redesign/data/{leaf}");
+            let (status, _, body) = env.req("GET", &url, b"");
+            assert_eq!(status, 404);
+            assert!(!body.windows(19).any(|w| w == b"synthetic-old-token"));
+            assert_ne!(env.delete(&format!("verso-redesign/data/{leaf}"), false).0, 200);
+            assert_eq!(fs::read(path.with_file_name(leaf)).unwrap(), bytes);
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&path, env.root.join("documents/innocent.json")).unwrap();
+        assert_eq!(env.req("GET", "/api/files/download?path=documents/innocent.json", b"").0, 404);
+        assert!(!env.names("documents", true).contains(&"innocent.json".into()));
+    }
+    for layout in [Layout::Kindle, Layout::Kobo] {
+        for name in [name, "SETTINGS.DRAWER-V1.ORIGINAL.JSON.tmp"] {
+            assert!(!classify(layout, &["custom-data".into(), name.into()]).visible(true));
+        }
+    }
 }

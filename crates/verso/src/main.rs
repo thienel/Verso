@@ -696,7 +696,11 @@ fn run() -> Result<i32> {
             continue;
         }
         if let Some((orientation, state)) = app.prepare_orientation() {
-            platform.set_orientation(orientation)?;
+            if let Err(error) = platform.set_orientation(orientation) {
+                log::error!("applying orientation: {error:#}");
+                app.orientation_failed();
+                continue;
+            }
             let info = platform.info().clone();
             log::info!("screen turned: {}x{}, {orientation:?}, {state:?}", info.width, info.height);
             gestures.reset();

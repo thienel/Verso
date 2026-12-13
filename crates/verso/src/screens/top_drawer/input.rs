@@ -14,16 +14,17 @@ impl TopDrawer {
                 return None;
             }
             if self.rotation_open {
-                for (i, press) in self.rotation.presses.iter_mut().enumerate() {
+                for (i, press) in self.rotation.presses.iter_mut().take(3).enumerate() {
                     if press.on_gesture(g, self.rotation.arrows[i]) == Some(PressEvent::Tap) {
-                        let edge = [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][i];
+                        let edge = [Edge::Left, Edge::Bottom, Edge::Right][i];
                         return Some(DrawerEvent::Orientation(self.orientation.with_top(edge)));
                     }
                 }
                 if let Some((_, cells, presses)) = &mut self.rotation.auto {
                     for (i, press) in presses.iter_mut().enumerate() {
                         if press.on_gesture(g, cells[i]) == Some(PressEvent::Tap) {
-                            let mode = AutoRotate::ALL[i];
+                            let mode =
+                                [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape][i];
                             self.auto_rotate = Some(mode);
                             return Some(DrawerEvent::AutoRotate(mode));
                         }

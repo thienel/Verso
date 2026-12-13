@@ -75,7 +75,7 @@ impl Tile {
             Tile::Bluetooth => Icon::Bluetooth,
             Tile::Ssh => Icon::Terminal,
             Tile::DarkMode => Icon::Moon,
-            Tile::Orientation => Icon::Portrait,
+            Tile::Orientation => Icon::Rotate,
             Tile::Refresh => Icon::Refresh,
             Tile::Connections => Icon::SettingsConnections,
             Tile::Transfer => Icon::Transfer,

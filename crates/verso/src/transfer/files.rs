@@ -67,6 +67,8 @@ const COUNT_LIMIT: u64 = 100_000;
 /// Who may do what with a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
+    /// Raw credentials and immutable recovery originals never cross HTTP.
+    Confidential,
     /// Read and write.
     User,
     /// `verso/data/*.json`, `books`, `annotations`, `stats`: read only; developer
@@ -92,6 +94,7 @@ impl Class {
             Class::LiveData => 2,
             Class::System => 3,
             Class::Cache => 4,
+            Class::Confidential => 5,
         }
     }
 
@@ -103,7 +106,7 @@ impl Class {
         match self {
             Class::User | Class::LiveData | Class::App => true,
             Class::System => developer,
-            Class::Cache => false,
+            Class::Cache | Class::Confidential => false,
         }
     }
 
@@ -111,7 +114,7 @@ impl Class {
         match self {
             Class::User => true,
             Class::LiveData | Class::App => developer,
-            Class::System | Class::Cache => false,
+            Class::System | Class::Cache | Class::Confidential => false,
         }
     }
 }
@@ -182,6 +185,11 @@ impl Layout {
 /// compared ignoring ASCII case.
 pub fn classify(layout: Layout, rel: &[String]) -> Class {
     let rel = lower(rel);
+    // Apply to every storage/data-root spelling, not only standard installs.
+    // Canonical and lexical paths are both checked by resolve/class_for.
+    if rel.iter().any(|part| part.starts_with("settings.drawer-v1.original.json")) {
+        return Class::Confidential;
+    }
     let Some(first) = rel.first() else { return Class::User };
     match layout {
         Layout::Kindle => {
