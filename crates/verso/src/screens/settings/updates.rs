@@ -27,7 +27,7 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, relabel_due, save};
 
 /// The version line's height.
-const VERSION_HEIGHT: f32 = 100.0;
+const VERSION_HEIGHT: f32 = 96.0;
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let status = store.updates().status();
@@ -314,18 +314,18 @@ impl Page for UpdatesPage {
                 );
             }
             _ => {
-                let first = Rect { h: t.px(25.), ..rect };
-                cx.line("Verso", t.body, first, HAlign::Center);
+                // Canonical centered 32px group heading and 64px version block.
+                cx.line("Verso", t.section, Rect { y: rect.y + t.px(12.), h: t.px(16.), ..rect }, HAlign::Center);
                 cx.line(
                     &format!("Version {}", self.status.current),
-                    t.body.size(t.px_f32(22.)).weight(Weight::SemiBold),
-                    Rect { y: first.bottom(), h: t.px(36.), ..rect },
+                    t.body.size(t.px_f32(22.)).weight(Weight::SemiBold).leading(26. / 22.),
+                    Rect { y: rect.y + t.px(40.), h: t.px(26.), ..rect },
                     HAlign::Center,
                 );
                 cx.line(
                     &format!("Build {}", env!("VERSO_GIT_COMMIT")),
-                    t.small.gray(INK2),
-                    Rect { y: first.bottom() + t.px(36.), h: t.px(23.), ..rect },
+                    t.small.leading(1.5).gray(INK2),
+                    Rect { y: rect.y + t.px(70.), h: t.px(18.), ..rect },
                     HAlign::Center,
                 );
             }
