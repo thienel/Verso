@@ -833,6 +833,11 @@ impl Keeper {
         }
     }
 
+    #[cfg(test)]
+    pub fn retained_service_stops(&self) -> Vec<StopCallback> {
+        self.stoppers.lock_unpoisoned().values().map(|(_, stop, _)| stop.clone()).collect()
+    }
+
     /// Direct On is independent of Automatic preference and carries no hold.
     pub fn turn_on(&self) -> bool {
         self.change(|core, now| {

@@ -166,6 +166,7 @@ pub struct Session {
 
 struct Shared {
     state: Mutex<State>,
+    cleanup_proof: Arc<AtomicBool>,
     wake: Condvar,
     battery: Mutex<Option<Battery>>,
 }
@@ -266,6 +267,7 @@ impl Session {
             device.activity.iter().cloned().enumerate().map(|(i, a)| (i as u64 + 1, a)).collect();
         let next_activity_id = initial_activity.len() as u64;
         let shared = Arc::new(Shared {
+            cleanup_proof: Arc::new(AtomicBool::new(true)),
             state: Mutex::new(State {
                 phase: Phase::Starting,
                 address: None,
@@ -286,11 +288,13 @@ impl Session {
         });
         let weak = Arc::downgrade(&shared);
         let stop_waker = waker.clone();
+        let cleanup_proof = shared.cleanup_proof.clone();
         let registration = device.wifi.register_service(
             "Wi-Fi transfer",
             Arc::new(move || {
                 let Some(shared) = weak.upgrade() else {
-                    anyhow::bail!("Transfer cleanup owner unavailable");
+                    anyhow::ensure!(cleanup_proof.load(Ordering::SeqCst), "Transfer cleanup owner unavailable");
+                    return Ok(());
                 };
                 let mut state = shared.lock();
                 state.stop = true;
@@ -363,6 +367,7 @@ impl Session {
             state.stop = false;
             state.retry = false;
             state.quiescent = false;
+            self.shared.cleanup_proof.store(false, Ordering::SeqCst);
             state.cleanup_error = None;
             state.phase = Phase::Starting;
             state.revision += 1;
@@ -371,6 +376,7 @@ impl Session {
                 // Simulator captures of states that are hard to reach.
                 state.phase = phase;
                 state.quiescent = true;
+                self.shared.cleanup_proof.store(true, Ordering::SeqCst);
                 return;
             }
         }
@@ -396,6 +402,7 @@ impl Session {
             {
                 let mut state = shared.lock();
                 state.quiescent = true;
+                shared.cleanup_proof.store(state.cleanup_error.is_none(), Ordering::SeqCst);
                 if state.cleanup_error.is_some() {
                     state.phase = Phase::Failed(Failure::Shutdown);
                 } else if let Phase::Stopping(why) = state.phase {
@@ -415,6 +422,7 @@ impl Session {
                 let mut state = self.shared.lock();
                 state.phase = Phase::Failed(Failure::Server);
                 state.quiescent = true;
+                self.shared.cleanup_proof.store(true, Ordering::SeqCst);
                 self.shared.wake.notify_all();
             }
         }
@@ -569,6 +577,7 @@ impl Session {
         {
             let mut state = self.shared.lock();
             state.quiescent = false;
+            self.shared.cleanup_proof.store(false, Ordering::SeqCst);
             state.phase = Phase::Stopping(Stop::Done);
             state.revision += 1;
         }
@@ -578,6 +587,7 @@ impl Session {
             release(&device, &shared);
             let mut state = shared.lock();
             state.quiescent = true;
+            shared.cleanup_proof.store(state.cleanup_error.is_none(), Ordering::SeqCst);
             state.phase = if state.cleanup_error.is_some() {
                 registration.mark_failed();
                 Phase::Failed(Failure::Shutdown)

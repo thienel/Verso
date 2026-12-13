@@ -371,3 +371,25 @@ fn close_never_joins_a_blocked_cleanup_on_ui_and_retry_keeps_failed_resource_ide
     assert!(f.wifi.wait_idle(Duration::from_secs(5)));
     assert_eq!(f.wifi.confirmed_enabled(), Some(false));
 }
+
+#[test]
+fn retained_weak_stop_callback_distinguishes_acknowledged_owner_loss_from_failed_cleanup() {
+    for failed in [false, true] {
+        let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
+        let mut device = f.device();
+        if failed {
+            device.stop_responder = Box::new(|_| {});
+        }
+        let mut session = f.start(device);
+        wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
+        let retained = f.wifi.retained_service_stops().pop().unwrap();
+        if failed {
+            assert!(!session.close());
+            wait_for(&session, "actual failed cleanup", |s| s.phase == Phase::Failed(Failure::Shutdown));
+        } else {
+            close(&mut session);
+        }
+        drop(session);
+        assert_eq!(retained().is_err(), failed, "expired weak owner requires its actual cleanup proof");
+    }
+}
