@@ -969,6 +969,12 @@ impl Store {
             })
             .clone()
     }
+    /// Inject the same authoritative keeper at every owner boundary in tests.
+    #[cfg(test)]
+    pub fn with_wifi(self, keeper: std::sync::Arc<crate::platform::wifi::Keeper>) -> Self {
+        Self { wifi: std::sync::Arc::new(std::sync::OnceLock::from(keeper)), ..self }
+    }
+
     /// Syncs through `service` instead of the configured server.
     #[cfg(test)]
     pub fn with_sync(self, service: std::sync::Arc<crate::sync::service::Service>) -> Self {
