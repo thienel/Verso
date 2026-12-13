@@ -1,3 +1,21 @@
+## I4.9.A Connectivity Foundation — local implementation, owner review pending
+
+The existing Keeper and Drawer/service owners now share direct radio intent,
+independent Automatic policy, request generations, acknowledged dependency shutdown
+and truthful pending/readback. Native Automatic default remains true. Online
+requests own leases through socket quiescence; cached tabs are passive. Production
+legacy Sync is capability-gated pending consent/account isolation; NETWORK_UPDATES=false
+and all C/D security/raw-preference protections remain. Exactly **166 IDs** remain.
+
+Fresh source: **1,905 workspace pass / zero failures / six existing ignored**;
+strict Clippy/fmt/diff pass. Independent read-only review's seven finding groups
+are corrected with production-owner regressions. Final binary/evidence handoff
+follows separately. Kindle build is blocked by missing cargo-zigbuild/incomplete
+Rustup; desktop simulation does not prove Kindle radios, Bluetooth or Linux PID/
+process/lock cleanup. All I5 and I6 gates and later I4.9/I4.10 product work stay open.
+I4.8.D and overall I4.8 acceptance are separately recorded below. I4.9.A is **not
+owner-accepted**. No push, deployment or packaging. Stop for owner review.
+
 ## I4.8.D local owner acceptance — 14 December 2026
 
 Owner “Implement I4.9.A — Connectivity Foundation” accepts I4.8.D application

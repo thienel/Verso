@@ -4,7 +4,7 @@
 //! a request stop it.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
@@ -55,6 +55,7 @@ pub struct TransferScreen {
     can_restart: bool,
     /// Done was tapped: "Stopping…" is on screen, then the session closes.
     closing: bool,
+    close_deadline: Option<Instant>,
     /// Restart (or Exit) was chosen on the Restart sheet: closing leaves
     /// Verso without saving.
     restarting: bool,
@@ -243,6 +244,7 @@ impl TransferScreen {
             restart_sheet: None,
             can_restart: launcher::protocol() >= 2,
             closing: false,
+            close_deadline: None,
             restarting: false,
             restart_offered: false,
             asked_hostname: settings.hostname,
@@ -279,6 +281,9 @@ impl TransferScreen {
 
     fn begin_closing(&mut self) {
         self.closing = true;
+        self.close_deadline = Some(Instant::now() + Duration::from_secs(10));
+        self.session.stop(Stop::Done);
+        self.session.retry_cleanup();
         self.done.label = if self.restarting { "Restarting…" } else { "Stopping…" }.into();
         self.done.enabled = false;
     }
@@ -347,6 +352,11 @@ impl TransferScreen {
         let saved = || format!("Verso uses the networks saved in {device} settings.");
         Some(match self.snapshot.phase {
             Phase::Ready => return None,
+            Phase::Stopping(_) => ("Stopping Wi-Fi transfer…", "Waiting for session cleanup.".into()),
+            Phase::Failed(Failure::Shutdown) => (
+                "Transfer cleanup failed",
+                "The service stop could not be confirmed. Wi-Fi shutdown was aborted.".into(),
+            ),
             Phase::Starting => ("Turning on Wi-Fi…", saved()),
             Phase::Waiting => ("Waiting for Wi-Fi to connect…", saved()),
             Phase::NoNetwork => {
@@ -354,6 +364,10 @@ impl TransferScreen {
             }
             Phase::Stopped(Stop::Idle) => {
                 ("Wi-Fi transfer stopped", "It stops after 10 minutes without activity, to save battery.".into())
+            }
+            Phase::Stopped(Stop::Done) => ("Wi-Fi transfer stopped", "Session cleanup completed.".into()),
+            Phase::Stopped(Stop::RadioOff) => {
+                ("Wi-Fi transfer stopped", "Stopped for Wi-Fi shutdown. Start again to request a new session.".into())
             }
             Phase::Stopped(Stop::Slept) => ("Wi-Fi transfer stopped", format!("It stops while the {device} sleeps.")),
             Phase::Failed(Failure::Wifi) => {
@@ -561,7 +575,11 @@ impl Screen for TransferScreen {
         if self.has_again() && self.again.on_gesture(&g) {
             match self.snapshot.phase {
                 Phase::NoNetwork => self.session.retry(),
-                _ => self.session.restart(),
+                _ => {
+                    if !self.session.restart() {
+                        cx.toast("Transfer cleanup must finish before a new session", None);
+                    }
+                }
             }
             self.refresh();
         }
@@ -577,10 +595,15 @@ impl Screen for TransferScreen {
 
     /// The idle stop, IDLE after the last request.
     fn deadline(&self) -> Option<Instant> {
-        if self.closing { None } else { self.session.idle_deadline() }
+        if self.closing { self.close_deadline } else { self.session.idle_deadline() }
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.closing && self.close_deadline.is_some_and(|due| cx.now >= due) && !self.session.quiescent() {
+            self.exit_refused();
+            cx.toast("Transfer cleanup not acknowledged. Retry Done after it stops.", None);
+            cx.redraw();
+        }
         if self.session.idle_deadline().is_some_and(|due| cx.now >= due) {
             self.confirm_stop = None;
             self.restart_sheet = None;
@@ -604,22 +627,24 @@ impl Screen for TransferScreen {
 
     /// Exiting (also to connect USB) stops the server and puts Wi-Fi back.
     fn on_quit(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.session.close(), "Wi-Fi transfer cleanup not acknowledged");
         self.finish();
         Ok(())
     }
 
     /// Scripted screenshots wait for the start.
     fn busy(&self) -> bool {
-        self.snapshot.phase == Phase::Starting && !self.forced
+        matches!(self.snapshot.phase, Phase::Starting | Phase::Stopping(_)) && !self.forced
     }
 
     fn has_pending_work(&self) -> bool {
-        self.closing
+        self.closing && self.session.quiescent()
     }
 
     /// The server is already stopped; the screen shows that and offers Done again.
     fn exit_refused(&mut self) {
         self.closing = false;
+        self.close_deadline = None;
         self.restarting = false;
         self.done.label = "Done".into();
         self.done.enabled = true;
@@ -632,7 +657,16 @@ impl Screen for TransferScreen {
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
         // A Files tab delete notes its live-data edit only once it ends,
         // which can be as the session closes, after Done looked.
-        self.session.close();
+        if !self.session.quiescent() {
+            return Action::None;
+        }
+        if !self.session.close() {
+            self.exit_refused();
+            self.refresh();
+            cx.toast("Wi-Fi transfer cleanup failed. Retry Done to stop the remaining dependency.", None);
+            cx.redraw();
+            return Action::None;
+        }
         if !self.restarting && !self.restart_offered && self.store.live_data_edited() {
             self.exit_refused();
             self.restart_offered = true;
@@ -686,6 +720,15 @@ mod tests {
     fn tap(screen: &mut TransferScreen, point: Point, cx: &mut EventCx) -> Action {
         screen.on_gesture(Gesture::Down(point), cx);
         screen.on_gesture(Gesture::Tap(point), cx)
+    }
+
+    fn pending(screen: &mut TransferScreen, cx: &mut EventCx) -> Action {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !screen.session.quiescent() {
+            assert!(Instant::now() < deadline, "actual asynchronous cleanup acknowledgement");
+            std::thread::yield_now();
+        }
+        screen.run_pending_work(cx)
     }
 
     #[test]
@@ -785,7 +828,7 @@ mod tests {
         let stop_pt = screen.confirm_stop.as_ref().unwrap().stop.rect().center();
         tap(&mut screen, stop_pt, &mut cx);
         assert!(screen.closing);
-        assert!(matches!(screen.run_pending_work(&mut cx), Action::Pop));
+        assert!(matches!(pending(&mut screen, &mut cx), Action::Pop));
         assert!(!part.exists(), "confirmed stop deletes the part file");
         assert!(!books_dir.join("Stalled.epub").exists());
         assert!(!screen.session.receiving());
@@ -861,7 +904,7 @@ mod tests {
         let done = plain.done.rect().center();
         tap(&mut plain, done, &mut cx);
         assert!(plain.restart_sheet.is_none() && plain.closing);
-        assert!(matches!(plain.run_pending_work(&mut cx), Action::Pop));
+        assert!(matches!(pending(&mut plain, &mut cx), Action::Pop));
 
         // With edits: the sheet; closing it goes back to the screen.
         let (dir, store, mut screen) = idle_screen(true, true);
@@ -878,7 +921,7 @@ mod tests {
         tap(&mut screen, restart, &mut cx);
         assert!(screen.closing && screen.restarting);
         assert_eq!(screen.done.label, "Restarting…");
-        assert!(matches!(screen.run_pending_work(&mut cx), Action::ExitWith(EXIT_RESTART)));
+        assert!(matches!(pending(&mut screen, &mut cx), Action::ExitWith(EXIT_RESTART)));
         let settings = dir.path().join("data/settings.json");
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
         std::fs::write(&settings, "{\"developer\":true}").unwrap();
@@ -895,11 +938,11 @@ mod tests {
         tap(&mut late, done, &mut cx);
         assert!(late.closing && late.restart_sheet.is_none());
         store.note_live_data_edit();
-        assert!(matches!(late.run_pending_work(&mut cx), Action::None));
+        assert!(matches!(pending(&mut late, &mut cx), Action::None));
         assert!(!late.closing);
         let restart = late.restart_sheet.as_ref().expect("the Restart sheet").restart.rect().center();
         tap(&mut late, restart, &mut cx);
-        assert!(matches!(late.run_pending_work(&mut cx), Action::ExitWith(EXIT_RESTART)));
+        assert!(matches!(pending(&mut late, &mut cx), Action::ExitWith(EXIT_RESTART)));
 
         // Under an older launcher: Exit, with code 0.
         let (_dir, _store, mut old) = idle_screen(true, false);
@@ -907,7 +950,7 @@ mod tests {
         assert_eq!(old.restart_sheet.as_ref().unwrap().restart.label, "Exit");
         let exit = old.restart_sheet.as_ref().unwrap().restart.rect().center();
         tap(&mut old, exit, &mut cx);
-        assert!(matches!(old.run_pending_work(&mut cx), Action::ExitWith(0)));
+        assert!(matches!(pending(&mut old, &mut cx), Action::ExitWith(0)));
 
         // Later: closes as usual, with a warning, and saves still happen.
         let (dir, store, mut later) = idle_screen(true, true);
@@ -915,7 +958,7 @@ mod tests {
         let button = later.restart_sheet.as_ref().unwrap().later.rect().center();
         tap(&mut later, button, &mut cx);
         assert!(later.closing && !later.restarting);
-        assert!(matches!(later.run_pending_work(&mut cx), Action::Pop));
+        assert!(matches!(pending(&mut later, &mut cx), Action::Pop));
         assert!(cx.toast.is_some(), "Later warns");
         store.save_settings(&store.settings()).unwrap();
         assert!(dir.path().join("data/settings.json").exists());
@@ -1004,7 +1047,7 @@ mod tests {
             swipe: &mut None,
             dark: false,
         };
-        assert!(matches!(screen.run_pending_work(&mut cx), Action::Pop));
+        assert!(matches!(pending(&mut screen, &mut cx), Action::Pop));
         let started = Instant::now();
         while !screen.library.current().books.iter().any(|b| b.path == books_dir.join("New.epub")) {
             assert!(started.elapsed() < Duration::from_secs(10), "Done didn't rescan the library");

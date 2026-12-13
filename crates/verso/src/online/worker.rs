@@ -132,6 +132,8 @@ struct Job {
     id: u64,
     request: Request,
     mailbox: Arc<Mailbox>,
+    /// Captured at submission, before this job can wait behind another socket.
+    network: Option<(Arc<Keeper>, u64)>,
 }
 
 struct Mailbox {
@@ -143,7 +145,7 @@ struct Mailbox {
 #[derive(Default)]
 struct Inbox {
     latest: u64,
-    reply: Option<Reply>,
+    reply: Option<(Reply, Option<u64>)>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -152,7 +154,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Job {
     fn is_current(&self) -> bool {
-        lock(&self.mailbox.inner).latest == self.id
+        lock(&self.mailbox.inner).latest == self.id && !self.network_cancelled()
+    }
+
+    fn network_cancelled(&self) -> bool {
+        self.network.as_ref().is_some_and(|(keeper, generation)| keeper.generation() != *generation)
     }
 
     fn finish(&self, result: Result<Answer, Error>) {
@@ -161,7 +167,9 @@ impl Job {
             if inbox.latest != self.id {
                 return;
             }
-            inbox.reply = Some(Reply { id: self.id, result });
+            let result = if self.network_cancelled() { Err(Error::Cancelled) } else { result };
+            inbox.reply =
+                Some((Reply { id: self.id, result }, self.network.as_ref().map(|(_, generation)| *generation)));
         }
         self.mailbox.waker.wake();
     }
@@ -183,11 +191,6 @@ impl Service {
         self.wifi.as_deref().filter(|k| k.auto())
     }
 
-    /// Holds Wi-Fi in Automatic mode: an open Wikipedia or Translate tab.
-    pub fn hold_wifi(&self, reason: &'static str) -> Option<Hold> {
-        self.auto_wifi().map(|k| k.hold(reason))
-    }
-
     /// Automatic mode is turning Wi-Fi on or waiting for a network.
     pub fn wifi_connecting(&self) -> bool {
         self.auto_wifi().is_some_and(|k| k.status().state == Some(wifi::State::Connecting))
@@ -201,30 +204,37 @@ impl Service {
         })
     }
 
-    /// Gets on the network: in Automatic mode a hold that waits for it,
-    /// in slices so an obsolete request lets its thread go.
+    /// Registers operation ownership before reading the link or opening a socket.
+    /// The lease survives until all of this request's socket work has returned.
     fn reach(&self, job: &Job) -> Result<Option<Hold>, Error> {
         if !job.is_current() {
             return Err(Error::Obsolete);
         }
-        let Some(keeper) = self.auto_wifi() else {
+        let hold = match &job.network {
+            Some((keeper, generation)) => {
+                Some(keeper.request("an online lookup", *generation, true).ok_or(Error::Cancelled)?)
+            }
+            None => None,
+        };
+        if self.auto_wifi().is_none() {
             match (self.link)() {
                 Ok(Link::Off) => return Err(Error::WifiOff),
                 Ok(Link::Connecting) => return Err(Error::Connecting),
                 Ok(Link::Connected) => {}
-                Err(e) => log::warn!("online: reading Wi-Fi state: {e:#}"),
+                Err(_) => return Err(Error::NoConnection),
             }
-            return Ok(None);
-        };
-        let hold = keeper.hold("an online lookup");
+            return Ok(hold);
+        }
+        let Some(hold) = hold else { return Err(Error::NoConnection) };
         let deadline = Instant::now() + self.wifi_wait;
         loop {
-            if !job.is_current() {
+            if !job.is_current() || hold.cancelled() {
                 return Err(Error::Obsolete);
             }
             let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(500));
             match hold.wait_connected(slice) {
                 Ok(()) => return Ok(Some(hold)),
+                Err(wifi::Wait::Cancelled) => return Err(Error::Cancelled),
                 Err(wifi::Wait::Failed) => return Err(Error::NoConnection),
                 Err(wifi::Wait::TimedOut) if Instant::now() >= deadline => return Err(Error::NoConnection),
                 Err(wifi::Wait::TimedOut) if !job.is_current() => return Err(Error::Obsolete),
@@ -236,7 +246,14 @@ impl Service {
     fn submit(self: &Arc<Self>, job: Job) {
         let mut queue = lock(&self.queue);
         // Each worker waits for one request at most, so this stays short.
-        queue.waiting.retain(Job::is_current);
+        queue.waiting.retain(|job| {
+            if job.is_current() {
+                true
+            } else {
+                job.finish(Err(Error::Obsolete));
+                false
+            }
+        });
         queue.waiting.push_back(job);
         if queue.threads == MAX_THREADS {
             return;
@@ -262,7 +279,14 @@ impl Service {
         loop {
             let job = {
                 let mut queue = lock(&self.queue);
-                queue.waiting.retain(Job::is_current);
+                queue.waiting.retain(|job| {
+                    if job.is_current() {
+                        true
+                    } else {
+                        job.finish(Err(Error::Obsolete));
+                        false
+                    }
+                });
                 let Some(job) = queue.waiting.pop_front() else {
                     // Under the same lock, so a new job sees a free thread.
                     queue.threads -= 1;
@@ -290,14 +314,15 @@ impl Service {
             translate::check(text, source.as_deref(), target)?;
         }
         // Kept until the answer is in.
-        let _hold = self.reach(job)?;
+        let hold = self.reach(job)?;
+        let current = || job.is_current() && !hold.as_ref().is_some_and(Hold::cancelled);
         // Reading the link takes a moment on the Kindle.
-        if !job.is_current() {
+        if !current() {
             return Err(Error::Obsolete);
         }
         match &job.request {
             Request::Wikipedia { edition, query } => {
-                self.wikipedia(*edition, |w| w.lookup(query, &|| job.is_current())).map(Answer::Found)
+                self.wikipedia(*edition, |w| w.lookup(query, &current)).map(Answer::Found)
             }
             Request::Article { edition, title } => self.wikipedia(*edition, |w| w.article(title)).map(Answer::Article),
             Request::Translate { text, source, target, provider, api_key } => {
@@ -354,13 +379,21 @@ impl Worker {
     /// grow.
     pub fn request(&self, request: Request) -> u64 {
         let id = self.advance();
-        self.service.submit(Job { id, request, mailbox: self.mailbox.clone() });
+        let network = self.service.wifi.as_ref().map(|keeper| (keeper.clone(), keeper.generation()));
+        self.service.submit(Job { id, request, mailbox: self.mailbox.clone(), network });
         id
     }
 
     /// The newest request's reply, once.
     pub fn receive(&self) -> Option<Reply> {
-        lock(&self.mailbox.inner).reply.take()
+        let (mut reply, generation) = lock(&self.mailbox.inner).reply.take()?;
+        if generation
+            .zip(self.service.wifi.as_ref())
+            .is_some_and(|(generation, keeper)| generation != keeper.generation())
+        {
+            reply.result = Err(Error::Cancelled);
+        }
+        Some(reply)
     }
 
     /// Drops whatever was asked for.
@@ -397,7 +430,18 @@ impl Service {
 
     /// Like `for_test`, in Automatic mode on `wifi`, waiting up to `wait`.
     pub(crate) fn for_test_auto(base: &str, total: Duration, wifi: Arc<Keeper>, wait: Duration) -> Arc<Self> {
-        let service = Arc::into_inner(Self::for_test(base, total, Box::new(|| Ok(Link::Off)))).unwrap();
+        let read = wifi.clone();
+        let service = Arc::into_inner(Self::for_test(
+            base,
+            total,
+            Box::new(move || match read.confirmed_enabled() {
+                Some(false) => Ok(Link::Off),
+                Some(true) if read.snapshot().joined == Some(true) => Ok(Link::Connected),
+                Some(true) => Ok(Link::Connecting),
+                None => Err(anyhow::anyhow!("Unknown radio state")),
+            }),
+        ))
+        .unwrap();
         Arc::new(Self { wifi: Some(wifi), wifi_wait: wait, ..service })
     }
 

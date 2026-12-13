@@ -207,7 +207,7 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
 fn dark_palette_keeps_contrast_and_pending_reversal_owned_by_native_controls() {
     let (base, mut d) = drawer(net(Some(true), false));
     d.dark = true;
-    d.chosen = vec![Tile::Wifi, Tile::DarkMode, Tile::Orientation];
+    d.chosen = vec![Tile::Transfer, Tile::DarkMode, Tile::Orientation];
     d.place(&base);
     let t = base.with_reference(ReferenceViewport::new(d.screen));
     let mut canvas = Canvas::new(d.screen.w as u32, d.screen.h as u32);

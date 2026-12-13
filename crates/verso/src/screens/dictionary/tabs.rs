@@ -1,13 +1,13 @@
 //! The lookup card's tabs, and what the online ones asked for the word shown.
 //! A tab asks when it's first shown, never before, and keeps its reply until
-//! the word changes; everything goes when the card does. While an online tab
-//! shows, it holds Wi-Fi (Automatic mode).
+//! the word changes; everything goes when the card does. Only the request
+//! service owns network demand; showing a tab or cached reply never holds Wi-Fi.
 use super::{content::plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
     geom::Rect,
     gfx::StyledBlock,
     online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
-    platform::{Waker, wifi::Hold},
+    platform::Waker,
     ui::{
         gesture::Gesture,
         theme::{INK2, Theme},
@@ -115,15 +115,13 @@ pub struct Tabs {
     wikipedia: Worker,
     translate: Worker,
     replies: Replies,
-    /// Held while an online tab shows.
-    hold: Option<Hold>,
     /// "Connecting to Wi-Fi…" was last shown for a request that waits.
     connecting: bool,
 }
 
 impl Tabs {
     pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages) -> Self {
-        let mut tabs = Self {
+        Self {
             current,
             areas: [Rect::default(); 3],
             presses: std::array::from_fn(|_| Press::default()),
@@ -132,21 +130,7 @@ impl Tabs {
             wikipedia: Worker::new(service.clone(), waker.clone()),
             translate: Worker::new(service.clone(), waker),
             replies: Replies::default(),
-            hold: None,
             connecting: false,
-        };
-        tabs.hold_wifi();
-        tabs
-    }
-
-    /// Holds Wi-Fi while an online tab shows, so it's on for the request and
-    /// stays on while the answer is read.
-    fn hold_wifi(&mut self) {
-        let online = self.current != Tab::Dictionary;
-        if online && self.hold.is_none() {
-            self.hold = self.service.hold_wifi("the lookup card");
-        } else if !online {
-            self.hold = None;
         }
     }
 
@@ -186,7 +170,6 @@ impl Tabs {
         if tab == Tab::Dictionary {
             self.replies = self.take_replies();
         }
-        self.hold_wifi();
     }
 
     /// Places the row (empty while it's hidden) for a query.

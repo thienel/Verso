@@ -1246,6 +1246,12 @@ impl App {
 
     pub fn on_wake(&mut self) {
         self.asleep = false;
+        if let Some(services) = &self.services {
+            services.wifi.resume();
+            if let Some(net) = &self.net {
+                net.probe();
+            }
+        }
         let now = Instant::now();
         for s in &mut self.stack {
             s.on_wake(now);
@@ -1263,7 +1269,10 @@ impl App {
         // Sleep turned Wi-Fi off and its holds stopped counting; a running SSH
         // server holds it again, so the Kindle can still be reached.
         if let Some(services) = &self.services {
-            services.wifi.keep(crate::platform::ssh::SSH_HOLD, services.net.ssh_status().running);
+            let ssh = services.net.ssh_status();
+            if ssh.known {
+                services.wifi.keep(crate::platform::ssh::SSH_HOLD, ssh.running);
+            }
         }
         self.refresh_all(RefreshMode::Full);
         // Use a bounded cleanup on every wake; firmware hibernation detection is

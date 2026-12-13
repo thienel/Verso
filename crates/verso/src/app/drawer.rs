@@ -220,6 +220,12 @@ impl App {
                 }
                 self.close_drawer();
             }
+            DrawerEvent::Wifi(on) => {
+                if let Some(net) = &mut self.net {
+                    net.set_connection(top_drawer::Connection::Wifi, on, String::new());
+                }
+                self.sync_drawer();
+            }
             DrawerEvent::Bluetooth(on) => {
                 if let Some(net) = &mut self.net {
                     net.set_connection(top_drawer::Connection::Bluetooth, on, String::new());
@@ -703,7 +709,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn drawer_actions_refresh_lock_orientation_restore_settings_and_defer_direct_wifi() {
+    fn drawer_actions_refresh_lock_orientation_restore_settings_and_switch_direct_wifi() {
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);
         tap(&mut d.app, Point::new(300, 600));
@@ -714,17 +720,18 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_none());
         assert_eq!(d.app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
-        // A configured individual Wi-Fi remains distinct, but cannot dispatch
-        // the incumbent manual-hold implementation under a direct radio label.
+        // A configured individual Wi-Fi emits direct radio intent through the
+        // shared worker, without rewriting the Automatic preference.
         d.store.update_settings(|s| s.drawer_tiles = vec![Tile::Wifi, Tile::Orientation, Tile::Refresh]).unwrap();
         tap(&mut d.app, Point::new(300, 600));
         settle(&mut d.app);
         let p = tile(&d.app, Tile::Wifi);
-        let before = d.app.drawer.as_ref().unwrap().net().wifi;
+        let automatic = d.store.settings().wifi_auto;
         tap(&mut d.app, p);
         settle(&mut d.app);
-        assert!(d.ops.calls().is_empty());
-        assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi, before);
+        assert_eq!(d.ops.calls(), ["wifi true"]);
+        assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi, Some(true));
+        assert_eq!(d.store.settings().wifi_auto, automatic);
         assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi_pending, None);
         // Orientation opens the rotation panel; an arrow saves the choice
         // and asks for the turn. ▲ only closes the drawer.
@@ -775,7 +782,7 @@ pub(super) mod tests {
         // The drawer shows the saved tiles, in their order.
         settings.drawer_tiles = vec![Tile::Refresh, Tile::Ssh, Tile::Settings];
         // A preceding eligible feature establishes actual radio On.
-        d.app.services.as_ref().unwrap().wifi.set_manual(true);
+        d.app.services.as_ref().unwrap().wifi.turn_on();
         settle(&mut d.app);
         d.store.save_settings(&settings).unwrap();
         *d.ops.calls.lock().unwrap() = Vec::new();

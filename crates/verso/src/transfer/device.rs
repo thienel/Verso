@@ -76,7 +76,11 @@ impl Device {
             device(store.root(), store.wifi())
         }
         #[cfg(not(any(feature = "kindle", feature = "kobo")))]
-        simulator(store.root(), &std::env::var("VERSO_SIM_TRANSFER").unwrap_or_default())
+        {
+            let mut device = simulator(store.root(), &std::env::var("VERSO_SIM_TRANSFER").unwrap_or_default());
+            device.wifi = store.wifi();
+            device
+        }
     }
 }
 

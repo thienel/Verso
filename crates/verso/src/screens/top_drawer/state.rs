@@ -141,6 +141,7 @@ impl TopDrawer {
         let clock = Rect::new(s.center().x - t.px(18.), s.y, t.px(36.), s.h);
         serde_json::json!({"rect":rect(self.rect()),"parent":rect(self.layout.panel),
             "child":if self.rotation_open { "orientation" } else if self.connections_open { "connections" } else { "none" },
+            "wifi_radio":self.net.wifi,"wifi_joined":self.net.wifi_joined,"wifi_auto":self.net.wifi_auto,"wifi_operation":self.net.wifi_operation,
             "quick_controls":self.quick_controls,"home":self.back.as_ref().map(|b|rect(b.rect())),"settings":rect(self.settings.rect()),
             "clock":{"rect":rect(clock),"value":self.clock},"battery_rect":rect(Rect::new(clock.right()+t.px(5.),s.y+t.px(15.),t.px(22.),t.px(14.))),
             "handle":rect(self.layout.handle),"sliders":self.layout.sliders.iter().map(|r|rect(*r)).collect::<Vec<_>>(),
@@ -286,6 +287,9 @@ impl TopDrawer {
         let mut rows = Vec::new();
         let mut text = crate::gfx::TextRenderer::new();
         for connection in Connection::ALL {
+            if connection == Connection::Bluetooth && !self.bluetooth_seen {
+                continue;
+            }
             let view = self.net.connection(connection);
             let style = t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5);
             let text_width = t.px_f32(width - 32. - 78.);

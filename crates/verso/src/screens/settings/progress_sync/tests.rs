@@ -345,3 +345,29 @@ fn sync_options_disabled_states_and_search() {
     assert!(rows("turn wifi on to sync").contains(&(PageId::ProgressSyncOptions, Some("wifi"))));
     assert!(rows("send while reading").contains(&(PageId::ProgressSyncOptions, Some("send_every"))));
 }
+
+#[test]
+fn production_sync_actions_are_truthfully_gated_without_creating_a_service() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::at(root.path().join("data"));
+    store
+        .update_settings(|settings| {
+            settings.progress_sync = Config {
+                on: true,
+                address: "https://synthetic.invalid".into(),
+                username: "synthetic-reader".into(),
+                key: "synthetic-key".into(),
+                ..Config::default()
+            }
+        })
+        .unwrap();
+    let original = store.settings().progress_sync;
+    let (_, _, page) = page(&store);
+    let (_, _, server) = server_page(&store);
+    assert!(!page.page.sync_now.enabled);
+    assert!(!server.page.test.enabled);
+    assert_eq!(note(&page, "actions").as_deref(), Some(UNAVAILABLE_REASON));
+    assert_eq!(note(&server, "test").as_deref(), Some(UNAVAILABLE_REASON));
+    assert!(store.sync_started().is_none(), "Settings presentation cannot create demand or worker");
+    assert_eq!(store.settings().progress_sync, original);
+}

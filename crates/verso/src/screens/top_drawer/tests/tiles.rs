@@ -70,11 +70,13 @@ fn deferred_service_widgets_do_not_dispatch_existing_incompatible_lifecycles() {
     let (t, mut d) = drawer(net(Some(true), false));
     d.chosen = vec![Tile::Wifi, Tile::Transfer, Tile::Sync];
     d = d.with_sync(&t, true);
-    for tile in [Tile::Wifi, Tile::Transfer, Tile::Sync] {
+    for tile in [Tile::Transfer, Tile::Sync] {
         assert_eq!(d.tile_view(tile).0, TileState::Unavailable);
         assert_eq!(tap_tile(&mut d, tile), None);
     }
-    assert_eq!(d.tile_view(Tile::Wifi).3, "Unavailable");
+    assert_eq!(d.tile_view(Tile::Wifi).0, TileState::On);
+    assert!(d.tile_view(Tile::Wifi).3.is_empty());
+    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(false)));
     assert_eq!(d.tile_view(Tile::Transfer).3, "Unavailable");
 }
 
@@ -99,9 +101,9 @@ fn grouped_and_individual_services_share_confirmed_pending_and_action_guards() {
     let at = toggle.hit_rect().center();
     assert_eq!(tap(&mut d, at), Some(DrawerEvent::Bluetooth(true)));
     let (_, _, toggle) = d.connections.rows.iter().find(|(c, _, _)| *c == Connection::Wifi).unwrap();
-    assert!(!toggle.enabled);
+    assert!(toggle.enabled);
     let at = toggle.hit_rect().center();
-    assert_eq!(tap(&mut d, at), None);
+    assert_eq!(tap(&mut d, at), Some(DrawerEvent::Wifi(false)));
 }
 
 #[test]

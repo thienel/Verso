@@ -19,7 +19,7 @@ use crate::ui::widgets::{Button, ButtonKind, TextField};
 use super::super::input_panel::{InputPanel, PanelEvent};
 use super::super::model::{Page, Row, RowEvent, RowId, Section};
 use super::super::{Env, PageId, save};
-use super::{Asking, PRESET_NAMES, PRESETS, index, preset_name};
+use super::{Asking, PRESET_NAMES, PRESETS, UNAVAILABLE_REASON, index, preset_name, transport_available};
 
 /// Under an `http://` address.
 pub(in crate::screens::settings) const HTTP_WARNING: &str =
@@ -151,7 +151,9 @@ impl SyncServerPage {
 
     /// The login is complete and no test is on its way.
     fn can_test(&self) -> bool {
-        self.env.store.settings().progress_sync.has_login() && self.asking.id.is_none()
+        transport_available(&self.env.store)
+            && self.env.store.settings().progress_sync.has_login()
+            && self.asking.id.is_none()
     }
 
     #[cfg(test)]
@@ -189,12 +191,16 @@ impl Page for SyncServerPage {
             }
         }
         rows.push(Row::custom("login", "Username and password").keywords(&["login", "account", "user name"]));
-        let note = match (self.asking.id, &self.tested) {
-            (Some(_), _) => "Testing the connection…".to_owned(),
-            (None, Some(Ok(()))) => "Connected: the address and login work.".to_owned(),
-            (None, Some(Err(SyncError::Network(_)))) => "Couldn't reach the server.".to_owned(),
-            (None, Some(Err(e))) => format!("{e}."),
-            (None, None) => "Checks the address and login without syncing.".to_owned(),
+        let note = if !transport_available(&self.env.store) {
+            UNAVAILABLE_REASON.to_owned()
+        } else {
+            match (self.asking.id, &self.tested) {
+                (Some(_), _) => "Testing the connection…".to_owned(),
+                (None, Some(Ok(()))) => "Connected: the address and login work.".to_owned(),
+                (None, Some(Err(SyncError::Network(_)))) => "Couldn't reach the server.".to_owned(),
+                (None, Some(Err(e))) => format!("{e}."),
+                (None, None) => "Checks the address and login without syncing.".to_owned(),
+            }
         };
         rows.push(Row::custom("test", "Test connection").keywords(&["check", "login"]).note(note));
         // Two sections, so the login and the test start the second column

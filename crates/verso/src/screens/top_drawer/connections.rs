@@ -1,7 +1,6 @@
 //! One truthful presentation/action projection for Connections and individual
-//! network widgets. Direct Wi-Fi is deliberately unavailable until I4.9 owns
-//! dependency cancellation and the confirmed radio lifecycle; the historical
-//! manual hold must never be dispatched under the redesigned On/Off control.
+//! network widgets and Settings. Actual hardware confirmation is separate
+//! from radio intent, policy, network association and request identity.
 
 use super::{DrawerEvent, Icon, NetState, ssh};
 
@@ -54,17 +53,23 @@ impl NetState {
                 } else if self.wifi_pending == Some(false) {
                     "Turning off…"
                 } else if self.wifi.is_none() {
-                    if self.probing { "Unknown · checking…" } else { "Unknown · radio control unavailable" }
+                    if self.probing {
+                        "Unknown · checking…"
+                    } else {
+                        self.wifi_failure.unwrap_or("Unknown · radio reading failed")
+                    }
                 } else {
-                    "Direct Wi-Fi control unavailable"
+                    self.wifi_failure.unwrap_or_default()
                 }
                 .into(),
-                enabled: false,
-                unavailable: self.wifi_pending.is_none() && self.wifi.is_some(),
+                enabled: self.wifi_pending.is_none() && self.wifi.is_some(),
+                unavailable: false,
             },
             Connection::Bluetooth => {
                 let detail = match self.bluetooth_pending {
-                    Some(false) => "Turning off… Tap to keep on.",
+                    Some(false) if self.bluetooth_reversible => "Turning off… Tap to keep on.",
+                    Some(false) => "Turning off…",
+                    Some(true) if self.bluetooth_restoring => "Restoring Bluetooth…",
                     Some(true) => "Turning on…",
                     None if self.bluetooth.is_none() && self.probing => "Unknown · checking…",
                     None if self.bluetooth.is_none() => "Unknown",
@@ -74,7 +79,7 @@ impl NetState {
                     confirmed: self.bluetooth,
                     pending: self.bluetooth_pending,
                     detail: detail.into(),
-                    enabled: self.bluetooth_pending == Some(false)
+                    enabled: (self.bluetooth_pending == Some(false) && self.bluetooth_reversible)
                         || (self.bluetooth_pending.is_none() && self.bluetooth.is_some()),
                     unavailable: false,
                 }
@@ -83,6 +88,7 @@ impl NetState {
                 let detail = match self.ssh_pending {
                     Some(true) => "Starting…".into(),
                     Some(false) => "Stopping…".into(),
+                    None if !self.ssh.known => "Unknown · SSH process ownership".into(),
                     None if self.ssh.running => self
                         .ssh
                         .hostname
@@ -91,15 +97,18 @@ impl NetState {
                         .or_else(|| self.ssh.address.as_ref().map(|address| format!("{address}:{}", ssh::PORT)))
                         .unwrap_or_default(),
                     None if self.ssh.unavailable.is_some() => self.ssh.unavailable.unwrap_or_default().into(),
-                    None if self.wifi != Some(true) => "Requires confirmed Wi-Fi".into(),
+                    None if self.wifi != Some(true) && !self.wifi_auto => "Requires joined Wi-Fi".into(),
                     None => String::new(),
                 };
-                let unavailable = !self.ssh.running && (self.ssh.unavailable.is_some() || self.wifi != Some(true));
+                let unavailable = self.ssh.known
+                    && !self.ssh.running
+                    && (self.ssh.unavailable.is_some() || (self.wifi != Some(true) && !self.wifi_auto));
                 ConnectionView {
-                    confirmed: Some(self.ssh.running),
+                    confirmed: self.ssh.known.then_some(self.ssh.running),
                     pending: self.ssh_pending,
                     detail,
                     enabled: self.ssh_pending.is_none()
+                        && self.ssh.known
                         && (self.ssh.running || (!unavailable && self.wifi_pending.is_none())),
                     unavailable,
                 }
@@ -115,7 +124,7 @@ impl NetState {
             return None;
         }
         match connection {
-            Connection::Wifi => None,
+            Connection::Wifi => Some(DrawerEvent::Wifi(!self.wifi?)),
             Connection::Bluetooth => {
                 Some(DrawerEvent::Bluetooth(self.bluetooth_pending == Some(false) || !self.bluetooth?))
             }
@@ -135,7 +144,11 @@ mod tests {
             probing: false,
             wifi_pending: None,
             wifi_auto: true,
-            wifi_manual: false,
+            wifi_operation: 0,
+            wifi_failure: None,
+            wifi_joined: None,
+            bluetooth_reversible: true,
+            bluetooth_restoring: false,
             bluetooth: Some(true),
             bluetooth_pending: None,
             ssh: status(false, true),
@@ -147,8 +160,8 @@ mod tests {
     #[test]
     fn direct_wifi_never_dispatches_historical_manual_hold_or_invents_unknown_off() {
         let mut state = state();
-        assert_eq!(state.connection_action(Connection::Wifi), None);
-        assert!(state.connection(Connection::Wifi).unavailable);
+        assert_eq!(state.connection_action(Connection::Wifi), Some(DrawerEvent::Wifi(false)));
+        assert!(!state.connection(Connection::Wifi).unavailable);
         state.wifi = None;
         state.probing = true;
         let view = state.connection(Connection::Wifi);
@@ -164,6 +177,10 @@ mod tests {
         let view = state.connection(Connection::Bluetooth);
         assert_eq!((view.confirmed, view.pending, view.enabled), (Some(true), Some(false), true));
         assert_eq!(state.connection_action(Connection::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
+        state.bluetooth_reversible = false;
+        assert_eq!(state.connection_action(Connection::Bluetooth), None);
+        assert_eq!(state.connection(Connection::Bluetooth).detail, "Turning off…");
+        state.bluetooth_reversible = true;
         state.bluetooth_pending = Some(true);
         assert_eq!(state.connection_action(Connection::Bluetooth), None);
         state.bluetooth_pending = None;
@@ -177,6 +194,12 @@ mod tests {
         let mut state = state();
         assert_eq!(state.connection_action(Connection::Ssh), Some(DrawerEvent::Ssh(true)));
         state.wifi = None;
+        assert_eq!(
+            state.connection_action(Connection::Ssh),
+            Some(DrawerEvent::Ssh(true)),
+            "Automatic may establish joined Wi-Fi for a new request"
+        );
+        state.wifi_auto = false;
         assert_eq!(state.connection_action(Connection::Ssh), None);
         state.ssh.running = true;
         state.ssh.unavailable = Some("SSH binary unavailable");

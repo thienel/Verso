@@ -979,3 +979,44 @@ fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all
         assert!(t.state().pending.is_empty(), "dropped from pending for {preset:?}");
     }
 }
+
+#[test]
+fn production_transport_gate_preserves_imported_preferences_and_rejects_every_trigger() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::at(root.path().join("data"));
+    store
+        .update_settings(|settings| {
+            settings.progress_sync = Config {
+                on: true,
+                address: "https://synthetic.invalid".into(),
+                username: "synthetic-reader".into(),
+                key: "synthetic-key".into(),
+                ..Config::default()
+            }
+        })
+        .unwrap();
+    let original = store.settings().progress_sync;
+    let wifi = Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(false), true));
+    let service = Service::new(store.clone(), wifi.clone());
+    assert!(!service.available());
+    for trigger in [
+        Trigger::Open,
+        Trigger::Wake,
+        Trigger::Close,
+        Trigger::Sleep,
+        Trigger::Reading,
+        Trigger::Joined,
+        Trigger::Retry,
+        Trigger::SyncNow,
+    ] {
+        assert!(!service.send(Job::Flush { trigger, battery: None }));
+    }
+    for ask in [Ask::SyncNow, Ask::Check] {
+        let id = service.ask(Asker::Settings, ask);
+        assert_eq!(service.answer(id), Some(Err(SyncError::Network(UNAVAILABLE_REASON.into()))));
+    }
+    service.wait_idle();
+    assert_eq!(store.settings().progress_sync, original);
+    assert!(!State::path(&store.root()).exists(), "no pending/backfill record may be rewritten");
+    assert!(!wifi.held());
+}

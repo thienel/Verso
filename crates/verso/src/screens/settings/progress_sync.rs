@@ -12,8 +12,8 @@ use std::time::Instant;
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
 use crate::screens::{Action, EventCx};
-use crate::store::Settings;
-use crate::sync::service::{Ask, Asker, Status};
+use crate::store::{Settings, Store};
+use crate::sync::service::{Ask, Asker, Status, UNAVAILABLE_REASON};
 use crate::sync::{Config, Direction, Preset};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
@@ -37,6 +37,11 @@ const PRESET_NAMES: [&str; 3] = ["BookOrbit", "KOReader", "Other"];
 
 /// Under the Sync row while Off.
 const OFF_NOTE: &str = "Pick up where you left off on a phone, a web reader or another e-reader, through a BookOrbit or KOReader sync server.";
+
+/// Capability inspection never creates a service or network demand.
+fn transport_available(store: &Store) -> bool {
+    store.sync_started().is_some_and(|service| service.available())
+}
 
 fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
     all.iter().position(|v| v == value).unwrap_or(0)
@@ -164,7 +169,9 @@ impl ProgressSyncPage {
 
     /// The login is complete and nothing is on its way.
     fn can_sync(&self) -> bool {
-        self.env.store.settings().progress_sync.has_login() && self.asking.id.is_none()
+        transport_available(&self.env.store)
+            && self.env.store.settings().progress_sync.has_login()
+            && self.asking.id.is_none()
     }
 }
 
@@ -180,7 +187,11 @@ impl Page for ProgressSyncPage {
             .search("Progress sync")
             .keywords(&["sync", "position", "bookorbit", "koreader", "server"]);
         if !sync.on {
-            return vec![Section::new(vec![sync_row.note(OFF_NOTE)])];
+            return vec![Section::new(vec![sync_row.note(if transport_available(&self.env.store) {
+                OFF_NOTE
+            } else {
+                UNAVAILABLE_REASON
+            })])];
         }
         let direction = |id: RowId, label: &str, value: Direction| {
             Row::choice(id, label, DIRECTION_NAMES.to_vec(), Some(index(&DIRECTIONS, &value)))
@@ -198,9 +209,13 @@ impl Page for ProgressSyncPage {
         let shown = status.as_ref().and_then(Option::as_ref).filter(|s| !waits_for_login(s, sync));
         self.shown_at.set(shown.and_then(|s| s.last_for(sync)).map(|(at, _)| *at));
         self.schedule_relabel();
-        let note = match status {
-            None => "Syncing…".to_owned(),
-            Some(status) => status_note(status.as_ref(), sync, unix_now()),
+        let note = if !transport_available(&self.env.store) {
+            UNAVAILABLE_REASON.to_owned()
+        } else {
+            match status {
+                None => "Syncing…".to_owned(),
+                Some(status) => status_note(status.as_ref(), sync, unix_now()),
+            }
         };
         let actions = Row::custom("actions", "Sync now").keywords(&["check", "send"]).note(note);
         vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, options, actions])]

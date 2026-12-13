@@ -51,6 +51,10 @@
 //!   answered whatever the settings (Off answers an error). At most [`MAX_REPLIES`]
 //!   wait to be taken: older ones nobody took are dropped.
 //!
+//! Production transport is gated until atomic profile, historical-upload consent
+//! and account isolation are implemented. Raw preferences and local records are
+//! retained; injected owners remain available for deterministic legacy regression.
+//!
 //! The address, username and key never go into the log.
 use super::state::State;
 use super::{Config, Key, Local, Login, Preset, Remote, Seen, Server, SyncError, WifiRule, fresh, may_push};
@@ -74,6 +78,10 @@ pub const SLEEP_SEND: Duration = Duration::from_secs(3);
 const MAX_REPLIES: usize = 8;
 /// How many completed books `flush` batches before writing `sync-state.json`.
 const SAVE_BATCH: usize = 10;
+
+/// No legacy transport may bypass the approved consent/account-isolation gates.
+pub const UNAVAILABLE_REASON: &str =
+    "Progress sync is unavailable until account isolation and upload consent are supported.";
 
 /// Why a job runs. [`Reach`] decides from it whether a request may go out
 /// and whether it may hold Wi-Fi on for it.
@@ -235,6 +243,7 @@ struct Shared {
 
 /// The handle in `Store`. Dropping it ends the thread after its job.
 pub struct Service {
+    available: bool,
     jobs: Mutex<Option<mpsc::Sender<Message>>>,
     shared: Arc<Mutex<Shared>>,
 }
@@ -251,7 +260,13 @@ impl Service {
         let books = store.clone();
         let library = store.clone();
         let hooks = Hooks {
-            config: Box::new(move || store.settings().progress_sync),
+            config: Box::new(move || {
+                let mut config = store.settings().progress_sync;
+                // Preserve persisted values; the legacy worker must never dispatch
+                // production requests or backfill historical positions in this batch.
+                config.on = false;
+                config
+            }),
             server: Box::new(|config, device_id, total| {
                 Box::new(match total {
                     Some(total) => super::kosync::Kosync::bounded(config, device_id, total),
@@ -264,7 +279,9 @@ impl Service {
             seen: Box::new(move |id| books.book(id).sync_seen),
             opened_books: Box::new(move || opened_books(&library)),
         };
-        Arc::new(Self::with(path, hooks))
+        let mut service = Self::with(path, hooks);
+        service.available = false;
+        Arc::new(service)
     }
 
     pub(crate) fn with(path: PathBuf, hooks: Hooks) -> Self {
@@ -293,12 +310,17 @@ impl Service {
                 None
             }
         };
-        Self { jobs: Mutex::new(jobs), shared }
+        Self { available: true, jobs: Mutex::new(jobs), shared }
     }
 
-    /// Sends `job`; false when the thread isn't running.
+    /// Whether this owner may dispatch network work. Production remains gated.
+    pub fn available(&self) -> bool {
+        self.available
+    }
+
+    /// Sends `job`; false when capability-gated or the thread isn't running.
     pub fn send(&self, job: Job) -> bool {
-        lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(job)).is_ok())
+        self.available && lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(job)).is_ok())
     }
 
     /// Called when a reply is ready to take.
@@ -335,7 +357,9 @@ impl Service {
             Ask::Check => self.send(Job::Check { id }),
         };
         if !sent {
-            let error = SyncError::Network("progress sync didn't start".into());
+            let error = SyncError::Network(
+                if self.available { "progress sync didn't start" } else { UNAVAILABLE_REASON }.into(),
+            );
             answer(&self.shared, Reply::Answered { id, result: Err(error) });
         }
         id

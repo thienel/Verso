@@ -365,6 +365,25 @@ pub(super) fn editorial(
                 p.note = Rect::new(0, h + t.px(4.), area.w, note_h);
                 h += note_h + t.px(12.);
             }
+            if row.service_icon.is_some() {
+                let label_w = area.w - t.px(78.);
+                let note_style = t.text(crate::ui::theme::TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5);
+                let label_style = t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.));
+                let label_h = text.measure(&row.label, label_style, Some(label_w as f32)).1.ceil() as i32;
+                let note_h = row
+                    .note
+                    .as_ref()
+                    .map_or(0, |note| text.measure(note, note_style, Some(label_w as f32)).1.ceil() as i32);
+                h = t.px(44.).max(label_h + note_h + t.px(12.));
+                p.control = Rect::new(area.w - t.px(44.), (h - t.px(44.)) / 2, t.px(44.), t.px(44.));
+                p.label = Rect::new(
+                    t.px(26.),
+                    if note_h > 0 { t.px(4.) } else { 0 },
+                    label_w,
+                    if note_h > 0 { label_h + t.px(4.) } else { h },
+                );
+                p.note = Rect::new(t.px(26.), p.label.bottom(), label_w, note_h);
+            }
             if row.compact {
                 p.control.w = (text.width(&row.label, t.button).ceil() as i32 + t.px(32.)).min(area.w);
                 if p.note.h > 0 {
