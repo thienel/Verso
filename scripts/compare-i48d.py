@@ -18,7 +18,8 @@ m.sheet('B-resources-and-catalog.png','B. Resources, actual catalog and pack det
  ('72D / verified fixture metadata and effective language destination',d/'72D.png',f/'pack.png',360,480),
  ('Shared placement choice / native Fixed default, existing Boolean',d/'placement-picker.png',n/'placement-picker.png',360,480)],
  ['Runtime catalog/jobs remain gated; right catalog/pack images are verified native test-fixture renders.',
-  'Unframed inventory/placement reuse shared controls; reference is family context.'])
+  'Unframed inventory/placement reuse shared controls; reference is family context.'],
+ 'Canonical reference (left) / native owner evidence (right; fixture rows identified)')
 m.sheet('C-translation.png','C. Translation provider and credential presence',[
  ('73A / Google without saved key',d/'73A.png',n/'google-empty.png',360,480),
  ('73B / DeepL saved Free key, presence/tier only',d/'73B.png',n/'deepl-saved.png',480,360)],

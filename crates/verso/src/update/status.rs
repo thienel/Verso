@@ -52,6 +52,11 @@ pub fn file_size(bytes: u64) -> String {
 }
 
 impl Updates {
+    /// The incumbent configured source policy, independent of saved preferences.
+    pub fn available(&self) -> bool {
+        self.source.enabled
+    }
+
     pub fn status(&self) -> Status {
         let inner = self.lock();
         let installed = inner.installed.as_ref().and_then(Option::as_ref);

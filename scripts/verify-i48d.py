@@ -71,7 +71,9 @@ st=clone('system');h=run('system',state=st,screen='settings/help');assert any(x[
 assert not any(x['id']=='developer'for x in h['rows'])
 run('exit-confirmation',tap(row(h,'confirm_exit')),st,'settings/help');assert raw(st)['confirm_exit'] is True
 u=run('updates',state=st,screen='settings/updates');assert any(x['id']=='check'for x in u['rows']) and not any(x['id']=='go_back'for x in u['rows'])
-dl=run('downloads',tap(row(h,'downloads')),st,'settings/help');assert dl['screen']=='downloads' and dl['modules']==[] # production fork intentionally has NETWORK_UPDATES=false
+assert REPORT['source'].startswith(u['overlay']['build']), 'native build must match the committed source'
+assert not u['overlay']['service_available']
+dl=run('downloads',tap(row(h,'downloads')),st,'settings/help');assert dl['screen']=='downloads' and dl['modules']==[] and not dl['service_available'] and 'development' in dl['status'] # production fork intentionally has NETWORK_UPDATES=false
 returned=run('downloads-return',tap(row(h,'downloads'))+['--tap','996,66'],st,'settings/help');assert returned['id']=='help'
 # Settings from the retained Reader keeps actual anchor and returns through its drawer.
 st=clone('reader');book=['--book',str(LIB/'selection.epub'),'--settle']

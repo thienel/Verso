@@ -10,12 +10,12 @@ OUT.mkdir(parents=True,exist_ok=True)
 try: FONT=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial.ttf',15)
 except OSError: FONT=ImageFont.load_default()
 
-def sheet(name,title,rows,notes):
+def sheet(name,title,rows,notes,subtitle="Canonical reference (left) / production native binary (right)"):
     width=max(2*w+60 for _,_,_,w,_ in rows)
     height=70+sum(h+48 for _,_,_,_,h in rows)+len(notes)*23+20
     canvas=Image.new('RGB',(width,height),'#eeeeee'); draw=ImageDraw.Draw(canvas)
     draw.text((20,12),title,fill='black',font=FONT)
-    draw.text((20,35),'Canonical reference (left) / production native binary (right)',fill='#444444',font=FONT)
+    draw.text((20,35),subtitle,fill='#444444',font=FONT)
     y=65
     for label,left,right,w,h in rows:
         draw.text((20,y),label,fill='black',font=FONT);y+=25

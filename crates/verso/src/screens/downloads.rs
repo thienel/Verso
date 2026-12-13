@@ -117,6 +117,9 @@ impl DownloadsScreen {
         self.row_rects = vec![Rect::default(); self.rows.len()];
     }
     fn note_text(&self) -> String {
+        if !self.updates.available() {
+            return "Downloads are unavailable in this development build.".into();
+        }
         if self.status.checking {
             return "Checking for downloads…".into();
         }
@@ -226,7 +229,7 @@ impl Screen for DownloadsScreen {
         self.top.draw(&mut cx);
         shell::heading("Optional modules", self.modules_heading, &mut cx);
         shell::heading("Dictionaries", self.dictionaries_heading, &mut cx);
-        let fg = if self.status.checking { INK2 } else { INK };
+        let fg = if self.status.checking || !self.updates.available() { INK2 } else { INK };
         if self.check_press.is_down() {
             shell::mark(self.check_row, &mut cx);
         }
@@ -255,7 +258,7 @@ impl Screen for DownloadsScreen {
             }
             cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
         }
-        if self.rows.is_empty() {
+        if self.rows.is_empty() && self.updates.available() {
             cx.paragraph(
                 "No optional modules in the current catalog.",
                 t.body.gray(INK2),
@@ -319,7 +322,10 @@ impl Screen for DownloadsScreen {
         if self.top.on_gesture(&g) {
             return Action::Pop;
         }
-        if !self.status.checking && self.check_press.on_gesture(&g, self.check_row) == Some(PressEvent::Tap) {
+        if self.updates.available()
+            && !self.status.checking
+            && self.check_press.on_gesture(&g, self.check_row) == Some(PressEvent::Tap)
+        {
             self.updates.check_now(&self.waker);
             self.reload();
             return Action::None;
@@ -391,7 +397,7 @@ impl Screen for DownloadsScreen {
     }
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"screen":"downloads","check":shell::rect_json(self.check_row),"get_dictionaries":shell::rect_json(self.dict_row),"pagination":self.pages.capture(),"checking":self.status.checking,"status":self.note_text(),"modules":self.visible().map(|i|serde_json::json!({"id":self.rows[i].0.id,"name":module_name(&self.rows[i].0),"state":row_note(&self.rows[i].0,self.rows[i].1,&self.status),"row":shell::rect_json(self.row_rects[i]),"action":shell::rect_json(self.buttons[i].rect()),"compatible":self.rows[i].1!=ModuleState::UpdateFirst})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":"downloads","check":shell::rect_json(self.check_row),"get_dictionaries":shell::rect_json(self.dict_row),"pagination":self.pages.capture(),"checking":self.status.checking,"service_available":self.updates.available(),"status":self.note_text(),"modules":self.visible().map(|i|serde_json::json!({"id":self.rows[i].0.id,"name":module_name(&self.rows[i].0),"state":row_note(&self.rows[i].0,self.rows[i].1,&self.status),"row":shell::rect_json(self.row_rects[i]),"action":shell::rect_json(self.buttons[i].rect()),"compatible":self.rows[i].1!=ModuleState::UpdateFirst})).collect::<Vec<_>>()})
     }
 }
 
@@ -596,6 +602,8 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let (t, rect) = (Theme::for_dpi(300), Rect::new(0, 0, 1072, 1448));
         let mut screen = DownloadsScreen::new(&t, rect, store, Waker::new(|| {}));
+        assert!(!screen.updates.available());
+        assert!(screen.note_text().contains("development build"));
         let (mut toast, mut forced, mut needs_redraw) = (None, Vec::new(), false);
         let mut cx = EventCx {
             theme: &t,
