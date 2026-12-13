@@ -115,7 +115,7 @@ impl Page for WifiPage {
         let auto_note = if keeper.auto_available() {
             "Turns Wi-Fi on when something needs it and off 3 minutes later."
         } else {
-            "Starts the next time you open Verso."
+            "Unavailable with this launcher · saved preference retained."
         };
         let mut services = Vec::new();
         for (connection, id) in
@@ -136,17 +136,18 @@ impl Page for WifiPage {
             }
             services.push(row);
         }
+        let mut policy = vec![
+            Row::switch("wifi_auto", "Automatic Wi-Fi", self.env.store.settings().wifi_auto)
+                .note(auto_note)
+                .enabled(keeper.auto_available() && self.net.wifi_pending.is_none())
+                .keywords(&["wireless", "network"]),
+        ];
+        if !keeper.auto_available() {
+            policy.push(Row::text("wifi_auto_unavailable", auto_note));
+        }
         vec![
             Section::labelled("Radios & services", services),
-            Section::labelled(
-                "Wi-Fi policy",
-                vec![
-                    Row::switch("wifi_auto", "Automatic Wi-Fi", self.net.wifi_auto)
-                        .note(auto_note)
-                        .enabled(keeper.auto_available() && self.net.wifi_pending.is_none())
-                        .keywords(&["wireless", "network"]),
-                ],
-            ),
+            Section::labelled("Wi-Fi policy", policy),
             Section::labelled(
                 "Transfer",
                 vec![
@@ -168,7 +169,7 @@ impl Page for WifiPage {
                 self.env.net.set_connection(Connection::Bluetooth, on, String::new());
                 self.sync_net(cx.now);
             }
-            ("wifi_auto", RowEvent::Switch(on)) if !self.switching() => {
+            ("wifi_auto", RowEvent::Switch(on)) if !self.switching() && self.env.store.wifi().auto_available() => {
                 let store = &self.env.store;
                 if save(store, cx, "Automatic Wi-Fi", |s| s.wifi_auto = on) {
                     let keeper = store.wifi();
@@ -232,7 +233,8 @@ impl Page for WifiPage {
     fn capture_state(&self) -> serde_json::Value {
         let snapshot = self.env.store.wifi().snapshot();
         serde_json::json!({"wifi_radio":self.net.wifi,"wifi_joined":self.net.wifi_joined,
-            "wifi_auto":self.net.wifi_auto,"wifi_pending":self.net.wifi_pending,
+            "wifi_auto":self.net.wifi_auto,"saved_wifi_auto":self.env.store.settings().wifi_auto,
+            "automatic_available":self.env.store.wifi().auto_available(),"wifi_pending":self.net.wifi_pending,
             "wifi_operation":self.net.wifi_operation,"demands":snapshot.active_demands,
             "active_requests":snapshot.active_requests,"failure":self.net.wifi_failure,
             "services":Connection::ALL.iter().map(|connection| {
@@ -326,5 +328,61 @@ mod tests {
         settle(&mut page, &t, screen);
         assert!(!page.busy() && !page.page.net.ssh.running && page.page.net.ssh_pending.is_none());
         assert_eq!(ops.calls(), [format!("ssh start {hostname}"), "ssh stop".into()]);
+    }
+    #[test]
+    fn unsupported_launcher_shows_saved_automatic_preference_and_visible_reason_without_mutating_it() {
+        use super::super::model::Kind;
+        use crate::platform::wifi::{Keeper, tests::FakeRadio};
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = std::sync::Arc::new(Keeper::new(FakeRadio::new(true), true).without_auto());
+        let store = Store::at(dir.path().join("data")).with_wifi(keeper.clone());
+        store.save_settings(&store.settings()).unwrap();
+        let ops = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+        *ops.bluetooth.lock().unwrap() = Some(false);
+        let waker = crate::platform::Waker::new(|| {});
+        let net =
+            std::sync::Arc::new(crate::screens::top_drawer::DrawerWorker::new(ops, keeper.clone(), waker.clone()));
+        net.probe();
+        let probe_deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while net.busy() {
+            assert!(Instant::now() < probe_deadline);
+            std::thread::yield_now();
+        }
+        let connection_env = Env { store: store.clone(), waker, net, open_book: None };
+        let path = store.root().join("settings.json");
+        let before = std::fs::read(&path).unwrap();
+        assert!(store.settings().wifi_auto && !keeper.auto() && !keeper.auto_available());
+        for (w, h) in [(1080, 1440), (1440, 1080)] {
+            let theme = Theme::for_dpi(300);
+            let screen = Rect::new(0, 0, w, h);
+            let mut page = WifiPage::new(connection_env.clone()).opened();
+            let sections = page.sections();
+            let policy = &sections.iter().find(|section| section.label == Some("Wi-Fi policy")).unwrap().rows;
+            assert!(matches!(policy[0].kind, Kind::Switch { on: true }));
+            assert!(!policy[0].enabled);
+            assert!(matches!(policy[1].kind, Kind::Note));
+            assert_eq!(policy[1].note.as_deref(), Some("Unavailable with this launcher · saved preference retained."));
+            let mut toast = None;
+            let mut forced = vec![];
+            let mut redraw = false;
+            let mut swipe = None;
+            let mut cx = EventCx {
+                theme: &theme,
+                screen,
+                now: Instant::now(),
+                toast: &mut toast,
+                forced: &mut forced,
+                needs_redraw: &mut redraw,
+                swipe: &mut swipe,
+                battery: None,
+                dark: false,
+            };
+            page.on_row("wifi_auto", RowEvent::Switch(false), &mut cx);
+            let shown = SettingsPage::new(&theme, screen, store.clone(), page);
+            assert!(shown.fit_errors(&theme, screen).is_empty(), "complete native text metrics fit every page");
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        assert!(store.settings().wifi_auto && !keeper.auto());
+        assert_eq!(keeper.snapshot().active_demands, 0);
     }
 }
