@@ -267,25 +267,12 @@ fn holds_protected(layout: Layout, rel: &[String]) -> bool {
 }
 
 /// How many leading parts of `rel` decide its class by their spelling: the
-/// storage root's names (`verso`, `extensions`, `documents`, the system
-/// folders), the names in `extensions` and `documents`, and in `verso` the
-/// next two (`verso/data/settings.json`, `verso/data/covers`): developers may
-/// write app files, so `verso/data./settings.json` must not pass as one. On
-/// the Kobo, `.adds` and the next three (`.adds/verso/data/settings.json`,
-/// `.adds/kfmon/config/verso.ini`). Deeper names and names elsewhere don't
-/// change classes.
-fn spelling_checked(layout: Layout, rel: &[String]) -> usize {
-    let checked = match (layout, rel.first()) {
-        (Layout::Kindle, Some(first))
-            if first.eq_ignore_ascii_case("extensions") || first.eq_ignore_ascii_case("documents") =>
-        {
-            2
-        }
-        (Layout::Kindle, Some(first)) if first.eq_ignore_ascii_case("verso-redesign") => 3,
-        (Layout::Kobo, Some(first)) if first.eq_ignore_ascii_case(".adds") => 4,
-        _ => 1,
-    };
-    checked.min(rel.len())
+/// storage root and every descendant. Confidential recovery filenames can
+/// appear under custom data roots, so no path depth may bypass FAT alias checks.
+fn spelling_checked(_layout: Layout, rel: &[String]) -> usize {
+    // Confidential recovery basenames can occur at any depth/custom data root.
+    // Resolve every physical spelling before lexical/canonical classification.
+    rel.len()
 }
 
 /// Whether `name` in `dir` reaches an entry that `dir` (as `list` reads

@@ -735,7 +735,11 @@ fn other_fat_spellings_of_protected_folders_are_refused() {
     assert_eq!(env.post("rename", json!({ "path": "fonts", "name": "EXTENS~1" })).0, 409);
     assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "Verso Redesign.sh." })).0, 409);
     assert_eq!(env.post("rename", json!({ "path": "documents/notes.txt", "name": "VERSO~1.SH" })).0, 409);
-    assert_eq!(env.post("move", json!({ "path": "fonts/Old~1", "to": "" })).0, 200, "not there yet");
+    assert_eq!(
+        env.post("move", json!({ "path": "fonts/Old~1", "to": "" })).0,
+        400,
+        "unlisted source aliases are refused at every depth"
+    );
     for f in [
         "verso-redesign./data/settings.json",
         "EXTENS~1/verso-redesign/menu.json",
@@ -1142,13 +1146,12 @@ fn fork_scope_protects_stock_even_in_developer_mode_and_through_links() {
 
 #[test]
 fn raw_recovery_archive_is_confidential_in_every_transfer_mode() {
-    let env = Env::new();
     let bytes = br#"{"deepl_api_key":"synthetic-not-a-key","progress_sync":{"key":"synthetic-old-token"},"future_secret":"synthetic"}"#;
     let name = "settings.drawer-v1.original.json";
-    let path = env.root.join("verso-redesign/data").join(name);
-    fs::write(&path, bytes).unwrap();
     for developer in [false, true] {
-        env.store.update_settings(|s| s.developer = developer).unwrap();
+        let env = Env::with_developer(developer);
+        let path = env.root.join("verso-redesign/data").join(name);
+        fs::write(&path, bytes).unwrap();
         for suffix in ["", ".tmp", ".bad", ".backup"] {
             let leaf = format!("{name}{suffix}");
             fs::write(path.with_file_name(&leaf), bytes).unwrap();
@@ -1161,6 +1164,9 @@ fn raw_recovery_archive_is_confidential_in_every_transfer_mode() {
             assert_eq!(fs::read(path.with_file_name(leaf)).unwrap(), bytes);
         }
     }
+    let env = Env::with_developer(true);
+    let path = env.root.join("verso-redesign/data").join(name);
+    fs::write(&path, bytes).unwrap();
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&path, env.root.join("documents/innocent.json")).unwrap();
@@ -1172,4 +1178,15 @@ fn raw_recovery_archive_is_confidential_in_every_transfer_mode() {
             assert!(!classify(layout, &["custom-data".into(), name.into()]).visible(true));
         }
     }
+}
+
+#[test]
+fn deep_custom_archive_short_name_alias_is_refused_before_reading() {
+    let env = Env::with_listing(fat_listing);
+    let path = env.root.join("documents/custom/deep/SETTIN~1.JSO");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = b"synthetic-archive-content";
+    fs::write(&path, original).unwrap();
+    assert_eq!(env.req("GET", "/api/files/download?path=documents/custom/deep/SETTIN~1.JSO", b"").0, 400);
+    assert_eq!(fs::read(path).unwrap(), original);
 }
