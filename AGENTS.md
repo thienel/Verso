@@ -1,3 +1,18 @@
+## I4.8.C final verification — owner review pending
+
+Final application source **`2f6e942b`**: **1,865 workspace tests pass**, zero
+failures, six ignored, with canonical TMPDIR at default concurrency. All 63
+focused drawer checks, strict Clippy/fmt/diff, native desktop build and 57
+final-binary scenarios pass. Binary SHA-256:
+`29bd51b8fb0aa236e5b2188da4c89979e92373f68f4f0b6cc5996a04eabc989b`.
+Exactly four fresh comparison sheets and structured receipts are retained in the
+design workspace's I4.8.C execution record. The earlier working-source I5 Finished
+worker timeout at ending.rs:863 remains unresolved, alongside Reader grayscale,
+async position waker, intermittent Library rebuild and post-rename fsync outcome.
+All physical I6 gates remain open; simulator evidence is not hardware acceptance.
+B acceptance stays separate. C is **not owner-accepted**; D is unstarted.
+I4.9/I4.10 services remain deferred. No push, deployment or packaging. Stop for review.
+
 ## I4.8.C Adaptive Top Drawer — local implementation, owner review pending
 
 The shared native App drawer adopts frozen 25A/25B and 66A–67C with top portrait /
