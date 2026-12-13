@@ -138,6 +138,11 @@ fn management_edits_sets_languages_order_flags_and_resources_through_acknowledge
         ]
     );
     assert_eq!(s.list.rows[1].sub.as_deref(), Some("3 enabled · Fallback set"));
+    assert_eq!(
+        s.list.visible().find(|(i, _)| *i == 1).unwrap().1.h,
+        shell::theme(&t, screen).px(44.),
+        "ordinary two-line summaries keep canonical density"
+    );
     // Sets are primary; Word forms and placement are direct category destinations.
     row(&mut s, 2, &t);
     submit(&mut s, "English and Russian", &t);
@@ -265,10 +270,21 @@ fn compact_orientations_page_many_sets_and_keep_editor_controls_above_keyboard()
         store.save_dictionary_folders(&[]).unwrap();
         let mut s = Dictionaries::new(&t, screen, store, Waker::new(|| {}), None);
         wait(&mut s, &t);
+        let adapted = shell::theme(&t, screen);
+        let width = s.list_rect.w - adapted.px(24.);
+        let mut measuring = TextRenderer::new();
+        // A real bundled-font boundary: Regular fits one fewer line than Medium.
+        let threshold = (1..180)
+            .map(|n| "i".repeat(n))
+            .find(|name| {
+                measuring.measure(name, adapted.body, Some(width as f32)).1
+                    < measuring.measure(name, adapted.body.weight(crate::gfx::Weight::Medium), Some(width as f32)).1
+            })
+            .expect("Inter has a measurable Regular/Medium wrapping boundary");
         for i in 0..20 {
             s.sets.push(Set {
                 id: i.to_string(),
-                name: "A very long multilingual dictionary set name".repeat(3),
+                name: if i == 0 { threshold.clone() } else { "A very long multilingual dictionary set name".repeat(3) },
                 languages: vec!["en".into(), "ru".into()],
                 dictionaries: vec![],
             });
@@ -276,6 +292,41 @@ fn compact_orientations_page_many_sets_and_keep_editor_controls_above_keyboard()
         s.layout(&t);
         lay(&mut s, &t);
         assert!(s.pager.pages > 1);
+        for serif in [false, true] {
+            let mut text = TextRenderer::new();
+            if serif {
+                assert!(text.set_ui_font(Some((
+                    "Literata",
+                    &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf")
+                ))));
+            }
+            s.measure(&adapted, &mut text);
+            for page in 0..s.pager.pages {
+                s.list.page = page;
+                s.measure(&adapted, &mut text);
+                assert!(!s.fit_error);
+                for (i, rect) in s.list.visible() {
+                    if matches!(s.sets_rows().get(i), Some(SetsRow::Heading(_))) {
+                        continue;
+                    }
+                    let row = &s.list.rows[i];
+                    let style = match s.sets_rows().get(i) {
+                        Some(SetsRow::New) => adapted.body.weight(crate::gfx::Weight::SemiBold),
+                        Some(SetsRow::Rescan) => adapted.body,
+                        _ => adapted.body.weight(crate::gfx::Weight::Medium),
+                    };
+                    let needed = text.measure(&row.label, style, Some(width as f32)).1.ceil() as i32
+                        + row
+                            .sub
+                            .as_ref()
+                            .map_or(0, |sub| text.measure(sub, adapted.small, Some(width as f32)).1.ceil() as i32)
+                        + adapted.px(8.);
+                    assert!(needed <= rect.h, "complete root label/summary fits its actual canonical weight");
+                }
+            }
+        }
+        s.list.page = 0;
+        lay(&mut s, &t);
         with_cx(&t, screen, |cx| {
             s.on_gesture(Gesture::Down(s.list_rect.center()), cx);
             s.on_gesture(
