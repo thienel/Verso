@@ -1,3 +1,13 @@
+## I4.8.A local owner acceptance — 13 December 2026
+
+Owner “Implement I4.8.B — Display, Interface & Library Preferences” accepts native
+I4.8.A **`4fe122f2`**, against specifications **`e574e96`** and frozen Tap Zones
+**`00c9d155`**. This separate local acceptance supersedes prior A review-pending
+statements; historical receipts retain their original scope. Exactly **166 canonical
+IDs** remain. Only I4.8.B is now authorized; B is not owner-accepted. C/D,
+I4.9/I4.10 services and all physical I6 gates remain deferred. Preserve all three
+I5 investigations. No push, deployment or packaging.
+
 ## I4.8.A final combined refinement — local implementation, owner review pending
 
 A-R01 adds semantic Home progress aliases at the real Library & Home registry owner.
