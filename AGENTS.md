@@ -1,3 +1,30 @@
+## I4.8.D combined refinement — D-R01–D-R08, final owner review pending
+
+Approved D-R01–D-R08 restores compact dictionary summaries/actions, normal Off
+Details contrast, shared underlined catalog search, editorial pack metadata,
+local canonical placement picker, credential action/divider/guidance and centered
+version/compact Downloads presentation through existing native owners. Known
+local modules remain visible with remote jobs gated; Installed never borrows an
+unproven catalog-version size. No transaction, Reader anchor or credential/access
+owner is replaced. Exactly **166 canonical IDs** remain; D is **not owner-accepted**.
+
+Final application **`184202a8`**: **1,889 workspace pass / zero failures /
+six existing ignored**, strict Clippy/fmt/native build and **40 final-binary
+scenarios pass**. Three signature-verified native fixture renders are separate
+from runtime evidence; four existing sheets are updated in place. Canonical
+166-ID and pagination checks are fresh; unchanged canonical typecheck/build is
+historical at `37c8161`. The independent A–E review found one MUST FIX and two
+SHOULD REFINE issues; all three are corrected at `79f71b91`. Final read-only
+recheck at `184202a8` confirms resolution with no remaining material A–E finding
+or new unresolved design decision.
+
+The original `NETWORK_UPDATES=false`, every I5 investigation and physical I6
+gate remain. I4.9/I4.10 services/lifecycle/security stay deferred. No push,
+deployment or packaging. Stop for final owner review.
+
+Binary SHA-256: `fa21d33b77cd57279de8cdf21fe8386e7b481a1d2778bc00163e0a6a55787a4f`.
+[Authoritative refinement record](<../Verso Reader Redesign/specs/native-implementation-plan.md#i48d-combined-refinement--d-r01d-r08>).
+
 ## I4.8.D Dictionaries & System Preferences — local implementation, owner review pending
 
 D reuses the accepted Settings shell, dictionary worker/preferences/catalog,
