@@ -60,7 +60,7 @@ impl Screen for Dictionaries {
                     );
                     cx.hline(r.bottom(), r.x, r.right(), t.hairline, crate::ui::theme::RULE);
                 } else {
-                    button.draw(&mut cx);
+                    button.draw_with_style(&mut cx, t.body.weight(crate::gfx::Weight::SemiBold));
                 }
             }
             if matches!(self.view, View::Set(_)) {
@@ -330,7 +330,7 @@ impl Screen for Dictionaries {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = shell::rect_json;
-        serde_json::json!({"screen":"Dictionaries","view":match self.view{View::Sets=>"sets",View::Installed=>"installed",View::Set(_)=>"set",View::Languages(_)=>"languages",View::Dictionary(_,_)=>"dictionary",View::WordForms=>"word_forms"},"pending":self.pending,"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"rows":self.list.visible().map(|(i,r)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"sub":self.list.rows[i].sub,"rect":rect(r)})).collect::<Vec<_>>(),"entries":self.entries.iter().map(|e|serde_json::json!({"index":e.index,"rect":rect(e.rect),"details":rect(e.details.rect()),"toggle":rect(e.toggle.hit_rect()),"up":rect(e.up.rect()),"down":rect(e.down.rect())})).collect::<Vec<_>>(),"toolbar":self.toolbar.iter().map(|b|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"confirmation":self.confirm.is_some(),"confirmation_details":self.confirm.as_ref().map(|c|c.capture()),"editor":self.editor.is_some(),"pagination":self.navigation.capture()})
+        serde_json::json!({"screen":"Dictionaries","view":match self.view{View::Sets=>"sets",View::Installed=>"installed",View::Set(_)=>"set",View::Languages(_)=>"languages",View::Dictionary(_,_)=>"dictionary",View::WordForms=>"word_forms"},"pending":self.pending,"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"rows":self.list.visible().map(|(i,r)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"sub":self.list.rows[i].sub,"rect":rect(r)})).collect::<Vec<_>>(),"entries":self.entries.iter().map(|e|serde_json::json!({"index":e.index,"rect":rect(e.rect),"details":rect(e.details.rect()),"details_available":e.details.enabled,"enabled":e.toggle.on,"name_muted":self.list.rows[e.index].dim,"toggle":rect(e.toggle.hit_rect()),"up":rect(e.up.rect()),"down":rect(e.down.rect())})).collect::<Vec<_>>(),"toolbar":self.toolbar.iter().map(|b|serde_json::json!({"label":b.label,"rect":rect(b.rect()),"hit":rect(b.hit_rect())})).collect::<Vec<_>>(),"confirmation":self.confirm.is_some(),"confirmation_details":self.confirm.as_ref().map(|c|c.capture()),"editor":self.editor.is_some(),"pagination":self.navigation.capture()})
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         if self.returning {

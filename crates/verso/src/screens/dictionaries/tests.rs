@@ -137,7 +137,7 @@ fn management_edits_sets_languages_order_flags_and_resources_through_acknowledge
             "Rescan dictionaries"
         ]
     );
-    assert!(s.list.rows[1].sub.as_ref().unwrap().starts_with("3 enabled · Fallback"));
+    assert_eq!(s.list.rows[1].sub.as_deref(), Some("3 enabled · Fallback set"));
     // Sets are primary; Word forms and placement are direct category destinations.
     row(&mut s, 2, &t);
     submit(&mut s, "English and Russian", &t);
@@ -159,6 +159,13 @@ fn management_edits_sets_languages_order_flags_and_resources_through_acknowledge
     row(&mut s, 1, &t);
     assert_eq!(s.current_set().unwrap().languages, ["en", "ru"]);
     s.back(&t);
+    wait(&mut s, &t);
+    assert!(s.list.rows.iter().all(|row| !row.dim), "set enablement does not mute active dictionary Details");
+    let actions = [&s.toolbar[0], &s.toolbar[2]];
+    assert!(actions[0].hit_rect().right() + shell::theme(&t, screen).px(8.) <= actions[1].hit_rect().x);
+    assert!(actions.iter().all(|b| b.hit_rect().h == shell::theme(&t, screen).px(44.)));
+    assert_eq!(actions[0].hit_rect().x, s.list_rect.x);
+    assert!(actions[1].hit_rect().right() < s.list_rect.right());
     wait(&mut s, &t);
     assert_eq!(order(&s), [("a.ifo", None), ("b.ifo", None), ("c.ifo", None)]);
     // Each switch is independent from Details and from the two arrows.

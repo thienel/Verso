@@ -1,7 +1,7 @@
 //! Approved single-column dictionary views and measured, whole-row geometry.
 
 use super::*;
-use crate::ui::theme::{INK, INK3, RULE};
+use crate::ui::theme::{INK, RULE};
 
 impl Dictionaries {
     pub(super) fn layout(&mut self, base: &Theme) {
@@ -36,7 +36,7 @@ impl Dictionaries {
             .iter()
             .enumerate()
             .map(|(i, label)| {
-                let mut button = Button::control(*label, ButtonKind::Text);
+                let mut button = Button::control(*label, ButtonKind::Secondary);
                 if buttons.len() == 3 && i == 1 {
                     button.place(Rect::new(c.x, c.y, c.w, t.px(44.)), &t);
                 } else {
@@ -49,7 +49,7 @@ impl Dictionaries {
                 button
             })
             .collect();
-        let actions_h = if buttons.is_empty() { 0 } else { t.px(44.) };
+        let actions_h = if buttons.is_empty() { 0 } else { t.px(56.) };
         // Resource tools are action rows at the root. Word forms keeps contextual rescan.
         let tools_h = if matches!(self.view, View::WordForms | View::Installed) { t.px(44.) } else { 0 };
         self.rescan = Button::control("Rescan dictionaries", ButtonKind::Text);
@@ -125,7 +125,7 @@ impl Dictionaries {
                             }
                         }
                         if item.disabled() {
-                            row.rank(None).dim()
+                            row.rank(None)
                         } else {
                             rank += 1;
                             row.rank(Some(rank)).reorder(rank > 1, rank < enabled)
@@ -212,6 +212,13 @@ impl Dictionaries {
         })
     }
     pub(super) fn measure(&mut self, t: &Theme, text: &mut TextRenderer) {
+        let mut action_x = self.list_rect.x;
+        for (i, button) in self.toolbar.iter_mut().enumerate() {
+            if matches!(self.view, View::Set(ref id) if id != DEFAULT) && i == 1 {
+                continue;
+            }
+            action_x += shell::place_action(button, action_x, self.screen.bottom() - t.px(56.), t, text) + t.px(8.);
+        }
         let set = matches!(self.view, View::Set(_));
         if matches!(self.view,View::Set(ref id)if id!=DEFAULT) {
             let value = self.language_summary();
@@ -232,7 +239,11 @@ impl Dictionaries {
             .enumerate()
             .map(|(i, row)| {
                 if heading(i) {
-                    return t.px(28.);
+                    return t.px(if matches!(self.sets_rows().get(i), Some(SetsRow::Heading("Resources"))) {
+                        44.
+                    } else {
+                        32.
+                    });
                 }
                 let width = self.list_rect.w
                     - t.px(if set {
@@ -307,7 +318,7 @@ impl Dictionaries {
                 continue;
             }
             let set = matches!(self.view, View::Set(_));
-            let fg = if row.dim { INK3 } else { INK };
+            let fg = INK;
             let x = r.x
                 + t.px(if set {
                     20.
@@ -330,7 +341,16 @@ impl Dictionaries {
             if let Some(icon) = row.icon {
                 cx.icon(icon, Rect::new(r.x, r.center().y - t.px(8.), t.px(16.), t.px(16.)), t.px(16.), INK);
             }
-            cx.paragraph(&row.label, t.body.gray(fg), Rect::new(x, y, width, h), HAlign::Left);
+            let style = if matches!(self.view, View::Sets) {
+                match self.sets_rows().get(i) {
+                    Some(SetsRow::New) => t.body.weight(crate::gfx::Weight::SemiBold),
+                    Some(SetsRow::Rescan) => t.body,
+                    _ => t.body.weight(crate::gfx::Weight::Medium),
+                }
+            } else {
+                t.body
+            };
+            cx.paragraph(&row.label, style.gray(fg), Rect::new(x, y, width, h), HAlign::Left);
             if let Some(sub) = &row.sub {
                 cx.paragraph(sub, t.small.gray(INK2), Rect::new(x, y + h, width, sub_h), HAlign::Left);
             }
@@ -352,7 +372,9 @@ impl Dictionaries {
                 toggle.place(r.right(), r.center().y, t);
                 toggle.draw(cx);
             }
-            cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
+            if !(matches!(self.view, View::Sets) && matches!(self.sets_rows().get(i), Some(SetsRow::New))) {
+                cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
+            }
         }
         for e in &self.entries {
             e.toggle.draw(cx);
@@ -440,10 +462,17 @@ pub(super) fn wants_russian_forms(sets: &[Set], forms: &[WordFormsStatus]) -> bo
 
 fn languages(set: &Set) -> String {
     if set.id == DEFAULT {
-        "Fallback for books without an assigned set".into()
+        "Fallback set".into()
     } else if set.languages.is_empty() {
         "No languages assigned".into()
     } else {
-        format!("Languages: {}", set.languages.join(", "))
+        set.languages
+            .iter()
+            .map(|code| {
+                let name = language_name(code);
+                if name == code { code.clone() } else { format!("{name} ({code})") }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }

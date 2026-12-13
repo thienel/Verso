@@ -189,9 +189,23 @@ fn pack_details_preserve_compatibility_refusals_and_phase_dependent_stop() {
         (RowState::Working(Step::Installing), false),
         (RowState::Working(Step::Removing), false),
     ] {
-        let details = PackSheet::new(&t, screen, pack("en", "en", "en", 1), state, None, false);
+        let mut details = PackSheet::new(&t, screen, pack("en", "en", "en", 1), state, None, false);
         assert_eq!(details.buttons.iter().any(|(_, choice)| *choice == Choice::Stop), stoppable);
-        assert!(details.buttons.iter().any(|(_, choice)| *choice == Choice::Close));
+        // Fullscreen Back is the single close owner; genuine Stop remains phase-dependent.
+        let mut cx = EventCx {
+            theme: &t,
+            screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut vec![],
+            needs_redraw: &mut false,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+        };
+        let point = crate::geom::Point::new(screen.right() - 28, 22);
+        assert_eq!(details.on_gesture(&Gesture::Down(point), &mut cx, Default::default()), None);
+        assert_eq!(details.on_gesture(&Gesture::Tap(point), &mut cx, Default::default()), Some(Choice::Close));
     }
 }
 
@@ -293,8 +307,159 @@ fn signed_catalog_fixture_renders_native_catalog_and_pack_with_truthful_service_
         save_gray_png(&output.join("catalog.png"), screen.w as u32, screen.h as u32, catalog_canvas.gray_data())
             .unwrap();
         save_gray_png(&output.join("pack.png"), screen.w as u32, screen.h as u32, pack_canvas.gray_data()).unwrap();
-        let receipt = serde_json::json!({"evidence_kind":"signature-verified native fixture render","catalog_source":"crates/verso-update/testdata/catalog.json","catalog_sha256":verso_update::sha256_hex(bytes),"signature_verified":true,"native_service_available":page.downloads.available(),"fixture_pack_count":verified.packs.len(),"queued_jobs":0,"installs_performed":0,"online_acceptance":false,"physical_acceptance":false,"catalog":catalog_state,"pack":page.capture_state()});
+        let pack_state = page.capture_state();
+        let wide_screen = Rect::new(0, 0, 960, 720);
+        page.screen = wide_screen;
+        page.sheet = Some(page.pack_sheet(chosen.clone(), &t));
+        let mut wide_canvas = Canvas::new(wide_screen.w as u32, wide_screen.h as u32);
+        page.draw(&mut DrawCx::new(&mut wide_canvas, &mut text, &mut icons, &t, &mut vec![]));
+        let details = page.sheet.as_mut().unwrap();
+        assert!(!details.fit_error);
+        let license = details.rows.rows.iter().position(|r| r.label == "License & source").unwrap();
+        details.rows.page = details.rows.page_of_index(license);
+        page.draw(&mut DrawCx::new(&mut wide_canvas, &mut text, &mut icons, &t, &mut vec![]));
+        save_gray_png(
+            &output.join("pack-wide.png"),
+            wide_screen.w as u32,
+            wide_screen.h as u32,
+            wide_canvas.gray_data(),
+        )
+        .unwrap();
+        let wide_state = page.capture_state();
+        let receipt = serde_json::json!({"evidence_kind":"signature-verified native fixture render","catalog_source":"crates/verso-update/testdata/catalog.json","catalog_sha256":verso_update::sha256_hex(bytes),"signature_verified":true,"native_service_available":page.downloads.available(),"fixture_pack_count":verified.packs.len(),"queued_jobs":0,"installs_performed":0,"online_acceptance":false,"physical_acceptance":false,"catalog":catalog_state,"pack":pack_state,"pack_wide":wide_state});
         std::fs::write(output.join("verified-catalog-receipt.json"), serde_json::to_vec_pretty(&receipt).unwrap())
             .unwrap();
+    }
+}
+
+/// Presentation reuse must not replace dictionary search or steal its Clear target.
+#[test]
+fn catalog_search_keeps_dictionary_semantics_and_independent_clear_with_keyboard() {
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::at(root.path().join("data"));
+        let base = Theme::for_dpi(167);
+        let t = shell::theme(&base, screen);
+        let mut page = GetDictionaries::new(&base, screen, store, Waker::new(|| {}));
+        page.counting = None;
+        page.packs = catalog();
+        page.items = arrange(&page.packs, &[], "");
+        page.place(&base);
+        let mut text = TextRenderer::new();
+        let draw = |p: &mut GetDictionaries, text: &mut TextRenderer| {
+            p.draw(&mut DrawCx::new(
+                &mut Canvas::new(screen.w as u32, screen.h as u32),
+                text,
+                &mut IconRenderer::default(),
+                &base,
+                &mut vec![],
+            ))
+        };
+        draw(&mut page, &mut text);
+        assert!(!page.fit_error && !page.keyboard.visible);
+        let event = |p: &mut GetDictionaries, g| {
+            let mut cx = EventCx {
+                theme: &base,
+                screen,
+                now: Instant::now(),
+                toast: &mut None,
+                forced: &mut vec![],
+                needs_redraw: &mut false,
+                swipe: &mut None,
+                battery: None,
+                dark: false,
+            };
+            p.on_gesture(g, &mut cx)
+        };
+        let field = page.field.rect().center();
+        event(&mut page, Gesture::Down(field));
+        event(&mut page, Gesture::Tap(field));
+        assert!(page.field.focused && page.keyboard.visible);
+        for query in ["de-en", "zzzz-no-result"] {
+            page.field.set_value(query);
+            page.apply(&base);
+            draw(&mut page, &mut text);
+            assert!(!page.fit_error);
+            assert_eq!(
+                page.items.iter().filter(|i| matches!(i, Item::Pack(_))).count(),
+                if query == "de-en" { 1 } else { 0 }
+            );
+            assert!(page.field.rect().right() <= page.clear.rect().x);
+            assert_eq!(page.clear.rect().w, t.px(44.));
+            let clear = page.clear.rect().center();
+            event(&mut page, Gesture::Down(clear));
+            draw(&mut page, &mut text);
+            event(&mut page, Gesture::Tap(clear));
+            assert!(page.query.is_empty() && page.field.value().is_empty());
+            assert!(page.field.focused && page.keyboard.visible);
+            assert_eq!(page.items.iter().filter(|i| matches!(i, Item::Pack(_))).count(), 6);
+        }
+    }
+}
+
+/// Long narrative/metadata uses measured pages, preserving every byte and target.
+#[test]
+fn editorial_pack_records_fit_short_long_and_unknown_metadata_with_alternative_font() {
+    use crate::gfx::TextRenderer;
+    for serif in [false, true] {
+        for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+            let base = Theme::for_dpi(167);
+            let t = shell::theme(&base, screen);
+            let mut text = TextRenderer::new();
+            if serif {
+                assert!(text.set_ui_font(Some((
+                    "Literata",
+                    &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf")
+                ))));
+            }
+            for long in [false, true] {
+                let mut pack = pack("en", "en", "en", 1);
+                if long {
+                    pack.name="The complete historical dictionary of English usage and pronunciation with regional and literary supplements".into();
+                    pack.description =
+                        "Complete definitions with carefully attributed examples, pronunciation and usage notes. "
+                            .repeat(35);
+                    pack.licence.clear();
+                    pack.source_url.clear();
+                    pack.version.clear();
+                    pack.download = 0;
+                    pack.unpacked = 0;
+                    pack.attribution =
+                        "Attribution for the original dictionary contributors and subsequent editors. ".repeat(12);
+                }
+                let mut details = PackSheet::new(&base, screen, pack, RowState::Update, None, false);
+                details.measure(&t, &mut text);
+                assert!(!details.fit_error, "long={long}, serif={serif}, screen={screen:?}");
+                let description = details
+                    .rows
+                    .rows
+                    .iter()
+                    .zip(&details.record_kinds)
+                    .filter(|(_, k)| matches!(k, RecordKind::Description))
+                    .filter_map(|(r, _)| r.sub.as_deref())
+                    .collect::<String>();
+                assert_eq!(description, details.message.trim());
+                if long {
+                    assert!(details.rows.page_count() > 2);
+                    assert!(details.rows.rows.iter().any(|r| r.sub.as_deref() == Some("Not provided")));
+                }
+                for page in 0..details.rows.page_count() {
+                    details.rows.page = page;
+                    for (i, rect) in details.rows.visible() {
+                        assert!(details.rows.body_rect().contains_rect(&rect));
+                        for (value, style, r, _) in details.record_parts(i, rect, &t, &mut text) {
+                            assert!(rect.contains_rect(&r));
+                            assert!(text.measure(value, style, Some(r.w as f32)).1.ceil() as i32 <= r.h);
+                        }
+                    }
+                }
+                for (button, _) in &details.buttons {
+                    assert_eq!(button.hit_rect().h, t.px(44.));
+                    assert_eq!(button.rect().h, t.px(38.));
+                }
+                assert!(details.buttons[0].0.hit_rect().right() < details.buttons[1].0.hit_rect().x);
+            }
+        }
     }
 }

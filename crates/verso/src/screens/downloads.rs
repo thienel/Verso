@@ -150,10 +150,12 @@ impl DownloadsScreen {
             cx.text.measure(&status, t.small, Some(r.w as f32)).1.ceil() as i32 + t.px(8.)
         };
         self.status_rect = Rect { y: self.check_row.bottom(), h, ..r };
-        self.modules_heading = Rect::new(r.x, self.status_rect.bottom(), r.w, t.px(32.));
+        let show_modules = !self.rows.is_empty() || self.updates.available();
+        self.modules_heading = Rect::new(r.x, self.status_rect.bottom(), r.w, if show_modules { t.px(32.) } else { 0 });
         let top = self.modules_heading.bottom();
         let note = "Optional modules need a Verso restart.";
         let note_h = cx.text.measure(note, t.small, Some(r.w as f32)).1.ceil() as i32 + t.px(12.);
+        let note_h = if self.rows.is_empty() { 0 } else { note_h };
         self.guidance = Rect::new(r.x, r.bottom() - t.px(76.) - note_h, r.w, note_h);
         self.dictionaries_heading = Rect::new(r.x, self.guidance.bottom(), r.w, t.px(32.));
         self.dict_row = Rect::new(r.x, self.dictionaries_heading.bottom(), r.w, t.px(44.));
@@ -199,11 +201,17 @@ impl DownloadsScreen {
             self.row_rects[i] = Rect::new(r.x, y, r.w, h);
             let b = Rect::new(r.right() - t.px(80.), y + (h - t.px(44.)) / 2, t.px(80.), t.px(44.));
             self.buttons[i].place(b, t);
-            self.buttons[i].enabled = self.rows[i].1 != ModuleState::UpdateFirst;
+            self.buttons[i].enabled = self.rows[i].1 != ModuleState::UpdateFirst && self.updates.available();
             y += h;
         }
-        if self.pages.ranges.len() == 1 && !self.rows.is_empty() {
-            self.guidance.y = y + t.px(3.);
+        if self.pages.ranges.len() == 1 {
+            let empty_h = if self.rows.is_empty() && self.updates.available() {
+                cx.text.measure("No optional modules in the current catalog.", t.body, Some(r.w as f32)).1.ceil() as i32
+                    + t.px(8.)
+            } else {
+                0
+            };
+            self.guidance.y = y + empty_h + if self.rows.is_empty() { 0 } else { t.px(3.) };
             self.dictionaries_heading.y = self.guidance.bottom();
             self.dict_row.y = self.dictionaries_heading.bottom();
         }
@@ -227,7 +235,9 @@ impl Screen for DownloadsScreen {
         let mut cx = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
         self.layout(&mut cx);
         self.top.draw(&mut cx);
-        shell::heading("Optional modules", self.modules_heading, &mut cx);
+        if self.modules_heading.h > 0 {
+            shell::heading("Optional modules", self.modules_heading, &mut cx);
+        }
         shell::heading("Dictionaries", self.dictionaries_heading, &mut cx);
         let fg = if self.status.checking || !self.updates.available() { INK2 } else { INK };
         if self.check_press.is_down() {
@@ -262,12 +272,14 @@ impl Screen for DownloadsScreen {
             cx.paragraph(
                 "No optional modules in the current catalog.",
                 t.body.gray(INK2),
-                self.pages.list,
+                Rect { h: self.guidance.y - self.pages.list.y, ..self.pages.list },
                 HAlign::Left,
             );
         }
         self.pages.draw(self.screen, &mut cx);
-        cx.paragraph("Optional modules need a Verso restart.", t.small.gray(INK2), self.guidance, HAlign::Left);
+        if !self.rows.is_empty() {
+            cx.paragraph("Optional modules need a Verso restart.", t.small.gray(INK2), self.guidance, HAlign::Left);
+        }
         if self.dict_press.is_down() {
             shell::mark(self.dict_row, &mut cx);
         }
@@ -397,7 +409,7 @@ impl Screen for DownloadsScreen {
     }
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"screen":"downloads","check":shell::rect_json(self.check_row),"get_dictionaries":shell::rect_json(self.dict_row),"pagination":self.pages.capture(),"checking":self.status.checking,"service_available":self.updates.available(),"status":self.note_text(),"modules":self.visible().map(|i|serde_json::json!({"id":self.rows[i].0.id,"name":module_name(&self.rows[i].0),"state":row_note(&self.rows[i].0,self.rows[i].1,&self.status),"row":shell::rect_json(self.row_rects[i]),"action":shell::rect_json(self.buttons[i].rect()),"compatible":self.rows[i].1!=ModuleState::UpdateFirst})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":"downloads","check":shell::rect_json(self.check_row),"get_dictionaries":shell::rect_json(self.dict_row),"pagination":self.pages.capture(),"checking":self.status.checking,"service_available":self.updates.available(),"status":self.note_text(),"modules_heading":shell::rect_json(self.modules_heading),"restart_guidance":shell::rect_json(self.guidance),"modules":self.visible().map(|i|serde_json::json!({"id":self.rows[i].0.id,"name":module_name(&self.rows[i].0),"state":row_note(&self.rows[i].0,self.rows[i].1,&self.status),"row":shell::rect_json(self.row_rects[i]),"action":shell::rect_json(self.buttons[i].rect()),"compatible":self.rows[i].1!=ModuleState::UpdateFirst,"action_enabled":self.buttons[i].enabled})).collect::<Vec<_>>()})
     }
 }
 
@@ -624,6 +636,9 @@ mod tests {
             &t,
             &mut Vec::new(),
         ));
+        assert_eq!(screen.modules_heading.h, 0);
+        assert_eq!(screen.guidance.h, 0);
+        assert!(screen.dict_row.bottom() < rect.h / 2, "unavailable empty content stays compact");
         let p = screen.dict_row.center();
         assert!(matches!(screen.on_gesture(Gesture::Down(p), &mut cx), Action::None));
         match screen.on_gesture(Gesture::Tap(p), &mut cx) {

@@ -173,9 +173,9 @@ impl SettingsSearch {
         let header = super::shell::Header::new("Search settings", false, screen, &t);
         let mut field = TextField::contextual("Find a setting");
         field.edit(&TextInput::Insert(query.into()));
-        field.place(Rect::new(screen.x + t.px(43.), screen.y + t.px(44.), screen.w - t.px(93.), t.px(44.)));
+
         let mut clear = crate::ui::widgets::IconButton::new(crate::gfx::Icon::Close);
-        clear.place(Rect::new(screen.right() - t.px(50.), screen.y + t.px(44.), t.px(44.), t.px(44.)));
+        super::shell::place_search(&mut field, &mut clear, screen, &t);
         let mut keyboard = keyboard(&t, screen, &env);
         keyboard.visible = query.is_empty();
         field.focused = keyboard.visible;
@@ -326,18 +326,8 @@ impl Screen for SettingsSearch {
         let mut hints = vec![];
         let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
         self.header.draw(&mut cx);
-        self.field.draw_plain(&mut cx);
-        if !self.field.value().is_empty() {
-            self.clear.draw(&mut cx);
-        }
         let s = self.screen;
-        cx.icon(
-            crate::gfx::Icon::Search,
-            Rect::new(s.x + t.px(16.), s.y + t.px(44.), t.px(17.), t.px(44.)),
-            t.px(17.),
-            INK2,
-        );
-        cx.hline(s.y + t.px(88.), s.x + t.px(16.), s.right() - t.px(16.), t.hairline, crate::ui::theme::INK2);
+        super::shell::draw_search(&self.field, &self.clear, s, &mut cx);
         let count = if self.query.trim().is_empty() {
             "Search by setting name or keyword".into()
         } else {

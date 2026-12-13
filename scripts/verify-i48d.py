@@ -14,8 +14,8 @@ BASE=sim.state(OUT/'base',LIB,{'drawer_tiles':['dark_mode','orientation','connec
 for name in NAMES:sim.dictionary(BASE,name,[('leviathan','An immense sea creature.'),('word','A complete original dictionary definition. '*50)])
 prefs=[{'id':n+'/test.ifo','disabled':False}for n in NAMES]
 (BASE/'dictionaries.json').write_text(json.dumps({'future':{'kept':37},'sets':[{'id':'default','name':'Default','languages':[],'dictionaries':prefs},{'id':'english','name':'English','languages':['en'],'dictionaries':[{**p,'disabled':i==2}for i,p in enumerate(prefs)]}]}))
-REPORT={'batch':'I4.8.D','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'boundary':'Local production owners; synthetic credentials/disposable files; configured development catalog guard; signed test fixtures separately, no real online/device acceptance.','cases':[]}
-KEEP={'sets','set-wide','set-long','installed','catalog','pack','placement-picker','google-empty','deepl-saved','system','updates','downloads','save-failure'}
+REPORT={'batch':'I4.8.D','refinement':'D-R01–D-R08','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'boundary':'Local production owners; synthetic credentials/disposable files; configured development catalog guard; signed test fixtures separately, no real online/device acceptance.','cases':[]}
+KEEP={'sets','set-wide','set-long','installed','catalog','pack','placement-picker','google-empty','deepl-saved','system','updates','downloads','save-failure','sets-summary','translation-alt','downloads-local'}
 def clone(name,settings=None):
  p=OUT/('state-'+name);shutil.copytree(BASE,p)
  if settings:
@@ -96,4 +96,32 @@ assert reports and all(p.is_file()for p in reports)
 st=clone('catalog');cat_steps=tap(row(category,'get_dictionaries'))
 c=run('catalog-gated',cat_steps,st,env={'VERSO_DICTIONARY_URL':'http://127.0.0.1:1/catalog.json'})
 assert not c['service_available'] and not c['cached'] and not c['rows'] and 'development' in c['note']
+# Approved refinements: actual local geometry, complete summaries and adaptive fonts/polarity.
+assert next(x['sub']for x in root['rows']if x['label']=='Default')=='3 enabled · Fallback set'
+assert next(x['sub']for x in root['rows']if x['label']=='English')=='2 enabled · English (en)'
+for entry in ws['entries']: assert entry['details_available'] and not entry['name_muted']
+actions=[x for x in ws['toolbar']if x['label'] in ['Rename','Delete set']]
+assert actions[0]['hit']['x']==ws['rows'][0]['rect']['x'] and actions[0]['hit']['h']==132
+assert actions[0]['hit']['x']+actions[0]['hit']['w']<actions[1]['hit']['x']
+assert actions[1]['hit']['x']+actions[1]['hit']['w']<1080*4//3-48
+st=clone('summary');p=raw(st,'dictionaries.json');p['sets'][1]['name']='European languages and an unmapped assignment';p['sets'][1]['languages']=['en','fr','de','zz'];(st/'dictionaries.json').write_text(json.dumps(p))
+summary=run('sets-summary',OPEN,st)
+sub=next(x['sub']for x in summary['rows']if x['label']==p['sets'][1]['name'])
+assert all(x in sub for x in ['English (en)','French (fr)','German (de)','zz']) and not summary['fit_error']
+font={'name':'Literata','file':str(sim.ROOT/'assets/fonts/Literata-Regular.ttf')}
+st=clone('translation-alt',{'ui_font':font,'dark_mode':True,'translate_provider':'deepl','deepl_api_key':'synthetic-saved:fx','orientation':'landscape'})
+alt=run('translation-alt',state=st,screen='settings/translate');assert alt['pages']==1 and alt['overlay']['has_key']
+for key in ['key_hit','remove_hit']:assert alt['overlay'][key]['h']==132
+st=clone('set-dark',{'ui_font':font,'dark_mode':True});dark=run('set-dark',custom,st);assert not dark['fit_error'] and all(not e['name_muted']for e in dark['entries'])
+uw=run('updates-wide',state=clone('updates-wide',{'orientation':'landscape'}),screen='settings/updates');assert uw['overlay']['build']==u['overlay']['build']
+# Disposable local installed record from incumbent native fixture metadata, not an online install.
+st=clone('local-modules');manifest=json.loads((sim.ROOT/'crates/verso-update/testdata/latest.json').read_text());component=next(c for c in manifest['components']if c['id']=='fonts')
+record=st/'device/verso-redesign';(record/'update').mkdir(parents=True,exist_ok=True)
+(record/'installed.json').write_text(json.dumps({'format':1,'version':'0.4.0','dev':True,'components':[{'id':component['id'],'hash':component['hash'],'install':component['install'],'files':[f['path']for f in component['files']]}]}))
+(record/'update/state.json').write_text(json.dumps({'modules':[{'id':component['id'],'name':component.get('name',''),'description':component['description'],'download':component['archive']['size'],'unpacked':sum(f['size']for f in component['files']),'min_app':component['min_app'],'hash':component['hash'],'install':component['install']}]}))
+local=run('downloads-local',state=st,screen='settings/downloads');assert not local['service_available'] and len(local['modules'])==1
+assert local['modules'][0]['id']=='fonts' and local['modules'][0]['state'].startswith('Installed') and not local['modules'][0]['action_enabled']
+assert local['restart_guidance']['y']>=local['modules'][0]['row']['y']+local['modules'][0]['row']['h']
+assert dl['modules_heading']['h']==0 and dl['restart_guidance']['h']==0 and dl['get_dictionaries']['y']<720
+REPORT['fixture_boundaries']={'downloads-local':'Disposable installed/state records from native latest.json optional component metadata. No files installed or jobs staged.','translation-alt':'Synthetic saved key; actual Literata interface and native dark polarity.'}
 REPORT['passed']=len(REPORT['cases']);(OUT/'verification.json').write_text(json.dumps(REPORT,indent=2));print(f"PASS: {REPORT['passed']} native scenarios; SHA256 {REPORT['binary_sha256']}")

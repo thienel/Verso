@@ -76,12 +76,18 @@ impl Updates {
     /// manifest's modules and what can be done with each
     /// (`State::module_states`).
     pub fn modules(&self) -> Vec<(Module, ModuleState)> {
-        if !self.source.enabled {
-            return Vec::new();
-        }
         let inner = self.lock();
         let installed = inner.installed.as_ref().and_then(Option::as_ref);
-        inner.state.module_states(installed, &self.app).into_iter().map(|(m, s)| (m.clone(), s)).collect()
+        // A disabled remote source does not erase known local optional modules.
+        // Cached verified metadata identifies optional components; never infer
+        // optionality from arbitrary installed component names or paths.
+        inner
+            .state
+            .module_states(installed, &self.app)
+            .into_iter()
+            .filter(|(_, state)| self.source.enabled || *state == ModuleState::Installed)
+            .map(|(m, s)| (m.clone(), s))
+            .collect()
     }
 
     /// The modules a hint may offer: those Downloads shows as Install, when

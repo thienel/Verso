@@ -63,6 +63,49 @@ pub(in crate::screens) fn rect_json(r: Rect) -> serde_json::Value {
     serde_json::json!({"x":r.x,"y":r.y,"w":r.w,"h":r.h})
 }
 
+/// Intrinsic outlined action with a 38px visual inside its independent 44px target.
+pub(in crate::screens) fn place_action(
+    button: &mut crate::ui::widgets::Button,
+    x: i32,
+    y: i32,
+    t: &Theme,
+    text: &mut crate::gfx::TextRenderer,
+) -> i32 {
+    let width = (text.width(&button.label, t.body.weight(Weight::SemiBold)).ceil() as i32 + t.px(26.)).max(t.px(44.));
+    button.place_with_hit(Rect::new(x, y + t.px(3.), width, t.px(38.)), Rect::new(x, y, width, t.px(44.)));
+    width
+}
+
+/// Shared search presentation only; hosts retain filtering, request and keyboard ownership.
+pub(in crate::screens) fn place_search(
+    field: &mut crate::ui::widgets::TextField,
+    clear: &mut IconButton,
+    s: Rect,
+    t: &Theme,
+) {
+    field.place(Rect::new(s.x + t.px(43.), s.y + t.px(44.), s.w - t.px(93.), t.px(44.)));
+    clear.place(Rect::new(s.right() - t.px(50.), s.y + t.px(44.), t.px(44.), t.px(44.)));
+}
+pub(in crate::screens) fn draw_search(
+    field: &crate::ui::widgets::TextField,
+    clear: &IconButton,
+    s: Rect,
+    cx: &mut DrawCx,
+) {
+    let t = cx.theme;
+    field.draw_plain(cx);
+    if !field.value().is_empty() {
+        clear.draw(cx);
+    }
+    cx.icon(
+        Icon::Search,
+        Rect::new(s.x + t.px(16.), s.y + t.px(44.), t.px(17.), t.px(44.)),
+        t.px(17.),
+        crate::ui::theme::INK2,
+    );
+    cx.hline(s.y + t.px(88.), s.x + t.px(16.), s.right() - t.px(16.), t.hairline, crate::ui::theme::INK2);
+}
+
 pub(super) struct Picker {
     pub id: super::model::RowId,
     pub title: String,
@@ -83,7 +126,8 @@ impl Picker {
         let title = row.label.clone();
         let note = row.note.clone();
         let variants = row.variants.clone();
-        let height = t.px(51. + names.len() as f32 * 44. + 12.);
+        let heading = if id == "lookup_position" { 44. } else { 51. };
+        let height = t.px(heading + names.len() as f32 * 44. + 12.);
         let sheet = crate::ui::widgets::Sheet::docked(height, screen, ReferenceViewport::new(screen), true)
             .expect("simple Settings picker fits");
         let r = sheet.rect();
@@ -93,7 +137,7 @@ impl Picker {
             .map(|(i, name)| {
                 let mut b = crate::ui::widgets::Button::control(*name, crate::ui::widgets::ButtonKind::Text);
                 b.place(
-                    Rect::new(r.x + t.px(16.), r.y + t.px(51.) + i as i32 * t.px(44.), r.w - t.px(32.), t.px(44.)),
+                    Rect::new(r.x + t.px(16.), r.y + t.px(heading) + i as i32 * t.px(44.), r.w - t.px(32.), t.px(44.)),
                     t,
                 );
                 b
@@ -108,11 +152,12 @@ impl Picker {
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let row_h = if self.fit_preview { 80. } else { 44. };
+        let heading = if self.id == "lookup_position" { 44. } else { 51. };
         let note = self.selected.and_then(|i| self.variants.get(i)).or(self.note.as_ref());
         let width = if self.screen.w > self.screen.h { t.px(288.) } else { self.screen.w };
         let help = note
             .map_or(0, |n| cx.text.measure(n, t.small, Some((width - t.px(32.)) as f32)).1.ceil() as i32 + t.px(12.));
-        let height = t.px(51. + self.rows.len() as f32 * row_h + 12.) + help;
+        let height = t.px(heading + self.rows.len() as f32 * row_h + 12.) + help;
         if let Some(sheet) =
             crate::ui::widgets::Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), true)
             && sheet.rect() != self.sheet.rect()
@@ -122,14 +167,14 @@ impl Picker {
         let r = self.sheet.rect();
         for (i, b) in self.rows.iter_mut().enumerate() {
             b.place(
-                Rect::new(r.x + t.px(16.), r.y + t.px(51.) + i as i32 * t.px(row_h), r.w - t.px(32.), t.px(row_h)),
+                Rect::new(r.x + t.px(16.), r.y + t.px(heading) + i as i32 * t.px(row_h), r.w - t.px(32.), t.px(row_h)),
                 t,
             );
         }
         self.sheet.draw(cx);
         cx.line(
             &self.title,
-            t.body.weight(Weight::SemiBold),
+            if self.id == "lookup_position" { t.title.size(t.px_f32(17.)) } else { t.body.weight(Weight::SemiBold) },
             Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(23.)),
             HAlign::Left,
         );
@@ -158,6 +203,16 @@ impl Picker {
                     i == 1,
                 );
                 cx.hline(at.bottom(), at.x, at.right(), t.hairline, crate::ui::theme::RULE);
+            } else if self.id == "lookup_position" {
+                if b.is_pressed() {
+                    cx.fill(b.rect(), crate::ui::theme::FILL);
+                }
+                cx.line(
+                    &b.label,
+                    t.body.weight(if self.selected == Some(i) { Weight::SemiBold } else { Weight::Regular }),
+                    b.rect(),
+                    HAlign::Left,
+                );
             } else {
                 b.draw(cx);
             }
@@ -168,7 +223,7 @@ impl Picker {
                 t.small.gray(crate::ui::theme::INK2),
                 Rect::new(
                     r.x + t.px(16.),
-                    r.y + t.px(51. + self.rows.len() as f32 * row_h + 6.),
+                    r.y + t.px(heading + self.rows.len() as f32 * row_h + 6.),
                     r.w - t.px(32.),
                     help,
                 ),
