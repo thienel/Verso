@@ -1,3 +1,19 @@
+## I4.8.D local owner acceptance — 14 December 2026
+
+Owner “Implement I4.9.A — Connectivity Foundation” accepts I4.8.D application
+**`184202a8`**, native handoff **`9116ed3a`** and specifications/evidence
+**`0454591`**, with exactly **166 canonical IDs**. This separate acceptance
+supersedes historical D review-pending statements; historical receipts keep their
+original source/binary scope and do not establish physical acceptance.
+
+## Overall I4.8 local owner acceptance — 14 December 2026
+
+The same owner request separately accepts the complete I4.8 A–D baseline.
+I4.9.A Connectivity Foundation is authorized and **not owner-accepted**.
+Later I4.9/I4.10 batches, every unresolved I5 investigation and every physical I6
+gate remain open. Preserve `NETWORK_UPDATES=false`, security and legacy preferences.
+No push, deployment or packaging. Stop for I4.9.A owner review after implementation.
+
 ## I4.8.D combined refinement — D-R01–D-R08, final owner review pending
 
 Approved D-R01–D-R08 restores compact dictionary summaries/actions, normal Off
