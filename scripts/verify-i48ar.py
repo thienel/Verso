@@ -93,13 +93,17 @@ for wide in [False,True]:
  same(top,restored)
  dismissed=run('reader-close-dismiss-'+suffix,enter+close+point(.05,.95,wide),state=state,wide=wide)
  assert not dismissed['drawer'];same(top,dismissed)
- # Rebuild through actual App rotation; re-evaluate zones on the new surface.
+ # Exercise the real accelerometer gate on its supported preset. The panel
+ # is physically portrait; saved orientation determines the starting canvas.
+ rotstate=OUT/('rotation-'+suffix)
+ if not rotstate.exists(): sim.state(rotstate,LIB,{'auto_rotate':'all','orientation':'landscape'if wide else'portrait'})
  turned=not wide
  turn=book+['--turn','portrait'if wide else'landscape','--settle']
- origin=run('rotated-origin-'+suffix,turn,state=state,wide=wide)
- drawer=run('rotated-top-'+suffix,turn+point(.5,.05,turned),state=state,wide=wide)
+ origin=run('auto-rotated-origin-'+suffix,turn,state=rotstate,device='oasis3')
+ assert origin['viewport']==([1236,1648]if wide else[1648,1236]),origin
+ drawer=run('auto-rotated-top-'+suffix,turn+point(.5,.05,turned),state=rotstate,device='oasis3')
  assert drawer['drawer'];same(origin,drawer)
- menu=run('rotated-menu-'+suffix,turn+point(.5,.95,turned),state=state,wide=wide)
+ menu=run('auto-rotated-menu-'+suffix,turn+point(.5,.95,turned),state=rotstate,device='oasis3')
  assert menu['overlay']=='menu';same(origin,menu)
 # One actual horizontal swipe retains its existing App/Reader direction.
 state=OUT/'state-portrait-standard-True'
