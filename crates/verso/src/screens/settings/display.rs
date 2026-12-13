@@ -63,7 +63,7 @@ impl Page for DisplayPage {
                     FLASH_CHOICES.iter().position(|&v| v == s.page_flash),
                 )
                 .current_value(flash_summary(s.page_flash))
-                .note("Never turns off the page-counter refresh only. Chapters and pictures still flash.")
+                .note("Never affects page-counter refresh only; chapters and pictures still flash.")
                 .keywords(&["ghosting", "flash"]),
                 Row::link("dark_mode", "Dark mode preferences").opens(PageId::DarkMode),
             ],
@@ -72,15 +72,16 @@ impl Page for DisplayPage {
             let note = if s.dark_mode {
                 "Experimental. Dark mode requires engaged driver night mode; software-flipped dark pages cannot animate. Rapid turns skip animation."
             } else {
-                "Experimental. Requires a full-screen page update. Rapid turns while an animation is playing skip animation."
+                "Full-screen updates only. Rapid turns skip animation."
             };
-            sections.push(Section::new(vec![
-                Row::switch("page_animation", "Page turn animation", s.page_animation).note(note).keywords(&[
+            sections.push(Section::labelled(
+                "Experimental",
+                vec![Row::switch("page_animation", "Page turn animation", s.page_animation).note(note).keywords(&[
                     "animation",
                     "swipe",
                     "page turn",
-                ]),
-            ]));
+                ])],
+            ));
         }
         sections
     }

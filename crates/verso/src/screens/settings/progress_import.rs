@@ -200,6 +200,13 @@ impl Page for ProgressImportPage {
     }
 
     fn on_background(&mut self, cx: &mut EventCx) {
+        if self.job.is_none()
+            && matches!(&self.stage, Stage::Preview(p) if p.scope_was_pending())
+            && !self.worker.progress_import_revision().2
+        {
+            self.prepare();
+            cx.redraw();
+        }
         let Some(job) = &self.job else { return };
         let events: Vec<_> = job.events().collect();
         let finished = job.finished();
@@ -224,7 +231,7 @@ impl Page for ProgressImportPage {
     }
 
     fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || matches!(&self.stage, Stage::Preview(p) if p.scope_was_pending())
     }
 
     fn can_auto_turn(&self) -> bool {
@@ -244,5 +251,32 @@ impl Page for ProgressImportPage {
             }
             Stage::Failed(error) => serde_json::json!({"stage":"failed","error":error}),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Rect;
+    use crate::screens::settings::{
+        screen::SettingsPage,
+        screen::tests::{env, settle},
+    };
+    use crate::ui::theme::Theme;
+    #[test]
+    fn startup_scan_is_reprepared_before_consent_without_losing_its_completion_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Library");
+        std::fs::create_dir(&root).unwrap();
+        let store = crate::store::Store::at(dir.path().join("data"));
+        store.update_settings(|s| s.library_folders = Some(vec![root])).unwrap();
+        let t = Theme::for_dpi(167);
+        let rect = Rect::new(0, 0, 600, 800);
+        let mut page = SettingsPage::new(&t, rect, store.clone(), ProgressImportPage::new(env(&store)));
+        settle(&mut page, &t, rect);
+        let Stage::Preview(preview) = &page.page.stage else { panic!("preview must complete") };
+        assert!(preview.incomplete.is_empty(), "{:?}", preview.incomplete);
+        assert_eq!(preview.checked, 0);
+        assert!(!preview.importable());
     }
 }
