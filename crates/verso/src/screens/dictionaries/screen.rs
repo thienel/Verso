@@ -1,82 +1,109 @@
-//! `impl Screen`: drawing, input and the worker's replies.
-
+//! Fullscreen dictionary management, shared Universal Pagination and acknowledged edits.
 use super::*;
 
 impl Screen for Dictionaries {
-    fn draw(&mut self, cx: &mut DrawCx) {
-        self.top.draw(cx);
+    fn can_relayout(&self) -> bool {
+        !self.pending
+            && self.editor.is_none()
+            && self.confirm.is_none()
+            && self.details.is_none()
+            && self.install.is_none()
+            && !self.navigation.active()
+    }
+    fn can_auto_turn(&self) -> bool {
+        self.can_relayout()
+    }
+    fn relayout_state(&self, state: &mut crate::screens::RelayoutState) {
+        state.settings.push(crate::screens::settings::SettingsScreen::Dictionaries(self.resume()));
+    }
+    fn name(&self) -> &'static str {
+        "Dictionaries"
+    }
+    fn draw(&mut self, original: &mut DrawCx) {
+        let t = shell::theme(original.theme, self.screen);
+        let mut hints = vec![];
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
+        cx.battery = original.battery;
+        self.measure(&t, cx.text);
+        self.top.draw(&mut cx);
         if let Some(editor) = &self.editor {
-            editor.input.draw(cx);
+            editor.input.draw(&mut cx);
             let hint = if matches!(editor.field, Field::Languages(_)) {
-                "Language codes, separated by commas: en, ru, fr. Empty clears them. Assigning a language moves it from its previous set."
+                "Language codes, separated by commas: en, ru, fr. Empty clears them. Transfers are reviewed before saving."
             } else if matches!(editor.field, Field::New) {
-                "New sets start with every dictionary off. Turn them on in the order you want them tried."
+                "New sets start with every dictionary off. Turn them on in lookup order."
             } else {
                 "Choose a name for this dictionary set."
             };
-            cx.paragraph(hint, cx.theme.small.gray(INK2), editor.hint, HAlign::Left);
-            editor.cancel.draw(cx);
-            editor.save.draw(cx);
-            editor.keyboard.draw(cx);
-            return;
-        }
-        self.list.draw(cx);
-        if matches!(self.view, View::Sets) {
-            let items = self.sets_rows();
-            let page = self.list.paging().range(self.list.page);
-            for (k, i) in page.enumerate() {
-                if let Some(SetsRow::Heading(heading)) = items.get(i) {
-                    let r = Rect::new(
-                        self.list_rect.x,
-                        self.list_rect.y + k as i32 * cx.theme.row2,
-                        self.list_rect.w,
-                        cx.theme.row2,
+            cx.paragraph(hint, t.small.gray(INK2), editor.hint, HAlign::Left);
+            editor.cancel.draw(&mut cx);
+            editor.save.draw(&mut cx);
+            editor.keyboard.draw(&mut cx);
+        } else {
+            self.draw_rows(&mut cx);
+            for (i, button) in self.toolbar.iter().enumerate() {
+                if matches!(self.view,View::Set(ref id)if id!=DEFAULT) && i == 1 {
+                    let r = button.rect();
+                    cx.line("Languages", t.body, Rect { w: t.px(92.), ..r }, HAlign::Left);
+                    let value = self.language_summary();
+                    cx.paragraph(
+                        &value,
+                        t.body.gray(INK2),
+                        Rect::new(r.x + t.px(96.), r.y + t.px(8.), r.w - t.px(120.), r.h - t.px(16.)),
+                        HAlign::Right,
                     );
-                    // Nearer the line below it, which starts its section.
-                    let line = r.split_top(r.h * 2 / 5).1;
-                    cx.line(heading, cx.theme.small.weight(Weight::SemiBold).gray(INK2), line, HAlign::Left);
+                    cx.icon(
+                        Icon::ChevronRight,
+                        Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h),
+                        t.px(12.),
+                        crate::ui::theme::INK,
+                    );
+                    cx.hline(r.bottom(), r.x, r.right(), t.hairline, crate::ui::theme::RULE);
+                } else {
+                    button.draw(&mut cx);
                 }
             }
-        }
-        for button in &self.toolbar {
-            button.draw(cx);
-        }
-        self.pager.draw(cx);
-        let card = matches!(self.view, View::Card);
-        let note = if card {
-            "The card opens at the size you last left it: the expand button beside × switches it. \
-             In landscape, the bottom means the right side."
-        } else if self.pending {
-            "Checking dictionaries…"
-        } else if !self.warnings.is_empty() {
-            "Some folders or preferences had problems. Tap here for details."
-        } else if matches!(self.view, View::WordForms) {
-            "Used to find base forms when a dictionary has no entry for a word. Tap a row for details."
-        } else if matches!(self.view, View::Set(_)) && self.list.rows.is_empty() {
-            "No dictionaries found. Add a folder or copy StarDict files into Verso’s dictionaries folder."
-        } else if matches!(self.view, View::Set(_)) {
-            "Lookups try the numbered dictionaries in order. Tap a circle to turn one on or off."
-        } else {
-            "Changes save immediately. Tap a row to manage it."
-        };
-        cx.paragraph(note, cx.theme.small.gray(INK2), self.note, HAlign::Left);
-        if !card {
-            self.rescan.enabled = !self.pending;
-            self.rescan.draw(cx);
-            self.folders.draw(cx);
+            if matches!(self.view, View::Set(_)) {
+                shell::heading(
+                    "Lookup order",
+                    Rect::new(self.list_rect.x, self.list_rect.y - t.px(28.), self.list_rect.w, t.px(28.)),
+                    &mut cx,
+                );
+            }
+            if matches!(self.view, View::WordForms | View::Installed) {
+                self.rescan.enabled = !self.pending;
+                self.rescan.draw(&mut cx);
+                self.folders.draw(&mut cx);
+            }
+            let note = if self.pending {
+                "Checking dictionaries…"
+            } else if !self.warnings.is_empty() {
+                "Some folders or preferences need attention. Tap for details."
+            } else {
+                ""
+            };
+            cx.paragraph(note, t.small.gray(INK2), self.note, HAlign::Left);
+            self.navigation.draw(&self.pager, self.pager.rect(), self.screen, &mut cx);
         }
         if let Some(details) = &mut self.details {
-            details.draw(cx);
+            details.draw(&mut cx);
         }
-        if let Some(confirm) = &self.confirm {
-            confirm.draw(cx);
+        if let Some(confirm) = &mut self.confirm {
+            confirm.draw(&mut cx);
         }
         if let Some(install) = &self.install {
-            install.draw(cx);
+            install.draw(&mut cx);
+        }
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
         }
     }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        if self.install.is_some() || self.confirm.is_some() || self.editor.is_some() {
+        if let Some(confirm) = &mut self.confirm {
+            confirm.key(key, cx);
+            return Action::None;
+        }
+        if self.install.is_some() || self.editor.is_some() {
             return Action::None;
         }
         if let Some(details) = &mut self.details {
@@ -87,7 +114,6 @@ impl Screen for Dictionaries {
         }
         Action::None
     }
-
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if let Some(install) = &mut self.install {
@@ -95,8 +121,14 @@ impl Screen for Dictionaries {
                 Some(true) => {
                     let job = install.job();
                     self.install = None;
-                    let (updates, waker) = (self.store.updates(), self.waker.clone());
-                    return Action::Push(Box::new(UpdateScreen::new(cx.theme, self.screen, updates, waker, job, cx)));
+                    return Action::Push(Box::new(UpdateScreen::new(
+                        cx.theme,
+                        self.screen,
+                        self.store.updates(),
+                        self.waker.clone(),
+                        job,
+                        cx,
+                    )));
                 }
                 Some(false) => self.install = None,
                 None => {}
@@ -110,12 +142,20 @@ impl Screen for Dictionaries {
             return Action::None;
         }
         if let Some(confirm) = &mut self.confirm {
-            match confirm.on_gesture(&g) {
+            match confirm.gesture(&g, cx, self.store.settings().pagination_swipe) {
                 Some(true) => {
-                    let set = self.confirm.take().map(|c| c.target).unwrap_or_default();
-                    self.edit(Edit::Delete { set });
-                    self.view = View::Sets;
-                    self.list.page = 0;
+                    let edit = self.confirm.take().unwrap().into_target();
+                    if matches!(edit, Edit::Delete { .. }) {
+                        self.view = View::Sets;
+                        self.list.page = 0;
+                    }
+                    if matches!(edit, Edit::Forget { .. }) {
+                        self.view =
+                            if self.inventory_detail { View::Installed } else { View::Set(self.set_id().into()) };
+                        self.inventory_detail = false;
+                    }
+                    self.awaiting_editor = self.editor.is_some();
+                    self.edit(edit);
                     self.layout(cx.theme);
                 }
                 Some(false) => self.confirm = None,
@@ -124,6 +164,9 @@ impl Screen for Dictionaries {
             return Action::None;
         }
         if let Some(editor) = &mut self.editor {
+            if self.pending {
+                return Action::None;
+            }
             if editor.keyboard.visible
                 && let Some(input) = editor.keyboard.on_gesture_inside(&g, cx.theme)
             {
@@ -143,6 +186,9 @@ impl Screen for Dictionaries {
             }
             return Action::None;
         }
+        if self.top.on_gesture(&g) {
+            return self.back(cx.theme);
+        }
         if let Gesture::Tap(p) = g
             && self.note.contains(p)
             && !self.warnings.is_empty()
@@ -151,61 +197,140 @@ impl Screen for Dictionaries {
                 Some(Details::from_text(cx.theme, self.screen, "Dictionary problems", self.warnings.join("\n\n")));
             return Action::None;
         }
-        if self.top.on_gesture(&g) {
-            return self.back(cx.theme);
-        }
-        if let Some(i) = self.toolbar.iter_mut().position(|b| b.on_gesture(&g)) {
-            return self.toolbar(i, cx);
-        }
-        if !matches!(self.view, View::Card) && self.folders.on_gesture(&g) {
-            self.returning = true;
-            return Action::Push(Box::new(DictionaryFolders::new(
-                cx.theme,
-                self.screen,
-                self.store.clone(),
-                self.waker.clone(),
-            )));
-        }
-        if !self.pending && !matches!(self.view, View::Card) && self.rescan.on_gesture(&g) {
-            self.catalog(true);
-            self.layout(cx.theme);
-        }
-        let page = self.pager.page;
-        self.pager.on_gesture(&g);
-        if let Gesture::Swipe { dir, from, .. } = g
-            && self.list_rect.contains(from)
-        {
-            self.pager.on_swipe(dir);
-        }
-        if page != self.pager.page {
+        if self.navigation.gesture(
+            &g,
+            &mut self.pager,
+            self.list_rect,
+            self.screen,
+            self.store.settings().pagination_swipe,
+            cx,
+        ) {
             self.list.page = self.pager.page;
+            return Action::None;
         }
-        match self.list.on_gesture(&g) {
-            Some(ListEvent::Tapped(i)) => self.row(i, cx),
-            Some(ListEvent::Lead(i)) => self.toggle(i, cx),
-            Some(ListEvent::Up(i)) => self.shift(i, true, cx),
-            Some(ListEvent::Down(i)) => self.shift(i, false, cx),
-            _ => {}
+        if let Some(index) = self.toolbar.iter_mut().position(|b| b.on_gesture(&g)) {
+            return self.toolbar(index, cx);
+        }
+        if matches!(self.view, View::WordForms | View::Installed) {
+            if self.folders.on_gesture(&g) {
+                self.returning = true;
+                return Action::Push(Box::new(DictionaryFolders::new(
+                    cx.theme,
+                    self.screen,
+                    self.store.clone(),
+                    self.waker.clone(),
+                )));
+            }
+            if !self.pending && self.rescan.on_gesture(&g) {
+                self.catalog(true);
+                self.layout(cx.theme);
+                return Action::None;
+            }
+        }
+        if self.fit_error {
+            return Action::None;
+        }
+        if matches!(self.view, View::Set(_)) {
+            let event = self.entries.iter_mut().find_map(|e| {
+                if e.toggle.on_gesture(&g).is_some() {
+                    Some(ListEvent::Lead(e.index))
+                } else if !self.dictionaries[e.index].disabled() && e.up.on_gesture(&g) {
+                    Some(ListEvent::Up(e.index))
+                } else if !self.dictionaries[e.index].disabled() && e.down.on_gesture(&g) {
+                    Some(ListEvent::Down(e.index))
+                } else if e.details.on_gesture(&g) {
+                    Some(ListEvent::Tapped(e.index))
+                } else {
+                    None
+                }
+            });
+            match event {
+                Some(ListEvent::Lead(i)) => self.toggle(i, cx),
+                Some(ListEvent::Up(i)) => self.shift(i, true, cx),
+                Some(ListEvent::Down(i)) => self.shift(i, false, cx),
+                Some(ListEvent::Tapped(i)) => self.row(i, cx),
+                _ => {}
+            }
+        } else if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(&g) {
+            if matches!(self.view, View::Sets) {
+                match self.sets_rows().get(i) {
+                    Some(SetsRow::Get) => {
+                        self.returning = true;
+                        return Action::Push(Box::new(GetDictionaries::new(
+                            cx.theme,
+                            self.screen,
+                            self.store.clone(),
+                            self.waker.clone(),
+                        )));
+                    }
+                    Some(SetsRow::Folders) => {
+                        self.returning = true;
+                        return Action::Push(Box::new(DictionaryFolders::new(
+                            cx.theme,
+                            self.screen,
+                            self.store.clone(),
+                            self.waker.clone(),
+                        )));
+                    }
+                    _ => {}
+                }
+            }
+            self.row(i, cx);
         }
         Action::None
     }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        let Some(editor) = &mut self.editor else { return false };
-        match input {
-            TextInput::Submit => self.save_editor(cx),
-            TextInput::Dismiss => {
-                editor.keyboard.visible = false;
-                editor.input.focused = false;
+        if let Some(confirm) = &mut self.confirm {
+            if confirm.input(input, cx) {
+                self.confirm = None;
             }
-            _ => {
-                editor.input.edit(input);
+            cx.redraw();
+            return true;
+        }
+        if self.pending {
+            return true;
+        }
+        if let Some(editor) = &mut self.editor {
+            match input {
+                TextInput::Submit => self.save_editor(cx),
+                TextInput::Dismiss => {
+                    editor.keyboard.visible = false;
+                    editor.input.focused = false;
+                }
+                _ => {
+                    editor.input.edit(input);
+                }
+            }
+        } else {
+            let (_, message) = self.navigation.text(input, &mut self.pager, cx.now);
+            self.list.page = self.pager.page;
+            if let Some(message) = message {
+                cx.toast(message, None);
             }
         }
         cx.redraw();
         true
     }
+    fn deadline(&self) -> Option<std::time::Instant> {
+        [self.navigation.deadline(), self.confirm.as_ref().and_then(|c| c.deadline())].into_iter().flatten().min()
+    }
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(confirm) = &mut self.confirm {
+            confirm.tick(cx);
+        }
+        if self.navigation.tick(&mut self.pager, cx.now) {
+            self.list.page = self.pager.page;
+            cx.redraw();
+        }
+        Action::None
+    }
     fn busy(&self) -> bool {
         self.pending
+    }
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        let rect = shell::rect_json;
+        serde_json::json!({"screen":"Dictionaries","view":match self.view{View::Sets=>"sets",View::Installed=>"installed",View::Set(_)=>"set",View::Languages(_)=>"languages",View::Dictionary(_,_)=>"dictionary",View::WordForms=>"word_forms"},"pending":self.pending,"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"rows":self.list.visible().map(|(i,r)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"sub":self.list.rows[i].sub,"rect":rect(r)})).collect::<Vec<_>>(),"entries":self.entries.iter().map(|e|serde_json::json!({"index":e.index,"rect":rect(e.rect),"details":rect(e.details.rect()),"toggle":rect(e.toggle.hit_rect()),"up":rect(e.up.rect()),"down":rect(e.down.rect())})).collect::<Vec<_>>(),"toolbar":self.toolbar.iter().map(|b|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"confirmation":self.confirm.is_some(),"confirmation_details":self.confirm.as_ref().map(|c|c.capture()),"editor":self.editor.is_some(),"pagination":self.navigation.capture()})
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         if self.returning {
@@ -236,11 +361,18 @@ impl Screen for Dictionaries {
             self.offer = wants_russian_forms(&self.sets, &self.word_forms)
                 .then(|| self.store.updates().offer(RUSSIAN_FORMS))
                 .flatten();
+            let failed = reply.change_error.is_some() || reply.save_error.is_some();
             if let Some(error) = reply.change_error {
                 cx.toast(error, None);
             }
             if let Some(error) = reply.save_error {
                 cx.toast(format!("Couldn’t save dictionary preferences: {error}"), None);
+            }
+            if self.awaiting_editor {
+                self.awaiting_editor = false;
+                if !failed {
+                    self.editor = None;
+                }
             }
             self.settle_view(cx);
             self.layout(cx.theme);

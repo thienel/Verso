@@ -205,13 +205,14 @@ stored_secrets() {
         { content = content "\n" $0 }
         END {
             value_at(content, "\"deepl_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
-            # The progress sync login. Values shorter than 4 characters are
-            # left: they would blank out common words in every log line.
+            # Scrub every nonempty current login value, including short ones.
+            # Conservative substitution can obscure ordinary text; it must not
+            # disclose a credential to preserve diagnostic readability.
             if (match(content, /"progress_sync"[ \t\r\n]*:[ \t\r\n]*[{][^}]*[}]/)) {
                 login = substr(content, RSTART, RLENGTH)
-                value_at(login, "\"address\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
-                value_at(login, "\"username\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
-                value_at(login, "\"key\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
+                value_at(login, "\"address\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
+                value_at(login, "\"username\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
+                value_at(login, "\"key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
             }
         }
         ' "${SETTINGS}" 2>/dev/null
@@ -359,13 +360,21 @@ redact_stream() {
         if (match(s, / (→|to) $/)) return RSTART - 1
         return length(s)
     }
+    # Consume each source once: rescanning replacement text can loop forever
+    # for a short key such as "a" that also occurs in "<redacted>".
+    function replace_secret(line, secret,    out, pos) {
+        out = ""
+        while ((pos = index(line, secret)) > 0) {
+            out = out substr(line, 1, pos - 1) "<redacted>"
+            line = substr(line, pos + length(secret))
+        }
+        return out line
+    }
     function redact_line(line,    out, wide, root, after, len, quoted, i, pos) {
         # Never leak stored API keys or DeepL authorization headers.
         gsub(/DeepL-Auth-Key [^ \t"'\''\r\n]+/, "DeepL-Auth-Key <redacted>", line)
         for (i = 1; i <= n_secrets; i++) {
-            while ((pos = index(line, secrets[i])) > 0) {
-                line = substr(line, 1, pos - 1) "<redacted>" substr(line, pos + length(secrets[i]))
-            }
+            line = replace_secret(line, secrets[i])
         }
         # Never leak custom library folder lists in "library folders changed: [...]".
         if (index(line, "library folders changed:") > 0) {

@@ -150,7 +150,20 @@ pub fn create_report(data: &Path) -> Result<String> {
         .and_then(|n| n.to_str())
         .map(str::to_owned)
         .context("invalid report filename")?;
+    validate_report(data, created, &name)?;
     Ok(name)
+}
+
+/// Success requires the worker's actual regular file in the report directory.
+fn validate_report(data: &Path, created: &str, name: &str) -> Result<()> {
+    let expected = reports_dir(data).canonicalize().context("report directory missing")?;
+    let path = Path::new(created);
+    let metadata = std::fs::symlink_metadata(path).context("reported file missing")?;
+    anyhow::ensure!(metadata.is_file() && !metadata.file_type().is_symlink(), "report is not a regular file");
+    anyhow::ensure!(name.starts_with("report-") && name.ends_with(".txt"), "invalid report filename");
+    let actual = path.canonicalize().context("reported path missing")?;
+    anyhow::ensure!(actual.parent() == Some(expected.as_path()), "report outside report directory");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -167,6 +180,28 @@ mod tests {
         let p = dir.join("collect-diagnostics.sh");
         fs::write(&p, "#!/bin/sh\necho 'Verso device diagnostics - format 1'\necho 'Fake hardware ok'\n").unwrap();
         p
+    }
+
+    #[test]
+    fn report_success_requires_actual_local_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("verso-redesign/data");
+        std::fs::create_dir_all(&data).unwrap();
+        let reports = reports_dir(&data);
+        std::fs::create_dir_all(&reports).unwrap();
+        let file = reports.join("report-isolated.txt");
+        assert!(validate_report(&data, file.to_str().unwrap(), "report-isolated.txt").is_err());
+        std::fs::write(&file, "synthetic local report").unwrap();
+        validate_report(&data, file.to_str().unwrap(), "report-isolated.txt").unwrap();
+        let outside = dir.path().join("report-outside.txt");
+        std::fs::write(&outside, "synthetic").unwrap();
+        assert!(validate_report(&data, outside.to_str().unwrap(), "report-outside.txt").is_err());
+        #[cfg(unix)]
+        {
+            let link = reports.join("report-alias.txt");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(validate_report(&data, link.to_str().unwrap(), "report-alias.txt").is_err());
+        }
     }
 
     #[test]
@@ -441,6 +476,33 @@ mod tests {
         let raw_log = fs::read_to_string(app.join("verso-redesign.log")).unwrap();
         assert!(raw_log.contains("The Hobbit.epub"));
         assert!(raw_log.contains("Война и мир.epub"));
+    }
+
+    #[test]
+    fn short_deepl_secret_redaction_consumes_input_without_rescanning_placeholder() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let app = root.join(verso_update::identity::PREFIX);
+        let data = app.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("settings.json"), r#"{"deepl_api_key":"a","progress_sync":{"username":"QX","key":"JZ"}}"#)
+            .unwrap();
+        fs::write(app.join("verso-redesign.log"), "aaaa\nuser QX, key JZ\n").unwrap();
+        let collector = write_fake_collector(root);
+        let output = root.join("report-short.txt");
+        let result = Command::new("sh")
+            .arg(script_path())
+            .args(["report", "--output", output.to_str().unwrap()])
+            .env("VERSO_STORAGE_ROOT", root)
+            .env("VERSO_DATA", &data)
+            .env("VERSO_COLLECTOR", collector)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let report = fs::read_to_string(output).unwrap();
+        assert!(report.contains("<redacted><redacted><redacted><redacted>"));
+        assert!(!report.contains("aaaa"));
+        assert!(!report.contains("QX") && !report.contains("JZ"));
     }
 
     #[test]

@@ -8,7 +8,8 @@
 //! is read-only except the folders listed as user content, so a new app file or
 //! folder there is protected without changing the table. In developer mode
 //! Verso's live data and app files can be written too; a write into live data
-//! is noted (`Store::note_live_data_edit`) for Restart to apply.
+//! is noted (`Store::note_live_data_edit`) for Restart to apply. Raw settings
+//! and recovery originals remain confidential even in Developer mode.
 
 use std::fs::{self, File};
 use std::io;
@@ -187,7 +188,8 @@ pub fn classify(layout: Layout, rel: &[String]) -> Class {
     let rel = lower(rel);
     // Apply to every storage/data-root spelling, not only standard installs.
     // Canonical and lexical paths are both checked by resolve/class_for.
-    if rel.iter().any(|part| part.starts_with("settings.drawer-v1.original.json")) {
+    if rel.iter().any(|part| part.starts_with("settings.drawer-v1.original.json") || part.starts_with("settings.json"))
+    {
         return Class::Confidential;
     }
     let Some(first) = rel.first() else { return Class::User };

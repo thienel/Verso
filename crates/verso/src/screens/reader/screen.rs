@@ -571,11 +571,17 @@ impl Screen for Reader {
         Action::None
     }
     fn on_return(&mut self, cx: &mut EventCx) {
+        let saved = self.store.settings();
         if self.store.settings_saves() != self.settings_seen {
-            let saved = self.store.settings();
             self.sync_settings(&saved);
-            cx.redraw();
         }
+        // A retained online visit resumes only when its caller is visible.
+        // Saving a credential under Settings never starts a validation/query.
+        if let Overlay::Lookup(lookup) = &mut self.overlay {
+            lookup.settings_changed(&saved, cx.theme);
+        }
+        self.refresh_lookup_placement(cx.theme);
+        cx.redraw();
         // A pull *Sync now* asked for while Settings was on top.
         self.receive_sync(cx);
     }
@@ -593,6 +599,13 @@ impl Screen for Reader {
             let before_rtl = self.is_rtl();
             let before_hide = self.effective_hide_notes();
             self.sync_settings(&saved);
+            if !self.covered {
+                if let Overlay::Lookup(lookup) = &mut self.overlay {
+                    lookup.settings_changed(&saved, cx.theme);
+                }
+                self.refresh_lookup_placement(cx.theme);
+                cx.redraw();
+            }
             if self.is_rtl() != before_rtl || self.effective_hide_notes() != before_hide {
                 cx.redraw();
             }

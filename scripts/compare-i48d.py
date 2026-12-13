@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Exactly four canonical/native I4.8.D comparison sheets."""
+from pathlib import Path
+import importlib.util
+spec=importlib.util.spec_from_file_location('i46_compare',Path(__file__).with_name('compare-i46.py'))
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+m.OUT=m.ROOT.parent/'Verso Reader Redesign/artifacts/i48d';m.OUT.mkdir(parents=True,exist_ok=True)
+n=Path('/private/tmp/verso-i48d');d=Path('/private/tmp/verso-i48d-design')
+m.sheet('A-dictionary-sets.png','A. Dictionary sets, ordering and complete names',[
+ ('72A / primary sets and independent resource inventory',d/'72A.png',n/'sets.png',360,480),
+ ('72B / independent details, switch, Up and Down',d/'72B.png',n/'set-wide.png',480,360),
+ ('Existing portrait long-name fixture / measured complete native rows',d/'long-names.png',n/'set-long.png',360,480)],
+ ['Native names, counts and pages come from disposable StarDict resources.',
+  'Whole-row pagination preserves type size and independent 44 px targets.'])
+m.sheet('B-resources-and-catalog.png','B. Resources, actual catalog and pack details',[
+ ('Installed resources / separate inventory and actual locations',d/'72A.png',n/'installed.png',360,480),
+ ('72C / signed loopback catalog from actual native pack metadata',d/'72C.png',n/'catalog.png',360,480),
+ ('72D / actual metadata and effective language destination',d/'72D.png',n/'pack.png',360,480),
+ ('Shared placement choice / native Fixed default, existing Boolean',d/'placement-picker.png',n/'placement-picker.png',360,480)],
+ ['Catalog signatures use a throwaway test key; no real online install is claimed.',
+  'Unframed inventory/placement reuse shared controls; reference is family context.'])
+m.sheet('C-translation.png','C. Translation provider and credential presence',[
+ ('73A / Google without saved key',d/'73A.png',n/'google-empty.png',360,480),
+ ('73B / DeepL saved Free key, presence/tier only',d/'73B.png',n/'deepl-saved.png',480,360)],
+ ['Synthetic credential text never appears in screenshots or structured receipts.',
+  'Four combinations and Save/Cancel/failure use production-owner test receipts.'])
+m.sheet('D-system-support.png','D. System and support, Updates and Downloads',[
+ ('74A / default capability-filtered System & support',d/'74A.png',n/'system.png',360,480),
+ ('74B / actual version/build and separate Check automatically',d/'74B.png',n/'updates.png',360,480),
+ ('74C / native development service gate, truthful optional inventory',d/'74C.png',n/'downloads.png',360,480)],
+ ['Native NETWORK_UPDATES=false is preserved; fixture modules/rollback are illustrative.',
+  'No installer, restart, rollback, setup or physical-device success is fabricated.'])

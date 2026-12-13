@@ -57,6 +57,12 @@ pub enum Edit {
         set: String,
         languages: Vec<String>,
     },
+    /// Revalidates the exact language ownership reviewed by the caller.
+    LanguagesChecked {
+        set: String,
+        languages: Vec<String>,
+        expected: Vec<(String, Vec<String>)>,
+    },
     Disabled {
         set: String,
         dictionary: String,
@@ -82,6 +88,7 @@ impl Edit {
             | Edit::Delete { set }
             | Edit::MoveSet { set, .. }
             | Edit::Languages { set, .. }
+            | Edit::LanguagesChecked { set, .. }
             | Edit::Disabled { set, .. }
             | Edit::MoveDictionary { set, .. }
             | Edit::Forget { set, .. } => set,
@@ -182,6 +189,10 @@ impl Preferences {
             .find(|s| s.languages.iter().any(|l| language_scripts(l).contains(&script)))
             .unwrap_or_else(|| self.set(DEFAULT))
     }
+    /// Language ownership snapshot, checked again inside the serialized worker.
+    pub fn language_owners(&self) -> Vec<(String, Vec<String>)> {
+        self.sets.iter().map(|s| (s.id.clone(), s.languages.clone())).collect()
+    }
     pub fn edit(&mut self, edit: Edit) -> Result<()> {
         match edit {
             Edit::Create { id, name } => {
@@ -207,6 +218,10 @@ impl Preferences {
                 let index = self.sets.iter().position(|s| s.id == set).unwrap();
                 let set = self.sets.remove(index);
                 self.sets.insert(position.min(self.sets.len()), set);
+            }
+            Edit::LanguagesChecked { set, languages, expected } => {
+                ensure!(self.language_owners() == expected, "Language assignments changed. Review them again.");
+                self.edit(Edit::Languages { set, languages })?;
             }
             Edit::Languages { set, languages } => {
                 let languages = clean_languages(&languages)?;

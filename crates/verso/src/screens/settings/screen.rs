@@ -158,7 +158,7 @@ impl<P: Page> SettingsPage<P> {
     /// whether it reached the page (a row event, or a custom row's action).
     fn route(&mut self, g: &Gesture, cx: &mut EventCx) -> (Action, bool) {
         if self.header.as_mut().map_or_else(|| self.top.on_gesture(g), |h| h.on_gesture(g)) {
-            return (Action::Pop, false);
+            return (if self.page.can_leave() { Action::Pop } else { Action::None }, false);
         }
         for i in 0..self.placed.len() {
             let (id, placed) = self.placed[i];
@@ -326,6 +326,10 @@ impl<P: Page> Screen for SettingsPage<P> {
 
     /// The page comes back as it is (`relayout_state`), but an overlay,
     /// typed text or pending work would be lost.
+    fn can_relayout(&self) -> bool {
+        self.can_auto_turn()
+    }
+
     fn can_auto_turn(&self) -> bool {
         self.picker.is_none()
             && !self.pages.active()

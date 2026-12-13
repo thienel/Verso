@@ -8,7 +8,7 @@ use crate::ui::widgets::pager::{
     universal::{Intent, Placement, UniversalPagination},
 };
 
-pub(super) struct Navigation {
+pub(in crate::screens) struct Navigation {
     collection: Collection,
     widget: UniversalPagination,
     swipe: PaginationGesture,

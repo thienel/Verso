@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
-use crate::gfx::{HAlign, TextRenderer};
+use crate::gfx::{HAlign, Icon, TextRenderer, Weight};
 use crate::platform::{RefreshMode, awake};
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::update::{GoBackSheet, OfferEvent, OfferSheet, UpdateScreen, WhatsNewSheet};
@@ -18,7 +18,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK2, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind};
-use crate::update::{self, Job, Updates, whats_new};
+use crate::update::{self, Job, Updates};
 use verso_update::Version;
 use verso_update::check::{CHECK_EVERY, Offer};
 
@@ -27,7 +27,7 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, relabel_due, save};
 
 /// The version line's height.
-const VERSION_MM: f32 = 6.0;
+const VERSION_HEIGHT: f32 = 100.0;
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let status = store.updates().status();
@@ -53,14 +53,13 @@ pub(super) struct UpdatesPage {
     /// The installed version and the previous one, while "Go back" can
     /// restore it.
     go_back: Option<(Version, Version)>,
-    /// This build has this version's notes.
-    has_notes: bool,
     /// The card's Update button, and a press on the rest of the card.
     update: Button,
     card_press: Press,
     /// Taps on the version line: five in a row turn developer mode on or
     /// off (more access in Wi-Fi transfer's Files).
     version_press: Press,
+    check_press: Press,
     version_taps: (u8, Instant),
     offer: Option<OfferSheet>,
     go_back_sheet: Option<GoBackSheet>,
@@ -78,10 +77,10 @@ impl UpdatesPage {
             go_back: updates.previous(),
             updates,
             env,
-            has_notes: whats_new::notes_for(&update::app_version()).is_some(),
             update: Button::new("Update", ButtonKind::Primary),
             card_press: Press::default(),
             version_press: Press::default(),
+            check_press: Press::default(),
             version_taps: (0, Instant::now()),
             offer: None,
             go_back_sheet: None,
@@ -99,6 +98,7 @@ impl UpdatesPage {
 
     fn refresh(&mut self) {
         self.status = self.updates.status();
+        self.go_back = self.updates.previous();
     }
 
     /// The card's parts at `rect`: the card, its title and sub line, and
@@ -189,6 +189,11 @@ impl Page for UpdatesPage {
         PageId::Updates
     }
 
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"version":self.status.current.to_string(),"build":env!("VERSO_GIT_COMMIT"),"checking":self.status.checking,"rollback":self.go_back.as_ref().map(|(_,p)|p.to_string())})
+    }
+
     fn sections(&self) -> Vec<Section> {
         self.schedule_relabel();
         let mut sections = Vec::new();
@@ -197,20 +202,12 @@ impl Page for UpdatesPage {
             sections.push(Section::new(vec![Row::custom("update_card", "Update").search("Install update")]));
         }
         let mut rows = vec![Row::custom("version", "Version").keywords(&["about", "build"])];
-        if !available {
-            let note = self.status.note(since);
-            rows.push(
-                Row::button("check", "Check for updates", ButtonKind::Secondary)
-                    .keywords(&["upgrade", "new version"])
-                    .note(note)
-                    .enabled(!self.status.checking),
-            );
-        }
-        if self.has_notes {
-            rows.push(
-                Row::button("whats_new", "What’s new", ButtonKind::Secondary).keywords(&["release notes", "changes"]),
-            );
-        }
+        rows.push(
+            Row::custom("check", "Check for updates")
+                .keywords(&["upgrade", "new version"])
+                .enabled(!self.status.checking),
+        );
+        rows.push(Row::text("check_note", self.status.note(since)));
         sections.push(Section::new(rows));
         let every = format!("Every {} hours, at start or wake with Wi-Fi on.", CHECK_EVERY / 3600);
         let on = self.env.store.settings().check_updates;
@@ -224,16 +221,16 @@ impl Page for UpdatesPage {
         sections.push(Section::new(vec![
             Row::switch("auto_check", "Check automatically", on).search("Check for updates automatically").note(auto),
         ]));
-        let mut links = Vec::new();
+        let mut links = vec![Row::link("whats_new", "What’s new").keywords(&["release notes", "changes"])];
         if let Some((_, previous)) = &self.go_back {
-            links.push(Row::link("go_back", format!("Go back to {previous}")).keywords(&[
+            links.push(Row::link("go_back", format!("Go back to previous version · {previous}")).keywords(&[
                 "downgrade",
                 "rollback",
                 "previous version",
             ]));
         }
-        links.push(Row::link("downloads", "Downloads"));
-        sections.push(Section::new(links));
+
+        sections.push(Section::labelled("Release information", links));
         sections
     }
 
@@ -266,7 +263,8 @@ impl Page for UpdatesPage {
     fn custom_height(&self, id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
         match (id, self.status.update()) {
             ("update_card", Some(offer)) => self.card(t, text, Rect::new(0, 0, w, 0), offer).card.h,
-            _ => t.mm(VERSION_MM),
+            ("check", _) => t.px(44.),
+            _ => t.px(VERSION_HEIGHT),
         }
     }
 
@@ -285,13 +283,34 @@ impl Page for UpdatesPage {
                 self.update.place(card.button, t);
                 self.update.draw(cx);
             }
+            ("check", _) => {
+                let fg = if self.status.checking { INK2 } else { INK };
+                if self.check_press.is_down() {
+                    cx.fill(rect, FILL);
+                }
+                cx.icon(Icon::Refresh, Rect::new(rect.x, rect.y, t.px(18.), rect.h), t.px(18.), fg);
+                cx.line(
+                    "Check for updates",
+                    t.body.gray(fg),
+                    Rect { x: rect.x + t.px(30.), w: rect.w - t.px(30.), ..rect },
+                    HAlign::Left,
+                );
+            }
             _ => {
-                // The installed release, which a data-only release moves past the app's own version.
-                let label = match self.status.update() {
-                    Some(_) => format!("Installed: Verso {}", self.status.current),
-                    None => format!("Verso {}", self.status.current),
-                };
-                cx.line(&label, t.body, rect, HAlign::Left);
+                let first = Rect { h: t.px(25.), ..rect };
+                cx.line("Verso", t.body, first, HAlign::Center);
+                cx.line(
+                    &self.status.current.to_string(),
+                    t.title.weight(Weight::SemiBold),
+                    Rect { y: first.bottom(), h: t.px(36.), ..rect },
+                    HAlign::Center,
+                );
+                cx.line(
+                    &format!("Build {}", env!("VERSO_GIT_COMMIT")),
+                    t.small.gray(INK2),
+                    Rect { y: first.bottom() + t.px(36.), h: t.px(23.), ..rect },
+                    HAlign::Center,
+                );
             }
         }
     }
@@ -303,10 +322,20 @@ impl Page for UpdatesPage {
     /// The download checks again anyway, so the card offers the update
     /// rather than checking.
     fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
+        if id == "check" {
+            if !self.status.checking && self.check_press.on_gesture(g, rect) == Some(PressEvent::Tap) {
+                self.updates.check_now(&self.env.waker);
+                self.refresh();
+            }
+            return Action::None;
+        }
         if id == "version" {
             if self.version_press.on_gesture(g, rect) == Some(PressEvent::Tap) {
                 self.tap_version(cx);
             }
+            return Action::None;
+        }
+        if id != "update_card" {
             return Action::None;
         }
         let body = Rect { w: (self.update.rect().x - rect.x).max(0), ..rect };
@@ -441,8 +470,8 @@ mod tests {
         page.page.set_status(status.clone(), go_back);
         draw(&mut page, &t, screen);
         let card = page.control("update_card");
-        assert_eq!(card.y, t.top_bar + t.margin, "the card heads the page");
-        assert!(!page.row_ids().contains(&"check"), "the card offers the update instead");
+        assert!(card.y >= super::super::shell::theme(&t, screen).top_bar, "the card heads the page");
+        assert!(page.row_ids().contains(&"check"), "manual check remains a separate action");
         tap(&mut page, &t, screen, Rect { w: t.mm(10.0), ..card });
         assert!(page.page.offer.is_some() && !page.can_auto_turn());
         page.page.offer = None;
@@ -455,13 +484,15 @@ mod tests {
         page.page.status = status;
         draw(&mut page, &t, screen);
         let check = page.control("check");
-        assert!(check.y > page.control("version").bottom());
-        let whats_new = page.control("whats_new");
-        tap(&mut page, &t, screen, whats_new);
+        assert_eq!(check.y, page.control("version").bottom(), "manual check follows the complete version block");
+        super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
+            page.page.on_row("whats_new", RowEvent::Tap, cx);
+        });
         assert!(page.page.whats_new_sheet.is_some() && !page.can_auto_turn());
         page.page.whats_new_sheet = None;
-        let back = page.control("go_back");
-        tap(&mut page, &t, screen, back);
+        super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
+            page.page.on_row("go_back", RowEvent::Tap, cx);
+        });
         assert!(page.page.go_back_sheet.is_some());
         page.exit_refused();
         assert!(page.page.go_back_sheet.is_none() && page.can_auto_turn());

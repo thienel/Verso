@@ -244,7 +244,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso-redesign", "data", "dictionaries", "Ozhegov", "o.ifo"], Class::User),
         (&["verso-redesign", "data", "exports", "Book.md"], Class::User),
         (&["verso-redesign", "sleep", "beach.jpg"], Class::User),
-        (&["verso-redesign", "data", "settings.json"], Class::LiveData),
+        (&["verso-redesign", "data", "settings.json"], Class::Confidential),
         (&["verso-redesign", "data", "library.json"], Class::LiveData),
         (&["verso-redesign", "data", "books", "abc.json"], Class::LiveData),
         (&["verso-redesign", "data", "annotations"], Class::LiveData),
@@ -282,7 +282,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso-redesign", "data", "new-folder"], Class::App),
         (&["verso-redesign", "data", "staging", "a.json"], Class::App),
         // Case doesn't matter: on FAT storage these reach the same files.
-        (&["VERSO-REDESIGN", "data", "settings.json"], Class::LiveData),
+        (&["VERSO-REDESIGN", "data", "settings.json"], Class::Confidential),
         (&["Verso-Redesign", "Data", "Books", "x"], Class::LiveData),
         (&["VERSO-REDESIGN", "DATA", "Dictionaries", "x"], Class::User),
         (&["Verso-Redesign", "Data", "COVERS"], Class::Cache),
@@ -296,11 +296,11 @@ fn classifies_every_class_ignoring_case() {
     let kobo: &[(&[&str], Class)] = &[
         (&["Book.epub"], Class::User),
         (&["fonts", "Literata.ttf"], Class::User),
-        (&["verso-redesign", "data", "settings.json"], Class::User),
+        (&["verso-redesign", "data", "settings.json"], Class::Confidential),
         (&[".adds", "verso-redesign", "data", "dictionaries", "o.ifo"], Class::User),
         (&[".adds", "verso-redesign", "data", "exports", "Book.md"], Class::User),
         (&[".adds", "verso-redesign", "sleep", "beach.jpg"], Class::User),
-        (&[".adds", "verso-redesign", "data", "settings.json"], Class::LiveData),
+        (&[".adds", "verso-redesign", "data", "settings.json"], Class::Confidential),
         (&[".ADDS", "Verso-Redesign", "Data", "Books", "x"], Class::LiveData),
         (&[".adds", "verso-redesign", "data", "covers"], Class::Cache),
         (&[".adds", "verso-redesign", "cache", "sleep"], Class::Cache),
@@ -383,15 +383,15 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(env.names("verso-redesign", false), ["bin", "data", "sleep", "verso-redesign.sh"]);
     assert_eq!(
         env.names("verso-redesign/data", false),
-        ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json", "settings.json"]
+        ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json"]
     );
     let (_, data) = env.list("verso-redesign/data");
     assert_eq!(data["writable"], false);
-    assert_eq!(env.entry("verso-redesign/data", "settings.json")["writable"], false);
+    assert!(!env.names("verso-redesign/data", true).contains(&"settings.json".into()));
     assert!(!env.names("verso-redesign/data", true).contains(&"settings.drawer-v1.original.json".into()));
     assert_eq!(env.entry("verso-redesign/data", "dictionaries")["writable"], false, "pinned");
     assert_eq!(env.entry("verso-redesign/data", "dictionaries")["readonly"], false, "but files go in");
-    assert_eq!(env.entry("verso-redesign/data", "settings.json")["readonly"], true);
+    assert_eq!(env.req("GET", "/api/files/download?path=verso-redesign/data/settings.json", b"").0, 404);
     let (_, dicts) = env.list("verso-redesign/data/dictionaries");
     assert_eq!(dicts["writable"], true);
     assert_eq!(env.entry("verso-redesign/data/dictionaries", "Ozhegov")["writable"], true);
@@ -506,11 +506,13 @@ fn developers_write_app_files_at_once_and_live_data_for_a_restart() {
     // Live data: written, and noted for Restart to apply.
     let (_, books) = env.list("verso-redesign/data/books");
     assert_eq!((books["writable"].clone(), books["live"].clone()), (json!(true), json!(true)));
-    assert_eq!(env.entry("verso-redesign/data", "settings.json")["readonly"], false);
-    assert_eq!(env.put("verso-redesign/data/settings.json", false, b"{}").0, 409, "replacing still asks");
-    assert_eq!(env.put("verso-redesign/data/settings.json", true, b"{\"developer\":true}").0, 201);
+    assert_eq!(env.put("verso-redesign/data/settings.json", true, b"{}").0, 403);
+    // Nonsensitive live data retains the existing Developer restart contract.
+    assert_eq!(env.put("verso-redesign/data/books/edit.json", false, b"{}").0, 201);
+    assert_eq!(env.put("verso-redesign/data/books/edit.json", false, b"{}").0, 409, "replacing still asks");
+    assert_eq!(env.put("verso-redesign/data/books/edit.json", true, b"{\"position\":1}").0, 201);
     assert!(env.store.live_data_edited());
-    assert_eq!(fs::read_to_string(env.root.join("verso-redesign/data/settings.json")).unwrap(), "{\"developer\":true}");
+    assert_eq!(fs::read_to_string(env.root.join("verso-redesign/data/books/edit.json")).unwrap(), "{\"position\":1}");
 }
 
 #[test]
@@ -667,7 +669,7 @@ fn mixed_case_paths_reach_the_same_class() {
     assert_eq!(env.put("VERSO-REDESIGN/data/settings.json", true, b"{\"x\":1}").0, 403);
     assert_eq!(env.put("VERSO-REDESIGN/data/new.txt", false, b"x").0, 403);
     assert_eq!(fs::read_to_string(env.root.join("VERSO-REDESIGN/data/settings.json")).unwrap(), "{}");
-    assert_eq!(env.delete("VERSO-REDESIGN/data/settings.json", false).0, 403);
+    assert_eq!(env.delete("VERSO-REDESIGN/data/settings.json", false).0, 404);
     assert_eq!(env.delete("VERSO-REDESIGN", false).0, 403);
     assert_eq!(env.post("rename", json!({ "path": "VERSO-REDESIGN", "name": "mine" })).0, 403);
     assert_eq!(env.list("Verso-Redesign/Data/Covers").0, 404, "a cache, hidden");
@@ -843,7 +845,7 @@ fn moves_check_the_source_and_destination() {
     assert!(env.dictionaries_changed.load(Ordering::SeqCst));
     // Verso's files can't be moved out or replaced by moving into place.
     assert_eq!(env.post("move", json!({ "path": "verso-redesign/verso-redesign.sh", "to": "documents" })).0, 403);
-    assert_eq!(env.post("move", json!({ "path": "verso-redesign/data/settings.json", "to": "documents" })).0, 403);
+    assert_eq!(env.post("move", json!({ "path": "verso-redesign/data/settings.json", "to": "documents" })).0, 404);
     assert_eq!(env.post("move", json!({ "path": "documents/Verso Redesign.sh", "to": "fonts" })).0, 403);
     fs::write(env.root.join("fonts/Verso Redesign.sh"), "other").unwrap();
     assert_eq!(env.post("move", json!({ "path": "fonts/Verso Redesign.sh", "to": "documents" })).0, 403);
@@ -875,7 +877,8 @@ fn symlinks_are_checked_where_they_lead() {
     // A link into Verso's live data reads as live data: read-only.
     let settings = fs::read(env.root.join("verso-redesign/data/settings.json")).unwrap();
     let (status, _, body) = env.req("GET", "/api/files/download?path=documents/data/settings.json", b"");
-    assert_eq!((status, &body), (200, &settings));
+    assert_eq!(status, 404);
+    assert_ne!(body, settings);
     assert_eq!(env.put("documents/data/settings.json", true, b"{\"x\":1}").0, 403);
     assert_eq!(env.put("documents/data/new.txt", false, b"x").0, 403);
     assert_eq!(env.entry("documents", "data")["writable"], false);
@@ -1147,35 +1150,36 @@ fn fork_scope_protects_stock_even_in_developer_mode_and_through_links() {
 #[test]
 fn raw_recovery_archive_is_confidential_in_every_transfer_mode() {
     let bytes = br#"{"deepl_api_key":"synthetic-not-a-key","progress_sync":{"key":"synthetic-old-token"},"future_secret":"synthetic"}"#;
-    let name = "settings.drawer-v1.original.json";
-    for developer in [false, true] {
-        let env = Env::with_developer(developer);
+    for name in ["settings.drawer-v1.original.json", "settings.json"] {
+        for developer in [false, true] {
+            let env = Env::with_developer(developer);
+            let path = env.root.join("verso-redesign/data").join(name);
+            fs::write(&path, bytes).unwrap();
+            for suffix in ["", ".tmp", ".bad", ".backup"] {
+                let leaf = format!("{name}{suffix}");
+                fs::write(path.with_file_name(&leaf), bytes).unwrap();
+                assert!(!env.names("verso-redesign/data", true).contains(&leaf));
+                let url = format!("/api/files/download?path=verso-redesign/data/{leaf}");
+                let (status, _, body) = env.req("GET", &url, b"");
+                assert_eq!(status, 404);
+                assert!(!body.windows(19).any(|w| w == b"synthetic-old-token"));
+                assert_ne!(env.delete(&format!("verso-redesign/data/{leaf}"), false).0, 200);
+                assert_eq!(fs::read(path.with_file_name(leaf)).unwrap(), bytes);
+            }
+        }
+        let env = Env::with_developer(true);
         let path = env.root.join("verso-redesign/data").join(name);
         fs::write(&path, bytes).unwrap();
-        for suffix in ["", ".tmp", ".bad", ".backup"] {
-            let leaf = format!("{name}{suffix}");
-            fs::write(path.with_file_name(&leaf), bytes).unwrap();
-            assert!(!env.names("verso-redesign/data", true).contains(&leaf));
-            let url = format!("/api/files/download?path=verso-redesign/data/{leaf}");
-            let (status, _, body) = env.req("GET", &url, b"");
-            assert_eq!(status, 404);
-            assert!(!body.windows(19).any(|w| w == b"synthetic-old-token"));
-            assert_ne!(env.delete(&format!("verso-redesign/data/{leaf}"), false).0, 200);
-            assert_eq!(fs::read(path.with_file_name(leaf)).unwrap(), bytes);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&path, env.root.join("documents/innocent.json")).unwrap();
+            assert_eq!(env.req("GET", "/api/files/download?path=documents/innocent.json", b"").0, 404);
+            assert!(!env.names("documents", true).contains(&"innocent.json".into()));
         }
-    }
-    let env = Env::with_developer(true);
-    let path = env.root.join("verso-redesign/data").join(name);
-    fs::write(&path, bytes).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&path, env.root.join("documents/innocent.json")).unwrap();
-        assert_eq!(env.req("GET", "/api/files/download?path=documents/innocent.json", b"").0, 404);
-        assert!(!env.names("documents", true).contains(&"innocent.json".into()));
-    }
-    for layout in [Layout::Kindle, Layout::Kobo] {
-        for name in [name, "SETTINGS.DRAWER-V1.ORIGINAL.JSON.tmp"] {
-            assert!(!classify(layout, &["custom-data".into(), name.into()]).visible(true));
+        for layout in [Layout::Kindle, Layout::Kobo] {
+            for name in [name, "SETTINGS.DRAWER-V1.ORIGINAL.JSON.tmp"] {
+                assert!(!classify(layout, &["custom-data".into(), name.into()]).visible(true));
+            }
         }
     }
 }

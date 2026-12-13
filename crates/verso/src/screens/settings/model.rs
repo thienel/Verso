@@ -313,6 +313,10 @@ pub(super) trait Page {
 
     /// The device is going to sleep.
     fn on_sleep(&mut self) {}
+    /// Keep acknowledged transactions owned until their result is observed.
+    fn can_leave(&self) -> bool {
+        true
+    }
     /// Called after this page's pixels reach the screen. A page that times
     /// something starts its window here, so its own draw and diff fall
     /// outside the measurement.

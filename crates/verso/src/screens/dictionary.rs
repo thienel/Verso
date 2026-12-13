@@ -16,7 +16,7 @@ mod content;
 mod draw;
 mod input;
 mod lookups;
-mod pagination;
+pub(in crate::screens) mod pagination;
 mod passage_bar;
 mod picker;
 mod pickers;

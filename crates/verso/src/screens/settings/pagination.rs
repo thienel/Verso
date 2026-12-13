@@ -12,7 +12,7 @@ use crate::ui::widgets::pager::{
 };
 use std::time::Instant;
 
-pub(super) struct Pages {
+pub(in crate::screens) struct Pages {
     pub collection: Collection,
     widget: UniversalPagination,
     gesture: PaginationGesture,

@@ -7,7 +7,7 @@ use crate::ui::theme::{Theme, TypeRole};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{IconButton, TopBar};
 
-pub(super) fn theme(base: &Theme, screen: Rect) -> Theme {
+pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
     let mut t = base.with_reference(ReferenceViewport::new(screen));
     t.top_bar = t.px(44.);
     t.row = t.px(44.);
@@ -21,7 +21,7 @@ pub(super) fn theme(base: &Theme, screen: Rect) -> Theme {
     t
 }
 
-pub(super) struct Header {
+pub(in crate::screens) struct Header {
     top: TopBar,
     navigation: IconButton,
 }
@@ -49,17 +49,17 @@ impl Header {
     }
 }
 
-pub(super) fn heading(label: &str, r: Rect, cx: &mut DrawCx) {
+pub(in crate::screens) fn heading(label: &str, r: Rect, cx: &mut DrawCx) {
     let t = cx.theme;
     cx.line(label, t.section.gray(0x1f), Rect { y: r.bottom() - t.px(20.), h: t.px(16.), ..r }, HAlign::Left);
 }
 
-pub(super) fn mark(r: Rect, cx: &mut DrawCx) {
+pub(in crate::screens) fn mark(r: Rect, cx: &mut DrawCx) {
     cx.fill(r, crate::ui::theme::FILL);
 }
 
 #[cfg(feature = "desktop")]
-pub(super) fn rect_json(r: Rect) -> serde_json::Value {
+pub(in crate::screens) fn rect_json(r: Rect) -> serde_json::Value {
     serde_json::json!({"x":r.x,"y":r.y,"w":r.w,"h":r.h})
 }
 

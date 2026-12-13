@@ -44,6 +44,9 @@ impl Dictionaries {
         self.layout(t);
     }
     pub(super) fn save_editor(&mut self, cx: &mut EventCx) {
+        if self.pending || self.confirm.is_some() {
+            return;
+        }
         let Some(editor) = &self.editor else { return };
         let value = editor.input.value().trim().to_owned();
         let edit = match &editor.field {
@@ -74,8 +77,13 @@ impl Dictionaries {
             cx.toast(error.to_string(), None);
             return;
         }
-        self.editor = None;
-        self.edit(edit);
+        if let Edit::Languages { set, languages } = edit {
+            self.assign_languages(set, languages, cx);
+            self.awaiting_editor = self.pending;
+        } else {
+            self.awaiting_editor = true;
+            self.edit(edit);
+        }
         self.layout(cx.theme);
     }
 }

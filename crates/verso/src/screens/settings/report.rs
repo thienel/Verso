@@ -26,7 +26,8 @@ impl ReportSheet {
 
     fn message(&self) -> String {
         format!(
-            "Saved to:\nverso/reports/{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. Book names have been removed.",
+            "Saved to:\n{}/reports/{}\n\nRetrieve with Wi-Fi transfer → Files → Reports or USB. Review before sharing; local network addresses are kept.",
+            verso_update::identity::PREFIX,
             self.filename,
         )
     }

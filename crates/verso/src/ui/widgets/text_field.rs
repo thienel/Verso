@@ -29,6 +29,7 @@ pub struct TextField {
     pub focused: bool,
     pub disabled: bool,
     reference: bool,
+    sensitive: bool,
     search: bool,
     clear_press: Press,
     /// The most characters typing can reach.
@@ -54,6 +55,9 @@ impl TextField {
         Self { reference: true, ..Self::new(placeholder) }
     }
     pub fn state(&self) -> EditState {
+        if self.sensitive {
+            return EditState::default();
+        }
         EditState { value: self.value.clone(), cursor: self.cursor, scroll: 0, selection: None }
     }
     pub fn restore(&mut self, state: &EditState) {
@@ -61,6 +65,12 @@ impl TextField {
         self.cursor = snap(&self.value, state.cursor.min(self.value.len()));
         self.press = Press::default();
     }
+    /// Obscure explicit credential drafts and exclude them from rebuild state.
+    pub fn sensitive(mut self) -> Self {
+        self.sensitive = true;
+        self
+    }
+
     pub fn new(placeholder: &'static str) -> Self {
         Self { placeholder, ..Self::default() }
     }
@@ -196,12 +206,19 @@ impl TextField {
                 return;
             }
         }
+        let obscured;
+        let (value, cursor) = if self.sensitive {
+            obscured = "•".repeat(self.value.graphemes(true).count());
+            (obscured.as_str(), self.value[..self.cursor].graphemes(true).count() * "•".len())
+        } else {
+            (self.value.as_str(), self.cursor)
+        };
         let budget = (inner.w - t.mm(2.0)).max(1) as f32;
-        let start = scroll_start(cx.text, &self.value, self.cursor, style, budget);
-        let (shown, lead) = visible(&self.value, start);
+        let start = scroll_start(cx.text, value, cursor, style, budget);
+        let (shown, lead) = visible(value, start);
         cx.line(&shown, style, inner, HAlign::Left);
         if self.focused && !self.disabled {
-            let caret = cx.text.line_caret_x(&shown, self.cursor - start + lead, style, inner.w as f32);
+            let caret = cx.text.line_caret_x(&shown, cursor - start + lead, style, inner.w as f32);
             let x = inner.x + caret.ceil() as i32;
             cx.fill(
                 Rect::new(x.min(inner.right() - t.hairline), inner.y + t.mm(2.0), t.hairline, inner.h - t.mm(4.0)),
@@ -312,6 +329,34 @@ mod tests {
         (0..w as usize)
             .find(|&x| u_gray[y * w as usize + x] != f_gray[y * w as usize + x])
             .expect("focused TextField should draw a caret") as i32
+    }
+
+    #[test]
+    fn sensitive_fields_render_only_bullets_and_exclude_rebuild_values() {
+        let t = Theme::for_dpi(167);
+        let render = |value: &str| {
+            let mut f = TextField::new("Key").sensitive();
+            f.place(Rect::new(10, 10, 450, 70));
+            f.focused = true;
+            f.edit(&TextInput::Insert(value.into()));
+            assert_eq!(f.state(), EditState::default());
+            let mut canvas = Canvas::new(480, 100);
+            f.draw(&mut DrawCx::new(
+                &mut canvas,
+                &mut TextRenderer::new(),
+                &mut IconRenderer::default(),
+                &t,
+                &mut Vec::new(),
+            ));
+            let mut pixels = vec![0; 480 * 100];
+            canvas.copy_gray(canvas.bounds(), &mut pixels, 480, false);
+            pixels
+        };
+        assert_eq!(
+            render("synthetic1"),
+            render("different2"),
+            "different equal-length secrets must never shape their letters"
+        );
     }
 
     #[test]

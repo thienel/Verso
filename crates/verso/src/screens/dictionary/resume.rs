@@ -106,6 +106,26 @@ impl Lookup {
         l.place(base);
         l
     }
+    /// Settings shares the native translation preference owner. Only a changed
+    /// translation configuration invalidates its result; dictionary state stays.
+    pub fn settings_changed(&mut self, settings: &crate::store::Settings, base: &Theme) {
+        self.pagination_swipe = settings.pagination_swipe;
+        if self.tabs.saved_provider(settings.translate_provider, settings.deepl_api_key.clone()) {
+            for visit in &mut self.history {
+                visit.online.forget_translation();
+            }
+            if self.tabs.current() == Tab::Translate {
+                self.reset_online_layout();
+                self.tabs.ask(&self.query);
+            }
+        }
+        // Reflow by logical origin only when placement actually changes.
+        if self.fixed != settings.dictionary_at_bottom {
+            self.fixed = settings.dictionary_at_bottom;
+            self.place(base);
+        }
+    }
+
     pub fn placement_changed(&mut self, fixed: bool, obstacles: Vec<Rect>, base: &Theme) {
         self.fixed = fixed;
         self.obstacles = obstacles;

@@ -1,155 +1,121 @@
-//! Settings → Updates & downloads → Downloads: a link to Get dictionaries,
-//! followed by the optional modules of the newest release, one row each with
-//! its name, size and action (Install, Remove, or "Update Verso first"). The
-//! list is the last check's (`state.json`), shown at once; opening the screen
-//! always checks again, since that list may come from an older build or predate
-//! the newest release. Install and Remove confirm in a sheet, then the update
-//! screen stages the change and restarts Verso for the launcher to switch the
-//! files.
-use std::sync::Arc;
-
-use verso_update::check::{Module, ModuleState};
-
+//! Optional modules reuse the native Updates catalog/staging owner. Whole module
+//! rows use the shared Settings shell and Universal Pagination; checks and
+//! dictionary packs retain their independent native services.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
-use crate::platform::{RefreshMode, Waker};
+use crate::platform::Waker;
 use crate::screens::get_dictionaries::GetDictionaries;
+use crate::screens::settings::{pagination, shell};
 use crate::screens::update::{UpdateScreen, sheet};
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
+use crate::ui::theme::{INK, INK2, RULE, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, Pager, PagerEvent, Sheet, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, Sheet};
 use crate::update::{self, Job, Status, Updates, file_size};
+use std::sync::Arc;
+use verso_update::check::{Module, ModuleState};
 
-/// The line under a module's name. Its description is in the sheet: it
-/// would fit in some rows and not others.
-fn row_note(module: &Module, state: ModuleState) -> String {
+fn row_note(module: &Module, state: ModuleState, status: &Status) -> String {
     match state {
         ModuleState::Installed => format!("Installed · {}", file_size(module.unpacked)),
-        ModuleState::Available => format!("{} download", file_size(module.download)),
-        ModuleState::UpdateFirst => format!("{} download · Update Verso first", file_size(module.download)),
+        ModuleState::Available => format!("Available · {}", file_size(module.download)),
+        ModuleState::UpdateFirst => module
+            .min_app
+            .as_ref()
+            .into_iter()
+            .chain(status.update().map(|offer| &offer.version))
+            .max()
+            .map_or_else(|| "Update Verso before installing".into(), |version| format!("Requires Verso {version}")),
     }
 }
-
-/// A module's short name, else its description, else its id.
 fn module_name(module: &Module) -> &str {
     [&module.name, &module.description].into_iter().find(|s| !s.is_empty()).unwrap_or(&module.id)
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadsResume {
+    pub page: usize,
+}
 
 pub struct DownloadsScreen {
-    top: TopBar,
+    top: shell::Header,
     store: Store,
     updates: Arc<Updates>,
     waker: Waker,
     screen: Rect,
-    content: Rect,
     status: Status,
-    /// Link row at the top that opens Get dictionaries.
     dict_row: Rect,
     dict_press: Press,
+    check_row: Rect,
+    check_press: Press,
+    status_rect: Rect,
     rows: Vec<(Module, ModuleState)>,
-    /// Install or Remove, one per row (not drawn for "Update Verso first").
     buttons: Vec<Button>,
-    row_h: i32,
-    /// "Update Verso first" above the list, while an update is out.
-    behind: Rect,
-    list: Rect,
-    pager: Pager,
-    note: Rect,
+    row_rects: Vec<Rect>,
+    pages: pagination::Pages,
     sheet: Option<ModuleSheet>,
+    guidance: Rect,
+    modules_heading: Rect,
+    dictionaries_heading: Rect,
+    restored_page: Option<usize>,
 }
-
 impl DownloadsScreen {
-    pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
+    pub fn new(base: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
+        Self::create(base, screen, store, waker, true)
+    }
+    pub fn restore(base: &Theme, screen: Rect, store: Store, waker: Waker, resume: DownloadsResume) -> Self {
+        let mut this = Self::create(base, screen, store, waker, false);
+        this.restored_page = Some(resume.page);
+        this
+    }
+    fn create(base: &Theme, screen: Rect, store: Store, waker: Waker, check: bool) -> Self {
+        let t = shell::theme(base, screen);
         let updates = store.updates();
-        let mut top = TopBar::new("Downloads", true);
-        top.place(screen, t);
-        let content = screen.split_top(t.top_bar).1.inset(t.margin);
-        // Every time: the list may predate this release (a state.json from
-        // an older build has none) or the newest one.
-        updates.check_now(&waker);
+        // Retain the incumbent refresh-on-entry as well as explicit Check.
+        if check {
+            updates.check_now(&waker);
+        }
         let mut this = Self {
-            top,
+            top: shell::Header::new("Downloads", false, screen, &t),
             store,
             status: updates.status(),
             updates,
             waker,
             screen,
-            content,
             dict_row: Rect::default(),
             dict_press: Press::default(),
+            check_row: Rect::default(),
+            check_press: Press::default(),
+            status_rect: Rect::default(),
             rows: Vec::new(),
             buttons: Vec::new(),
-            row_h: t.row2,
-            behind: Rect::default(),
-            list: Rect::default(),
-            pager: Pager::new(1),
-            note: Rect::default(),
+            row_rects: Vec::new(),
+            pages: pagination::Pages::new(0x444f574e),
             sheet: None,
+            guidance: Rect::default(),
+            modules_heading: Rect::default(),
+            dictionaries_heading: Rect::default(),
+            restored_page: None,
         };
-        this.reload(t);
+        this.reload();
         this
     }
-
-    /// Reads the status and the module list again and lays the rows out.
-    fn reload(&mut self, t: &Theme) {
+    fn reload(&mut self) {
         self.status = self.updates.status();
         self.rows = self.updates.modules();
         self.buttons = self
             .rows
             .iter()
-            .map(|(_, state)| match state {
-                ModuleState::Installed => Button::new("Remove", ButtonKind::Secondary),
-                _ => Button::new("Install", ButtonKind::Secondary),
+            .map(|(_, state)| {
+                Button::control(
+                    if *state == ModuleState::Installed { "Remove" } else { "Install" },
+                    ButtonKind::Secondary,
+                )
             })
             .collect();
-        self.layout(t);
+        self.row_rects = vec![Rect::default(); self.rows.len()];
     }
-
-    fn layout(&mut self, t: &Theme) {
-        let c = self.content;
-        self.dict_row = Rect { h: self.row_h, ..c };
-        let after_dict = self.dict_row.bottom();
-        self.behind = if self.status.update().is_some() {
-            Rect::new(c.x, after_dict + t.mm(3.0), c.w, t.mm(20.0))
-        } else {
-            Rect::new(c.x, after_dict, c.w, 0)
-        };
-        self.note = Rect::new(c.x, c.bottom() - t.mm(14.0), c.w, t.mm(14.0));
-        self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
-        let top = self.behind.bottom() + if self.behind.h > 0 { t.mm(2.0) } else { 0 };
-        self.list = Rect::new(c.x, top, c.w, (self.pager.rect().y - top).max(0));
-        let page = self.pager.page;
-        self.pager.set(page, self.rows.len().div_ceil(self.per_page()).max(1));
-        self.place_buttons(t);
-    }
-
-    fn per_page(&self) -> usize {
-        (self.list.h / self.row_h).max(1) as usize
-    }
-
-    fn visible(&self) -> std::ops::Range<usize> {
-        let per = self.per_page();
-        let start = (self.pager.page * per).min(self.rows.len());
-        start..(start + per).min(self.rows.len())
-    }
-
-    fn row_rect(&self, row: usize) -> Rect {
-        let k = (row - self.visible().start) as i32;
-        Rect::new(self.list.x, self.list.y + k * self.row_h, self.list.w, self.row_h)
-    }
-
-    fn place_buttons(&mut self, t: &Theme) {
-        let (w, h) = (t.mm(26.0), t.button_h.min(self.row_h - t.mm(3.0)));
-        for row in self.visible() {
-            let r = self.row_rect(row);
-            self.buttons[row].place(Rect::new(r.right() - w, r.y + (r.h - h) / 2, w, h), t);
-        }
-    }
-
-    /// The line at the bottom: the check, or what Install and Remove do.
     fn note_text(&self) -> String {
         if self.status.checking {
             return "Checking for downloads…".into();
@@ -160,156 +126,272 @@ impl DownloadsScreen {
         if let Some(error) = &self.status.state.error {
             return error.clone();
         }
-        "Installing or removing fonts or word forms restarts Verso. Your books, settings and reading positions stay as they are."
-            .into()
+        if self.status.update().is_some() {
+            return "Update Verso before installing modules from the newest release.".into();
+        }
+        String::new()
     }
-
-    fn draw_dict_row(&self, cx: &mut DrawCx) {
+    fn layout(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let r = self.dict_row;
-        let (fg, fg2) = if self.dict_press.is_down() {
-            cx.fill(r, INK_FILL);
-            cx.hint(r, RefreshMode::Fast);
-            (PAPER, PAPER)
+        let r = Rect::new(
+            self.screen.x + t.px(16.),
+            self.screen.y + t.px(44.),
+            self.screen.w - t.px(32.),
+            self.screen.h - t.px(44.),
+        );
+        self.check_row = Rect { h: t.px(44.), ..r };
+        let status = self.note_text();
+        let h = if status.is_empty() {
+            0
         } else {
-            (INK, INK2)
+            cx.text.measure(&status, t.small, Some(r.w as f32)).1.ceil() as i32 + t.px(8.)
         };
-        let icon = Rect::new(r.right() - t.icon_small + t.mm(0.6), r.y, t.icon_small, r.h);
-        cx.icon(Icon::ChevronRight, icon, t.icon_small, fg2);
-        let text = Rect { w: (r.w - t.icon_small - t.mm(2.0)).max(0), ..r };
-        let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
-        cx.line("Get dictionaries", t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
-        cx.line("Free dictionaries to download", t.small.gray(fg2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
-        cx.hline(r.bottom() - t.hairline / 2 - 1, r.x, r.right(), t.hairline, LINE);
-    }
-
-    fn draw_rows(&self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        for row in self.visible() {
-            let (module, state) = &self.rows[row];
-            let r = self.row_rect(row);
-            let text = Rect { w: self.buttons[row].rect().x - r.x - t.mm(3.0), ..r };
-            let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
-            cx.line(module_name(module), t.body.gray(INK), top.moved(0, t.mm(1.2)), HAlign::Left);
-            cx.line(&row_note(module, *state), t.small.gray(INK2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
-            if *state != ModuleState::UpdateFirst {
-                self.buttons[row].draw(cx);
+        self.status_rect = Rect { y: self.check_row.bottom(), h, ..r };
+        self.modules_heading = Rect::new(r.x, self.status_rect.bottom(), r.w, t.px(32.));
+        let top = self.modules_heading.bottom();
+        let note = "Optional modules need a Verso restart.";
+        let note_h = cx.text.measure(note, t.small, Some(r.w as f32)).1.ceil() as i32 + t.px(12.);
+        self.guidance = Rect::new(r.x, r.bottom() - t.px(76.) - note_h, r.w, note_h);
+        self.dictionaries_heading = Rect::new(r.x, self.guidance.bottom(), r.w, t.px(32.));
+        self.dict_row = Rect::new(r.x, self.dictionaries_heading.bottom(), r.w, t.px(44.));
+        let area = Rect::new(r.x, top, r.w, (self.guidance.y - top).max(0));
+        let heights: Vec<i32> = self
+            .rows
+            .iter()
+            .map(|(m, state)| {
+                let w = (r.w - t.px(90.)).max(1);
+                let name = cx.text.measure(module_name(m), t.body, Some(w as f32)).1.ceil() as i32;
+                let note = cx.text.measure(&row_note(m, *state, &self.status), t.small, Some(w as f32)).1.ceil() as i32;
+                t.px(64.).max(name + note + t.px(12.))
+            })
+            .collect();
+        let ranges = |capacity: i32| {
+            let mut ranges = Vec::new();
+            let mut first = 0;
+            let mut used = 0;
+            for (i, h) in heights.iter().enumerate() {
+                if used > 0 && used + h > capacity {
+                    ranges.push(first..i);
+                    first = i;
+                    used = 0;
+                }
+                used += h;
             }
-            cx.hline(r.bottom() - t.hairline / 2 - 1, r.x, r.right(), t.hairline, LINE);
+            ranges.push(first..heights.len());
+            ranges
+        };
+        let mut groups = ranges(area.h);
+        if groups.len() > 1 {
+            groups = ranges((area.h - t.px(44.)).max(0));
+        }
+        self.pages.count_keep_page(area, groups.len(), self.status.revision, t);
+        self.pages.ranges = groups;
+        self.pages.heights = heights;
+        if let Some(page) = self.restored_page.take() {
+            self.pages.show_first(page.saturating_sub(1).min(self.pages.ranges.len() - 1));
+        }
+        let mut y = top;
+        for i in self.visible() {
+            let h = self.pages.heights[i];
+            self.row_rects[i] = Rect::new(r.x, y, r.w, h);
+            let b = Rect::new(r.right() - t.px(80.), y + (h - t.px(44.)) / 2, t.px(80.), t.px(44.));
+            self.buttons[i].place(b, t);
+            self.buttons[i].enabled = self.rows[i].1 != ModuleState::UpdateFirst;
+            y += h;
+        }
+        if self.pages.ranges.len() == 1 && !self.rows.is_empty() {
+            self.guidance.y = y + t.px(3.);
+            self.dictionaries_heading.y = self.guidance.bottom();
+            self.dict_row.y = self.dictionaries_heading.bottom();
         }
     }
-
-    /// "No downloads yet", in the middle of the list area.
-    fn draw_empty(&self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        let l = self.list;
-        let y = l.y + l.h / 3;
-        cx.line("No downloads yet", t.title, Rect::new(l.x, y, l.w, t.mm(10.0)), HAlign::Center);
-        let line = "Optional fonts and word forms show up here when a release offers them.";
-        cx.paragraph(line, t.small.gray(INK2), Rect::new(l.x, y + t.mm(12.0), l.w, t.mm(14.0)), HAlign::Center);
+    fn visible(&self) -> std::ops::Range<usize> {
+        self.pages.ranges[self.pages.collection.displayed - 1].clone()
     }
 }
-
 impl Screen for DownloadsScreen {
+    fn relayout_state(&self, state: &mut crate::screens::RelayoutState) {
+        state.settings.push(crate::screens::settings::SettingsScreen::Downloads(DownloadsResume {
+            page: self.pages.collection.displayed,
+        }));
+    }
+    fn name(&self) -> &'static str {
+        "Downloads"
+    }
     fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.top.draw(cx);
-        self.draw_dict_row(cx);
-        if let Some(offer) = self.status.update() {
-            let (title, note) = self.behind.split_top(t.mm(7.0));
-            cx.line("Update Verso first", t.button, title, HAlign::Left);
-            let text = format!(
-                "Downloads come from the newest release, Verso {}. Update in Settings → Updates & downloads.",
-                offer.version
+        let t = shell::theme(cx.theme, self.screen);
+        let mut hints = Vec::new();
+        let mut cx = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        self.layout(&mut cx);
+        self.top.draw(&mut cx);
+        shell::heading("Optional modules", self.modules_heading, &mut cx);
+        shell::heading("Dictionaries", self.dictionaries_heading, &mut cx);
+        let fg = if self.status.checking { INK2 } else { INK };
+        if self.check_press.is_down() {
+            shell::mark(self.check_row, &mut cx);
+        }
+        cx.icon(Icon::Refresh, Rect::new(self.check_row.x, self.check_row.y, t.px(18.), t.px(44.)), t.px(18.), fg);
+        cx.line(
+            "Check for downloads",
+            t.body.gray(fg),
+            Rect { x: self.check_row.x + t.px(30.), w: self.check_row.w - t.px(30.), ..self.check_row },
+            HAlign::Left,
+        );
+        cx.paragraph(&self.note_text(), t.small.gray(INK2), self.status_rect, HAlign::Left);
+        for i in self.visible() {
+            let r = self.row_rects[i];
+            let (module, state) = &self.rows[i];
+            let w = r.w - t.px(92.);
+            let name_h = cx.text.measure(module_name(module), t.body, Some(w as f32)).1.ceil() as i32;
+            cx.paragraph(module_name(module), t.body, Rect::new(r.x, r.y + t.px(6.), w, name_h), HAlign::Left);
+            cx.paragraph(
+                &row_note(module, *state, &self.status),
+                t.small.gray(INK2),
+                Rect::new(r.x, r.y + t.px(6.) + name_h, w, r.h - name_h - t.px(6.)),
+                HAlign::Left,
             );
-            let h = cx.text.measure(&text, t.small, Some(note.w as f32)).1.ceil() as i32;
-            cx.paragraph(&text, t.small.gray(INK2), Rect { h: h.min(note.h), ..note }, HAlign::Left);
+            if *state != ModuleState::UpdateFirst {
+                self.buttons[i].draw(&mut cx);
+            }
+            cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
         }
         if self.rows.is_empty() {
-            self.draw_empty(cx);
-        } else {
-            self.draw_rows(cx);
+            cx.paragraph(
+                "No optional modules in the current catalog.",
+                t.body.gray(INK2),
+                self.pages.list,
+                HAlign::Left,
+            );
         }
-        self.pager.draw(cx);
-        cx.paragraph(&self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
+        self.pages.draw(self.screen, &mut cx);
+        cx.paragraph("Optional modules need a Verso restart.", t.small.gray(INK2), self.guidance, HAlign::Left);
+        if self.dict_press.is_down() {
+            shell::mark(self.dict_row, &mut cx);
+        }
+        cx.line("Get dictionaries", t.body, self.dict_row, HAlign::Left);
+        cx.icon(
+            Icon::ChevronRight,
+            Rect::new(self.dict_row.right() - t.px(18.), self.dict_row.y, t.px(18.), self.dict_row.h),
+            t.px(18.),
+            INK2,
+        );
         if let Some(sheet) = &self.sheet {
-            sheet.draw(cx);
+            sheet.draw(&mut cx);
         }
     }
-
-    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        if self.sheet.is_none() && self.pager.on_key(key).is_some() {
-            self.place_buttons(cx.theme);
-            cx.redraw();
-        }
-        Action::None
-    }
-
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
+        let t = shell::theme(cx.theme, self.screen);
+        let mut local = EventCx {
+            theme: &t,
+            screen: cx.screen,
+            now: cx.now,
+            battery: cx.battery,
+            dark: cx.dark,
+            toast: cx.toast,
+            forced: cx.forced,
+            needs_redraw: cx.needs_redraw,
+            swipe: cx.swipe,
+        };
         if let Some(sheet) = &mut self.sheet {
             match sheet.on_gesture(&g) {
                 Some(true) => {
                     let job = sheet.job();
                     self.sheet = None;
-                    let (updates, waker) = (self.updates.clone(), self.waker.clone());
-                    return Action::Push(Box::new(UpdateScreen::new(cx.theme, self.screen, updates, waker, job, cx)));
+                    return Action::Push(Box::new(UpdateScreen::new(
+                        &t,
+                        self.screen,
+                        self.updates.clone(),
+                        self.waker.clone(),
+                        job,
+                        &local,
+                    )));
                 }
                 Some(false) => self.sheet = None,
                 None => {}
             }
             return Action::None;
         }
+        if self.pages.active() {
+            self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, &mut local);
+            return Action::None;
+        }
         if self.top.on_gesture(&g) {
             return Action::Pop;
         }
+        if !self.status.checking && self.check_press.on_gesture(&g, self.check_row) == Some(PressEvent::Tap) {
+            self.updates.check_now(&self.waker);
+            self.reload();
+            return Action::None;
+        }
         if self.dict_press.on_gesture(&g, self.dict_row) == Some(PressEvent::Tap) {
             return Action::Push(Box::new(GetDictionaries::new(
-                cx.theme,
+                &t,
                 self.screen,
                 self.store.clone(),
                 self.waker.clone(),
             )));
         }
-        if let Gesture::Swipe { dir, from, .. } = g
-            && self.list.contains(from)
-            && self.pager.on_swipe(dir).is_some()
-        {
-            self.place_buttons(cx.theme);
-            return Action::None;
+        for i in self.visible() {
+            if self.rows[i].1 != ModuleState::UpdateFirst && self.buttons[i].on_gesture(&g) {
+                self.sheet = Some(ModuleSheet::new(
+                    &t,
+                    self.screen,
+                    self.rows[i].0.clone(),
+                    self.rows[i].1 == ModuleState::Installed,
+                ));
+                return Action::None;
+            }
         }
-        if let Some(PagerEvent::Changed(_)) = self.pager.on_gesture(&g) {
-            self.place_buttons(cx.theme);
-            return Action::None;
-        }
-        let tapped = self
-            .visible()
-            .find(|&row| self.rows[row].1 != ModuleState::UpdateFirst && self.buttons[row].on_gesture(&g));
-        if let Some(row) = tapped {
-            let (module, state) = &self.rows[row];
-            self.sheet =
-                Some(ModuleSheet::new(cx.theme, self.screen, module.clone(), *state == ModuleState::Installed));
+        self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, &mut local);
+        Action::None
+    }
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.sheet.is_none() {
+            self.pages.key(key);
+            cx.redraw();
         }
         Action::None
     }
-
-    /// The update screen closed (cancelled or failed): the list may differ.
+    fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if self.pages.active() {
+            self.pages.text(input, cx);
+            true
+        } else {
+            false
+        }
+    }
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.pages.deadline()
+    }
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.pages.tick(cx.now) {
+            cx.redraw();
+        }
+        Action::None
+    }
+    fn can_relayout(&self) -> bool {
+        self.can_auto_turn()
+    }
+    fn can_auto_turn(&self) -> bool {
+        self.sheet.is_none() && !self.pages.active()
+    }
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.reload(cx.theme);
+        self.reload();
         cx.redraw();
     }
-
-    /// A check finished.
     fn on_background(&mut self, cx: &mut EventCx) {
         if self.updates.revision() != self.status.revision {
-            self.reload(cx.theme);
+            self.reload();
             cx.redraw();
         }
     }
-
-    /// Scripted screenshots wait for the check.
     fn busy(&self) -> bool {
         self.status.checking
+    }
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"screen":"downloads","check":shell::rect_json(self.check_row),"get_dictionaries":shell::rect_json(self.dict_row),"pagination":self.pages.capture(),"checking":self.status.checking,"status":self.note_text(),"modules":self.visible().map(|i|serde_json::json!({"id":self.rows[i].0.id,"name":module_name(&self.rows[i].0),"state":row_note(&self.rows[i].0,self.rows[i].1,&self.status),"row":shell::rect_json(self.row_rects[i]),"action":shell::rect_json(self.buttons[i].rect()),"compatible":self.rows[i].1!=ModuleState::UpdateFirst})).collect::<Vec<_>>()})
     }
 }
 
@@ -446,6 +528,68 @@ mod tests {
     use super::*;
     use crate::platform::Waker;
 
+    fn draw_page(page: &mut DownloadsScreen, t: &Theme, r: Rect) {
+        let mut canvas = crate::gfx::Canvas::new(r.w as u32, r.h as u32);
+        page.draw(&mut DrawCx::new(
+            &mut canvas,
+            &mut crate::gfx::TextRenderer::new(),
+            &mut crate::gfx::IconRenderer::default(),
+            t,
+            &mut Vec::new(),
+        ));
+    }
+    #[test]
+    fn modules_keep_whole_rows_and_compatibility_in_both_orientations() {
+        for (w, h) in [(1072, 1448), (1448, 1072)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("data"));
+            let t = Theme::for_dpi(300);
+            let rect = Rect::new(0, 0, w, h);
+            let mut page = DownloadsScreen::restore(&t, rect, store, Waker::new(|| {}), DownloadsResume { page: 1 });
+            page.rows = (0..8)
+                .map(|i| {
+                    (
+                        Module {
+                            id: format!("test-{i}"),
+                            name: format!("Long optional module name {i} with complete words"),
+                            description: String::new(),
+                            download: 1_000_000,
+                            unpacked: 2_000_000,
+                            min_app: Some("99.0.0".parse().unwrap()),
+                            hash: String::new(),
+                            install: format!("verso/fonts/test-{i}"),
+                        },
+                        if i == 0 { ModuleState::UpdateFirst } else { ModuleState::Available },
+                    )
+                })
+                .collect();
+            page.buttons = page.rows.iter().map(|_| Button::control("Install", ButtonKind::Secondary)).collect();
+            page.row_rects = vec![Rect::default(); page.rows.len()];
+            draw_page(&mut page, &t, rect);
+            assert!(page.pages.ranges.len() > 1);
+            assert!(!page.buttons[0].enabled);
+            let local = shell::theme(&t, rect);
+            let mut covered = Vec::new();
+            for (n, range) in page.pages.ranges.clone().into_iter().enumerate() {
+                page.pages.show_first(n);
+                draw_page(&mut page, &t, rect);
+                for i in range {
+                    let row = page.row_rects[i];
+                    assert!(row.h >= local.px(64.));
+                    assert!(row.bottom() <= page.pages.list.bottom());
+                    assert!(page.buttons[i].rect().h >= local.px(44.));
+                    covered.push(i);
+                }
+            }
+            assert_eq!(covered, (0..8).collect::<Vec<_>>());
+            let mut state = crate::screens::RelayoutState::default();
+            page.relayout_state(&mut state);
+            assert!(
+                matches!(state.settings.last(),Some(crate::screens::settings::SettingsScreen::Downloads(resume)) if resume.page==page.pages.collection.displayed)
+            );
+        }
+    }
+
     #[test]
     fn get_dictionaries_row_opens_get_dictionaries() {
         let dir = tempfile::tempdir().unwrap();
@@ -464,6 +608,14 @@ mod tests {
             needs_redraw: &mut needs_redraw,
             swipe: &mut None,
         };
+        let mut canvas = crate::gfx::Canvas::new(rect.w as u32, rect.h as u32);
+        screen.draw(&mut DrawCx::new(
+            &mut canvas,
+            &mut crate::gfx::TextRenderer::new(),
+            &mut crate::gfx::IconRenderer::default(),
+            &t,
+            &mut Vec::new(),
+        ));
         let p = screen.dict_row.center();
         assert!(matches!(screen.on_gesture(Gesture::Down(p), &mut cx), Action::None));
         match screen.on_gesture(Gesture::Tap(p), &mut cx) {

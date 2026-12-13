@@ -1,3 +1,23 @@
+## I4.8.D Dictionaries & System Preferences — local implementation, owner review pending
+
+D reuses the accepted Settings shell, dictionary worker/preferences/catalog,
+Google/DeepL Store/parser, native Updates/module, setup/report, Exit/SSH and
+live Developer owners. Primary sets, checked language transfers, independent
+flags/order, resource inventory, fullscreen catalog/details, direct Word forms/
+Adaptive–Fixed and presence-only credential controls are integrated. Sensitive
+drafts are blank/obscured, discarded on sleep/dismissal and held during pending
+writes/rebuilds. Raw settings and C recovery archives remain confidential through
+Transfer even in Developer mode; report success requires an actual local file.
+Exactly **166 canonical IDs** remain. D is **not owner-accepted**. C acceptance is
+recorded separately at native `27409fc4` / specifications `17a5921`.
+
+I4.9/I4.10 scheduling/security and full lifecycle integration remain deferred;
+existing safe dictionary jobs and compatible native handlers remain available.
+The fork’s existing `NETWORK_UPDATES=false` gate is unchanged, with truthful
+optional inventory/rollback availability. All I5 investigations and physical I6
+gates stay open, including legacy drawer I5.2.A and archive/backup security.
+No push, deployment or packaging. Stop for owner review.
+
 ## I4.8.C local owner acceptance — 13 December 2026
 
 Owner “Implement I4.8.D — Dictionaries & System Preferences” accepts native

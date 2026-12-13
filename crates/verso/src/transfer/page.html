@@ -394,12 +394,12 @@ footer a { color: inherit; }
         <div class="settings-group">
           <label class="settings-label" for="deepl-key">DeepL API key</label>
           <div id="deepl-saved" class="key-saved" hidden>
-            <span class="key-desc">✓ Saved · <code id="deepl-hint"></code> · <span id="deepl-tier"></span></span>
+            <span class="key-desc">Saved · <span id="deepl-tier"></span></span>
             <button type="button" id="deepl-replace">Replace</button>
             <button type="button" id="deepl-remove">Remove key</button>
           </div>
           <form id="deepl-form" class="key-form">
-            <input type="text" id="deepl-key" placeholder="Paste DeepL API key (Free keys end with :fx)"
+            <input type="password" id="deepl-key" maxlength="256" placeholder="Paste DeepL API key (Free keys end with :fx)"
                    autocomplete="off" spellcheck="false" autocapitalize="off">
             <button type="submit" class="primary" id="deepl-save">Save key</button>
             <button type="button" id="deepl-cancel" hidden>Cancel</button>
@@ -496,6 +496,7 @@ function show(view) {
   if (view !== "app") {
     closeConfirm();
     closeDialog(false);
+    $("deepl-key").value = "";
   }
   for (const v of views) $(v).hidden = v !== view;
 }
@@ -585,6 +586,7 @@ for (const tab of document.querySelectorAll("[role=tab]")) {
   tab.addEventListener("click", () => select(tab.id.slice(4)));
 }
 function select(name) {
+  if (name !== "translate") $("deepl-key").value = "";
   activeTab = name;
   for (const tab of document.querySelectorAll("[role=tab]")) {
     const on = tab.id === "tab-" + name;
@@ -2121,7 +2123,7 @@ $("files-mkdir-form").addEventListener("submit", async (ev) => {
 
 // ---- Translate tab ----
 
-let translateData = { provider: "google", has_key: false, key_tier: null, key_hint: null, restart: false };
+let translateData = { provider: "google", has_key: false, key_tier: null, restart: false };
 // True while the reader is pasting a key to replace the saved one.
 let replacingKey = false;
 
@@ -2170,7 +2172,6 @@ function renderTranslate() {
   }
 
   if (translateData.has_key) {
-    $("deepl-hint").textContent = "••••••••" + (translateData.key_hint || "");
     $("deepl-tier").textContent = translateData.key_tier === "pro" ? "Pro" : "Free";
   }
 }
@@ -2228,6 +2229,7 @@ $("deepl-form").addEventListener("submit", async (ev) => {
 });
 $("deepl-replace").addEventListener("click", () => {
   replacingKey = true;
+  $("deepl-key").value = "";
   renderTranslate();
   $("deepl-key").focus();
 });
@@ -2237,6 +2239,7 @@ $("deepl-cancel").addEventListener("click", () => {
   renderTranslate();
 });
 $("deepl-remove").addEventListener("click", async () => {
+  if (!window.confirm("Remove the saved DeepL API key? Your selected provider stays unchanged. DeepL without a key temporarily uses Google Translate.")) return;
   $("deepl-remove").disabled = true;
   try {
     await saveTranslate({ api_key: "" }, "Removed DeepL API key.");
@@ -2244,6 +2247,11 @@ $("deepl-remove").addEventListener("click", async () => {
     $("deepl-remove").disabled = !!translateData.restart;
   }
 });
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) $("deepl-key").value = "";
+});
+window.addEventListener("pagehide", () => { $("deepl-key").value = ""; });
 
 // ---- Sync tab ----
 

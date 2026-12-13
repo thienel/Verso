@@ -1,11 +1,16 @@
 //! Shared dictionary management, reachable from Settings and a retained lookup.
 
 mod actions;
+pub(in crate::screens) mod confirm;
+use confirm::Confirmation as ConfirmDelete;
 mod editor;
 mod layout;
 mod screen;
 mod state;
 
+use crate::gfx::{Icon, TextRenderer};
+use crate::screens::{dictionary::pagination::Navigation, settings::shell};
+use crate::ui::widgets::{IconButton, Toggle};
 use layout::{wants_russian_forms, word_forms_details};
 
 use crate::{
@@ -16,11 +21,11 @@ use crate::{
         worker::Worker,
     },
     geom::Rect,
-    gfx::{HAlign, Weight},
+    gfx::HAlign,
     platform::{TextInput, Waker},
     screens::{
         Action, EventCx, Screen,
-        books::{ConfirmDelete, Details},
+        books::Details,
         dictionary_folders::DictionaryFolders,
         downloads::ModuleSheet,
         get_dictionaries::{GetDictionaries, credits},
@@ -31,7 +36,7 @@ use crate::{
         gesture::Gesture,
         theme::{INK2, Theme},
         widget::DrawCx,
-        widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, TextField, TopBar},
+        widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, TextField},
     },
     update::file_size,
 };
@@ -40,30 +45,41 @@ use verso_update::check::Module;
 /// The module with Russian word forms.
 const RUSSIAN_FORMS: &str = "wordforms-ru";
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
     Sets,
+    Installed,
     Set(String),
     Languages(String),
     Dictionary(String, String),
     /// Word-form languages (built-in, pack, Hunspell).
     WordForms,
-    /// The lookup card's placement.
-    Card,
 }
 /// One row in `View::Sets`.
 #[derive(Clone, Copy)]
 enum SetsRow {
     Heading(&'static str),
     Set(usize),
-    WordForms,
-    Card,
+    New,
+    Installed,
+    Folders,
+    Get,
+    Rescan,
 }
 enum Field {
     New,
     Rename(String),
     Languages(String),
 }
+struct Entry {
+    index: usize,
+    rect: Rect,
+    details: Button,
+    toggle: Toggle,
+    up: IconButton,
+    down: IconButton,
+}
+
 struct Editor {
     field: Field,
     input: TextField,
@@ -93,19 +109,20 @@ impl Item {
             Item::Missing { disabled, .. } => *disabled,
         }
     }
-    fn set_disabled(&mut self, value: bool) {
-        match self {
-            Item::Found(d) => d.disabled = value,
-            Item::Missing { disabled, .. } => *disabled = value,
-        }
-    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    view: View,
+    first: usize,
+    root_entry: bool,
+    inventory_detail: bool,
 }
 pub struct Dictionaries {
     store: Store,
     waker: Waker,
     worker: Worker,
     screen: Rect,
-    top: TopBar,
+    top: shell::Header,
     view: View,
     sets: Vec<Set>,
     /// The viewed set's rows in set order.
@@ -133,7 +150,15 @@ pub struct Dictionaries {
     details: Option<Details>,
     editor: Option<Editor>,
     /// Asks before deleting this set.
-    confirm: Option<ConfirmDelete<String>>,
+    confirm: Option<ConfirmDelete<Edit>>,
+    navigation: Navigation,
+    entries: Vec<Entry>,
+    awaiting_editor: bool,
+    root_entry: bool,
+    inventory_detail: bool,
+    fit_error: bool,
+    restore_first: Option<usize>,
+    follow_dictionary: Option<String>,
 }
 
 #[cfg(test)]

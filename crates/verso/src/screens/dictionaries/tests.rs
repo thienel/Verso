@@ -30,6 +30,10 @@ fn wait(s: &mut Dictionaries, t: &Theme) {
         assert!(Instant::now() < until, "management reply timed out");
         std::thread::yield_now();
     }
+    lay(s, t);
+}
+fn lay(s: &mut Dictionaries, t: &Theme) {
+    s.measure(&shell::theme(t, s.screen), &mut TextRenderer::new());
 }
 fn tap(s: &mut Dictionaries, p: Point, t: &Theme) -> Action {
     with_cx(t, s.screen, |cx| {
@@ -37,10 +41,22 @@ fn tap(s: &mut Dictionaries, p: Point, t: &Theme) -> Action {
         s.on_gesture(Gesture::Tap(p), cx)
     })
 }
-/// Taps row `index` of the current list.
+/// Taps the actual independently measured production row target.
 fn row(s: &mut Dictionaries, index: usize, t: &Theme) {
-    let p = Point::new(s.list_rect.center().x, s.list_rect.y + (index as i32 * t.row2) + t.row2 / 2);
+    wait(s, t);
+    if index >= s.list.rows.len() {
+        return;
+    }
+    s.list.page = s.list.page_of_index(index);
+    s.pager.page = s.list.page;
+    lay(s, t);
+    let p = if matches!(s.view, View::Set(_)) {
+        s.entries.iter().find(|e| e.index == index).unwrap().details.rect().center()
+    } else {
+        s.list.visible().find(|(i, _)| *i == index).unwrap().1.center()
+    };
     tap(s, p, t);
+    wait(s, t);
 }
 #[derive(Clone, Copy)]
 enum Part {
@@ -48,19 +64,16 @@ enum Part {
     Up,
     Down,
 }
-/// Taps the rank circle or an arrow of the `index`th visible row.
-fn part(s: &mut Dictionaries, index: usize, part: Part, t: &Theme) {
-    let y = s.list_rect.y + index as i32 * t.row2 + t.row2 / 2;
-    let x = match part {
-        Part::Lead => s.list_rect.x + t.target / 2,
-        Part::Up => s.list_rect.right() - t.target * 3 / 2,
-        Part::Down => s.list_rect.right() - t.target / 2,
-    };
-    tap(s, Point::new(x, y), t);
-}
-/// Waits for the worker's reply to the latest quick edit.
-fn confirm(s: &mut Dictionaries, t: &Theme) {
-    s.pending = true;
+fn part(s: &mut Dictionaries, slot: usize, part: Part, t: &Theme) {
+    lay(s, t);
+    let e = &s.entries[slot];
+    let p = match part {
+        Part::Lead => e.toggle.hit_rect(),
+        Part::Up => e.up.rect(),
+        Part::Down => e.down.rect(),
+    }
+    .center();
+    tap(s, p, t);
     wait(s, t);
 }
 fn order(s: &Dictionaries) -> Vec<(&str, Option<usize>)> {
@@ -103,155 +116,110 @@ fn temp_store(name: &str) -> (std::path::PathBuf, Store) {
     (root, store)
 }
 #[test]
-fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
-    let root = std::env::temp_dir().join(format!(
-        "verso-management-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let store = Store::at(root.clone());
-    store.save_dictionary_folders(&[]).unwrap();
+fn management_edits_sets_languages_order_flags_and_resources_through_acknowledged_owner() {
+    let (root, store) = temp_store("management");
     install(&store, &["a", "b", "c"]);
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
     wait(&mut s, &t);
-    // Default, Options heading, Word forms, Lookup card.
-    let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref())).collect();
+    let labels: Vec<_> = s.list.rows.iter().map(|r| r.label.as_str()).collect();
     assert_eq!(
-        rows,
+        labels,
         [
-            ("Default", Some("Fallback for books without an assigned set")),
-            ("", None),
-            ("Word forms", Some("English")),
-            ("Lookup card", Some("Always at the bottom")),
+            "Dictionary sets",
+            "Default",
+            "New set",
+            "Resources",
+            "Installed dictionaries",
+            "Folders",
+            "Get dictionaries",
+            "Rescan dictionaries"
         ]
     );
-    // Get dictionaries is the primary top button.
-    let get = s.toolbar[0].rect().center();
-    assert!(matches!(tap(&mut s, get, &t), Action::Push(_)));
-    s.returning = false;
-    // Lookup card: its switch saves the placement the reader reads and updates the subtitle.
-    row(&mut s, 3, &t);
-    assert!(matches!(s.view, View::Card));
-    row(&mut s, 0, &t);
-    assert!(!store.settings().dictionary_at_bottom);
-    s.back(&t);
-    assert!(matches!(s.view, View::Sets));
-    assert_eq!(s.list.rows[3].sub.as_deref(), Some("Opens away from the word"));
-    // Word forms opens its sub-view; Rescan updates both the sub-view and the summary.
+    assert!(s.list.rows[1].sub.as_ref().unwrap().starts_with("3 enabled · Fallback"));
+    // Sets are primary; Word forms and placement are direct category destinations.
     row(&mut s, 2, &t);
-    assert!(matches!(s.view, View::WordForms));
-    let forms_rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref())).collect();
-    assert_eq!(forms_rows, [("English word forms", Some("Built-in")), ("Russian word forms", Some("Not installed"))]);
-    row(&mut s, 1, &t);
-    assert!(s.details.is_some(), "the row opens its details");
-    assert!(matches!(s.view, View::WordForms));
-    s.details = None;
-    crate::dictionary::write_pack(&store.wordforms_dir().join("ru.vwf"), "ru", &[("кошки", &["кошка"])]);
-    let rescan = s.rescan.rect().center();
-    tap(&mut s, rescan, &t);
-    wait(&mut s, &t);
-    assert_eq!(s.list.rows[1].sub.as_deref(), Some("Test pack, 2026-11-17"), "Rescan reopens the pack");
-    s.back(&t);
-    assert!(matches!(s.view, View::Sets));
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, Russian"));
-    let new = s.toolbar[1].rect().center();
-    tap(&mut s, new, &t);
     submit(&mut s, "English and Russian", &t);
     assert_eq!(s.sets.len(), 2);
     let id = s.sets[1].id.clone();
     assert!(s.sets[1].dictionaries.iter().all(|d| d.disabled));
     assert_eq!(
-        s.sets[1].dictionaries,
-        s.sets[0]
-            .dictionaries
-            .iter()
-            .map(|d| crate::dictionary::Preference { id: d.id.clone(), disabled: true })
-            .collect::<Vec<_>>()
+        s.sets[1].dictionaries.iter().map(|d| &d.id).collect::<Vec<_>>(),
+        s.sets[0].dictionaries.iter().map(|d| &d.id).collect::<Vec<_>>()
     );
-    row(&mut s, 1, &t);
-    wait(&mut s, &t);
+    row(&mut s, 2, &t);
     let rename = s.toolbar[0].rect().center();
     tap(&mut s, rename, &t);
     submit(&mut s, "Reading", &t);
     assert_eq!(s.current_set().unwrap().name, "Reading");
-    let langs = s.toolbar[1].rect().center();
-    tap(&mut s, langs, &t);
+    let languages = s.toolbar[1].rect().center();
+    tap(&mut s, languages, &t);
     row(&mut s, 0, &t);
-    wait(&mut s, &t);
     row(&mut s, 1, &t);
-    wait(&mut s, &t);
     assert_eq!(s.current_set().unwrap().languages, ["en", "ru"]);
     s.back(&t);
     wait(&mut s, &t);
-    // The dictionary page can still turn one on.
     assert_eq!(order(&s), [("a.ifo", None), ("b.ifo", None), ("c.ifo", None)]);
-    assert!(s.list.rows.iter().all(|r| r.dim));
-    row(&mut s, 0, &t);
-    row(&mut s, 1, &t);
+    // Each switch is independent from Details and from the two arrows.
+    let before = s.sets.clone();
+    let toggle = s.entries[0].toggle.hit_rect().center();
+    with_cx(&t, screen, |cx| s.on_gesture(Gesture::Down(toggle), cx));
+    lay(&mut s, &t); // Presentation between Down and Tap must retain the control's press owner.
+    with_cx(&t, screen, |cx| s.on_gesture(Gesture::Tap(toggle), cx));
+    assert_eq!(s.sets, before, "unacknowledged edits never become committed UI state");
+    assert!(s.pending);
     wait(&mut s, &t);
-    assert!(!s.dictionary().unwrap().disabled());
-    assert_eq!(s.list.rows.len(), 3);
-    assert!(!s.list.rows[2].enabled, "Retry needs a read error");
-    s.back(&t);
-    wait(&mut s, &t);
-    // Circles turn dictionaries on in tap order, at once and without
-    // graying the list while the worker saves.
-    assert_eq!(order(&s), [("a.ifo", Some(1)), ("b.ifo", None), ("c.ifo", None)]);
     part(&mut s, 2, Part::Lead, &t);
-    assert_eq!(order(&s), [("a.ifo", Some(1)), ("c.ifo", Some(2)), ("b.ifo", None)]);
-    assert!(!s.pending && s.list.rows.iter().all(|r| r.enabled));
-    assert!(s.list.rows[2].dim && !s.list.rows[1].dim);
     part(&mut s, 2, Part::Lead, &t);
     assert_eq!(order(&s), [("a.ifo", Some(1)), ("c.ifo", Some(2)), ("b.ifo", Some(3))]);
-    // Arrows move numbered ones; ▲ on the first and ▼ on the last do nothing.
     part(&mut s, 0, Part::Up, &t);
     part(&mut s, 2, Part::Down, &t);
     assert_eq!(order(&s), [("a.ifo", Some(1)), ("c.ifo", Some(2)), ("b.ifo", Some(3))]);
     part(&mut s, 0, Part::Down, &t);
     part(&mut s, 2, Part::Up, &t);
-    assert_eq!(order(&s), [("c.ifo", Some(1)), ("b.ifo", Some(2)), ("a.ifo", Some(3))]);
-    // Off moves it below the numbered ones.
     part(&mut s, 0, Part::Lead, &t);
     assert_eq!(order(&s), [("b.ifo", Some(1)), ("a.ifo", Some(2)), ("c.ifo", None)]);
-    confirm(&mut s, &t);
-    assert_eq!(order(&s), [("b.ifo", Some(1)), ("a.ifo", Some(2)), ("c.ifo", None)]);
-    let saved: Vec<_> = s.current_set().unwrap().dictionaries.iter().map(|d| (d.id.as_str(), d.disabled)).collect();
-    assert_eq!(saved, [("b.ifo", false), ("a.ifo", false), ("c.ifo", true)]);
-    // The name still opens the dictionary page.
+    assert!(s.sets[0].dictionaries.iter().all(|d| !d.disabled), "Default flags independent of custom set");
     row(&mut s, 0, &t);
-    assert!(matches!(&s.view, View::Dictionary(_, d) if d == "b.ifo"));
+    assert!(matches!(&s.view,View::Dictionary(_,d)if d=="b.ifo"));
     row(&mut s, 0, &t);
     assert!(s.details.is_some());
     s.details = None;
+    assert_eq!(s.list.rows.len(), 2, "details/retry never become another enablement editor");
+    assert!(!s.list.rows[1].enabled);
     s.back(&t);
     wait(&mut s, &t);
+    let delete = s.toolbar[2].rect().center();
+    tap(&mut s, delete, &t);
+    let cancel = s.confirm.as_ref().unwrap().cancel.rect().center();
+    tap(&mut s, cancel, &t);
+    assert_eq!(s.sets.len(), 2);
+    tap(&mut s, delete, &t);
+    let accept = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, accept, &t);
+    wait(&mut s, &t);
+    assert_eq!(s.sets.len(), 1);
+    for name in ["a", "b", "c"] {
+        assert!(store.dictionary_dir().join(format!("{name}.ifo")).exists());
+    }
+    row(&mut s, 1, &t);
+    assert_eq!(s.toolbar.len(), 1, "Default supports Rename only");
+    s.back(&t);
+    wait(&mut s, &t);
+    row(&mut s, 4, &t);
+    assert!(matches!(s.view, View::Installed));
+    assert!(s.list.rows.iter().all(|r| !matches!(r.accessory, crate::ui::widgets::list::Accessory::Toggle(_))));
     let folders = s.folders.rect().center();
     assert!(matches!(tap(&mut s, folders, &t), Action::Push(_)));
     store.save_dictionary_folders(&[root.join("missing")]).unwrap();
     with_cx(&t, screen, |cx| s.on_background(cx));
     wait(&mut s, &t);
     assert!(!s.warnings.is_empty());
-    assert_eq!(s.current_set().unwrap().id, id);
-    // Delete asks first; Cancel keeps the set.
-    let delete = s.toolbar[2].rect().center();
-    tap(&mut s, delete, &t);
-    let cancel = s.confirm.as_ref().unwrap().cancel.rect().center();
-    tap(&mut s, cancel, &t);
-    assert!(s.confirm.is_none() && !s.pending && s.sets.len() == 2);
-    tap(&mut s, delete, &t);
-    let confirm = s.confirm.as_ref().unwrap().delete.rect().center();
-    tap(&mut s, confirm, &t);
-    wait(&mut s, &t);
-    assert_eq!(s.sets.len(), 1);
-    row(&mut s, 0, &t);
-    wait(&mut s, &t);
-    assert_eq!(s.toolbar.len(), 1, "Default has neither delete nor language actions");
     s.worker.flush().unwrap();
-    let prefs: crate::dictionary::sets::Preferences =
-        serde_json::from_slice(&fs::read(store.dictionary_preferences()).unwrap()).unwrap();
-    assert_eq!(prefs.sets.len(), 1);
+    let saved: Preferences = serde_json::from_slice(&fs::read(store.dictionary_preferences()).unwrap()).unwrap();
+    assert_eq!(saved.sets.len(), 1);
+    assert!(!saved.sets.iter().any(|s| s.id == id));
     drop(s);
     let _ = fs::remove_dir_all(root);
 }
@@ -262,8 +230,8 @@ fn moving_across_a_page_edge_follows_the_dictionary() {
     let t = Theme::for_dpi(300);
     let mut s = Dictionaries::new(&t, Rect::new(0, 0, 1072, 1448), store, Waker::new(|| {}), Some(DEFAULT));
     wait(&mut s, &t);
-    let per_page = s.list.paging().range(0).len();
-    assert!(s.list.paging().pages() > 1, "the test needs a second page");
+    let per_page = s.list.visible().count();
+    assert!(s.list.page_count() > 1, "the test needs a second page");
     let last = s.dictionaries[per_page - 1].id().to_owned();
     part(&mut s, per_page - 1, Part::Down, &t);
     assert_eq!(s.dictionaries[per_page].id(), last);
@@ -274,7 +242,6 @@ fn moving_across_a_page_edge_follows_the_dictionary() {
     // Turning one on or off stays on the page.
     part(&mut s, 0, Part::Lead, &t);
     assert_eq!(s.list.page, 0);
-    confirm(&mut s, &t);
     drop(s);
     let _ = fs::remove_dir_all(root);
 }
@@ -300,8 +267,10 @@ fn compact_orientations_page_many_sets_and_keep_editor_controls_above_keyboard()
             });
         }
         s.layout(&t);
+        lay(&mut s, &t);
         assert!(s.pager.pages > 1);
         with_cx(&t, screen, |cx| {
+            s.on_gesture(Gesture::Down(s.list_rect.center()), cx);
             s.on_gesture(
                 Gesture::Swipe { dir: Direction::Left, from: s.list_rect.center(), to: s.list_rect.center() },
                 cx,
@@ -342,7 +311,7 @@ fn opens_at_a_set_and_leaves_views_that_disappear() {
     row(&mut s, 0, &t);
     assert!(s.dictionary().is_some());
     s.sets[0].dictionaries.clear();
-    row(&mut s, 3, &t);
+    with_cx(&t, screen, |cx| s.shift(0, true, cx));
     assert!(!s.pending, "no edit is sent");
     // A dictionary removed by a rescan returns to its set.
     fs::remove_file(store.dictionary_dir().join("a.ifo")).unwrap();
@@ -352,6 +321,9 @@ fn opens_at_a_set_and_leaves_views_that_disappear() {
     assert!(matches!(s.dictionary(), Some(Item::Missing { id, .. }) if id == "a.ifo"));
     assert_eq!(s.list.rows[1].label, "Forget dictionary");
     row(&mut s, 1, &t);
+    assert!(s.confirm.is_some());
+    let accept = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, accept, &t);
     wait(&mut s, &t);
     assert!(matches!(&s.view, View::Set(id) if id == DEFAULT));
     assert_eq!(s.list.rows.len(), 1);
@@ -364,10 +336,8 @@ fn offered_russian_forms_replace_the_missing_pack_row_and_open_the_install_sheet
     let (root, store) = temp_store("management-ru-offer");
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut s = Dictionaries::new(&t, screen, store, Waker::new(|| {}), None);
+    let mut s = Dictionaries::word_forms(&t, screen, store, Waker::new(|| {}));
     wait(&mut s, &t);
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English"));
-    row(&mut s, 2, &t);
     assert!(matches!(s.view, View::WordForms));
     let russian = |s: &Dictionaries| s.list.rows[1].sub.clone().unwrap();
     assert_eq!(russian(&s), "Not installed", "not offered here: no launcher");
@@ -399,9 +369,8 @@ fn offered_russian_forms_replace_the_missing_pack_row_and_open_the_install_sheet
         install: "verso/wordforms".into(),
     };
     s.offer = Some(module);
-    s.back(&t);
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English · Russian available"));
-    row(&mut s, 2, &t);
+    s.layout(&t);
+    lay(&mut s, &t);
     assert_eq!(russian(&s), "Not installed · A 2.8 MB download");
     assert_eq!(s.list.rows[1].label, "Russian word forms");
     row(&mut s, 1, &t);
@@ -425,10 +394,8 @@ fn hunspell_languages_get_rows_with_their_files_and_errors() {
     crate::dictionary::write_hunspell(&dir, "en_US", "SET UTF-8\n", "1\nword\n");
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
+    let mut s = Dictionaries::word_forms(&t, screen, store.clone(), Waker::new(|| {}));
     wait(&mut s, &t);
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, German · 2 need attention"));
-    row(&mut s, 2, &t);
     assert!(matches!(s.view, View::WordForms));
     let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref().unwrap_or(""))).collect();
     assert_eq!(
@@ -452,4 +419,187 @@ fn hunspell_languages_get_rows_with_their_files_and_errors() {
     assert!(s.details.is_some(), "a Hunspell row opens its details");
     drop(s);
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn language_transfers_review_together_cancel_atomically_and_revalidate_at_the_worker() {
+    let (root, store) = temp_store("language-transfer");
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
+    wait(&mut s, &t);
+    for id in ["one", "two", "three"] {
+        s.edit(Edit::Create { id: id.into(), name: id.into() });
+        wait(&mut s, &t);
+    }
+    s.edit(Edit::Languages { set: "one".into(), languages: vec!["en".into(), "ru".into()] });
+    wait(&mut s, &t);
+    s.open(View::Set("two".into()), &t);
+    wait(&mut s, &t);
+    let before = fs::read(store.dictionary_preferences()).unwrap();
+    with_cx(&t, screen, |cx| s.assign_languages("two".into(), vec!["en".into(), "ru".into()], cx));
+    assert!(s.confirm.is_some() && !s.pending);
+    with_cx(&t, screen, |cx| s.on_text_input(&TextInput::Dismiss, cx));
+    assert!(s.confirm.is_none());
+    assert_eq!(fs::read(store.dictionary_preferences()).unwrap(), before, "Escape retains all owners");
+    s.start_editor(Field::Languages("two".into()), String::new(), &t);
+    submit(&mut s, "en, ru", &t);
+    assert!(s.confirm.is_some() && s.editor.is_some());
+    // Another client changes ownership after the review. The serialized owner must reject it.
+    let other = Worker::new(store.clone(), Waker::new(|| {}));
+    other.edit(Edit::Languages { set: "three".into(), languages: vec!["en".into()] });
+    other.flush().unwrap();
+    let accept = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, accept, &t);
+    wait(&mut s, &t);
+    assert!(s.editor.is_some(), "stale review retains manual draft");
+    assert!(s.sets.iter().find(|s| s.id == "two").unwrap().languages.is_empty());
+    assert_eq!(s.sets.iter().find(|s| s.id == "three").unwrap().languages, ["en"]);
+    with_cx(&t, screen, |cx| s.save_editor(cx));
+    assert!(s.confirm.is_some());
+    let accept = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, accept, &t);
+    wait(&mut s, &t);
+    assert!(s.editor.is_none());
+    assert_eq!(s.sets.iter().find(|s| s.id == "two").unwrap().languages, ["en", "ru"]);
+    assert!(s.sets.iter().filter(|s| s.id != "two").all(|s| s.languages.is_empty()));
+    drop(other);
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn failed_name_save_retains_committed_sets_and_draft_until_acknowledged_retry() {
+    let (root, store) = temp_store("dictionary-edit-failure");
+    install(&store, &["a"]);
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
+    wait(&mut s, &t);
+    let committed = s.sets.clone();
+    let before = fs::read(store.dictionary_preferences()).unwrap();
+    let blocked = store.dictionary_preferences().with_extension("json.tmp");
+    fs::create_dir(&blocked).unwrap();
+    s.start_editor(Field::New, String::new(), &t);
+    submit(&mut s, "Draft set", &t);
+    assert_eq!(s.sets, committed);
+    assert_eq!(fs::read(store.dictionary_preferences()).unwrap(), before);
+    assert_eq!(s.editor.as_ref().unwrap().input.value(), "Draft set");
+    assert!(s.on_quit().is_err());
+    fs::remove_dir(blocked).unwrap();
+    with_cx(&t, screen, |cx| s.save_editor(cx));
+    wait(&mut s, &t);
+    assert!(s.editor.is_none());
+    assert_eq!(s.sets.len(), 2);
+    assert_eq!(s.sets[1].name, "Draft set");
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn word_forms_rescan_reopens_actual_sources_and_contextual_entry_returns_to_caller() {
+    let (root, store) = temp_store("wordforms-rescan");
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut s = Dictionaries::word_forms(&t, screen, store.clone(), Waker::new(|| {}));
+    wait(&mut s, &t);
+    assert_eq!(s.list.rows[0].sub.as_deref(), Some("Built-in"));
+    assert_eq!(s.list.rows[1].sub.as_deref(), Some("Not installed"));
+    crate::dictionary::write_pack(&store.wordforms_dir().join("ru.vwf"), "ru", &[("кошки", &["кошка"])]);
+    let rescan = s.rescan.rect().center();
+    tap(&mut s, rescan, &t);
+    wait(&mut s, &t);
+    assert_eq!(s.list.rows[1].sub.as_deref(), Some("Test pack, 2026-11-17"));
+    assert!(matches!(s.back(&t), Action::Pop));
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn dictionary_long_names_paginate_whole_rows_in_both_orientations_and_resume_context() {
+    let (root, store) = temp_store("dictionary-long-names");
+    install(&store, &["a", "b", "c", "d", "e"]);
+    let t = Theme::for_dpi(167);
+    for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+        let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), Some(DEFAULT));
+        wait(&mut s, &t);
+        let names = [
+            "The Comprehensive Dictionary of Contemporary English",
+            "Historical English Thesaurus and Dictionary of Synonyms",
+            "English–Vietnamese Dictionary of Literature and Cultural Studies",
+        ];
+        for (index, item) in s.dictionaries.iter_mut().enumerate() {
+            if let Item::Found(d) = item {
+                d.name = names[index % 3].into();
+            }
+        }
+        s.layout(&t);
+        lay(&mut s, &t);
+        assert!(!s.fit_error);
+        assert!(s.list.page_count() > 1);
+        let adapted = shell::theme(&t, screen);
+        let min = adapted.px(if screen.w > screen.h { 56. } else { 88. });
+        for page in 0..s.list.page_count() {
+            s.list.page = page;
+            s.pager.page = page;
+            lay(&mut s, &t);
+            for e in &s.entries {
+                assert!(e.rect.h >= min);
+                assert!(e.rect.y >= s.list_rect.y && e.rect.bottom() <= s.list_rect.bottom());
+                assert!(e.details.rect().right() <= e.toggle.hit_rect().x);
+                assert!(e.toggle.hit_rect().right() <= e.up.rect().x);
+                assert!(e.up.rect().right() <= e.down.rect().x);
+                assert_eq!((e.toggle.hit_rect().w, e.toggle.hit_rect().h), (adapted.px(44.), adapted.px(44.)));
+                assert_eq!(
+                    s.list.rows[e.index].label,
+                    match &s.dictionaries[e.index] {
+                        Item::Found(d) => d.name.as_str(),
+                        _ => unreachable!(),
+                    }
+                );
+            }
+        }
+        let first = s.list.first_index();
+        let resume = s.resume();
+        assert!(s.can_relayout());
+        let mut restored = Dictionaries::restore(&t, screen, store.clone(), Waker::new(|| {}), resume);
+        lay(&mut restored, &t); // An initial pending presentation must not consume the logical anchor.
+        wait(&mut restored, &t);
+        assert!(matches!(&restored.view,View::Set(id)if id==DEFAULT));
+        assert!(
+            restored.list.visible().any(|(i, _)| i == first),
+            "resumption keeps logical resource despite measurement changes"
+        );
+        drop(restored);
+        drop(s);
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn complete_multi_transfer_review_uses_shaped_pages_and_cancel_has_no_write() {
+    let t = Theme::for_dpi(167);
+    let message=(0..40).map(|i|format!("Language {i}: A very long multilingual previous dictionary set → A very long destination dictionary set\n")).collect::<String>();
+    for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+        let mut review = ConfirmDelete::new(&t, screen, (), "Reassign languages", message.clone());
+        review.prepare(&shell::theme(&t, screen), &mut TextRenderer::new());
+        assert_eq!(review.delete.label, "Reassign");
+        review.expand_pages();
+        assert!(
+            !with_cx(&t, screen, |cx| review.input(&TextInput::Dismiss, cx)),
+            "expanded pager consumes Escape before its parent"
+        );
+        assert!(with_cx(&t, screen, |cx| review.input(&TextInput::Dismiss, cx)), "next Escape cancels confirmation");
+        assert!(review.content_pages().len() > 1);
+        assert_eq!(review.content_pages().concat(), message, "every transfer byte remains reviewable");
+        // The native text paginator preserves every byte across complete shaped pages.
+        let last = review.content_pages().len();
+        for _ in 1..last {
+            with_cx(&t, screen, |cx| review.key(crate::platform::KeyAction::PageNext, cx));
+        }
+        assert_eq!(review.current_page(), last);
+        let cancel = review.cancel.rect().center();
+        assert!(review.on_gesture(&Gesture::Down(cancel)).is_none());
+        assert_eq!(review.on_gesture(&Gesture::Tap(cancel)), Some(false));
+    }
 }
