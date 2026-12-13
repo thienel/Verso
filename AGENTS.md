@@ -1,5 +1,9 @@
 ## I4.8.B Display, Interface & Library Preferences — local implementation
 
+Final application source **`46ae1312`**: 1,853 workspace tests pass (six ignored),
+strict Clippy/fmt/build and 55 final-binary scenarios pass. The earlier I5 Finished
+worker deadline reproduced in this batch remains unresolved.
+
 B adopts canonical 70A/70C/70D/71A/71B through existing Settings/PageId,
 Store changed-leaf persistence, shared pagination and native display/sleep owners.
 Discovery edits are drafts until atomic Save & rescan. Bulk KOReader progress is
