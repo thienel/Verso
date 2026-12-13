@@ -34,7 +34,15 @@ pub(super) fn summary(s: &Settings, store: &Store) -> String {
     if let Some(offer) = status.update() {
         return format!("Verso {} is available", offer.version);
     }
-    let check = if s.check_updates { "checks automatically" } else { "checks when you ask" };
+    let check = if !store.updates().available() {
+        "updates unavailable in this development build"
+    } else if s.check_updates && status.dev {
+        "automatic checks disabled for development installs"
+    } else if s.check_updates {
+        "checks automatically"
+    } else {
+        "checks when you ask"
+    };
     join(&[Some(format!("Verso {}", status.current)), Some(check.into())])
 }
 
@@ -218,10 +226,12 @@ impl Page for UpdatesPage {
         sections.push(Section::new(rows));
         let every = format!("Every {} hours, at start or wake with Wi-Fi on.", CHECK_EVERY / 3600);
         let on = self.env.store.settings().check_updates;
-        let auto = if !on {
+        let auto = if !self.updates.available() {
+            "Saved preference. Checks are unavailable in this development build.".to_owned()
+        } else if !on {
             "Off. Verso checks only when you ask.".to_owned()
         } else if self.status.dev {
-            "Off for development installs.".to_owned()
+            "Automatic checks are disabled for development installs.".to_owned()
         } else {
             every
         };
@@ -500,6 +510,16 @@ mod tests {
         assert!(
             rows.iter().find(|r| r.id == "check_note").unwrap().note.as_deref().unwrap().contains("development build")
         );
+        assert!(
+            rows.iter()
+                .find(|r| r.id == "auto_check")
+                .unwrap()
+                .note
+                .as_deref()
+                .unwrap()
+                .starts_with("Saved preference.")
+        );
+        assert!(summary(&store.settings(), &store).contains("unavailable"));
         assert_eq!(check.y, page.control("version").bottom(), "manual check follows the complete version block");
         super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
             page.page.on_row("whats_new", RowEvent::Tap, cx);
