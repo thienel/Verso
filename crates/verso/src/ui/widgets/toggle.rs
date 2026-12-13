@@ -81,15 +81,21 @@ impl Toggle {
 
     /// A host may mute a locked control using its own secondary text color.
     pub fn draw_disabled_ink(&self, cx: &mut DrawCx, disabled: u8) {
+        self.draw_with_availability(cx, self.enabled, disabled);
+    }
+
+    /// Pending controls can retain a live reversal target while painting the
+    /// last confirmed value neutrally. This never changes their action owner.
+    pub fn draw_with_availability(&self, cx: &mut DrawCx, enabled: bool, disabled: u8) {
         if !self.foundation {
-            draw_pill(cx, self.rect, self.on, self.enabled);
+            draw_pill(cx, self.rect, self.on, enabled);
             return;
         }
         let r = self.rect;
-        let ink = if self.enabled { INK } else { disabled };
+        let ink = if enabled { INK } else { disabled };
         let radius = r.h as f32 / 2.0;
         if self.on {
-            cx.canvas.fill_rounded_rect(r, radius, if self.enabled { INK_FILL } else { ink });
+            cx.canvas.fill_rounded_rect(r, radius, if enabled { INK_FILL } else { ink });
         } else {
             cx.canvas.stroke_rounded_rect(r, radius, cx.theme.px_f32(1.5), ink);
         }

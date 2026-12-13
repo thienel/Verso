@@ -7,7 +7,7 @@
 use crate::geom::{Point, Rect};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK3, LINE, PAPER, Theme};
+use crate::ui::theme::{DIVIDER, INK, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,15 +174,21 @@ impl Slider {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
+        self.draw_with_track(cx, DIVIDER);
+    }
+
+    /// A scoped surface may supply its pre-polarity track gray. Geometry,
+    /// gesture ownership and the existing black/white drag path stay shared.
+    pub fn draw_with_track(&self, cx: &mut DrawCx, track: u8) {
         let t = cx.theme;
         let (x0, x1) = self.track();
         if self.foundation {
-            use crate::ui::theme::{DISABLED_BORDER, DIVIDER};
+            use crate::ui::theme::DISABLED_BORDER;
             let cy = self.rect.center().y;
             let h = t.px(2.0).max(1);
             let fg = if self.enabled { INK } else { DISABLED_BORDER };
             let kx = x0 + ((x1 - x0) as f32 * if self.rtl { 1.0 - self.frac() } else { self.frac() }).round() as i32;
-            cx.fill(Rect::new(x0, cy - h / 2, x1 - x0, h), if self.is_dragging() { INK } else { DIVIDER });
+            cx.fill(Rect::new(x0, cy - h / 2, x1 - x0, h), if self.is_dragging() { INK } else { track });
             let (x, w) = if self.rtl { (kx, x1 - kx) } else { (x0, kx - x0) };
             cx.fill(Rect::new(x, cy - h / 2, w, h), fg);
             cx.canvas.fill_circle(kx as f32, cy as f32, self.knob_r as f32, PAPER);
