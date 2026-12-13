@@ -297,6 +297,36 @@ unsafe extern "C" {
     pub fn verso_cre_fonts_clear();
 }
 
+/// DOM version of the actual compiled upstream source, used by offline progress
+/// adapters. Reading this constant neither creates an engine nor opens a book.
+pub const DOM_VERSION_CURRENT: u64 =
+    source_dom_version(include_bytes!("../../../third_party/crengine/crengine/src/lvtinydom.cpp"));
+const fn source_dom_version(source: &[u8]) -> u64 {
+    let key = b"#define DOM_VERSION_CURRENT ";
+    let mut i = 0;
+    while i + key.len() < source.len() {
+        let mut j = 0;
+        while j < key.len() && source[i + j] == key[j] {
+            j += 1;
+        }
+        if j == key.len() {
+            let mut value = 0;
+            i += j;
+            while i < source.len() && (source[i] == b' ' || source[i] == b'\t') {
+                i += 1;
+            }
+            while i < source.len() && source[i] >= b'0' && source[i] <= b'9' {
+                value = value * 10 + (source[i] - b'0') as u64;
+                i += 1;
+            }
+            assert!(value > 0, "native DOM version is missing");
+            return value;
+        }
+        i += 1;
+    }
+    panic!("native DOM version is missing")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -22,6 +22,7 @@ mod lookup;
 mod model;
 mod page_layout;
 mod pagination;
+mod progress_import;
 mod progress_sync;
 mod reading;
 mod report;
@@ -52,6 +53,8 @@ pub enum PageId {
     Reading,
     Display,
     ScreenControls,
+    Orientation,
+    ProgressImport,
     Library,
     Lookup,
     Wifi,
@@ -87,7 +90,7 @@ impl PageId {
         [Self::Reading, Self::Library, Self::Display, Self::Lookup, Self::Wifi, Self::Help];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 30] = [
+    pub const ALL: [PageId; 32] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -97,6 +100,8 @@ impl PageId {
         Self::Help,
         Self::Advanced,
         Self::ScreenControls,
+        Self::Orientation,
+        Self::ProgressImport,
         Self::DarkMode,
         Self::SleepScreen,
         Self::Translate,
@@ -130,7 +135,9 @@ impl PageId {
             },
             Self::Reading => "Reading",
             Self::Display => "Display & interface",
-            Self::ScreenControls => "Screen controls",
+            Self::ScreenControls => "Screen refresh",
+            Self::Orientation => "Orientation",
+            Self::ProgressImport => "Import KOReader progress",
             Self::Library => "Library & Home",
             Self::Lookup => "Dictionaries & translation",
             Self::Wifi => "Connections",
@@ -178,14 +185,14 @@ impl PageId {
             Self::Pages | Self::TapZones => Icon::BookOpen,
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
-            Self::Display | Self::ScreenControls => Icon::SettingsMonitor,
+            Self::Orientation | Self::Display | Self::ScreenControls => Icon::SettingsMonitor,
             Self::Library => Icon::LibraryShelf,
             Self::LibraryFolders | Self::Covers | Self::ProgressBars | Self::TextFiles => Icon::Folder,
             Self::Home => Icon::Home,
             Self::Lookup => Icon::SettingsLanguages,
             Self::Wifi => Icon::SettingsConnections,
             Self::Updates => Icon::Refresh,
-            Self::ProgressSync | Self::SyncServer | Self::ProgressSyncOptions => Icon::Sync,
+            Self::ProgressImport | Self::ProgressSync | Self::SyncServer | Self::ProgressSyncOptions => Icon::Sync,
             Self::Help => Icon::SettingsWrench,
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
@@ -201,6 +208,7 @@ impl PageId {
     pub fn parent(self) -> Option<PageId> {
         match self {
             Self::ScreenControls
+            | Self::Orientation
             | Self::SleepScreen
             | Self::Interface
             | Self::DarkMode
@@ -210,9 +218,12 @@ impl PageId {
             Self::Updates => Some(Self::Help),
             Self::Translate => Some(Self::Lookup),
             Self::About => Some(Self::Help),
-            Self::LibraryFolders | Self::Home | Self::Covers | Self::ProgressBars | Self::TextFiles => {
-                Some(Self::Library)
-            }
+            Self::ProgressImport
+            | Self::LibraryFolders
+            | Self::Home
+            | Self::Covers
+            | Self::ProgressBars
+            | Self::TextFiles => Some(Self::Library),
             Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
             Self::Text | Self::PageLayout | Self::Pages | Self::TapZones | Self::Highlights | Self::ProgressSync => {
                 Some(Self::Reading)
@@ -233,7 +244,7 @@ impl PageId {
     /// Words search finds the page by that its title doesn't use.
     fn keywords(self) -> &'static [&'static str] {
         match self {
-            Self::Display | Self::ScreenControls => &["screen"],
+            Self::Orientation | Self::Display | Self::ScreenControls => &["screen", "rotate", "portrait", "landscape"],
             Self::Library | Self::LibraryFolders => &["books", "location"],
             Self::Lookup => &["lookup", "definitions"],
             Self::Wifi => &["wireless", "network"],
@@ -290,6 +301,7 @@ impl PageId {
             ],
             Self::Highlights => &["underline", "strikethrough"],
             Self::TextFiles => &["txt", "plain text", "readme"],
+            Self::ProgressImport => &["local", "koreader", "import", "reading progress"],
             Self::Interface => &["appearance"],
             Self::InterfaceFont => &["typeface", "ui", "menus", "inter"],
             Self::ProgressSync => &["sync", "bookorbit", "koreader", "server", "kosync", "position"],
@@ -309,6 +321,8 @@ impl PageId {
             Self::Reading => "reading",
             Self::Display => "display",
             Self::ScreenControls => "screen-controls",
+            Self::Orientation => "orientation",
+            Self::ProgressImport => "progress-import",
             Self::Library => "library",
             Self::Lookup => "dictionaries",
             Self::Wifi => "wifi",
@@ -345,7 +359,7 @@ impl PageId {
         let s = store.settings();
         match self {
             Self::Reading => reading::summary(&s),
-            Self::Display | Self::ScreenControls => display::summary(&s, store),
+            Self::Orientation | Self::Display | Self::ScreenControls => display::summary(&s, store),
             Self::Library => library::summary(&s, store),
             Self::Lookup => format!("Translate: {}", translate::translate_summary(&s)),
             Self::Wifi => wifi::summary(&s, store),
@@ -369,6 +383,7 @@ impl PageId {
             Self::TapZones => reading::tap_zones_summary(&s),
             Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store)),
             Self::TextFiles => text_files::summary(&s),
+            Self::ProgressImport => "One-way local import".into(),
             Self::Interface => interface::summary(&s),
             Self::InterfaceFont => interface::font_summary(&s),
             Self::ProgressSync => progress_sync::summary(&s),
@@ -388,8 +403,34 @@ impl PageId {
         self.open_at(t, screen, env, 1, mark)
     }
 
+    pub(super) fn inline_guidance(self) -> bool {
+        matches!(
+            self,
+            Self::Display
+                | Self::DarkMode
+                | Self::ScreenControls
+                | Self::Orientation
+                | Self::SleepScreen
+                | Self::KeyboardLayouts
+                | Self::TextFiles
+                | Self::ProgressImport
+        )
+    }
     pub(super) fn reference(self) -> bool {
-        Self::CATEGORIES.contains(&self) || matches!(self, Self::TapZones | Self::Highlights | Self::Pages)
+        Self::CATEGORIES.contains(&self)
+            || matches!(
+                self,
+                Self::TapZones
+                    | Self::Highlights
+                    | Self::Pages
+                    | Self::DarkMode
+                    | Self::ScreenControls
+                    | Self::Orientation
+                    | Self::SleepScreen
+                    | Self::KeyboardLayouts
+                    | Self::TextFiles
+                    | Self::ProgressImport
+            )
     }
 
     pub(super) fn open_at(
@@ -415,6 +456,7 @@ impl PageId {
             Self::Reading => page!(reading::ReadingPage::new(env.clone())),
             Self::Display => page!(display_index::DisplayIndex::new(env.clone())),
             Self::ScreenControls => page!(display::DisplayPage::new(env.clone())),
+            Self::Orientation => page!(display::OrientationPage::new(env.clone())),
             Self::Library => {
                 Box::new(library_management::LibraryManagement::restore(t, screen, env.clone(), number, mark))
             }
@@ -437,9 +479,10 @@ impl PageId {
             Self::Pages => page!(reading::PagesPage::new(store)),
             Self::TapZones => page!(reading::TapZonesPage::new(screen, store)),
             Self::Highlights => page!(reading::HighlightsPage::new(store)),
-            Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, store)),
+            Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, env.clone())),
+            Self::ProgressImport => page!(progress_import::ProgressImportPage::new(env.clone())),
             Self::Interface => page!(interface::InterfacePage::new(env.clone())),
-            Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::new(t, screen, env.clone())),
+            Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::restore(t, screen, env.clone(), number)),
             Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(env.clone())),
             Self::SyncServer => page!(progress_sync::SyncServerPage::new(screen, env.clone())),
             Self::ProgressSyncOptions => page!(progress_sync::SyncOptionsPage::new(store)),
@@ -456,6 +499,7 @@ impl PageId {
             Self::Reading => reading::ReadingPage::new(env.clone()).sections(),
             Self::Display => display_index::DisplayIndex::new(env.clone()).sections(),
             Self::ScreenControls => display::DisplayPage::new(env.clone()).sections(),
+            Self::Orientation => display::OrientationPage::new(env.clone()).sections(),
             Self::Library => library_management::sections(&store),
             Self::Lookup => lookup::LookupPage::new(env.clone()).sections(),
             Self::Wifi => wifi::WifiPage::new(env.clone()).indexed().sections(),
@@ -472,7 +516,8 @@ impl PageId {
             Self::Pages => reading::PagesPage::new(store).sections(),
             Self::TapZones => reading::TapZonesPage::new(screen, store).sections(),
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
-            Self::TextFiles => text_files::TextFilesPage::new(t, screen, store).sections(),
+            Self::TextFiles => text_files::TextFilesPage::new(t, screen, env.clone()).sections(),
+            Self::ProgressImport => progress_import::search_sections(),
             Self::Interface => interface::InterfacePage::new(env.clone()).sections(),
             Self::ProgressSync => progress_sync::ProgressSyncPage::new(env.clone()).sections(),
             Self::SyncServer => progress_sync::SyncServerPage::new(screen, env.clone()).sections(),

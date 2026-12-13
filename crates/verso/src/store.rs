@@ -202,6 +202,8 @@ pub struct Store {
     /// The book known to lead `opened.json`, so its saves (page turns) skip
     /// reading the file. None when unknown.
     opened_leader: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// Active position owners; a bulk job cannot claim a Reader-owned book.
+    active_readers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
     /// Counts settings saves through this store and its clones, so screens
     /// can notice a change without rereading the file.
     settings_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -293,6 +295,7 @@ impl Store {
             dictionary_downloads: Default::default(),
             selected_home: Default::default(),
             opened_leader: Default::default(),
+            active_readers: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
             settings_write: Default::default(),
@@ -1055,6 +1058,7 @@ impl Store {
             root,
             selected_home: Default::default(),
             opened_leader: Default::default(),
+            active_readers: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
             settings_write: Default::default(),

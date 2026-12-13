@@ -7,8 +7,8 @@
 //! The legacy `TextSheet` is a headerless 2-tab (`Text | Format`) bottom sheet sized to
 //! the active tab and orientation, using Outlined (Round) pills. `FontList`
 //! adds `← Font` (back to `TextSheet`) alongside `×` (close to the book) and
-//! highlights the active font with an outlined pill; as a page (Settings →
-//! Display → Interface → Interface font) it fills the screen under the page's top bar.
+//! highlights the active font with an outlined pill. Interface font Settings
+//! reuses registered discovery below through its canonical collection host.
 //!
 //! The menus list every font Verso and the user installed, but only the
 //! Kindle's own fonts named in `KINDLE_FONTS` and the Scripts download's
@@ -128,9 +128,6 @@ enum Mode {
     Sheet,
     /// In Settings → Text: no `×`, and a tap above the sheet goes back.
     Embedded,
-    /// The screen below `top`, under the page's own top bar: no sheet and
-    /// no header.
-    Page { top: i32 },
 }
 
 /// Which books list a Kindle or Scripts download font.
@@ -173,3 +170,11 @@ pub enum FontEvent {
 mod tests;
 #[cfg(test)]
 pub(super) use tests::fit_samples;
+
+/// Settings uses the same registered-font and folder trust boundary as Reader.
+pub(crate) fn interface_fonts(fonts: &[FontFace], current: &str) -> Vec<FontFace> {
+    let mut fonts = menu_fonts(fonts, &listing_folders(), "", current);
+    fonts.retain(|f| !f.name.eq_ignore_ascii_case(INTER));
+    fonts.insert(0, FontFace { name: INTER.into(), file: None });
+    fonts
+}

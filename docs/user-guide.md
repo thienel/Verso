@@ -981,14 +981,16 @@ KOReader's files.
   different page, Verso offers **Go there** or **Stay here**. Tapping outside
   the offer keeps your place and dismisses it; that tap does not turn the page
   or open the Reader Menu.
-- **Whole library** (**Settings → Library → KOReader import**): Verso reads each
-  book's `.sdr` folder and `/mnt/us/koreader/history.lua`. It first shows a
-  preview: how many books will be updated or marked finished or did not finish,
-  and how many new highlights, notes and bookmarks it found. Then it imports
-  everything in one pass. It never overwrites a newer position in Verso, and
-  never re-marks a book you unmarked yourself. Highlights are placed in each
-  book the next time you open it, and any bookmark past the end of the book is
-  skipped.
+- **Library progress** (**Settings → Library & Home → Import KOReader reading
+  progress**) checks available watched folders and the current text-file filter.
+  Its preview separates Ready, Unchanged and Need attention, including unavailable
+  scope. Import uses a verified matching book, compatible native location and
+  reading time from KOReader history; a copied file's modification time is not
+  evidence of newer reading. Books open in Reader, Finished, rereading or DNF
+  remain protected. Only consented positions change: annotations, reading status,
+  recent/opened times, pins and reading statistics stay as they were. Cancellation
+  keeps completed writes. Retry prepares a fresh preview. Source files stay intact.
+  Sidecars without sufficient identity, time or version evidence need attention.
 - **One book:** open it and choose **Reader Menu → Notes → Import from
   KOReader** to preview and import its highlights and bookmarks.
 
@@ -1186,7 +1188,14 @@ Text shaping and Hanging punctuation apply when you next open a book. Rotation
 of the current book keeps its original typography snapshot. Page numbers changes
 displayed references without moving the reading position or changing numeric jumps.
 
-The existing detail pages retain their native controls:
+**Text files**, in Library & Home, starts with inclusion On and a 50 KB minimum.
+Edits remain drafts until **Save & rescan**; Back discards them. The minimum is an
+integer from 0 to 100,000 KB, inclusive, with 1 KB = 1,024 bytes. Zero removes only
+the size cutoff. README, LICENSE-like names and My Clippings remain excluded.
+Filtering removes listings, keeping files, identity, positions, notes and pins for
+reappearance. A failed rescan keeps saved preferences and offers Retry.
+
+Display preferences use the same native owners:
 
 - **Display & interface** links to orientation, screen refresh, [Sleep screen](#sleep-screen),
   the interface font, **Dark mode**, [Top Drawer](#top-drawer) and keyboard layouts. Text sheets never
@@ -1195,7 +1204,7 @@ The existing detail pages retain their native controls:
     ghosting* gives cleaner page updates, with more flicker, on screens that
     support it. A preset sets the next three rows; if you change them yourself,
     the preset shows *Custom*.
-  - **Full refresh:** *As light* (the same as your light-mode setting), *Every
+  - **Full refresh:** *As light* (light cadence only, retaining separate chapter and picture policies), *Every
     6*, *Every 12*, *Every 24* or *Never*.
   - **Flash chapter starts** (off by default).
   - **Pictures and covers:** *No flash*, *Changed area* (default) or *Full
@@ -1209,6 +1218,21 @@ The existing detail pages retain their native controls:
   Inter. If the font's file is gone, for example after you remove a font
   pack, Verso uses Inter and the row says so. It uses your font again when the
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
+- **Screen refresh** controls light-mode cadence: Every page, Every 6, Every 12,
+  or Never (default). Never disables only the page counter; chapters and pictures
+  retain their native flash behavior. Page turn animation defaults Off and appears
+  only on capable displays. It also needs a qualifying full-screen update with light
+  rendering or engaged driver night mode. Rapid turns skip animation; software-flipped
+  dark rendering cannot animate.
+- **Orientation** offers four manual orientations. Every manual choice disables
+  Auto-rotate, including the current orientation. Supported motion sensors expose
+  Auto-rotate Off, Portrait, Landscape and All; Off retains the current orientation.
+- **Keyboard layouts** exposes English, German, Danish, Norwegian, Swedish,
+  Russian and Ukrainian. English alone is the default; the last enabled layout
+  cannot be switched off. The globe appears with multiple enabled layouts.
+- **Pagination swipe**, under Display & interface, offers Horizontal, Vertical
+  or Both (default) for paginated lists and panels. Reader page turns, Calendar
+  months and Web scrolling keep their own gestures.
 - **Connections** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
   server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
   accepts only key logins, with the keys in
@@ -1265,19 +1289,19 @@ screen**:
 - **Show:** *Book cover* (default), *Pictures*, or *Cover while reading*, which
   shows the cover if the Kindle goes to sleep in a book, and a picture
   otherwise.
-- **Fill the screen with the cover:** off by default, so the whole cover shows
-  with bars on two sides. Turn it on to enlarge the cover until it fills the
-  screen. Covers seldom have the screen's shape, so a little of the cover's top
-  and bottom, or of its sides, is cut off.
-- **Order:** *Shuffle* (default), which shows every picture once before any
+- **Cover fit:** Fit (default) keeps the complete cover; Fill scales it
+  proportionally and crops the center. It is independent of Picture fit.
+- **Picture order:** *Shuffle* (default), which shows every picture once before any
   repeats, or *In order*, by file name.
-- **Fit:** *Fill* (default), which crops a picture to fill the screen, or
+- **Picture fit:** *Fill* (default), which crops a picture to fill the screen, or
   *Fit*, which shows the whole picture.
 - **Background:** what shows through the transparent parts of a PNG, and in the
   bars around a fitted picture: *Transparent* (default, leaving the screen you
   were on visible behind it in light or dark mode), *White* or *Black*.
 
-The page shows how many pictures are ready and how many were skipped. A
+Only controls relevant to the selected mode are shown; hidden values are retained.
+Pictures fall back to the book cover using its independent Cover fit when none
+are ready. Preparing, Ready and skipped counts follow Background. A
 picture is skipped when it is damaged, in another format, more than 8,192
 pixels on a side, or larger than 25 megapixels (16 megapixels on Kindles with
 512 MB of memory).

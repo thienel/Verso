@@ -325,6 +325,7 @@ pub(super) fn editorial(
     text: &mut TextRenderer,
     sections: &[Section],
     area: Rect,
+    inline_guidance: bool,
     custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
 ) -> Vec<(Vec<usize>, PageLayout)> {
     let mut measured = Vec::new();
@@ -352,11 +353,19 @@ pub(super) fn editorial(
                 h = h.max(label_h + t.px(12.));
                 p.label = Rect::new(0, 0, label_w.max(t.px(64.)), h);
             }
-            p.rect = Rect::new(0, 0, area.w, h);
-            p.control = p.rect;
+            p.control = Rect::new(0, 0, area.w, h);
             if matches!(row.kind, Kind::Note) {
                 p.note = Rect::new(0, t.px(4.), area.w, h - t.px(8.));
+            } else if inline_guidance && let Some(note) = &row.note {
+                let note_h = std::iter::once(note)
+                    .chain(&row.variants)
+                    .map(|note| measure_note(t, text, note, area.w))
+                    .max()
+                    .unwrap_or(0);
+                p.note = Rect::new(0, h + t.px(4.), area.w, note_h);
+                h += note_h + t.px(12.);
             }
+            p.rect = Rect::new(0, 0, area.w, h);
             measured.push((si, p));
         }
     }

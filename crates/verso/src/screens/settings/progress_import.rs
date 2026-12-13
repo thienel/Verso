@@ -1,0 +1,248 @@
+//! Canonical 71B uses the shared editorial Settings rows and pagination.
+//! A revisioned, progress-only worker prepares consent and reports acknowledged
+//! per-book writes. The legacy setup/annotation import is deliberately separate.
+use super::model::{Page, Row, RowEvent, RowId, Section};
+use super::{Env, PageId};
+use crate::geom::Rect;
+use crate::gfx::{HAlign, TextRenderer, Weight};
+use crate::koreader::progress_import::{Event, Imported, Job, Preview};
+use crate::screens::{Action, EventCx};
+use crate::ui::theme::{DIVIDER, Theme};
+use crate::ui::widget::DrawCx;
+use crate::ui::widgets::ButtonKind;
+
+/// Search indexes the destination from Library's real navigation row. A scan
+/// must only start after entering it; preview actions are consent state, not
+/// independently indexed preferences.
+pub(super) fn search_sections() -> Vec<Section> {
+    Vec::new()
+}
+
+enum Stage {
+    Preparing,
+    Preview(Preview),
+    Importing,
+    Done(Imported),
+    Failed(String),
+}
+
+pub(super) struct ProgressImportPage {
+    env: Env,
+    worker: crate::library::worker::Worker,
+    stage: Stage,
+    job: Option<Job>,
+    cancelling: bool,
+}
+
+impl ProgressImportPage {
+    pub(super) fn new(env: Env) -> Self {
+        let worker = env.store.library_worker(env.waker.clone());
+        let job = Some(Job::prepare(env.store.clone(), worker.clone(), env.open_book.clone(), env.waker.clone()));
+        Self { env, worker, stage: Stage::Preparing, job, cancelling: false }
+    }
+
+    fn prepare(&mut self) {
+        self.stage = Stage::Preparing;
+        self.cancelling = false;
+        self.job = Some(Job::prepare(
+            self.env.store.clone(),
+            self.worker.clone(),
+            self.env.open_book.clone(),
+            self.env.waker.clone(),
+        ));
+    }
+
+    fn import(&mut self) {
+        if !matches!(&self.stage, Stage::Preview(preview) if preview.importable()) {
+            return;
+        }
+        let Stage::Preview(preview) = std::mem::replace(&mut self.stage, Stage::Importing) else { return };
+        self.job = Some(Job::import(
+            self.env.store.clone(),
+            self.worker.clone(),
+            preview,
+            self.env.open_book.clone(),
+            self.env.waker.clone(),
+        ));
+    }
+}
+
+impl Page for ProgressImportPage {
+    fn id(&self) -> PageId {
+        PageId::ProgressImport
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let policy = Row::text(
+            "policy",
+            "One-way local import. Only newer comparable reading positions are imported. KOReader files stay unchanged.",
+        );
+        let rows = match &self.stage {
+            Stage::Preparing => vec![policy, Row::text("preparing", "Preparing progress preview…")],
+            Stage::Preview(preview) => {
+                let roots = preview.roots.iter().map(|root| root.display().to_string()).collect::<Vec<_>>().join("\n");
+                let mut rows = vec![
+                    Row::text(
+                        "scope",
+                        format!(
+                            "Newer positions from local KOReader files.\n{} books checked in {} watched folders\n{roots}",
+                            preview.checked,
+                            preview.roots.len()
+                        ),
+                    ),
+                    Row::custom("ready", "Ready to import"),
+                    Row::custom("unchanged", "Unchanged"),
+                ];
+                for reason in preview.attention.keys() {
+                    rows.push(Row::custom(reason.id(), reason.label()));
+                }
+                if !preview.incomplete.is_empty() {
+                    rows.push(Row::text(
+                        "incomplete",
+                        format!("Incomplete Library scope. {}", preview.incomplete.join(" ")),
+                    ));
+                    rows.push(Row::button("choose_folders", "Choose Library folders", ButtonKind::Secondary));
+                }
+                rows.push(
+                    Row::button("import", &format!("Import {} books", preview.ready()), ButtonKind::Primary)
+                        .enabled(preview.importable())
+                        .note("Skipped progress is kept. No highlights or reading time are imported."),
+                );
+                if !preview.incomplete.is_empty() {
+                    rows.push(Row::button("retry", "Retry preview", ButtonKind::Secondary));
+                }
+                rows
+            }
+            Stage::Importing => vec![
+                policy,
+                Row::text(
+                    "importing",
+                    if self.cancelling {
+                        "Cancelling after the current book…"
+                    } else {
+                        "Importing reading progress…"
+                    },
+                ),
+                Row::button("cancel", "Cancel remaining books", ButtonKind::Secondary)
+                    .enabled(!self.cancelling)
+                    .note("Completed writes are kept. Cancellation stops between books."),
+            ],
+            Stage::Done(result) => {
+                let mut rows = vec![Row::text(
+                    "result",
+                    format!(
+                        "{} imported · {} unchanged · {} skipped · {} failed",
+                        result.imported, result.unchanged, result.skipped, result.failed,
+                    ),
+                )];
+                if result.cancelled {
+                    rows.push(Row::text("cancelled", "Cancelled. Completed imports were kept."));
+                }
+                if result.scope_changed {
+                    rows.push(Row::text("scope_changed", "Library scope changed. A new preview is required."));
+                }
+                for (id, error) in ["failure1", "failure2", "failure3"].into_iter().zip(&result.errors) {
+                    rows.push(Row::text(id, error));
+                }
+                rows.push(
+                    Row::button("retry", "Check remaining books again", ButtonKind::Secondary)
+                        .note("Retry prepares current source and saved-state revisions before any new consent."),
+                );
+                rows
+            }
+            Stage::Failed(error) => vec![
+                Row::text("failed", format!("Could not prepare progress. {error}")),
+                Row::button("retry", "Retry preview", ButtonKind::Secondary),
+            ],
+        };
+        vec![Section::labelled("Review import", rows)]
+    }
+
+    fn custom_height(&self, _id: RowId, _w: i32, t: &Theme, _text: &mut TextRenderer) -> i32 {
+        t.px(44.)
+    }
+
+    fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
+        let Stage::Preview(preview) = &self.stage else { return };
+        let (label, count) = match id {
+            "ready" => ("Ready to import", preview.ready()),
+            "unchanged" => ("Unchanged", preview.unchanged),
+            _ => {
+                let Some((reason, count)) = preview.attention.iter().find(|(reason, _)| reason.id() == id) else {
+                    return;
+                };
+                (reason.label(), *count)
+            }
+        };
+        let t = cx.theme;
+        cx.line(label, t.body, Rect { w: rect.w - t.px(40.), ..rect }, HAlign::Left);
+        cx.line(&count.to_string(), t.body.weight(Weight::SemiBold), rect, HAlign::Right);
+        cx.hline(rect.bottom(), rect.x, rect.right(), t.hairline, DIVIDER);
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        if event != RowEvent::Tap {
+            return Action::None;
+        }
+        match id {
+            "import" => self.import(),
+            "retry" => self.prepare(),
+            "choose_folders" => return Action::Push(PageId::Library.open(cx.theme, cx.screen, &self.env)),
+            "cancel" => {
+                if let Some(job) = &self.job {
+                    job.cancel();
+                    self.cancelling = true;
+                }
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn on_background(&mut self, cx: &mut EventCx) {
+        let Some(job) = &self.job else { return };
+        let events: Vec<_> = job.events().collect();
+        let finished = job.finished();
+        let received = !events.is_empty();
+        for event in events {
+            self.stage = match event {
+                Event::Preview(Ok(preview)) => Stage::Preview(preview),
+                Event::Preview(Err(error)) => Stage::Failed(error),
+                Event::Imported(result) => Stage::Done(result),
+            };
+            cx.redraw();
+        }
+        // A terminal event is the acknowledgement. The wake can reach the UI
+        // just before JoinHandle reports finished; no second wake is required.
+        if finished || received {
+            self.job = None;
+            if matches!(self.stage, Stage::Preparing | Stage::Importing) {
+                self.stage = Stage::Failed("The progress worker stopped before returning a result.".into());
+            }
+            cx.redraw();
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    fn can_auto_turn(&self) -> bool {
+        self.job.is_none()
+    }
+
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        match &self.stage {
+            Stage::Preparing => serde_json::json!({"stage":"preparing"}),
+            Stage::Preview(p) => {
+                serde_json::json!({"stage":"preview","checked":p.checked,"ready":p.ready(),"unchanged":p.unchanged,"attention":p.need_attention(),"reasons":p.attention.iter().map(|(reason,count)|serde_json::json!({"reason":reason.label(),"count":count})).collect::<Vec<_>>(),"incomplete":p.incomplete,"roots":p.roots})
+            }
+            Stage::Importing => serde_json::json!({"stage":"importing","cancelling":self.cancelling}),
+            Stage::Done(r) => {
+                serde_json::json!({"stage":"done","imported":r.imported,"unchanged":r.unchanged,"skipped":r.skipped,"failed":r.failed,"cancelled":r.cancelled,"scope_changed":r.scope_changed,"errors":r.errors})
+            }
+            Stage::Failed(error) => serde_json::json!({"stage":"failed","error":error}),
+        }
+    }
+}

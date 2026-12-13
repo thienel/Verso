@@ -421,10 +421,15 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    `Reader::after_present()` after `platform.present` returns; speculative or
    prefetched pages never enter the FIFO.
 2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
-   `Language`, `Seen` (KOReader), `Seed`, `HideNotes` and `HiddenSections` all serialize through `verso-position`
+   `Language`, `Seen` (KOReader), conditional `ImportProgress`, `Seed`, `HideNotes` and `HiddenSections` all serialize through `verso-position`
    so metadata never clobbers a newer position. Best-effort `Stats` joins `Flush`
    or a turn/pause after 10 minutes; failures never block close. Consecutive
    `Presented` coalesces to the newest without crossing barriers/status changes.
+   Bulk progress preview binds native identity/version/location, source/history
+   hashes, root/filter and reading revisions. Its job uses a non-Reader FIFO;
+   the owner rechecks receipts and active Reader claims before a per-book atomic
+   commit, preserving status/opened/pins/statistics and unknown fields. Only
+   acknowledged imports refresh derived progress. Retry always prepares anew.
 3. **Authoritative vs derived:** `books/<id>.json` is authoritative; `home.json`
    and `opened.json` are derived caches serialized under `SUMMARY_WRITE` and
    updated only on fresh open, status change and `Flush`.

@@ -44,24 +44,9 @@ impl FontList {
         Self::build(t, screen, fonts, first, current, "", more, Mode::Embedded)
     }
 
-    /// The list alone, from `top` to the bottom of the screen, for a page
-    /// with its own top bar: it never asks to go back or close.
-    pub fn page(
-        t: &Theme,
-        screen: Rect,
-        top: i32,
-        fonts: &[FontFace],
-        first: FirstFont,
-        current: &str,
-        more: Option<MoreFonts>,
-    ) -> Self {
-        Self::build(t, screen, fonts, first, current, "", more, Mode::Page { top })
-    }
-
-    /// The panel it draws over the screen, opaque throughout; None for
-    /// the list alone (`page`), which draws none.
+    /// The opaque panel drawn over the screen.
     pub fn panel(&self) -> Option<Rect> {
-        (!matches!(self.mode, Mode::Page { .. })).then(|| self.sheet.rect())
+        Some(self.sheet.rect())
     }
 
     /// Notes that `verso-book` is still registering fonts, so an empty list
@@ -113,10 +98,7 @@ impl FontList {
         }
         let mut pager = Pager::new(1);
         pager.place(Rect::new(m, screen.bottom() - t.mm(11.0), screen.w - 2 * m, t.mm(11.0)), t);
-        let area_y = match mode {
-            Mode::Page { top } => top,
-            Mode::Sheet | Mode::Embedded => head_y + head_h + head_gap,
-        };
+        let area_y = head_y + head_h + head_gap;
         let area = Rect::new(0, area_y, screen.w, pager.rect().y - area_y);
         let mut rows: Vec<_> = fonts.iter().map(|_| Row::new("")).collect();
         if more.is_some() {
@@ -147,9 +129,7 @@ impl FontList {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        if !matches!(self.mode, Mode::Page { .. }) {
-            self.draw_header(cx);
-        }
+        self.draw_header(cx);
 
         if self.waiting() {
             let note = Rect::new(t.margin, self.area.y + t.mm(3.0), self.area.w - 2 * t.margin, t.row);
@@ -257,22 +237,14 @@ impl FontList {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<FontEvent> {
-        match self.mode {
-            Mode::Page { .. } => {}
-            Mode::Sheet | Mode::Embedded => {
-                if self.sheet.on_gesture(g) {
-                    return Some(if self.mode == Mode::Embedded { FontEvent::Back } else { FontEvent::Close });
-                }
-                if self.mode == Mode::Sheet && self.close.on_gesture(g) {
-                    return Some(FontEvent::Close);
-                }
-                if matches!(
-                    self.back_press.on_gesture(g, self.back_rect),
-                    Some(PressEvent::Tap | PressEvent::LongPressEnd)
-                ) {
-                    return Some(FontEvent::Back);
-                }
-            }
+        if self.sheet.on_gesture(g) {
+            return Some(if self.mode == Mode::Embedded { FontEvent::Back } else { FontEvent::Close });
+        }
+        if self.mode == Mode::Sheet && self.close.on_gesture(g) {
+            return Some(FontEvent::Close);
+        }
+        if matches!(self.back_press.on_gesture(g, self.back_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
+            return Some(FontEvent::Back);
         }
         if self.waiting() {
             return None;
@@ -303,11 +275,6 @@ impl FontList {
         self.sheet.rect()
     }
 
-    /// The fonts listed, the first row's included.
-    #[cfg(test)]
-    pub(crate) fn names(&self) -> Vec<&str> {
-        self.fonts.iter().map(|f| f.name.as_str()).collect()
-    }
     #[cfg(test)]
     pub(crate) fn row_rect(&self, visible_row: usize) -> Rect {
         self.list.row_rect(visible_row)

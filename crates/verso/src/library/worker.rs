@@ -242,6 +242,21 @@ impl Worker {
     }
     /// The worker's current index, readable without emptying the UI's `take()`
     /// mailbox. Waits briefly if the worker has not yet read `library.json`.
+    /// Nonconsuming token for progress-import preview and per-book revalidation.
+    pub fn progress_import_revision(&self) -> (u64, u64, bool) {
+        let s = self.state();
+        (
+            s.revision.wrapping_add(s.scope_generation),
+            s.rescans,
+            s.stop
+                || s.requested
+                || s.query_status.scanning
+                || s.roots.is_some()
+                || s.text_files.is_some()
+                || !s.changes.is_empty()
+                || s.applied_revision < s.revision,
+        )
+    }
     pub fn current(&self) -> Arc<LibraryIndex> {
         let mut state = self.state();
         while state.current.is_none() && !state.stop {
@@ -332,6 +347,7 @@ impl Worker {
         if state.wanted == roots {
             return false;
         }
+        state.scope_generation = state.scope_generation.wrapping_add(1);
         state.wanted = roots.clone();
         state.roots = Some(roots);
         state.requested = true;
@@ -346,6 +362,7 @@ impl Worker {
         if state.wanted_text_files == text_files {
             return false;
         }
+        state.scope_generation = state.scope_generation.wrapping_add(1);
         state.wanted_text_files = text_files;
         state.text_files = Some(text_files);
         state.requested = true;
@@ -432,7 +449,12 @@ impl Worker {
     /// Prepares sleep pictures without a scan, after the sleep settings
     /// changed.
     pub fn prepare_sleep_pictures(&self) {
-        self.state().sleep_requested = true;
+        {
+            let mut s = self.state();
+            s.sleep_requested = true;
+            s.sleep_generation += 1;
+            s.sleep_preparing = true;
+        }
         self.inner.shared.wake.notify_all();
     }
     /// Prepares an opening book's sleep cover off the UI thread. This one-shot
@@ -450,6 +472,10 @@ impl Worker {
     }
     /// The ready sleep pictures and the skipped count, from the latest pass:
     /// none before the first.
+    pub fn sleep_pictures_preparing(&self) -> bool {
+        let s = self.state();
+        s.sleep_preparing || s.sleep_requested
+    }
     pub fn sleep_pictures(&self) -> Arc<sleep::Pictures> {
         self.state().sleep_pictures.clone()
     }
@@ -533,6 +559,10 @@ impl Worker {
         self.state().latest.take()
     }
     /// The newest scan/cover status and errors, if they changed.
+    /// Shared Settings readers never consume the Library host mailbox.
+    pub fn status_snapshot(&self) -> Status {
+        self.state().query_status.clone()
+    }
     pub fn take_status(&self) -> Option<Status> {
         self.state().status.take()
     }

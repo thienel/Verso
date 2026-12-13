@@ -579,10 +579,15 @@ impl Background {
     fn sleep_pictures(&mut self, prepare: bool) {
         let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), self.sleep.prepared);
         let channel = &self.channel;
+        let generation = {
+            let mut s = channel.lock();
+            s.sleep_preparing = true;
+            s.sleep_generation
+        };
         let cached = std::cell::Cell::new(0);
         let interrupted = |ready: &sleep::Pictures| {
             cached.set(ready.ready.len());
-            channel.sleep_pictures(ready.clone());
+            channel.sleep_pictures(ready.clone(), generation);
             !prepare || channel.interrupted()
         };
         match self.sleep.pass(&self.store, &interrupted) {
@@ -600,9 +605,15 @@ impl Background {
                     pictures.skipped,
                     self.sleep.prepared - prepared
                 );
-                self.channel.sleep_pictures(pictures);
+                self.channel.sleep_pictures(pictures, generation);
             }
         }
+        let mut state = self.channel.lock();
+        if state.sleep_generation == generation {
+            state.sleep_preparing = self.sleep_needed;
+        }
+        drop(state);
+        self.channel.waker.wake();
     }
 
     fn change_paths(&mut self, changes: &[(u64, PathChange, bool)]) {

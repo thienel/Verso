@@ -593,3 +593,23 @@ fn yield_point_cancels_in_progress_scan_when_roots_change() {
     assert!(channel.yield_point(), "set_roots cancels an in-progress scan at the next yield point");
     assert!(worker.state().requested, "cancelled scan stays requested for the new roots");
 }
+
+#[test]
+fn settings_scope_generations_and_sleep_publications_reject_stale_receipts() {
+    let worker = Worker::stub();
+    let before = worker.progress_import_revision();
+    assert!(worker.set_text_files(TextFiles { show: false, min_kb: 50 }));
+    assert!(worker.set_text_files(TextFiles::default()));
+    assert_ne!(worker.progress_import_revision().0, before.0, "scope changed back still invalidates consent");
+    let channel = Channel { shared: worker.inner.shared.clone(), waker: Waker::new(|| {}), waited: Default::default() };
+    worker.prepare_sleep_pictures();
+    assert!(worker.sleep_pictures_preparing());
+    channel.sleep_pictures(sleep::Pictures { skipped: 3, ..Default::default() }, 0);
+    assert_eq!(worker.sleep_pictures().skipped, 0, "old preparation cannot publish after a fit change");
+    channel.sleep_pictures(sleep::Pictures { skipped: 2, ..Default::default() }, 1);
+    assert_eq!(worker.sleep_pictures().skipped, 2);
+    let status = Status { errors: vec!["fixture unavailable".into()], ..Default::default() };
+    channel.status(status.clone());
+    assert_eq!(worker.status_snapshot(), status);
+    assert_eq!(worker.take_status(), Some(status), "Settings never consumes Library's status");
+}

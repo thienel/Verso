@@ -335,6 +335,7 @@ pub(super) struct Shared {
     /// Queued index edits: `(revision, change, rescan)`.
     pub(super) changes: Vec<(u64, PathChange, bool)>,
     pub(super) revision: u64,
+    pub(super) scope_generation: u64,
     /// Highest `revision` applied to `current` and persisted.
     pub(super) applied_revision: u64,
     pub(super) persisted_revision: u64,
@@ -368,6 +369,8 @@ pub(super) struct Shared {
     pub(super) delete_results: VecDeque<DeleteResult>,
     /// The sleep settings changed: prepare sleep pictures without a scan.
     pub(super) sleep_requested: bool,
+    pub(super) sleep_generation: u64,
+    pub(super) sleep_preparing: bool,
     /// The open or last-read book whose sleep cover should be prepared. This
     /// one-shot request runs while ordinary library work is paused for reading.
     pub(super) sleep_cover_request: Option<SleepCoverRequest>,
@@ -600,8 +603,11 @@ impl Channel {
     pub(super) fn take_sleep_cover_request(&self) -> Option<SleepCoverRequest> {
         self.lock().sleep_cover_request.take()
     }
-    pub(super) fn sleep_pictures(&self, pictures: sleep::Pictures) {
+    pub(super) fn sleep_pictures(&self, pictures: sleep::Pictures, generation: u64) {
         let mut state = self.lock();
+        if state.sleep_generation != generation {
+            return;
+        }
         if *state.sleep_pictures != pictures {
             state.sleep_pictures = Arc::new(pictures);
             drop(state);

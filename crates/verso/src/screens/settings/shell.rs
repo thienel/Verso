@@ -72,6 +72,7 @@ pub(super) struct Picker {
     note: Option<String>,
     variants: Vec<String>,
     screen: Rect,
+    fit_preview: bool,
 }
 impl Picker {
     pub fn new(row: &super::model::Row, screen: Rect, t: &Theme) -> Self {
@@ -98,15 +99,20 @@ impl Picker {
                 b
             })
             .collect();
-        Self { id, title, sheet, rows, selected, note, variants, screen }
+        Self { id, title, sheet, rows, selected, note, variants, screen, fit_preview: false }
+    }
+    pub fn with_fit_preview(mut self, fit: bool) -> Self {
+        self.fit_preview = fit;
+        self
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let preview = if self.fit_preview { t.px(90.) } else { 0 };
         let note = self.selected.and_then(|i| self.variants.get(i)).or(self.note.as_ref());
         let width = if self.screen.w > self.screen.h { t.px(288.) } else { self.screen.w };
         let help = note
             .map_or(0, |n| cx.text.measure(n, t.small, Some((width - t.px(32.)) as f32)).1.ceil() as i32 + t.px(12.));
-        let height = t.px(51. + self.rows.len() as f32 * 44. + 12.) + help;
+        let height = t.px(51. + self.rows.len() as f32 * 44. + 12.) + help + preview;
         if let Some(sheet) =
             crate::ui::widgets::Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), true)
             && sheet.rect() != self.sheet.rect()
@@ -130,11 +136,22 @@ impl Picker {
             }
             b.draw(cx);
         }
+        if self.fit_preview {
+            super::sleep::draw_fit_preview(
+                cx,
+                Rect::new(r.x + t.px(16.), r.y + t.px(51. + self.rows.len() as f32 * 44.), r.w - t.px(32.), preview),
+            );
+        }
         if let Some(note) = note {
             cx.paragraph(
                 note,
                 t.small.gray(crate::ui::theme::INK2),
-                Rect::new(r.x + t.px(16.), r.y + t.px(51. + self.rows.len() as f32 * 44. + 6.), r.w - t.px(32.), help),
+                Rect::new(
+                    r.x + t.px(16.),
+                    r.y + t.px(51. + self.rows.len() as f32 * 44. + 6.) + preview,
+                    r.w - t.px(32.),
+                    help,
+                ),
                 HAlign::Left,
             );
         }
