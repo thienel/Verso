@@ -22,6 +22,8 @@ pub(super) fn preserve_original(path: &Path) -> Result<()> {
     let archive = path.with_file_name(ORIGINAL);
     anyhow::ensure!(verso_update::identity::writable(&archive), "unsafe original preferences archive");
     if archive.try_exists()? {
+        anyhow::ensure!(std::fs::metadata(&archive)?.is_file(), "original preferences archive is not a file");
+        std::fs::File::open(&archive).context("reading original preferences archive")?;
         return Ok(());
     }
     let bytes = match std::fs::read(path) {
@@ -39,11 +41,20 @@ pub struct DrawerConfiguration {
     pub tiles: Vec<Tile>,
     /// Original labels allow inspection even when a legacy entry is unknown.
     pub original_entries: Vec<String>,
+    /// Only incompatible legacy lists use the incumbent runtime projection.
+    /// A write/recovery notice alone must never cap a valid confirmed list.
+    pub legacy_projection: bool,
     pub compatibility: Option<String>,
 }
 impl DrawerConfiguration {
     fn fresh() -> Self {
-        Self { enabled: true, tiles: DRAWER_TILES.to_vec(), original_entries: vec![], compatibility: None }
+        Self {
+            enabled: true,
+            tiles: DRAWER_TILES.to_vec(),
+            original_entries: vec![],
+            legacy_projection: false,
+            compatibility: None,
+        }
     }
     fn read(raw: &Value) -> Self {
         let mut issue = None;
@@ -57,6 +68,7 @@ impl DrawerConfiguration {
         };
         let mut tiles = vec![];
         let mut original_entries = vec![];
+        let mut legacy_projection = false;
         match raw.get("drawer_tiles").and_then(Value::as_array) {
             None => tiles.extend(LEGACY_DRAWER_TILES.into_iter().filter(|t| *t != Tile::Settings)),
             Some(entries) => {
@@ -65,6 +77,7 @@ impl DrawerConfiguration {
                     match serde_json::from_value::<Tile>(value.clone()) {
                         Ok(tile) => {
                             if seen.contains(&tile) {
+                                legacy_projection = true;
                                 issue = Some("Legacy duplicate choices are preserved. Editing is deferred.".into());
                             }
                             seen.push(tile);
@@ -74,6 +87,7 @@ impl DrawerConfiguration {
                             }
                         }
                         Err(_) => {
+                            legacy_projection = true;
                             original_entries.push(value.as_str().map_or_else(|| value.to_string(), str::to_owned));
                             issue =
                                 Some("Legacy unknown or malformed choices are preserved. Editing is deferred.".into());
@@ -81,6 +95,7 @@ impl DrawerConfiguration {
                     }
                 }
                 if !(3..=MAX_DRAWER_TILES).contains(&original_entries.len()) {
+                    legacy_projection = true;
                     issue = Some("Legacy widget count is preserved. Editing is deferred.".into());
                 }
             }
@@ -88,7 +103,7 @@ impl DrawerConfiguration {
         if original_entries.is_empty() && raw.get("drawer_tiles").and_then(Value::as_array).is_none() {
             original_entries = tiles.iter().map(|t| t.name().to_owned()).collect();
         }
-        Self { enabled, tiles, original_entries, compatibility: issue }
+        Self { enabled, tiles, original_entries, legacy_projection, compatibility: issue }
     }
 }
 
@@ -287,6 +302,10 @@ mod tests {
         assert_eq!(reopened.drawer_configuration().enabled, confirmed.enabled);
         assert_eq!(reopened.drawer_configuration().tiles, confirmed.tiles);
         assert!(
+            !reopened.drawer_configuration().legacy_projection,
+            "unknown durability is not an incompatible legacy list"
+        );
+        assert!(
             reopened.drawer_configuration().compatibility.as_deref().is_some_and(|message| message.contains("unknown"))
         );
         assert!(reopened.update_drawer_configuration(true, confirmed.tiles).is_err());
@@ -316,6 +335,12 @@ mod tests {
         std::fs::write(&path, bytes)?;
         std::os::unix::fs::symlink(&foreign, root.join(ORIGINAL))?;
         assert!(preserve_original(&path).is_err());
+        assert!(store.drawer_configuration().compatibility.is_some());
+        assert!(store.update_drawer_configuration(true, DRAWER_TILES.to_vec()).is_err());
+        assert_eq!(std::fs::read(&path)?, bytes);
+        std::fs::remove_file(root.join(ORIGINAL))?;
+        std::fs::create_dir(root.join(ORIGINAL))?;
+        assert!(preserve_original(&path).is_err(), "an archive directory does not preserve original bytes");
         assert!(store.drawer_configuration().compatibility.is_some());
         assert!(store.update_drawer_configuration(true, DRAWER_TILES.to_vec()).is_err());
         assert_eq!(std::fs::read(&path)?, bytes);

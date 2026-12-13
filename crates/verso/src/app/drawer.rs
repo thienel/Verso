@@ -119,7 +119,7 @@ impl App {
         let net_state = net.state();
         let settings = services.store.settings();
         let configuration = services.store.drawer_configuration();
-        let legacy = configuration.compatibility.is_some();
+        let legacy = configuration.legacy_projection;
         let tiles = if legacy { settings.drawer_tiles.clone() } else { configuration.tiles };
         let book = self.stack.last().and_then(|s| s.top_drawer_book());
         if let Some(screen) = self.stack.last_mut() {
@@ -1053,6 +1053,32 @@ pub(super) mod tests {
 
     /// Conditional Sync is kept in configuration without dispatching a future
     /// remote lifecycle from the redesigned drawer.
+    #[test]
+    fn archive_recovery_notice_preserves_all_nine_valid_runtime_widgets() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        let tiles = vec![
+            Tile::DarkMode,
+            Tile::Orientation,
+            Tile::Connections,
+            Tile::Refresh,
+            Tile::Wifi,
+            Tile::Ssh,
+            Tile::Sleep,
+            Tile::Exit,
+            Tile::Report,
+        ];
+        d.store.update_settings(|s| s.drawer_tiles = tiles.clone()).unwrap();
+        std::fs::create_dir(d.store.root().join("settings.drawer-v1.original.json")).unwrap();
+        let before = std::fs::read(d.store.root().join("settings.json")).unwrap();
+        let configuration = d.store.drawer_configuration();
+        assert!(configuration.compatibility.is_some());
+        assert!(!configuration.legacy_projection);
+        tap(&mut d.app, Point::new(300, 600));
+        assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), tiles);
+        assert_eq!(std::fs::read(d.store.root().join("settings.json")).unwrap(), before);
+    }
+
     #[test]
     fn conditional_sync_is_retained_and_truthfully_deferred() {
         use top_drawer::{Tile, TileState};
