@@ -7,7 +7,7 @@ use crate::geom::Rect;
 use crate::library::sleep;
 use crate::screens::{Action, EventCx};
 use crate::store::{SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
-use crate::ui::theme::{INK2, PAPER, ROW, RULE};
+use crate::ui::theme::{INK2, PAPER, ROW};
 use crate::ui::widget::DrawCx;
 
 use super::PageId;
@@ -209,7 +209,7 @@ pub(super) fn draw_fit_preview(cx: &mut DrawCx, viewport: Rect, fill: bool) {
     let line_y = (source_y + source_h * 0.80).round() as i32;
     cx.hline(line_y, viewport.x, viewport.right(), t.hairline, crate::ui::theme::INK);
     cx.canvas.stroke_rounded_rect(image, 0., t.hairline.max(1) as f32, INK2);
-    cx.canvas.stroke_rounded_rect(viewport, 0., t.hairline.max(1) as f32, RULE);
+    cx.canvas.stroke_rounded_rect(viewport, 0., t.hairline.max(1) as f32, crate::ui::theme::INK);
 }
 
 #[cfg(test)]
