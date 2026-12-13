@@ -4,6 +4,13 @@
 use super::*;
 
 impl TopDrawer {
+    pub fn rotation_is_open(&self) -> bool {
+        self.rotation_open
+    }
+    pub fn open_rotation(&mut self) {
+        self.dismiss_child();
+        self.rotation_open = true;
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         t: &Theme,
@@ -108,7 +115,9 @@ impl TopDrawer {
     /// The Auto-rotate mode's segment, while the panel is open.
     #[cfg(test)]
     pub fn auto_rotate_choice(&self, mode: AutoRotate) -> Option<Rect> {
-        let i = AutoRotate::ALL.iter().position(|&m| m == mode)?;
+        let i = [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape]
+            .iter()
+            .position(|&m| m == mode)?;
         let (_, cells, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_open)?;
         Some(cells[i])
     }
@@ -180,10 +189,10 @@ impl TopDrawer {
     #[cfg(test)]
     pub fn rotation_arrow(&self, edge: Edge) -> Option<Rect> {
         let index = match edge {
-            Edge::Top => 0,
-            Edge::Right => 1,
-            Edge::Bottom => 2,
-            Edge::Left => 3,
+            Edge::Left => 0,
+            Edge::Bottom => 1,
+            Edge::Right => 2,
+            Edge::Top => return None,
         };
         self.rotation_open.then_some(self.rotation.arrows[index])
     }

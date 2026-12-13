@@ -159,20 +159,19 @@ fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner
         );
         tap_tile(&mut d, Tile::Orientation);
         assert!(d.rotation.auto.is_none());
-        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 228 });
+        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 208 });
         for (edge, to) in [
-            (Edge::Top, Orientation::Portrait),
             (Edge::Right, Orientation::LandscapeFlipped),
             (Edge::Bottom, Orientation::PortraitFlipped),
             (Edge::Left, Orientation::Landscape),
         ] {
             let rect = d.rotation_arrow(edge).unwrap();
-            assert_eq!((rect.w, rect.h), (44, 44));
+            assert!(rect.w >= 80 && rect.h >= 88);
             assert!(d.rect().contains_rect(&rect));
             assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::Orientation(to)));
         }
         d = d.with_auto_rotate(&t, Some(AutoRotate::All));
-        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 317 });
+        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 297 });
         for mode in AutoRotate::ALL {
             let rect = d.auto_rotate_choice(mode).unwrap();
             assert_eq!(rect.h, 44);
@@ -262,11 +261,28 @@ fn horizontal_slider_drag_retains_release_ownership_after_vertical_motion() {
 fn dismissing_a_child_clears_pressed_targets_before_reopening() {
     let (_, mut d) = drawer(net(Some(true), false));
     tap_tile(&mut d, Tile::Orientation);
-    let arrow = d.rotation_arrow(Edge::Top).unwrap();
+    let arrow = d.rotation_arrow(Edge::Bottom).unwrap();
     d.on_gesture(&Gesture::Down(arrow.center()));
-    assert!(d.rotation.presses[0].is_down());
+    assert!(d.rotation.presses[1].is_down());
     let from = arrow.center();
     d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) });
     tap_tile(&mut d, Tile::Orientation);
     assert!(d.rotation.presses.iter().all(|p| !p.is_down()));
+}
+
+#[test]
+fn all_twelve_relative_reading_directions_use_confirmed_orientation() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    for current in Orientation::ALL {
+        d.orientation = current;
+        for edge in [Edge::Left, Edge::Bottom, Edge::Right] {
+            d.open_rotation();
+            let hit = d.rotation_arrow(edge).unwrap();
+            assert_eq!(tap(&mut d, hit.center()), Some(DrawerEvent::Orientation(current.with_top(edge))));
+        }
+        d = d.with_auto_rotate(&t, None);
+        assert_eq!(d.tile_view(Tile::Orientation).3, if current.is_landscape() { "Landscape" } else { "Portrait" });
+        d = d.with_auto_rotate(&t, Some(AutoRotate::All));
+        assert_eq!(d.tile_view(Tile::Orientation).3, "Auto");
+    }
 }

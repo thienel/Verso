@@ -80,11 +80,12 @@ impl TopDrawer {
                 if self.auto_rotate.is_some_and(AutoRotate::is_on) { TileState::On } else { off },
                 tile.icon(),
                 "Orientation",
-                match self.auto_rotate {
-                    Some(AutoRotate::Off) => "Locked",
-                    Some(AutoRotate::All) => "Auto",
-                    Some(mode) => mode.label(),
-                    None => "Locked",
+                if self.auto_rotate.is_some_and(AutoRotate::is_on) {
+                    "Auto"
+                } else if self.orientation.is_landscape() {
+                    "Landscape"
+                } else {
+                    "Portrait"
                 }
                 .into(),
             ),
@@ -218,29 +219,14 @@ impl TopDrawer {
         cx.line("Orientation", t.text(TypeRole::ScreenTitle).size(t.px_f32(16.)), r.title, HAlign::Left);
         cx.fill(Rect::new(r.panel.x, r.title.bottom(), r.panel.w, t.px(1.)), colors.divider);
         cx.line(
-            "Tap the side that should be the top.",
+            "Choose your reading direction.",
             t.text(TypeRole::Metadata).size(t.px_f32(11.)).gray(colors.secondary),
             r.hint,
             HAlign::Left,
         );
-        for (i, icon) in
-            [Icon::ChevronUp, Icon::ChevronRight, Icon::ChevronDown, Icon::ChevronLeft].into_iter().enumerate()
-        {
-            if i == 0 || r.presses[i].is_down() {
-                cx.fill(r.arrows[i], colors.row);
-            }
-            cx.icon(icon, r.arrows[i], t.px(16.), INK);
-            if r.presses[i].is_down() {
-                cx.hint(r.arrows[i], RefreshMode::Fast);
-            }
+        for (i, option) in r.arrows.iter().take(3).enumerate() {
+            self.draw_reading_preview(cx, *option, i);
         }
-        let center = Point::new(r.arrows[0].center().x, r.arrows[1].center().y);
-        cx.icon(
-            if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait },
-            Rect::centered(center, t.px(24.), t.px(24.)),
-            t.px(24.),
-            INK,
-        );
         if let Some((label, cells, presses)) = &r.auto {
             cx.fill(Rect::new(label.x, label.y - t.px(9.), label.w, t.px(1.)), colors.divider);
             cx.line(
@@ -249,7 +235,9 @@ impl TopDrawer {
                 *label,
                 HAlign::Left,
             );
-            for (i, mode) in AutoRotate::ALL.into_iter().enumerate() {
+            for (i, mode) in
+                [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape].into_iter().enumerate()
+            {
                 let active = self.auto_rotate == Some(mode);
                 let style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(if active {
                     Weight::SemiBold
@@ -269,6 +257,53 @@ impl TopDrawer {
         }
     }
 
+    fn draw_reading_preview(&self, cx: &mut DrawCx, option: Rect, index: usize) {
+        let t = cx.theme;
+        let wide = self.screen.w > self.screen.h;
+        let (w, h) = (t.px(if wide { 76. } else { 72. }), t.px(if wide { 57. } else { 96. }));
+        let frame = Rect::centered(option.center(), w, h);
+        cx.fill(frame, PAPER);
+        cx.canvas.stroke_rounded_rect(frame, 0., t.px_f32(1.), INK);
+        let sideways = index != 1;
+        let (cw, ch) = if sideways { (h, w) } else { (w, h) };
+        let mut content = crate::gfx::Canvas::with_mode(cw as u32, ch as u32, crate::gfx::ColorMode::Gray8);
+        content.fill(PAPER);
+        let mut hints = Vec::new();
+        let mut preview = DrawCx::new(&mut content, cx.text, cx.icons, t, &mut hints);
+        preview.line(
+            "Aa",
+            t.text(TypeRole::ScreenTitle).size(t.px_f32(24.)).weight(Weight::SemiBold).gray(INK),
+            Rect::new(t.px(6.), t.px(6.), cw - t.px(12.), t.px(27.)),
+            HAlign::Left,
+        );
+        for (i, ratio) in [1., 0.73, 0.92, 0.61].into_iter().enumerate() {
+            preview.fill(
+                Rect::new(
+                    t.px(6.),
+                    t.px(36. + i as f32 * 4.),
+                    ((cw - t.px(12.)) as f32 * ratio).round() as i32,
+                    t.px(1.5).max(1),
+                ),
+                INK,
+            );
+        }
+        let mut src = vec![PAPER; (cw * ch) as usize];
+        content.copy_gray(Rect::new(0, 0, cw, ch), &mut src, cw as usize, false);
+        let mut turned = vec![PAPER; (w * h) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let (sx, sy) = match index {
+                    0 => (cw - 1 - y, x),
+                    1 => (cw - 1 - x, ch - 1 - y),
+                    _ => (y, ch - 1 - x),
+                };
+                turned[(y * w + x) as usize] = if src[(sy * cw + sx) as usize] < 128 { INK } else { PAPER };
+            }
+        }
+        cx.canvas.blit_gray(frame, &turned, w as usize);
+        cx.canvas.stroke_rounded_rect(frame, 0., t.px_f32(1.), INK);
+    }
+
     fn draw_connections(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let colors = self.colors();
@@ -283,9 +318,6 @@ impl TopDrawer {
         for (connection, row, toggle) in &self.connections.rows {
             let view = self.net.connection(*connection);
             let ink = if view.unavailable { colors.disabled_text } else { INK };
-            if view.unavailable {
-                cx.fill(*row, colors.row);
-            }
             let icon = Rect::new(row.x, row.y, t.px(18.), t.px(44.));
             cx.icon(connection.icon(), icon, t.px(18.), ink);
             let label = Rect::new(
@@ -340,8 +372,10 @@ impl TopDrawer {
         } else {
             cx.canvas.stroke_rounded_rect(rect, t.px_f32(3.), t.px_f32(1.), border);
         }
-        cx.icon(icon, Rect::new(rect.x, rect.y + t.px(5.), rect.w, t.px(18.)), t.px(18.), ink);
-        let inner = Rect::new(rect.x + t.px(3.), rect.y + t.px(27.), rect.w - t.px(6.), t.px(12.));
+        let group_height = t.px(if sub.is_empty() { 34. } else { 46. });
+        let top = rect.center().y - group_height / 2;
+        cx.icon(icon, Rect::new(rect.x, top, rect.w, t.px(18.)), t.px(18.), ink);
+        let inner = Rect::new(rect.x + t.px(3.), top + t.px(22.), rect.w - t.px(6.), t.px(12.));
         cx.line(
             title,
             t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(Weight::Medium).gray(ink),

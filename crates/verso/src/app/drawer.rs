@@ -9,7 +9,7 @@ use super::App;
 use crate::platform::{RefreshMode, SleepRefusal, Update, Waker, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
-use crate::store::Store;
+use crate::store::{AutoRotate, Store};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
 
@@ -267,10 +267,14 @@ impl App {
                 }
             }
             DrawerEvent::Orientation(orientation) => {
-                self.drop_drawer();
                 let Some(services) = &self.services else { return };
                 let store = services.store.clone();
+                let previous = store.settings();
                 self.with_screen(|_, cx| crate::screens::settings::select_orientation(&store, orientation, cx));
+                if store.settings().orientation == orientation && store.settings().auto_rotate == AutoRotate::Off {
+                    self.drawer_manual_rotation = true;
+                    self.drawer_rotation_before = Some((previous.orientation, previous.auto_rotate));
+                }
             }
             DrawerEvent::AutoRotate(mode) => {
                 let Some(services) = &self.services else { return };
@@ -646,14 +650,14 @@ pub(super) mod tests {
         let settings = store.settings();
         assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::Landscape));
         assert_eq!(d.app.auto_rotate_request(), Some(false));
-        assert_eq!(view(&d), (TileState::Off, "Locked".to_owned()));
+        assert_eq!(view(&d), (TileState::Off, "Landscape".to_owned()));
         d.app.on_turned(Orientation::Portrait);
         assert!(d.app.prepare_orientation().is_none(), "off: turns are ignored");
         // Portrait turns a landscape screen upright at once, and seeding a
         // flipped held orientation goes straight there in a single relayout.
         pick(&mut d, AutoRotate::Portrait);
         assert_eq!((store.settings().auto_rotate, d.app.auto_rotate_request()), (AutoRotate::Portrait, Some(true)));
-        assert_eq!(view(&d), (TileState::On, "Portrait".to_owned()));
+        assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
         assert_eq!(d.app.orientation_request, Some(Orientation::Portrait));
         d.app.seed_held(Some(Orientation::PortraitFlipped));
         assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::PortraitFlipped));
@@ -675,7 +679,7 @@ pub(super) mod tests {
         d.app.set_orientation(Orientation::Portrait);
         open_panel(&mut d);
         pick(&mut d, AutoRotate::Landscape);
-        assert_eq!(view(&d), (TileState::On, "Landscape".to_owned()));
+        assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
         assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
         d.app.set_orientation(Orientation::Landscape);
         d.app.on_turned(Orientation::PortraitFlipped);
@@ -693,9 +697,9 @@ pub(super) mod tests {
         let left = d.app.drawer.as_ref().unwrap().rotation_arrow(Edge::Left).unwrap();
         tap(&mut d.app, left.center());
         let settings = store.settings();
-        assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::Landscape));
+        assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::LandscapeFlipped));
         assert_eq!(d.app.auto_rotate_request(), Some(false));
-        assert_eq!(d.app.orientation_request, Some(Orientation::Landscape));
+        assert_eq!(d.app.orientation_request, Some(Orientation::LandscapeFlipped));
     }
 
     #[test]
@@ -728,15 +732,18 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_some());
         assert!(d.app.drawer.as_ref().unwrap().auto_rotate_choice(AutoRotate::Off).is_none(), "no sensor, no choice");
-        let up = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Top).unwrap();
+        let up = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Bottom).unwrap();
         tap(&mut d.app, up.center());
-        assert!(d.app.drawer.is_none());
-        assert_eq!(d.app.orientation_request, None);
+        assert!(d.app.drawer.is_some());
+        d.app.close_drawer();
+        assert_eq!(d.app.orientation_request, Some(Orientation::PortraitFlipped));
+        d.app.orientation_request = None;
         tap(&mut d.app, Point::new(300, 600));
         tap(&mut d.app, p);
         let left = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Left).unwrap();
         tap(&mut d.app, left.center());
-        assert!(d.app.drawer.is_none());
+        assert!(d.app.drawer.is_some());
+        d.app.close_drawer();
         assert_eq!(d.app.orientation_request, Some(Orientation::Landscape));
         assert_eq!(d.store.settings().orientation, Orientation::Landscape);
         d.app.orientation_request = None;
@@ -1325,5 +1332,35 @@ pub(super) mod tests {
         assert!(covered.get(), "opening Settings covers the screen underneath");
         assert!(d.app.needs_redraw, "opening Settings schedules a redraw");
         assert_eq!(d.app.stack.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod refinement_tests {
+    use super::*;
+    use crate::geom::Point;
+    use crate::platform::{Edge, Orientation};
+    #[test]
+    fn manual_direction_keeps_panel_until_application_and_recovers_failures() {
+        let mut d = super::tests::drawer_app(true, true);
+        d.app.open_drawer();
+        d.app.drawer.as_mut().unwrap().open_rotation();
+        let hit = d.app.drawer.as_ref().unwrap().rotation_arrow(Edge::Left).unwrap().center();
+        d.app.on_gesture(Gesture::Down(hit));
+        d.app.on_gesture(Gesture::Tap(hit));
+        assert!(d.app.drawer.as_ref().unwrap().rotation_is_open());
+        assert_eq!(d.app.prepare_orientation().map(|x| x.0), Some(Orientation::Landscape));
+        d.app.orientation_failed();
+        assert!(d.app.drawer.as_ref().unwrap().rotation_is_open());
+        assert_eq!(d.store.settings().orientation, Orientation::Portrait);
+        assert_eq!(d.app.orientation, Orientation::Portrait);
+        let path = d.store.root().join("settings.json.tmp");
+        std::fs::create_dir(&path).unwrap();
+        d.app.on_gesture(Gesture::Down(hit));
+        d.app.on_gesture(Gesture::Tap(hit));
+        assert!(d.app.prepare_orientation().is_none());
+        assert!(d.app.drawer.as_ref().unwrap().rotation_is_open());
+        std::fs::remove_dir(path).unwrap();
+        d.app.on_gesture(Gesture::Cancel(Point::default()));
     }
 }
