@@ -235,6 +235,7 @@ pub struct GetDictionaries {
     screen: Rect,
     top: shell::Header,
     field: TextField,
+    clear: crate::ui::widgets::IconButton,
     keyboard: Keyboard,
     status: Status,
     /// This Verso, for packs that need a newer one.
@@ -263,9 +264,9 @@ impl GetDictionaries {
         let top = shell::Header::new("Get dictionaries", false, screen, &adapted);
         let worker = Worker::new(store.clone(), waker.clone());
         let request = worker.catalog(false);
-        let mut keyboard = Keyboard::new(&store.settings().keyboard_layouts);
-        keyboard.set_submit("Done");
-        keyboard.place(screen, t);
+        let mut keyboard = Keyboard::reference(&store.settings().keyboard_layouts, Some("Search"));
+        keyboard.set_submit("Search");
+        keyboard.place(screen, &adapted);
         keyboard.visible = false;
         let (tx, rx) = mpsc::channel();
         let (counter, wake) = (store.clone(), waker.clone());
@@ -291,7 +292,8 @@ impl GetDictionaries {
             waker,
             screen,
             top,
-            field: TextField::new("Language or dictionary"),
+            field: TextField::contextual("Language or dictionary"),
+            clear: crate::ui::widgets::IconButton::control(crate::gfx::Icon::Close),
             keyboard,
             packs: Vec::new(),
             book_languages: Vec::new(),
@@ -404,7 +406,7 @@ impl GetDictionaries {
         let t = &adapted;
         let s = self.screen;
         let c = Rect::new(s.x + t.px(16.), s.y + t.px(44.), s.w - t.px(32.), s.h - t.px(44.));
-        self.field.place(Rect::new(c.x, c.y + t.px(8.), c.w, t.px(36.)));
+        shell::place_search(&mut self.field, &mut self.clear, s, t);
         let top = self.field_rect_bottom(t) + t.px(24.);
         let bottom = if self.keyboard.visible {
             self.keyboard.rect().y
@@ -617,11 +619,11 @@ impl Screen for GetDictionaries {
         } else {
             self.measure(&t, cx.text);
             self.top.draw(&mut cx);
-            self.field.draw(&mut cx);
+            shell::draw_search(&self.field, &self.clear, self.screen, &mut cx);
             cx.line(
                 &format!("{} results", self.items.iter().filter(|i| matches!(i, Item::Pack(_))).count()),
                 t.small.gray(INK2),
-                Rect::new(self.list_rect.x, self.field_rect_bottom(&t), self.list_rect.w, t.px(24.)),
+                Rect::new(self.list_rect.x, self.field_rect_bottom(&t) + t.px(4.), self.list_rect.w, t.px(16.)),
                 HAlign::Left,
             );
             self.draw_rows(&mut cx);
@@ -705,7 +707,7 @@ impl Screen for GetDictionaries {
             return Action::None;
         }
         if self.keyboard.visible
-            && let Some(input) = self.keyboard.on_gesture_inside(&g, t)
+            && let Some(input) = self.keyboard.on_gesture_inside(&g, &shell::theme(t, self.screen))
         {
             if let Some(input) = input {
                 self.edit(&input, cx);
@@ -715,6 +717,12 @@ impl Screen for GetDictionaries {
         }
         if self.top.on_gesture(&g) {
             return Action::Pop;
+        }
+        if !self.field.value().is_empty() && self.clear.on_gesture(&g) {
+            self.edit(&TextInput::Clear, cx);
+            (self.keyboard.visible, self.field.focused) = (true, true);
+            self.place(t);
+            return Action::None;
         }
         if self.field.on_gesture(&g) {
             (self.keyboard.visible, self.field.focused) = (true, true);
@@ -865,7 +873,7 @@ impl Screen for GetDictionaries {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let r = shell::rect_json;
-        serde_json::json!({"screen":"Get dictionaries","service_available":self.downloads.available(),"query":self.query,"cached":self.status.catalog.is_some(),"fresh":self.status.fresh,"fetching":self.status.fetching,"note":self.note_text(),"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"search":r(self.field.rect()),"rows":self.list.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"status":self.list.rows[i].value,"rect":r(rect)})).collect::<Vec<_>>(),"details":self.sheet.as_ref().map(|s|serde_json::json!({"pack":s.pack.id,"destination":s.destination_name,"destination_rect":r(s.destination_rect),"notice":s.notice,"page":s.pager.page+1,"pages":s.pager.pages,"fit_error":s.fit_error,"rows":s.rows.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":s.rows.rows[i].label,"sub":s.rows.rows[i].sub,"rect":r(rect)})).collect::<Vec<_>>(),"buttons":s.buttons.iter().map(|(b,_)|serde_json::json!({"label":b.label,"enabled":b.enabled,"rect":r(b.rect())})).collect::<Vec<_>>()}))})
+        serde_json::json!({"screen":"Get dictionaries","service_available":self.downloads.available(),"query":self.query,"cached":self.status.catalog.is_some(),"fresh":self.status.fresh,"fetching":self.status.fetching,"note":self.note_text(),"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"search":r(self.field.rect()),"clear":(!self.field.value().is_empty()).then(||r(self.clear.rect())),"keyboard":self.keyboard.visible,"focused":self.field.focused,"result_count":self.items.iter().filter(|i|matches!(i,Item::Pack(_))).count(),"rows":self.list.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"status":self.list.rows[i].value,"rect":r(rect)})).collect::<Vec<_>>(),"details":self.sheet.as_ref().map(|s|serde_json::json!({"pack":s.pack.id,"destination":s.destination_name,"destination_rect":r(s.destination_rect),"notice":s.notice,"page":s.pager.page+1,"pages":s.pager.pages,"fit_error":s.fit_error,"rows":s.rows.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":s.rows.rows[i].label,"sub":s.rows.rows[i].sub,"rect":r(rect)})).collect::<Vec<_>>(),"buttons":s.buttons.iter().map(|(b,_)|serde_json::json!({"label":b.label,"enabled":b.enabled,"rect":r(b.rect()),"hit":r(b.hit_rect())})).collect::<Vec<_>>()}))})
     }
     /// Scripted screenshots wait for the catalog, the books' languages and
     /// the list to follow what's typed.
@@ -893,6 +901,14 @@ fn destination(sets: &[Set], language: &str) -> (String, String) {
         .map_or((DEFAULT.into(), "Default".into()), |s| (s.id.clone(), s.name.clone()))
 }
 
+#[derive(Clone, Copy)]
+enum RecordKind {
+    Title,
+    Description,
+    Fact,
+    License,
+}
+
 /// Fullscreen pack details; leaving this view never cancels native background jobs.
 pub struct PackSheet {
     header: shell::Header,
@@ -901,6 +917,8 @@ pub struct PackSheet {
     message: String,
     credits: String,
     rows: List,
+    record_kinds: Vec<RecordKind>,
+    label_width: i32,
     pager: Pager,
     navigation: Navigation,
     buttons: Vec<(Button, Choice)>,
@@ -915,21 +933,19 @@ pub struct PackSheet {
     restore_first: Option<usize>,
 }
 impl PackSheet {
-    fn metadata_styles(index: usize, t: &Theme) -> (crate::gfx::TextStyle, crate::gfx::TextStyle) {
-        if index == 0 {
-            (t.body.size(t.px_f32(17.)).weight(crate::gfx::Weight::SemiBold), t.body)
-        } else {
-            (t.body, t.small)
-        }
+    fn title_style(t: &Theme) -> crate::gfx::TextStyle {
+        t.title.size(t.px_f32(17.)).leading(24. / 17.)
     }
     fn new(base: &Theme, screen: Rect, pack: Pack, state: RowState, failure: Option<String>, too_new: bool) -> Self {
         let t = shell::theme(base, screen);
         let mut message = String::new();
         if !pack.description.trim().is_empty() {
             message.push_str(pack.description.trim());
-            message.push_str("\n\n");
         }
         if is_large(&pack) {
+            if !message.is_empty() {
+                message.push_str("\n\n");
+            }
             message.push_str(&format!(
                 "A large download: {}, and {} once installed. Connect the charger first.",
                 file_size(pack.download),
@@ -943,40 +959,27 @@ impl PackSheet {
             message.push_str("\n\n");
             message.push_str(&failure);
         }
+        if let Some(label) = state_label(&state).filter(|_| matches!(state, RowState::Waiting | RowState::Working(_))) {
+            if !message.is_empty() {
+                message.push_str("\n\n");
+            }
+            message.push_str(&label);
+        }
         let choices: &[(&str, ButtonKind, Choice)] = match state {
-            RowState::Available if too_new => &[("Close", ButtonKind::Secondary, Choice::Close)],
-            RowState::Update if too_new => {
-                &[("Close", ButtonKind::Secondary, Choice::Close), ("Remove", ButtonKind::Secondary, Choice::Remove)]
-            }
-            RowState::Available => {
-                &[("Cancel", ButtonKind::Secondary, Choice::Close), ("Install", ButtonKind::Primary, Choice::Install)]
-            }
-            RowState::Installed => {
-                &[("Close", ButtonKind::Secondary, Choice::Close), ("Remove", ButtonKind::Secondary, Choice::Remove)]
-            }
+            RowState::Available if too_new => &[],
+            RowState::Update if too_new => &[("Remove", ButtonKind::Secondary, Choice::Remove)],
+            RowState::Available => &[("Install", ButtonKind::Primary, Choice::Install)],
+            RowState::Installed => &[("Remove", ButtonKind::Secondary, Choice::Remove)],
             RowState::Update => {
                 &[("Remove", ButtonKind::Secondary, Choice::Remove), ("Update", ButtonKind::Primary, Choice::Install)]
             }
             RowState::Waiting | RowState::Working(Step::Preparing | Step::Downloading { .. } | Step::Unpacking) => {
-                &[("Close", ButtonKind::Secondary, Choice::Close), ("Stop", ButtonKind::Secondary, Choice::Stop)]
+                &[("Stop", ButtonKind::Secondary, Choice::Stop)]
             }
-            RowState::Working(Step::Installing | Step::Removing) => &[("Close", ButtonKind::Secondary, Choice::Close)],
+            RowState::Working(Step::Installing | Step::Removing) => &[],
         };
-
         let w = screen.w - t.px(32.);
-        let buttons = choices
-            .iter()
-            .enumerate()
-            .map(|(i, (label, _, choice))| {
-                let mut button = Button::control(*label, ButtonKind::Text);
-                let width = w / choices.len() as i32;
-                button.place(
-                    Rect::new(screen.x + t.px(16.) + i as i32 * width, screen.bottom() - t.px(44.), width, t.px(44.)),
-                    &t,
-                );
-                (button, *choice)
-            })
-            .collect();
+        let buttons = choices.iter().map(|(label, kind, choice)| (Button::control(*label, *kind), *choice)).collect();
         let mut pager = Pager::new(1);
         pager.place(Rect::new(screen.x + t.px(16.), screen.bottom() - t.px(88.), w, t.px(44.)), &t);
         Self {
@@ -986,6 +989,8 @@ impl PackSheet {
             pack,
             message,
             rows: List::new(vec![]),
+            record_kinds: vec![],
+            label_width: 0,
             pager,
             navigation: Navigation::default(),
             buttons,
@@ -1013,57 +1018,170 @@ impl PackSheet {
     }
     fn measure(&mut self, t: &Theme, text: &mut crate::gfx::TextRenderer) {
         let width = self.screen.w - t.px(32.);
+        let x = self.screen.x + t.px(16.);
+        let bottom = self.screen.bottom() - t.px(12.);
+        let actions_h = if self.buttons.is_empty() { 0 } else { t.px(44.) };
+        let mut action_x = x;
+        for (button, _) in &mut self.buttons {
+            action_x += shell::place_action(button, action_x, bottom - actions_h, t, text) + t.px(8.);
+        }
+        let notice_h =
+            self.notice.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32 + t.px(8.));
+        self.notice_rect = Rect::new(x, bottom - actions_h - notice_h, width, notice_h);
         let destination_h = (text.measure(&self.destination_name, t.body, Some((width - t.px(120.)) as f32)).1.ceil()
             as i32
             + t.px(16.))
         .max(t.px(44.));
-        self.destination_rect = Rect::new(
-            self.screen.x + t.px(16.),
-            self.screen.bottom() - t.px(44.) - destination_h,
-            width,
-            destination_h,
-        );
-        let notice_h =
-            self.notice.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32 + t.px(8.));
-        self.notice_rect = Rect::new(self.destination_rect.x, self.destination_rect.y - notice_h, width, notice_h);
-        self.pager.place(Rect::new(self.destination_rect.x, self.notice_rect.y - t.px(44.), width, t.px(44.)), t);
-        let mut area = Rect::new(
-            self.screen.x + t.px(16.),
-            self.screen.y + t.px(44.),
-            width,
-            self.pager.rect().y - self.screen.y - t.px(44.),
-        );
-        self.rows.rows = vec![
-            Row::new(&self.pack.name).sub(&self.message),
-            Row::new("Language").sub(format!("{} · {}", languages(&self.pack), self.pack.languages.from)),
-            Row::new("Download").sub(file_size(self.pack.download)),
-            Row::new("Installed size").sub(file_size(self.pack.unpacked)),
-            Row::new("License & source").sub(&self.pack.licence).chevron(),
-            Row::new("Version").sub(&self.pack.version),
-            Row::new("Compatibility").sub(format!("Requires Verso {} or newer", self.pack.min_app)),
+        self.destination_rect = Rect::new(x, self.notice_rect.y - destination_h, width, destination_h);
+        self.pager.place(Rect::new(x, self.destination_rect.y - t.px(44.), width, t.px(44.)), t);
+        let area = Rect::new(x, self.screen.y + t.px(44.), width, self.pager.rect().y - self.screen.y - t.px(44.));
+        let capacity = area.h.max(t.px(44.));
+        self.label_width = ["Language", "Download", "Installed size", "Version", "Compatibility"]
+            .iter()
+            .map(|label| text.width(label, t.body).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+            .min(width * 2 / 5);
+        let mut rows = Vec::new();
+        let mut kinds = Vec::new();
+        // Narrative text can span measured pages; individual dictionary/resource
+        // rows remain whole. Every title/description byte stays reviewable.
+        for title in text.pages(&self.pack.name, Self::title_style(t), width, capacity - t.px(20.)) {
+            rows.push(Row::new(title).inert());
+            kinds.push(RecordKind::Title);
+        }
+        if !self.message.trim().is_empty() {
+            for description in text.pages(self.message.trim(), t.body, width, capacity - t.px(12.)) {
+                rows.push(Row::new("").sub(description).inert());
+                kinds.push(RecordKind::Description);
+            }
+        }
+        let known = |s: &str| if s.trim().is_empty() { "Not provided".to_owned() } else { s.to_owned() };
+        let size = |n| if n == 0 { "Not provided".into() } else { file_size(n) };
+        let language = languages(&self.pack);
+        let codes = if self.pack.languages.from == self.pack.languages.to {
+            self.pack.languages.from.clone()
+        } else {
+            format!("{}–{}", self.pack.languages.from, self.pack.languages.to)
+        };
+        let language = if language == codes { language } else { format!("{language} · {codes}") };
+        let facts = [
+            ("Language", language),
+            ("Download", size(self.pack.download)),
+            ("Installed size", size(self.pack.unpacked)),
+            (
+                "License & source",
+                format!(
+                    "{}\n{}\n{}",
+                    known(&self.pack.licence),
+                    known(&self.pack.attribution),
+                    known(&self.pack.source_url)
+                ),
+            ),
+            ("Version", known(&self.pack.version)),
+            ("Compatibility", format!("Requires Verso {} or newer", self.pack.min_app)),
         ];
+        for (label, value) in facts {
+            let license = label == "License & source";
+            let (value_width, value_height) = if license {
+                (width - t.px(24.), capacity - t.px(36.))
+            } else {
+                (width - self.label_width - t.px(12.), capacity - t.px(16.))
+            };
+            for value in text.pages(&value, t.body, value_width, value_height) {
+                let mut row = Row::new(label).sub(value);
+                if license {
+                    row = row.chevron();
+                } else {
+                    row = row.inert();
+                }
+                rows.push(row);
+                kinds.push(if license { RecordKind::License } else { RecordKind::Fact });
+            }
+        }
+        self.rows.rows = rows;
+        self.record_kinds = kinds;
         let heights: Vec<_> = self
             .rows
             .rows
             .iter()
             .enumerate()
-            .map(|(index, row)| {
-                let width = area.w - t.px(24.);
-                let (label_style, sub_style) = Self::metadata_styles(index, t);
-                let label = text.measure(&row.label, label_style, Some(width as f32)).1.ceil() as i32;
-                let sub =
-                    row.sub.as_ref().map_or(0, |s| text.measure(s, sub_style, Some(width as f32)).1.ceil() as i32);
-                (label + sub + t.px(16.)).max(t.px(44.))
+            .map(|(i, row)| {
+                let h = |text: &mut crate::gfx::TextRenderer, value: &str, style, w| {
+                    text.measure(value, style, Some(w as f32)).1.ceil() as i32
+                };
+                let value = row.sub.as_deref().unwrap_or("");
+                match self.record_kinds[i] {
+                    RecordKind::Title => h(text, &row.label, Self::title_style(t), width) + t.px(20.),
+                    RecordKind::Description => h(text, value, t.body, width) + t.px(12.),
+                    RecordKind::Fact => (h(text, &row.label, t.body, self.label_width).max(h(
+                        text,
+                        value,
+                        t.body,
+                        width - self.label_width - t.px(12.),
+                    )) + t.px(16.))
+                    .max(t.px(44.)),
+                    RecordKind::License => {
+                        h(text, &row.label, t.section, width - t.px(24.))
+                            + h(text, value, t.body, width - t.px(24.))
+                            + t.px(16.)
+                    }
+                }
             })
             .collect();
-        if heights.iter().sum::<i32>() <= area.h + t.px(44.) {
-            area.h += t.px(44.);
-        }
+        let area = if heights.iter().sum::<i32>() <= area.h + t.px(44.) {
+            Rect { h: area.h + t.px(44.), ..area }
+        } else {
+            area
+        };
         self.fit_error = !self.rows.place_lookup_rows(area, heights);
         if let Some(index) = self.restore_first.take() {
             self.rows.page = self.rows.page_of_index(index);
         }
         self.pager.set(self.rows.page, self.rows.page_count());
+    }
+    fn record_parts<'a>(
+        &'a self,
+        i: usize,
+        r: Rect,
+        t: &Theme,
+        text: &mut crate::gfx::TextRenderer,
+    ) -> Vec<(&'a str, crate::gfx::TextStyle, Rect, HAlign)> {
+        let row = &self.rows.rows[i];
+        let value = row.sub.as_deref().unwrap_or("");
+        match self.record_kinds[i] {
+            RecordKind::Title => vec![(
+                &row.label,
+                Self::title_style(t),
+                Rect::new(r.x, r.y + t.px(16.), r.w, r.h - t.px(20.)),
+                HAlign::Left,
+            )],
+            RecordKind::Description => {
+                vec![(value, t.body, Rect::new(r.x, r.y + t.px(4.), r.w, r.h - t.px(12.)), HAlign::Left)]
+            }
+            RecordKind::Fact => vec![
+                (&row.label, t.body, Rect::new(r.x, r.y + t.px(8.), self.label_width, r.h - t.px(16.)), HAlign::Left),
+                (
+                    value,
+                    t.body.gray(INK2),
+                    Rect::new(
+                        r.x + self.label_width + t.px(12.),
+                        r.y + t.px(8.),
+                        r.w - self.label_width - t.px(12.),
+                        r.h - t.px(16.),
+                    ),
+                    HAlign::Right,
+                ),
+            ],
+            RecordKind::License => {
+                let width = r.w - t.px(24.);
+                let h = text.measure(&row.label, t.section, Some(width as f32)).1.ceil() as i32;
+                vec![
+                    (&row.label, t.section, Rect::new(r.x, r.y + t.px(8.), width, h), HAlign::Left),
+                    (value, t.body, Rect::new(r.x, r.y + t.px(8.) + h, width, r.h - h - t.px(16.)), HAlign::Left),
+                ]
+            }
+        }
     }
     fn draw(&mut self, cx: &mut DrawCx) {
         self.measure(cx.theme, cx.text);
@@ -1073,20 +1191,13 @@ impl PackSheet {
             cx.paragraph("This pack record is too tall to display here.", t.small, self.rows.body_rect(), HAlign::Left);
         } else {
             for (i, r) in self.rows.visible() {
-                let row = &self.rows.rows[i];
-                let w = r.w - t.px(24.);
-                let (label_style, sub_style) = Self::metadata_styles(i, t);
-                let h = cx.text.measure(&row.label, label_style, Some(w as f32)).1.ceil() as i32;
-                cx.paragraph(&row.label, label_style, Rect::new(r.x, r.y + t.px(8.), w, h), HAlign::Left);
-                if let Some(sub) = &row.sub {
-                    cx.paragraph(
-                        sub,
-                        sub_style.gray(INK2),
-                        Rect::new(r.x, r.y + t.px(8.) + h, w, r.h - h - t.px(8.)),
-                        HAlign::Left,
-                    );
+                for (value, style, rect, align) in self.record_parts(i, r, t, cx.text) {
+                    cx.paragraph(value, style, rect, align);
                 }
-                if i == 4 {
+                if matches!(self.record_kinds[i], RecordKind::Fact | RecordKind::License) {
+                    cx.hline(r.bottom(), r.x, r.right(), t.hairline, crate::ui::theme::RULE);
+                }
+                if matches!(self.record_kinds[i], RecordKind::License) {
                     cx.icon(
                         crate::gfx::Icon::ChevronRight,
                         Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h),
@@ -1094,12 +1205,11 @@ impl PackSheet {
                         crate::ui::theme::INK,
                     );
                 }
-                cx.hline(r.bottom(), r.x, r.right(), t.hairline, crate::ui::theme::RULE);
             }
         }
         self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         let r = self.destination_rect;
-        cx.line("Destination set", t.small.gray(INK2), Rect { w: t.px(108.), ..r }, HAlign::Left);
+        cx.line("Destination set", t.body, Rect { w: t.px(108.), ..r }, HAlign::Left);
         cx.paragraph(
             &self.destination_name,
             t.body,
@@ -1110,7 +1220,7 @@ impl PackSheet {
             cx.paragraph(notice, t.small.gray(INK2), self.notice_rect, HAlign::Left);
         }
         for (button, _) in &self.buttons {
-            button.draw(cx);
+            button.draw_with_style(cx, t.body.weight(crate::gfx::Weight::SemiBold));
         }
         if let Some(details) = &mut self.details {
             details.draw(cx);
@@ -1147,7 +1257,8 @@ impl PackSheet {
             return None;
         }
         if !self.fit_error
-            && let Some(ListEvent::Tapped(4)) = self.rows.on_gesture(g)
+            && let Some(ListEvent::Tapped(i)) = self.rows.on_gesture(g)
+            && matches!(self.record_kinds[i], RecordKind::License)
         {
             self.details = Some(Details::from_text(cx.theme, self.screen, "License & source", self.credits.clone()));
             return None;
@@ -1188,7 +1299,7 @@ pub(super) fn fit_samples(
             let mut parts = crate::ui::fit::Parts::new(
                 "Dictionary pack details",
                 screen,
-                details.buttons.iter().map(|(b, _)| b.rect()),
+                details.buttons.iter().map(|(b, _)| b.hit_rect()),
             )
             .reference(16., 16., 44.);
             let r = details.destination_rect;
@@ -1198,13 +1309,9 @@ pub(super) fn fit_samples(
                 text.measure(&details.destination_name, t.body, Some(width as f32)).1.ceil() as i32,
             );
             for (i, r) in details.rows.visible() {
-                let row = &details.rows.rows[i];
-                let width = r.w - t.px(24.);
-                let (label_style, sub_style) = PackSheet::metadata_styles(i, &t);
-                let label = text.measure(&row.label, label_style, Some(width as f32)).1.ceil() as i32;
-                let sub =
-                    row.sub.as_ref().map_or(0, |s| text.measure(s, sub_style, Some(width as f32)).1.ceil() as i32);
-                parts = parts.body(Rect::new(r.x, r.y + t.px(8.), width, r.h - t.px(16.)), label + sub);
+                for (value, style, rect, _) in details.record_parts(i, r, &t, text) {
+                    parts = parts.body(rect, text.measure(value, style, Some(rect.w as f32)).1.ceil() as i32);
+                }
             }
             samples.push(parts);
         }

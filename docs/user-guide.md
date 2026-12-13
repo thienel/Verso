@@ -1129,6 +1129,9 @@ a server stays encrypted.
 
 This development build disables official update and optional-module checks and
 installation. Settings shows that restriction and preserves your preferences.
+Downloads still shows locally recorded optional modules when their saved catalog
+metadata is available. An unavailable catalog does not mean those modules are
+uninstalled. The development-build restriction also prevents module removal.
 The release behavior below applies to builds with the native service available.
 
 Verso checks for updates at `updates.verso-reader.app`, a mirror of the

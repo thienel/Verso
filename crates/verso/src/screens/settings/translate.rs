@@ -99,15 +99,18 @@ impl TranslatePage {
         }
     }
     /// The approved key actions share one row but retain disjoint 44px targets.
-    fn place_key_actions(&mut self, rect: Rect, t: &Theme) {
+    fn place_key_actions(&mut self, rect: Rect, t: &Theme, text: &mut TextRenderer) {
         let saved = self.store.settings().deepl_api_key.is_some();
-        let gap = t.px(8.);
-        let width = if saved { (rect.w - gap) / 2 } else { rect.w };
         self.key_action.label = if saved { "Replace key" } else { "Add key" }.into();
         self.key_action.enabled = self.pending.is_none();
         self.remove_action.enabled = self.pending.is_none();
-        self.key_action.place(Rect { w: width, ..rect }, t);
-        self.remove_action.place(Rect::new(rect.right() - width, rect.y, width, rect.h), t);
+        let deepl = self.store.settings().translate_provider == TranslateProvider::DeepL;
+        let x = if deepl {
+            rect.x + super::shell::place_action(&mut self.key_action, rect.x, rect.y, t, text) + t.px(8.)
+        } else {
+            rect.x
+        };
+        super::shell::place_action(&mut self.remove_action, x, rect.y, t, text);
     }
     fn commit(
         &mut self,
@@ -188,7 +191,7 @@ impl Page for TranslatePage {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let s = self.store.settings();
-        serde_json::json!({"provider":s.translate_provider,"has_key":s.deepl_api_key.is_some(),"tier":s.deepl_api_key.as_deref().map(deepl_tier).map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some(),"key_action":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.rect())),"remove_action":(s.translate_provider==TranslateProvider::DeepL && s.deepl_api_key.is_some()).then(||super::shell::rect_json(self.remove_action.rect()))})
+        serde_json::json!({"provider":s.translate_provider,"has_key":s.deepl_api_key.is_some(),"tier":s.deepl_api_key.as_deref().map(deepl_tier).map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some(),"key_action":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.rect())),"remove_action":s.deepl_api_key.is_some().then(||super::shell::rect_json(self.remove_action.rect())),"key_hit":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.hit_rect())),"remove_hit":s.deepl_api_key.is_some().then(||super::shell::rect_json(self.remove_action.hit_rect()))})
     }
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
@@ -204,11 +207,10 @@ impl Page for TranslatePage {
         .search("Translation provider")
         .keywords(&["deepl", "google"])
         .enabled(can);
-        let mut rows = vec![
-            provider,
-            Row::text("shared", "Shared with Translate in Reader."),
-            Row::text("provider_note", message(deepl, key)),
-        ];
+        let mut rows = vec![provider, Row::text("shared", "Shared with Translate in Reader.")];
+        if !deepl && key.is_none() {
+            rows.push(Row::text("provider_note", message(deepl, key)));
+        }
         if self.pending.is_some() {
             rows.push(Row::text("saving", "Saving translation settings…"));
         }
@@ -224,11 +226,15 @@ impl Page for TranslatePage {
                         .enabled(can),
                 );
             } else if key.is_some() {
-                rows.push(Row::button("remove_key", "Remove key", ButtonKind::Secondary).enabled(can));
+                rows.push(Row::custom("remove_key", "Remove DeepL key").search("Remove key").enabled(can));
             }
             if deepl {
                 rows.push(Row::link("transfer", "Set key via Wi-Fi transfer").enabled(can).keywords(&["paste", "key"]));
             }
+            if deepl {
+                rows.push(Row::text("transfer_note", "Enter your key from a computer."));
+            }
+            rows.push(Row::text("provider_note", message(deepl, key)));
             sections.push(Section::labelled("DeepL", rows));
         }
         sections
@@ -269,11 +275,13 @@ impl Page for TranslatePage {
         t.px(44.)
     }
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
-        if id == "deepl_key" {
-            self.place_key_actions(rect, cx.theme);
-            self.key_action.draw(cx);
+        if matches!(id, "deepl_key" | "remove_key") {
+            self.place_key_actions(rect, cx.theme, cx.text);
+            if self.store.settings().translate_provider == TranslateProvider::DeepL {
+                self.key_action.draw_with_style(cx, cx.theme.body.weight(crate::gfx::Weight::SemiBold));
+            }
             if self.store.settings().deepl_api_key.is_some() {
-                self.remove_action.draw(cx);
+                self.remove_action.draw_with_style(cx, cx.theme.body.weight(crate::gfx::Weight::SemiBold));
             }
             return;
         }
@@ -287,13 +295,15 @@ impl Page for TranslatePage {
             .map_or_else(|| "Not added".into(), |key| format!("Saved · {}", deepl_tier(key).label()));
         cx.line("API key", cx.theme.body, rect, HAlign::Left);
         cx.line(&value, cx.theme.body.gray(INK2), rect, HAlign::Right);
+        cx.hline(rect.bottom(), rect.x, rect.right(), cx.theme.hairline, crate::ui::theme::RULE);
     }
     fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
-        if id != "deepl_key" || self.pending.is_some() {
+        if !matches!(id, "deepl_key" | "remove_key") || self.pending.is_some() {
             return Action::None;
         }
-        self.place_key_actions(rect, cx.theme);
-        let key = self.key_action.on_gesture(g);
+        // Drawing owns measured intrinsic geometry; retain its exact targets through a press.
+        let _ = rect;
+        let key = self.store.settings().translate_provider == TranslateProvider::DeepL && self.key_action.on_gesture(g);
         let remove = self.store.settings().deepl_api_key.is_some() && self.remove_action.on_gesture(g);
         if key {
             self.on_row("deepl_key", RowEvent::Tap, cx)
@@ -433,8 +443,11 @@ mod tests {
             let replace = page.page.key_action.rect();
             let remove = page.page.remove_action.rect();
             assert_eq!(replace.y, remove.y);
-            assert_eq!(replace.h, t.px(44.));
-            assert_eq!(remove.h, t.px(44.));
+            assert_eq!(page.page.key_action.hit_rect().h, t.px(44.));
+            assert_eq!(page.page.remove_action.hit_rect().h, t.px(44.));
+            assert_eq!(replace.h, t.px(38.));
+            assert_eq!(remove.h, t.px(38.));
+            assert!(remove.right() < r.right() - t.px(16.), "actions retain intrinsic widths");
             assert!(replace.right() < remove.x, "independent targets have a safe gap");
             let mut text = TextRenderer::new();
             for action in [&page.page.key_action, &page.page.remove_action] {

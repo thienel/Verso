@@ -922,6 +922,28 @@ fn configured_development_policy_cannot_be_enabled_by_a_server_override() {
         assert!(!b.updates.start(job, CHARGED, &Waker::new(|| {})));
     }
     assert!(b.updates.modules().is_empty());
+    // A remote gate must not hide locally installed optional modules whose
+    // metadata was retained from the verified catalog. It still offers no jobs.
+    b.install("0.3.0", true, &[("fonts", &component_hash("fonts"))]);
+    b.updates.forget();
+    {
+        let mut inner = b.updates.lock();
+        inner.state.modules = vec![Module {
+            id: "fonts".into(),
+            name: "Recorded fonts".into(),
+            description: String::new(),
+            download: 10,
+            unpacked: 20,
+            min_app: None,
+            hash: component_hash("fonts"),
+            install: "verso/fonts".into(),
+        }];
+    }
+    let local = b.updates.modules();
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0].1, ModuleState::Installed);
+    assert!(b.updates.offers().is_empty());
+    assert!(!b.updates.start(Job::RemoveModule("fonts".into()), CHARGED, &Waker::new(|| {})));
     assert!(fetch_release(&b.updates.source, b.updates.timeouts, &|| false).is_err());
     assert!(b.server.paths().is_empty());
     assert!(!can_install());

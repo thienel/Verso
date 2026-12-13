@@ -317,8 +317,8 @@ impl Page for UpdatesPage {
                 let first = Rect { h: t.px(25.), ..rect };
                 cx.line("Verso", t.body, first, HAlign::Center);
                 cx.line(
-                    &self.status.current.to_string(),
-                    t.title.weight(Weight::SemiBold),
+                    &format!("Version {}", self.status.current),
+                    t.body.size(t.px_f32(22.)).weight(Weight::SemiBold),
                     Rect { y: first.bottom(), h: t.px(36.), ..rect },
                     HAlign::Center,
                 );
