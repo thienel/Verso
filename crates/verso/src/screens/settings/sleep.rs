@@ -198,6 +198,18 @@ pub(super) fn draw_fit_preview(cx: &mut DrawCx, viewport: Rect, fill: bool) {
             cx.fill(Rect::new(x, y, 1, 1), if black { 0 } else { 255 });
         }
     }
+    // Outline the visible image bounds without changing the source transform.
+    let image =
+        if fill { viewport } else { Rect::new(viewport.x, viewport.y + viewport.h / 4, viewport.w, viewport.h / 2) };
+    let edge = cx.theme.px(1.).max(1);
+    for r in [
+        Rect::new(image.x, image.y, image.w, edge),
+        Rect::new(image.x, image.bottom() - edge, image.w, edge),
+        Rect::new(image.x, image.y, edge, image.h),
+        Rect::new(image.right() - edge, image.y, edge, image.h),
+    ] {
+        cx.fill(r, 0);
+    }
     cx.canvas.stroke_rounded_rect(viewport, 0., cx.theme.hairline.max(1) as f32, 0);
 }
 
