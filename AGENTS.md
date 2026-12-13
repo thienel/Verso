@@ -7,7 +7,7 @@ requests own leases through socket quiescence; cached tabs are passive. Producti
 legacy Sync is capability-gated pending consent/account isolation; NETWORK_UPDATES=false
 and all C/D security/raw-preference protections remain. Exactly **166 IDs** remain.
 
-Fresh source: **1,905 workspace pass / zero failures / six existing ignored**;
+Fresh source: **1,906 workspace pass / zero failures / six existing ignored**;
 strict Clippy/fmt/diff pass. Independent read-only review's seven finding groups
 are corrected with production-owner regressions. Final binary/evidence handoff
 follows separately. Kindle build is blocked by missing cargo-zigbuild/incomplete
