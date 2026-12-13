@@ -202,3 +202,47 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
         }
     }
 }
+
+#[test]
+fn dark_palette_keeps_contrast_and_pending_reversal_owned_by_native_controls() {
+    let (base, mut d) = drawer(net(Some(true), false));
+    d.dark = true;
+    d.chosen = vec![Tile::Wifi, Tile::DarkMode, Tile::Orientation];
+    d.place(&base);
+    let t = base.with_reference(ReferenceViewport::new(d.screen));
+    let mut canvas = Canvas::new(d.screen.w as u32, d.screen.h as u32);
+    let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+    d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    let pixel = |canvas: &Canvas, p: Point| canvas.gray_data()[(p.y * d.screen.w + p.x) as usize];
+    let unavailable = d.layout.tiles[0];
+    assert_eq!(
+        pixel(&canvas, Point::new(unavailable.x + t.px(8.), unavailable.y + t.px(8.))),
+        0xdd,
+        "output polarity maps this row to native #222222, nearest approved #1f1f1f"
+    );
+    let selected = d.layout.tiles[1];
+    assert_eq!(
+        pixel(&canvas, Point::new(selected.x + t.px(8.), selected.y + t.px(8.))),
+        INK_FILL,
+        "native anti-ghosting fill remains authoritative"
+    );
+    let track = row_parts(&t, d.layout.sliders[0], false).slider;
+    assert_eq!(
+        pixel(&canvas, Point::new(track.right() - t.px(20.), track.center().y)),
+        0x99,
+        "output polarity maps the unfilled track to approved #666666"
+    );
+
+    let mut state = net(Some(true), false);
+    state.bluetooth = Some(true);
+    state.bluetooth_pending = Some(false);
+    d.set_net(&base, state, Instant::now());
+    d.connections_open = true;
+    let toggle = &d.connections.rows.iter().find(|(c, _, _)| *c == Connection::Bluetooth).unwrap().2;
+    let point = Point::new(toggle.rect().x + t.px(6.), toggle.rect().center().y);
+    assert!(toggle.on && toggle.enabled);
+    d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    let toggle = &d.connections.rows.iter().find(|(c, _, _)| *c == Connection::Bluetooth).unwrap().2;
+    assert!(toggle.on && toggle.enabled, "neutral pending paint cannot disable reversal or change confirmed state");
+    assert_eq!(canvas.gray_data()[(point.y * d.screen.w + point.x) as usize], 0x99);
+}

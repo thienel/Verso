@@ -14,9 +14,9 @@ m.sheet('A-shared-drawer.png','A. Shared adaptive drawer',[
 m.sheet('B-adaptive-capacity.png','B. Visibility, capability exceptions and full capacity',[
  ('Quick controls disabled / header and supported lighting remain',d/'disabled.png',n/'disabled.png',480,360),
  ('One visible from three configured / unsupported choices remain stored',d/'capability.png',n/'capability-1.png',480,360),
- ('Nine widgets / complete targets, no drawer scrolling or pagination',d/'maximum.png',n/'maximum.png',480,360)],
+ ('Nine widgets, dark / complete targets and scoped contrast, no scrolling',d/'maximum-dark.png',n/'maximum-dark.png',480,360)],
  ['Native capability exception uses a real Basic profile; configured choice order remains unchanged.',
-  'Native deferred controls are muted and labeled; canonical service fixtures show approved future semantics.'])
+  'Native 16-level grays and INK_FILL are retained; service fixtures do not certify hardware success.'])
 m.sheet('C-child-panels.png','C. Connections and Orientation children',[
  ('Connections / confirmed native state, truthful I4.9 Wi-Fi boundary',d/'66A.png',n/'connections.png',360,480),
  ('Orientation / four independent manual targets and conditional Auto-rotate',d/'orientation.png',n/'orientation.png',360,480)],

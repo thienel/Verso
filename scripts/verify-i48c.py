@@ -10,7 +10,7 @@ NINE = [*DEFAULT, 'wifi', 'bluetooth', 'ssh', 'transfer', 'sleep']
 BASE = sim.state(OUT / 'base', LIB, {'drawer_tiles': DEFAULT, 'drawer_enabled': True})
 REPORT = {'batch': 'I4.8.C', 'source': subprocess.check_output(['git', '-C', str(sim.ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
           'binary_sha256': hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(), 'cases': []}
-KEEP = {'portrait', 'landscape', 'disabled', 'maximum', 'connections', 'orientation', 'selected', 'selected-paged', 'available', 'save-failure', 'capability-1'}
+KEEP = {'portrait', 'landscape', 'disabled', 'maximum', 'connections', 'orientation', 'selected', 'selected-paged', 'available', 'save-failure', 'capability-1', 'maximum-dark'}
 def clone(name, settings=None):
     p = OUT / ('state-' + name); shutil.copytree(BASE, p)
     if settings:
@@ -29,6 +29,11 @@ def run(name, steps=(), state=BASE, wide=False, screen=None, env=None, device=No
             checkpoints=checkpoints, log=OUT/(name+'.log'))
     r = json.loads(p.with_suffix('.state.json').read_text())
     REPORT['cases'].append({'name': name, 'state': r})
+    if name=='maximum-dark':
+        from PIL import Image
+        image=Image.open(p).convert('L');d=r['drawer']
+        x,y,w,h=next(t['rect']for t in d['tiles']if t['id']=='wifi')
+        assert image.getpixel((x+24,y+24))==0x22, 'approved dark unavailable row at native 16-level gray'
     if name not in KEEP: p.unlink(missing_ok=True)
     (OUT/'verification.json').write_text(json.dumps(REPORT, indent=2)); return r
 
@@ -78,6 +83,7 @@ for visible, choices in [(0,['page_animation','swap_page_buttons','sync']), (1,[
     r=run('capability-'+str(visible),opening(visible==1),st,wide=visible==1,device='basic-167');assert len(r['drawer']['tiles'])==visible
     assert raw(st)['drawer_tiles']==choices and raw(st)['drawer_enabled'] is True
 run('dark',opening(),clone('dark',{'dark_mode':True}))
+run('maximum-dark',opening(True),clone('maximum-dark',{'orientation':'landscape','dark_mode':True,'drawer_tiles':NINE}),True)
 
 # Native editor controls and durable outcomes, including restart and unavailable slots.
 st=clone('editor');r=run('selected',state=st,screen='settings/top-drawer')

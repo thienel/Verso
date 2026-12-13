@@ -2,7 +2,44 @@
 
 use super::*;
 
+// Raw canvas grays are inverted by the existing output owner in dark mode.
+// Map this approved drawer scope to the nearest native 16-level shades;
+// global palette and INK_FILL anti-ghosting policy remain unchanged.
+struct DrawerColors {
+    label: u8,
+    secondary: u8,
+    row: u8,
+    divider: u8,
+    disabled_text: u8,
+    disabled_border: u8,
+    outline: u8,
+}
+
 impl TopDrawer {
+    fn colors(&self) -> DrawerColors {
+        if self.dark {
+            DrawerColors {
+                label: INK,
+                secondary: 0x44,
+                row: 0xdd,
+                divider: 0x99,
+                disabled_text: 0x77,
+                disabled_border: 0x99,
+                outline: 0x44,
+            }
+        } else {
+            DrawerColors {
+                label: crate::ui::theme::LABEL,
+                secondary: crate::ui::theme::SECONDARY,
+                row: FILL,
+                divider: DIVIDER,
+                disabled_text: DISABLED_TEXT,
+                disabled_border: DISABLED_BORDER,
+                outline: crate::ui::theme::SECONDARY,
+            }
+        }
+    }
+
     pub fn tile_view(&self, tile: Tile) -> (TileState, Icon, &'static str, Cow<'static, str>) {
         let control = match tile {
             Tile::Wifi => Some(Connection::Wifi),
@@ -88,6 +125,7 @@ impl TopDrawer {
 
     fn draw_scoped(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let colors = self.colors();
         let r = self.rect();
         cx.fill(r, PAPER);
         if self.rotation_open {
@@ -101,7 +139,7 @@ impl TopDrawer {
                 self.draw_tile(cx, i);
             }
             let h = self.layout.handle;
-            cx.canvas.fill_rounded_rect(h, h.h as f32 / 2., DISABLED_BORDER);
+            cx.canvas.fill_rounded_rect(h, h.h as f32 / 2., colors.disabled_border);
         }
         // Structural free edge is last so children cannot overwrite its pixels.
         if self.screen.w > self.screen.h {
@@ -113,6 +151,7 @@ impl TopDrawer {
 
     fn draw_status(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let colors = self.colors();
         let s = self.layout.status;
         if let Some(home) = &self.back {
             home.draw(cx);
@@ -122,7 +161,11 @@ impl TopDrawer {
         if let Some(value) = &self.clock {
             cx.line(
                 value,
-                t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(Weight::Medium).tabular_numbers().gray(INK2),
+                t.text(TypeRole::Metadata)
+                    .size(t.px_f32(11.))
+                    .weight(Weight::Medium)
+                    .tabular_numbers()
+                    .gray(colors.secondary),
                 clock,
                 HAlign::Center,
             );
@@ -130,11 +173,11 @@ impl TopDrawer {
         if let Some(battery) = cx.battery {
             let r = Rect::new(clock.right() + t.px(5.), s.y + t.px(15.), t.px(22.), t.px(14.));
             let body = Rect::new(r.x, r.y + t.px(2.), t.px(18.), t.px(10.));
-            cx.canvas.stroke_rounded_rect(body, t.px_f32(1.), t.px_f32(1.5), INK2);
-            cx.fill(Rect::new(r.x + t.px(20.), r.y + t.px(5.), t.px(2.).max(1), t.px(4.)), INK2);
+            cx.canvas.stroke_rounded_rect(body, t.px_f32(1.), t.px_f32(1.5), colors.secondary);
+            cx.fill(Rect::new(r.x + t.px(20.), r.y + t.px(5.), t.px(2.).max(1), t.px(4.)), colors.secondary);
             let fill = (t.px(14.) as f32 * battery.percent.min(100) as f32 / 100.).round() as i32;
             if fill > 0 {
-                cx.fill(Rect::new(r.x + t.px(2.), r.y + t.px(4.), fill, t.px(6.)), INK2);
+                cx.fill(Rect::new(r.x + t.px(2.), r.y + t.px(4.), fill, t.px(6.)), colors.secondary);
             }
             if battery.charging {
                 let points = [(11., 2.), (7., 7.), (10., 7.), (8., 12.), (14., 5.), (11., 5.)]
@@ -149,6 +192,7 @@ impl TopDrawer {
 
     fn draw_sliders(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let colors = self.colors();
         for ((icon, label, slider), row) in [(Icon::Sun, "Light", &self.light), (Icon::Flame, "Warmth", &self.warmth)]
             .into_iter()
             .zip(&self.layout.sliders)
@@ -156,8 +200,8 @@ impl TopDrawer {
             let Some(slider) = slider else { continue };
             let p = row_parts(t, *row, false);
             cx.icon(icon, p.icon, t.px(16.), INK);
-            cx.line(label, t.text(TypeRole::Label).size(t.px_f32(13.)), p.label, HAlign::Left);
-            slider.draw(cx);
+            cx.line(label, t.text(TypeRole::Label).size(t.px_f32(13.)).gray(colors.label), p.label, HAlign::Left);
+            slider.draw_with_track(cx, colors.divider);
             cx.line(
                 &format!("{}", slider.value.round() as i32),
                 t.text(TypeRole::Value).size(t.px_f32(13.)),
@@ -169,12 +213,13 @@ impl TopDrawer {
 
     fn draw_rotation(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let colors = self.colors();
         let r = &self.rotation;
         cx.line("Orientation", t.text(TypeRole::ScreenTitle).size(t.px_f32(16.)), r.title, HAlign::Left);
-        cx.fill(Rect::new(r.panel.x, r.title.bottom(), r.panel.w, t.px(1.)), DIVIDER);
+        cx.fill(Rect::new(r.panel.x, r.title.bottom(), r.panel.w, t.px(1.)), colors.divider);
         cx.line(
             "Tap the side that should be the top.",
-            t.text(TypeRole::Metadata).size(t.px_f32(11.)).gray(INK2),
+            t.text(TypeRole::Metadata).size(t.px_f32(11.)).gray(colors.secondary),
             r.hint,
             HAlign::Left,
         );
@@ -182,7 +227,7 @@ impl TopDrawer {
             [Icon::ChevronUp, Icon::ChevronRight, Icon::ChevronDown, Icon::ChevronLeft].into_iter().enumerate()
         {
             if i == 0 || r.presses[i].is_down() {
-                cx.fill(r.arrows[i], FILL);
+                cx.fill(r.arrows[i], colors.row);
             }
             cx.icon(icon, r.arrows[i], t.px(16.), INK);
             if r.presses[i].is_down() {
@@ -197,8 +242,13 @@ impl TopDrawer {
             INK,
         );
         if let Some((label, cells, presses)) = &r.auto {
-            cx.fill(Rect::new(label.x, label.y - t.px(9.), label.w, t.px(1.)), DIVIDER);
-            cx.line("Auto-rotate", t.text(TypeRole::Label).size(t.px_f32(12.)), *label, HAlign::Left);
+            cx.fill(Rect::new(label.x, label.y - t.px(9.), label.w, t.px(1.)), colors.divider);
+            cx.line(
+                "Auto-rotate",
+                t.text(TypeRole::Label).size(t.px_f32(12.)).gray(colors.label),
+                *label,
+                HAlign::Left,
+            );
             for (i, mode) in AutoRotate::ALL.into_iter().enumerate() {
                 let active = self.auto_rotate == Some(mode);
                 let style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(if active {
@@ -207,7 +257,7 @@ impl TopDrawer {
                     Weight::Regular
                 });
                 if presses[i].is_down() {
-                    cx.fill(cells[i], FILL);
+                    cx.fill(cells[i], colors.row);
                     cx.hint(cells[i], RefreshMode::Fast);
                 }
                 cx.line(mode.label(), style, cells[i], HAlign::Center);
@@ -221,6 +271,7 @@ impl TopDrawer {
 
     fn draw_connections(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let colors = self.colors();
         let r = self.connections.panel;
         cx.line(
             "Connections",
@@ -228,12 +279,12 @@ impl TopDrawer {
             Rect::new(r.x + t.px(16.), r.y, r.w - t.px(32.), t.px(36.)),
             HAlign::Left,
         );
-        cx.fill(Rect::new(r.x, r.y + t.px(36.), r.w, t.px(1.)), DIVIDER);
+        cx.fill(Rect::new(r.x, r.y + t.px(36.), r.w, t.px(1.)), colors.divider);
         for (connection, row, toggle) in &self.connections.rows {
             let view = self.net.connection(*connection);
-            let ink = if view.unavailable { DISABLED_TEXT } else { INK };
+            let ink = if view.unavailable { colors.disabled_text } else { INK };
             if view.unavailable {
-                cx.fill(*row, FILL);
+                cx.fill(*row, colors.row);
             }
             let icon = Rect::new(row.x, row.y, t.px(18.), t.px(44.));
             cx.icon(connection.icon(), icon, t.px(18.), ink);
@@ -247,18 +298,19 @@ impl TopDrawer {
             if !view.detail.is_empty() {
                 cx.paragraph(
                     &view.detail,
-                    t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5).gray(INK2),
+                    t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5).gray(colors.secondary),
                     Rect::new(label.x, label.bottom() - t.px(1.), label.w, row.bottom() - label.bottom() + t.px(1.)),
                     HAlign::Left,
                 );
             }
-            toggle.draw(cx);
-            cx.fill(Rect::new(row.x, row.bottom() - t.px(1.), row.w, t.px(1.)), DIVIDER);
+            toggle.draw_with_availability(cx, toggle.enabled && view.pending.is_none(), colors.disabled_border);
+            cx.fill(Rect::new(row.x, row.bottom() - t.px(1.), row.w, t.px(1.)), colors.divider);
         }
     }
 
     fn draw_tile(&self, cx: &mut DrawCx, i: usize) {
         let t = cx.theme;
+        let colors = self.colors();
         let (tile, press) = &self.tiles[i];
         let Some(&rect) = self.layout.tiles.get(i) else { return };
         let (state, icon, title, sub) = self.tile_view(*tile);
@@ -266,13 +318,15 @@ impl TopDrawer {
             press.is_down() && !matches!(state, TileState::Pending | TileState::Unavailable | TileState::Unknown);
         let inverted = (state == TileState::On) != pressed;
         let (fill, ink, secondary, border) = if state == TileState::Unavailable {
-            (FILL, DISABLED_TEXT, DISABLED_TEXT, DISABLED_BORDER)
+            (colors.row, colors.disabled_text, colors.disabled_text, colors.disabled_border)
         } else if state == TileState::Pending {
-            (FILL, INK, INK2, INK2)
+            (colors.row, INK, colors.secondary, colors.secondary)
+        } else if state == TileState::Unknown {
+            (PAPER, colors.secondary, colors.secondary, colors.secondary)
         } else if inverted {
             (INK_FILL, PAPER, PAPER, INK)
         } else {
-            (PAPER, INK, INK2, INK2)
+            (PAPER, INK, colors.secondary, colors.outline)
         };
         cx.canvas.fill_rounded_rect(rect, t.px_f32(3.), fill);
         if matches!(state, TileState::Pending | TileState::Unknown) {

@@ -33,7 +33,7 @@ use crate::store::AutoRotate;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, DIVIDER, TypeRole};
-use crate::ui::theme::{FILL, INK, INK_FILL, INK2, PAPER, Theme};
+use crate::ui::theme::{FILL, INK, INK_FILL, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Slider, Toggle};
 
