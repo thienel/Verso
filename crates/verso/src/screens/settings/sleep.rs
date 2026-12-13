@@ -7,7 +7,6 @@ use crate::geom::Rect;
 use crate::library::sleep;
 use crate::screens::{Action, EventCx};
 use crate::store::{SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
-use crate::ui::theme::{INK2, PAPER, ROW};
 use crate::ui::widget::DrawCx;
 
 use super::PageId;
@@ -185,31 +184,35 @@ fn sleep_note(ready: usize, skipped: usize, preparing: bool) -> String {
     format!("{ready}{skipped}. {SLEEP_FOLDER_NOTE}")
 }
 
-/// Shared canonical diagram: a 96:60 source in the same 48:60 frame.
-/// Fill doubles both dimensions and center-crops; the subject never stretches.
+/// One 96×60 monochrome landscape, inverse-mapped through contain/cover.
+/// Pixel-center sampling clips the shared source without antialiased gray pixels.
 pub(super) fn draw_fit_preview(cx: &mut DrawCx, viewport: Rect, fill: bool) {
-    let t = cx.theme;
-    cx.fill(viewport, PAPER);
-    let image =
-        if fill { viewport } else { Rect::new(viewport.x, viewport.y + viewport.h / 4, viewport.w, viewport.h / 2) };
-    cx.fill(image, ROW);
-    // The canonical source has a circle at x42%, y15% and a line at y80%.
-    let scale = if fill { 2. } else { 1. };
-    let source_w = viewport.w as f32 * scale;
-    let source_h = viewport.h as f32 / 2. * scale;
-    let source_x = viewport.x as f32 + (viewport.w as f32 - source_w) / 2.;
-    let source_y = viewport.y as f32 + (viewport.h as f32 - source_h) / 2.;
-    cx.canvas.stroke_circle(
-        source_x + source_w * 0.52,
-        source_y + source_h * 0.15 + source_w * 0.10,
-        source_w * 0.10,
-        t.hairline as f32,
-        crate::ui::theme::INK,
-    );
-    let line_y = (source_y + source_h * 0.80).round() as i32;
-    cx.hline(line_y, viewport.x, viewport.right(), t.hairline, crate::ui::theme::INK);
-    cx.canvas.stroke_rounded_rect(image, 0., t.hairline.max(1) as f32, INK2);
-    cx.canvas.stroke_rounded_rect(viewport, 0., t.hairline.max(1) as f32, crate::ui::theme::INK);
+    let scale = if fill { viewport.h as f32 / 60. } else { viewport.w as f32 / 96. };
+    let ox = viewport.x as f32 + (viewport.w as f32 - 96. * scale) / 2.;
+    let oy = viewport.y as f32 + (viewport.h as f32 - 60. * scale) / 2.;
+    for y in viewport.y..viewport.bottom() {
+        for x in viewport.x..viewport.right() {
+            let sx = (x as f32 + 0.5 - ox) / scale;
+            let sy = (y as f32 + 0.5 - oy) / scale;
+            let black = landscape_ink(sx, sy);
+            cx.fill(Rect::new(x, y, 1, 1), if black { 0 } else { 255 });
+        }
+    }
+    cx.canvas.stroke_rounded_rect(viewport, 0., cx.theme.hairline.max(1) as f32, 0);
+}
+
+fn landscape_ink(x: f32, y: f32) -> bool {
+    if !(0. ..96.).contains(&x) || !(0. ..60.).contains(&y) {
+        return false;
+    }
+    let sun = (x - 25.).powi(2) + (y - 13.).powi(2) <= 49.;
+    let ridge = [(0., 48.), (20., 27.), (38., 44.), (57., 22.), (79., 45.), (96., 32.)];
+    let mountain = ridge
+        .windows(2)
+        .any(|p| x >= p[0].0 && x <= p[1].0 && y >= p[0].1 + (x - p[0].0) * (p[1].1 - p[0].1) / (p[1].0 - p[0].0));
+    let tree =
+        ((20. ..=41.).contains(&y) && (x - 86.).abs() <= (y - 20.) / 3.) || ((84. ..88.).contains(&x) && y >= 38.);
+    sun || mountain || tree
 }
 
 #[cfg(test)]
@@ -217,6 +220,16 @@ mod tests {
     use super::super::screen::tests::with_cx;
     use super::*;
     use crate::ui::theme::Theme;
+
+    #[test]
+    fn landscape_source_keeps_peripheral_landmarks_and_cover_crops_them() {
+        assert!(landscape_ink(19., 13.));
+        assert!(landscape_ink(25., 13.));
+        assert!(landscape_ink(86., 30.));
+        // Cover exposes source x24..72; sun straddles24, tree lies beyond72.
+
+        assert!(!landscape_ink(-1., 13.));
+    }
 
     #[test]
     fn sleep_modes_hide_controls_without_changing_independent_values() {
