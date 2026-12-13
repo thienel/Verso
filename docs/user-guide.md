@@ -836,6 +836,10 @@ dictionaries straight from Verso or add your own **StarDict** files.
 
 ### Installing dictionaries
 
+This development build keeps network dictionary catalogs and pack jobs unavailable.
+Get dictionaries explains the restriction. Your own StarDict files, local sets,
+folders, word forms and rescans remain usable.
+
 - **Get dictionaries:** open **Settings → Dictionaries & translation → Get
   dictionaries**, or go there from **Manage dictionaries**. It lists free packs
   (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus, plus Chinese–English
@@ -1122,6 +1126,10 @@ a server stays encrypted.
 ---
 
 ## 10. Updates, downloads and rollback
+
+This development build disables official update and optional-module checks and
+installation. Settings shows that restriction and preserves your preferences.
+The release behavior below applies to builds with the native service available.
 
 Verso checks for updates at `updates.verso-reader.app`, a mirror of the
 GitHub Releases, over HTTPS. It checks when it starts and when the Kindle

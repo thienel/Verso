@@ -191,7 +191,7 @@ impl Page for UpdatesPage {
 
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"version":self.status.current.to_string(),"build":env!("VERSO_GIT_COMMIT"),"checking":self.status.checking,"rollback":self.go_back.as_ref().map(|(_,p)|p.to_string())})
+        serde_json::json!({"version":self.status.current.to_string(),"build":env!("VERSO_GIT_COMMIT"),"checking":self.status.checking,"service_available":self.updates.available(),"rollback":self.go_back.as_ref().map(|(_,p)|p.to_string())})
     }
 
     fn sections(&self) -> Vec<Section> {
@@ -205,9 +205,16 @@ impl Page for UpdatesPage {
         rows.push(
             Row::custom("check", "Check for updates")
                 .keywords(&["upgrade", "new version"])
-                .enabled(!self.status.checking),
+                .enabled(!self.status.checking && self.updates.available()),
         );
-        rows.push(Row::text("check_note", self.status.note(since)));
+        rows.push(Row::text(
+            "check_note",
+            if self.updates.available() {
+                self.status.note(since)
+            } else {
+                "Updates are unavailable in this development build.".into()
+            },
+        ));
         sections.push(Section::new(rows));
         let every = format!("Every {} hours, at start or wake with Wi-Fi on.", CHECK_EVERY / 3600);
         let on = self.env.store.settings().check_updates;
@@ -284,7 +291,7 @@ impl Page for UpdatesPage {
                 self.update.draw(cx);
             }
             ("check", _) => {
-                let fg = if self.status.checking { INK2 } else { INK };
+                let fg = if self.status.checking || !self.updates.available() { INK2 } else { INK };
                 if self.check_press.is_down() {
                     cx.fill(rect, FILL);
                 }
@@ -323,7 +330,10 @@ impl Page for UpdatesPage {
     /// rather than checking.
     fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         if id == "check" {
-            if !self.status.checking && self.check_press.on_gesture(g, rect) == Some(PressEvent::Tap) {
+            if self.updates.available()
+                && !self.status.checking
+                && self.check_press.on_gesture(g, rect) == Some(PressEvent::Tap)
+            {
                 self.updates.check_now(&self.env.waker);
                 self.refresh();
             }
@@ -484,6 +494,12 @@ mod tests {
         page.page.status = status;
         draw(&mut page, &t, screen);
         let check = page.control("check");
+        assert!(!page.page.updates.available());
+        let rows = page.page.sections().into_iter().flat_map(|s| s.rows).collect::<Vec<_>>();
+        assert!(!rows.iter().find(|r| r.id == "check").unwrap().enabled);
+        assert!(
+            rows.iter().find(|r| r.id == "check_note").unwrap().note.as_deref().unwrap().contains("development build")
+        );
         assert_eq!(check.y, page.control("version").bottom(), "manual check follows the complete version block");
         super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
             page.page.on_row("whats_new", RowEvent::Tap, cx);
