@@ -162,7 +162,7 @@ impl Page for OrientationPage {
                 .note("Portrait and Landscape keep that shape and allow upside-down turns. Off locks the current orientation.")
                 .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]));
         }
-        vec![Section::new(rows)]
+        vec![Section::labelled("Screen orientation", rows)]
     }
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let store = &self.env.store;

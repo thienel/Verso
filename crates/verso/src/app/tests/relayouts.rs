@@ -119,7 +119,7 @@ fn choosing_interface_font_returns_to_category_without_losing_search_or_reader_s
     let before = app.relayout_state();
     app.frame();
     let reference = theme.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-    tap(&mut app, Point::new(reference.px(80.), reference.px(66.)));
+    tap(&mut app, Point::new(reference.px(80.), reference.px(98.)));
     assert_eq!(store.settings().ui_font, None, "production Inter row acknowledges the save");
     assert_eq!(app.stack.last().unwrap().name(), PageId::Display.title());
     let prepared = app.prepare_rebuild().expect("acknowledged font action rebuilds the interface");

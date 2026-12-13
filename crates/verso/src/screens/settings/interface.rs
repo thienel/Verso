@@ -152,7 +152,7 @@ impl Page for KeyboardLayoutsPage {
         if let Some(last) = rows.last_mut() {
             last.note = Some("Keep at least one layout on. With multiple layouts, use the globe key to switch.".into());
         }
-        vec![Section::new(rows)]
+        vec![Section::labelled("Enabled layouts", rows)]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
@@ -240,7 +240,7 @@ impl InterfaceFontScreen {
         } else {
             0
         };
-        let top = s.y + t.px(44.) + recovery;
+        let top = s.y + t.px(76.) + recovery;
         let area = Rect::new(s.x + t.px(16.), top, s.w - t.px(32.), s.bottom() - top);
         let count = self.fonts.len() + usize::from(self.more);
         let rows = (area.h / t.px(44.)).max(1) as usize;
@@ -337,6 +337,11 @@ impl Screen for InterfaceFontScreen {
                 HAlign::Left,
             );
         }
+        shell::heading(
+            "Installed fonts",
+            Rect::new(self.pages.list.x, self.pages.list.y - t.px(32.), self.pages.list.w, t.px(32.)),
+            &mut cx,
+        );
         self.list.draw_with_rule(&mut cx, RULE);
         if self.recovery().is_none() && self.fonts_pending && self.fonts.len() == 1 {
             cx.line(
