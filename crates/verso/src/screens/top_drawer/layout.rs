@@ -52,7 +52,7 @@ impl DrawerLayout {
             dividers: Vec::new(),
             sliders: rows,
             tiles: rects,
-            rotation: v.rect(x, 0., width, if wide { 360. } else { 243. }),
+            rotation: v.rect(x, 0., width, if wide { 360. } else { 228. }),
             handle,
         }
     }
@@ -64,9 +64,9 @@ impl RotationPanel {
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
         let auto = auto_rotate.map(|_| {
-            let label = v.rect(x + 16., 242., width - 32., 20.);
+            let label = v.rect(x + 16., 236., width - 32., 18.);
             let cells =
-                std::array::from_fn(|i| v.rect(x + 16. + i as f32 * (width - 32.) / 4., 268., (width - 32.) / 4., 44.));
+                std::array::from_fn(|i| v.rect(x + 16. + i as f32 * (width - 32.) / 4., 260., (width - 32.) / 4., 44.));
             (label, cells, std::array::from_fn(|_| Press::default()))
         });
         let center = x + width / 2.;
@@ -78,9 +78,9 @@ impl RotationPanel {
                 if wide {
                     360.
                 } else if auto.is_some() {
-                    325.
+                    317.
                 } else {
-                    243.
+                    228.
                 },
             ),
             title: v.rect(x + 16., 0., width - 32., 36.),

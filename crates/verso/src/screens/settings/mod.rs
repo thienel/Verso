@@ -256,7 +256,7 @@ impl PageId {
             Self::DarkMode => &["night", "invert"],
             Self::SleepScreen => &["screensaver", "wallpaper"],
             Self::Translate => &["deepl", "google"],
-            Self::TopDrawer => &["tiles", "quick settings"],
+            Self::TopDrawer => &["tiles", "widgets", "quick controls", "quick settings"],
             Self::Home => &["recent", "stats", "reading stats", "start reading"],
             Self::Covers => &["thumbnails", "badges", "stretch", "aspect ratio", "margins"],
             Self::ProgressBars => &["reading", "percent", "dots"],

@@ -77,7 +77,7 @@ impl Tile {
             Tile::DarkMode => Icon::Moon,
             Tile::Orientation => Icon::Portrait,
             Tile::Refresh => Icon::Refresh,
-            Tile::Connections => Icon::Wifi,
+            Tile::Connections => Icon::SettingsConnections,
             Tile::Transfer => Icon::Transfer,
             Tile::Settings => Icon::Settings,
             Tile::Sleep => Icon::Power,

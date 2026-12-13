@@ -34,7 +34,9 @@ impl Page for DisplayIndex {
                 vec![
                     super::interface::link(store, "ui_font", PageId::InterfaceFont),
                     Row::link("keyboard", "Keyboard layouts").opens(PageId::KeyboardLayouts),
-                    Row::link("top_drawer", "Top Drawer").opens(PageId::TopDrawer),
+                    Row::link("top_drawer", "Top Drawer")
+                        .keywords(PageId::TopDrawer.keywords())
+                        .opens(PageId::TopDrawer),
                     Row::picker(
                         "pagination_swipe",
                         "Pagination swipe",

@@ -54,9 +54,9 @@ impl NetState {
                 } else if self.wifi_pending == Some(false) {
                     "Turning off…"
                 } else if self.wifi.is_none() {
-                    if self.probing { "Unknown · checking…" } else { "Unknown · direct control deferred to I4.9" }
+                    if self.probing { "Unknown · checking…" } else { "Unknown · radio control unavailable" }
                 } else {
-                    "Direct Wi-Fi control deferred to I4.9"
+                    "Direct Wi-Fi control unavailable"
                 }
                 .into(),
                 enabled: false,
@@ -91,9 +91,7 @@ impl NetState {
                         .or_else(|| self.ssh.address.as_ref().map(|address| format!("{address}:{}", ssh::PORT)))
                         .unwrap_or_default(),
                     None if self.ssh.unavailable.is_some() => self.ssh.unavailable.unwrap_or_default().into(),
-                    None if self.wifi != Some(true) => {
-                        "Requires confirmed Wi-Fi · direct control deferred to I4.9".into()
-                    }
+                    None if self.wifi != Some(true) => "Requires confirmed Wi-Fi".into(),
                     None => String::new(),
                 };
                 let unavailable = !self.ssh.running && (self.ssh.unavailable.is_some() || self.wifi != Some(true));

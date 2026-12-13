@@ -29,6 +29,7 @@ fn saved_order_visibility_and_capability_projection_never_rewrite_configuration(
 
 #[test]
 fn fixed_settings_is_excluded_and_complete_inventory_is_not_capacity_limited() {
+    assert_eq!(Tile::Connections.icon(), Icon::SettingsConnections);
     let (t, mut d) = drawer(net(Some(true), false));
     d.chosen = vec![Tile::Report, Tile::Settings, Tile::Sleep, Tile::Exit];
     d.place(&t);
@@ -73,8 +74,8 @@ fn deferred_service_widgets_do_not_dispatch_existing_incompatible_lifecycles() {
         assert_eq!(d.tile_view(tile).0, TileState::Unavailable);
         assert_eq!(tap_tile(&mut d, tile), None);
     }
-    assert!(d.tile_view(Tile::Wifi).3.contains("I4.9"));
-    assert!(d.tile_view(Tile::Transfer).3.contains("I4.10"));
+    assert_eq!(d.tile_view(Tile::Wifi).3, "Unavailable");
+    assert_eq!(d.tile_view(Tile::Transfer).3, "Unavailable");
 }
 
 #[test]
@@ -158,6 +159,7 @@ fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner
         );
         tap_tile(&mut d, Tile::Orientation);
         assert!(d.rotation.auto.is_none());
+        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 228 });
         for (edge, to) in [
             (Edge::Top, Orientation::Portrait),
             (Edge::Right, Orientation::LandscapeFlipped),
@@ -170,6 +172,7 @@ fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner
             assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::Orientation(to)));
         }
         d = d.with_auto_rotate(&t, Some(AutoRotate::All));
+        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 317 });
         for mode in AutoRotate::ALL {
             let rect = d.auto_rotate_choice(mode).unwrap();
             assert_eq!(rect.h, 44);

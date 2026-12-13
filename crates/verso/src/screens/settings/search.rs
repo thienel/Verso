@@ -519,6 +519,9 @@ mod tests {
         let index = index(&Theme::for_dpi(300), SCREEN, &env(&store));
         let names = |q| find(&index, q).into_iter().map(|i| index[i].name.as_str()).collect::<Vec<_>>();
         assert_eq!(names("stardict"), ["Dictionaries"]);
+        for query in ["widgets", "quick controls"] {
+            assert_eq!(names(query), ["Top Drawer"]);
+        }
         assert!(names("underline").contains(&"Highlight defaults"));
         let wifi = names("wifi");
         assert!(wifi.contains(&"Automatic Wi-Fi") && wifi.contains(&"Wi-Fi transfer"));
