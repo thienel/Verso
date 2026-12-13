@@ -365,6 +365,14 @@ pub(super) fn editorial(
                 p.note = Rect::new(0, h + t.px(4.), area.w, note_h);
                 h += note_h + t.px(12.);
             }
+            if row.compact {
+                p.control.w = (text.width(&row.label, t.button).ceil() as i32 + t.px(32.)).min(area.w);
+                if p.note.h > 0 {
+                    let note_h = p.note.h;
+                    p.note.y = 0;
+                    p.control.y = note_h + t.px(12.);
+                }
+            }
             p.rect = Rect::new(0, 0, area.w, h);
             measured.push((si, p));
         }
@@ -405,6 +413,11 @@ pub(super) fn editorial(
                 y += heading;
             }
         }
+        // A final action group uses remaining space above the collection pager.
+        // When it does not fit, the ordinary group/page owner moves it intact.
+        if first && section.bottom && group <= budget {
+            y = y.max(area.y + budget - group - t.px(12.));
+        }
         let moved = p.moved(area.x, y);
         layout.rows[i] = moved;
         visible.push(i);
@@ -422,6 +435,40 @@ mod tests {
 
     fn lay(t: &Theme, text: &mut TextRenderer, sections: &[Section], area: Rect, two: bool) -> PageLayout {
         page(t, text, sections, area, two, &mut |_, _, _| t.mm(10.0))
+    }
+
+    #[test]
+    fn compact_footer_keeps_guidance_above_action_and_uses_pagination_budget() {
+        let mut text = TextRenderer::new();
+        for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+            let t = super::super::shell::theme(&Theme::for_dpi(167), screen);
+            let area = Rect::new(16, 44, screen.w - 32, screen.h - 44);
+            for count in [1, 12] {
+                let sections = [
+                    Section::labelled(
+                        "Content",
+                        (0..count).map(|_| Row::switch("show", "Include text files", true)).collect(),
+                    ),
+                    Section::new(vec![
+                        Row::button("save", "Save & rescan", ButtonKind::Primary)
+                            .compact()
+                            .note("Rescans Library. Files stay on disk."),
+                    ])
+                    .at_bottom(),
+                ];
+                let pages = editorial(&t, &mut text, &sections, area, true, &mut |_, _, _| 0);
+                let budget_bottom = area.bottom() - if pages.len() > 1 { t.px(44.) } else { 0 };
+                let (visible, layout) = pages.last().unwrap();
+                let footer = layout.rows[*visible.last().unwrap()];
+                assert_eq!(footer.control.x, area.x);
+                assert!(footer.control.w < area.w);
+                assert!(footer.note.bottom() < footer.control.y);
+                assert_eq!(footer.control.bottom(), budget_bottom - t.px(12.));
+                for pair in visible.windows(2) {
+                    assert!(layout.rows[pair[0]].rect.bottom() <= layout.rows[pair[1]].rect.y);
+                }
+            }
+        }
     }
 
     #[test]

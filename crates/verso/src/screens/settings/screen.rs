@@ -410,16 +410,27 @@ impl<P: Page> Screen for SettingsPage<P> {
                 Kind::Choice { .. } => cx.section_label(&row.label, placed.label),
                 // On two lines when it needs them.
                 Kind::Switch { .. } if cx.text.width(&row.label, t.body) > placed.label.w as f32 => {
-                    cx.paragraph(&row.label, t.body, placed.label, HAlign::Left);
+                    cx.paragraph(
+                        &row.label,
+                        t.body.gray(if row.enabled { INK } else { INK2 }),
+                        placed.label,
+                        HAlign::Left,
+                    );
                 }
-                Kind::Switch { .. } => cx.line(&row.label, t.body, placed.label, HAlign::Left),
+                Kind::Switch { .. } => {
+                    cx.line(&row.label, t.body.gray(if row.enabled { INK } else { INK2 }), placed.label, HAlign::Left)
+                }
                 Kind::Button { .. } | Kind::Link { .. } | Kind::Picker { .. } | Kind::Note => {}
                 Kind::Custom => self.page.draw_custom(row.id, placed.control, cx),
             }
             match self.widgets.get(row.id) {
                 Some(Widget::Choice(s)) => s.draw(cx),
                 Some(Widget::Switch(toggle)) => {
-                    toggle.draw(cx);
+                    if self.page.id() == PageId::KeyboardLayouts {
+                        toggle.draw_disabled_ink(cx, INK2);
+                    } else {
+                        toggle.draw(cx);
+                    }
                     if self.header.is_some() {
                         cx.hline(
                             placed.control.bottom(),

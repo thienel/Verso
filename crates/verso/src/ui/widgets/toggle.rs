@@ -76,12 +76,17 @@ impl Toggle {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
+        self.draw_disabled_ink(cx, DISABLED_BORDER);
+    }
+
+    /// A host may mute a locked control using its own secondary text color.
+    pub fn draw_disabled_ink(&self, cx: &mut DrawCx, disabled: u8) {
         if !self.foundation {
             draw_pill(cx, self.rect, self.on, self.enabled);
             return;
         }
         let r = self.rect;
-        let ink = if self.enabled { INK } else { DISABLED_BORDER };
+        let ink = if self.enabled { INK } else { disabled };
         let radius = r.h as f32 / 2.0;
         if self.on {
             cx.canvas.fill_rounded_rect(r, radius, if self.enabled { INK_FILL } else { ink });

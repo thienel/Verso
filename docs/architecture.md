@@ -426,7 +426,10 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    or a turn/pause after 10 minutes; failures never block close. Consecutive
    `Presented` coalesces to the newest without crossing barriers/status changes.
    Bulk progress preview binds native identity/version/location, source/history
-   hashes, root/filter and reading revisions. Its job uses a non-Reader FIFO;
+   hashes, root/filter and reading revisions. Changed flowing locations remain
+   Need attention: the existing synchronous engine open paginates and its restore
+   includes compatibility recovery; syntax alone cannot authorize an offline write.
+   Its job uses a non-Reader FIFO;
    the owner rechecks receipts and active Reader claims before a per-book atomic
    commit, preserving status/opened/pins/statistics and unknown fields. Only
    acknowledged imports refresh derived progress. Retry always prepares anew.

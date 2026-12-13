@@ -18,6 +18,10 @@ pub(super) fn search_sections() -> Vec<Section> {
     Vec::new()
 }
 
+fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}
+
 enum Stage {
     Preparing,
     Preview(Preview),
@@ -85,9 +89,9 @@ impl Page for ProgressImportPage {
                     Row::text(
                         "scope",
                         format!(
-                            "Newer positions from local KOReader files.\n{} books checked in {} watched folders\n{roots}",
-                            preview.checked,
-                            preview.roots.len()
+                            "Newer positions from local KOReader files.\n{} checked in {}\n{roots}",
+                            counted(preview.checked, "book"),
+                            counted(preview.roots.len(), "watched folder")
                         ),
                     ),
                     Row::custom("ready", "Ready to import"),
@@ -104,7 +108,8 @@ impl Page for ProgressImportPage {
                     rows.push(Row::button("choose_folders", "Choose Library folders", ButtonKind::Secondary));
                 }
                 rows.push(
-                    Row::button("import", &format!("Import {} books", preview.ready()), ButtonKind::Primary)
+                    Row::button("import", &format!("Import {}", counted(preview.ready(), "book")), ButtonKind::Primary)
+                        .compact()
                         .enabled(preview.importable())
                         .note("Skipped progress is kept. No highlights or reading time are imported."),
                 );
@@ -132,9 +137,15 @@ impl Page for ProgressImportPage {
                     "result",
                     format!(
                         "{} imported · {} unchanged · {} skipped · {} failed",
-                        result.imported, result.unchanged, result.skipped, result.failed,
+                        counted(result.imported, "book"),
+                        counted(result.unchanged, "book"),
+                        counted(result.skipped, "book"),
+                        counted(result.failed, "book"),
                     ),
                 )];
+                for reason in result.attention.keys() {
+                    rows.push(Row::custom(reason.id(), reason.label()));
+                }
                 if result.cancelled {
                     rows.push(Row::text("cancelled", "Cancelled. Completed imports were kept."));
                 }
@@ -158,24 +169,36 @@ impl Page for ProgressImportPage {
         vec![Section::labelled("Review import", rows)]
     }
 
-    fn custom_height(&self, _id: RowId, _w: i32, t: &Theme, _text: &mut TextRenderer) -> i32 {
-        t.px(44.)
+    fn custom_height(&self, id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
+        let sections = self.sections();
+        let label = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id).map_or("", |r| r.label.as_str());
+        (text.measure(label, t.body, Some((w - t.px(40.)) as f32)).1.ceil() as i32 + t.px(16.)).max(t.px(44.))
     }
 
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
-        let Stage::Preview(preview) = &self.stage else { return };
-        let (label, count) = match id {
-            "ready" => ("Ready to import", preview.ready()),
-            "unchanged" => ("Unchanged", preview.unchanged),
-            _ => {
-                let Some((reason, count)) = preview.attention.iter().find(|(reason, _)| reason.id() == id) else {
-                    return;
-                };
-                (reason.label(), *count)
+        let (label, count) = if let Stage::Done(result) = &self.stage {
+            let Some((reason, count)) = result.attention.iter().find(|(reason, _)| reason.id() == id) else { return };
+            (reason.label(), *count)
+        } else {
+            let Stage::Preview(preview) = &self.stage else { return };
+            match id {
+                "ready" => ("Ready to import", preview.ready()),
+                "unchanged" => ("Unchanged", preview.unchanged),
+                _ => {
+                    let Some((reason, count)) = preview.attention.iter().find(|(reason, _)| reason.id() == id) else {
+                        return;
+                    };
+                    (reason.label(), *count)
+                }
             }
         };
         let t = cx.theme;
-        cx.line(label, t.body, Rect { w: rect.w - t.px(40.), ..rect }, HAlign::Left);
+        cx.paragraph(
+            label,
+            t.body,
+            Rect { y: rect.y + t.px(8.), w: rect.w - t.px(40.), h: rect.h - t.px(16.), ..rect },
+            HAlign::Left,
+        );
         cx.line(&count.to_string(), t.body.weight(Weight::SemiBold), rect, HAlign::Right);
         cx.hline(rect.bottom(), rect.x, rect.right(), t.hairline, DIVIDER);
     }
@@ -263,6 +286,18 @@ mod tests {
         screen::tests::{env, settle},
     };
     use crate::ui::theme::Theme;
+    #[test]
+    fn book_and_scope_counts_use_actual_singular_and_plural_forms() {
+        for (count, books, roots) in [
+            (0, "0 books", "0 watched folders"),
+            (1, "1 book", "1 watched folder"),
+            (2, "2 books", "2 watched folders"),
+        ] {
+            assert_eq!(counted(count, "book"), books);
+            assert_eq!(counted(count, "watched folder"), roots);
+        }
+    }
+
     #[test]
     fn startup_scan_is_reprepared_before_consent_without_losing_its_completion_wake() {
         let dir = tempfile::tempdir().unwrap();

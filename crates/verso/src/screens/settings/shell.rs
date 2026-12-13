@@ -107,12 +107,12 @@ impl Picker {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let preview = if self.fit_preview { t.px(90.) } else { 0 };
+        let row_h = if self.fit_preview { 80. } else { 44. };
         let note = self.selected.and_then(|i| self.variants.get(i)).or(self.note.as_ref());
         let width = if self.screen.w > self.screen.h { t.px(288.) } else { self.screen.w };
         let help = note
             .map_or(0, |n| cx.text.measure(n, t.small, Some((width - t.px(32.)) as f32)).1.ceil() as i32 + t.px(12.));
-        let height = t.px(51. + self.rows.len() as f32 * 44. + 12.) + help + preview;
+        let height = t.px(51. + self.rows.len() as f32 * row_h + 12.) + help;
         if let Some(sheet) =
             crate::ui::widgets::Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), true)
             && sheet.rect() != self.sheet.rect()
@@ -121,7 +121,10 @@ impl Picker {
         }
         let r = self.sheet.rect();
         for (i, b) in self.rows.iter_mut().enumerate() {
-            b.place(Rect::new(r.x + t.px(16.), r.y + t.px(51.) + i as i32 * t.px(44.), r.w - t.px(32.), t.px(44.)), t);
+            b.place(
+                Rect::new(r.x + t.px(16.), r.y + t.px(51.) + i as i32 * t.px(row_h), r.w - t.px(32.), t.px(row_h)),
+                t,
+            );
         }
         self.sheet.draw(cx);
         cx.line(
@@ -134,13 +137,30 @@ impl Picker {
             if self.selected == Some(i) {
                 cx.fill(b.rect(), crate::ui::theme::FILL);
             }
-            b.draw(cx);
-        }
-        if self.fit_preview {
-            super::sleep::draw_fit_preview(
-                cx,
-                Rect::new(r.x + t.px(16.), r.y + t.px(51. + self.rows.len() as f32 * 44.), r.w - t.px(32.), preview),
-            );
+            if self.fit_preview {
+                let at = b.rect();
+                let left = Rect::new(at.x + t.px(8.), at.y + t.px(16.), at.w - t.px(80.), t.px(23.));
+                cx.line(
+                    &b.label,
+                    t.body.weight(if self.selected == Some(i) { Weight::SemiBold } else { Weight::Regular }),
+                    left,
+                    HAlign::Left,
+                );
+                cx.line(
+                    if i == 0 { "Whole image" } else { "Centered crop" },
+                    t.small.gray(crate::ui::theme::INK2),
+                    Rect { y: left.bottom(), ..left },
+                    HAlign::Left,
+                );
+                super::sleep::draw_fit_preview(
+                    cx,
+                    Rect::new(at.right() - t.px(56.), at.y + t.px(10.), t.px(48.), t.px(60.)),
+                    i == 1,
+                );
+                cx.hline(at.bottom(), at.x, at.right(), t.hairline, crate::ui::theme::RULE);
+            } else {
+                b.draw(cx);
+            }
         }
         if let Some(note) = note {
             cx.paragraph(
@@ -148,7 +168,7 @@ impl Picker {
                 t.small.gray(crate::ui::theme::INK2),
                 Rect::new(
                     r.x + t.px(16.),
-                    r.y + t.px(51. + self.rows.len() as f32 * 44. + 6.) + preview,
+                    r.y + t.px(51. + self.rows.len() as f32 * row_h + 6.),
                     r.w - t.px(32.),
                     help,
                 ),
