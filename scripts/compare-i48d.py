@@ -5,7 +5,7 @@ import importlib.util
 spec=importlib.util.spec_from_file_location('i46_compare',Path(__file__).with_name('compare-i46.py'))
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 m.OUT=m.ROOT.parent/'Verso Reader Redesign/artifacts/i48d';m.OUT.mkdir(parents=True,exist_ok=True)
-n=Path('/private/tmp/verso-i48d');d=Path('/private/tmp/verso-i48d-design')
+n=Path('/private/tmp/verso-i48d');d=Path('/private/tmp/verso-i48d-design');f=Path('/private/tmp/verso-i48d-fixture')
 m.sheet('A-dictionary-sets.png','A. Dictionary sets, ordering and complete names',[
  ('72A / primary sets and independent resource inventory',d/'72A.png',n/'sets.png',360,480),
  ('72B / independent details, switch, Up and Down',d/'72B.png',n/'set-wide.png',480,360),
@@ -14,10 +14,10 @@ m.sheet('A-dictionary-sets.png','A. Dictionary sets, ordering and complete names
   'Whole-row pagination preserves type size and independent 44 px targets.'])
 m.sheet('B-resources-and-catalog.png','B. Resources, actual catalog and pack details',[
  ('Installed resources / separate inventory and actual locations',d/'72A.png',n/'installed.png',360,480),
- ('72C / signed loopback catalog from actual native pack metadata',d/'72C.png',n/'catalog.png',360,480),
- ('72D / actual metadata and effective language destination',d/'72D.png',n/'pack.png',360,480),
+ ('72C / verified signed fixture rendered by the native catalog owner',d/'72C.png',f/'catalog.png',360,480),
+ ('72D / verified fixture metadata and effective language destination',d/'72D.png',f/'pack.png',360,480),
  ('Shared placement choice / native Fixed default, existing Boolean',d/'placement-picker.png',n/'placement-picker.png',360,480)],
- ['Catalog signatures use a throwaway test key; no real online install is claimed.',
+ ['Runtime catalog/jobs remain gated; right catalog/pack images are verified native test-fixture renders.',
   'Unframed inventory/placement reuse shared controls; reference is family context.'])
 m.sheet('C-translation.png','C. Translation provider and credential presence',[
  ('73A / Google without saved key',d/'73A.png',n/'google-empty.png',360,480),

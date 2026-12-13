@@ -12,9 +12,9 @@ Exactly **166 canonical IDs** remain. D is **not owner-accepted**. C acceptance 
 recorded separately at native `27409fc4` / specifications `17a5921`.
 
 I4.9/I4.10 scheduling/security and full lifecycle integration remain deferred;
-existing safe dictionary jobs and compatible native handlers remain available.
-The fork’s existing `NETWORK_UPDATES=false` gate is unchanged, with truthful
-optional inventory/rollback availability. All I5 investigations and physical I6
+compatible native handlers and dictionary job machinery are retained.
+The fork’s existing `NETWORK_UPDATES=false` gate blocks release/module and
+dictionary catalog/pack operations; it stays unchanged and is disclosed truthfully. All I5 investigations and physical I6
 gates stay open, including legacy drawer I5.2.A and archive/backup security.
 No push, deployment or packaging. Stop for owner review.
 

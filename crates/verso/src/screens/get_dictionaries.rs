@@ -381,8 +381,13 @@ impl GetDictionaries {
         details.destination_name = if self.sets.is_empty() { "Checking…".into() } else { name };
         for (button, choice) in &mut details.buttons {
             if *choice == Choice::Install {
-                button.enabled = !self.sets.is_empty();
+                button.enabled = !self.sets.is_empty() && self.downloads.available();
+            } else if matches!(choice, Choice::Remove | Choice::Stop) {
+                button.enabled = self.downloads.available();
             }
+        }
+        if !self.downloads.available() {
+            details.notice = Some("Dictionary downloads are unavailable in this development build.".into());
         }
         details
     }
@@ -532,6 +537,9 @@ impl GetDictionaries {
 
     /// The line at the bottom: the catalog fetch, or what the page does.
     fn note_text(&self) -> String {
+        if !self.downloads.available() {
+            return "Dictionary downloads are unavailable in this development build.".into();
+        }
         let s = &self.status;
         match (&s.catalog, &s.catalog_error) {
             (None, _) if s.fetching => "Getting the list of dictionaries…".into(),
@@ -817,7 +825,7 @@ impl Screen for GetDictionaries {
                 {
                     for (button, choice) in &mut open.buttons {
                         if *choice == Choice::Install {
-                            button.enabled = true;
+                            button.enabled = self.downloads.available();
                         }
                     }
                     if open.review_destination(&self.sets) {
@@ -837,7 +845,7 @@ impl Screen for GetDictionaries {
                 open.destination_name = name;
                 for (button, choice) in &mut open.buttons {
                     if *choice == Choice::Install {
-                        button.enabled = true;
+                        button.enabled = self.downloads.available();
                     }
                 }
             }
@@ -857,7 +865,7 @@ impl Screen for GetDictionaries {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let r = shell::rect_json;
-        serde_json::json!({"screen":"Get dictionaries","query":self.query,"cached":self.status.catalog.is_some(),"fresh":self.status.fresh,"fetching":self.status.fetching,"note":self.note_text(),"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"search":r(self.field.rect()),"rows":self.list.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"status":self.list.rows[i].value,"rect":r(rect)})).collect::<Vec<_>>(),"details":self.sheet.as_ref().map(|s|serde_json::json!({"pack":s.pack.id,"destination":s.destination_name,"destination_rect":r(s.destination_rect),"notice":s.notice,"page":s.pager.page+1,"pages":s.pager.pages,"fit_error":s.fit_error,"rows":s.rows.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":s.rows.rows[i].label,"sub":s.rows.rows[i].sub,"rect":r(rect)})).collect::<Vec<_>>(),"buttons":s.buttons.iter().map(|(b,_)|serde_json::json!({"label":b.label,"enabled":b.enabled,"rect":r(b.rect())})).collect::<Vec<_>>()}))})
+        serde_json::json!({"screen":"Get dictionaries","service_available":self.downloads.available(),"query":self.query,"cached":self.status.catalog.is_some(),"fresh":self.status.fresh,"fetching":self.status.fetching,"note":self.note_text(),"page":self.pager.page+1,"pages":self.pager.pages,"fit_error":self.fit_error,"search":r(self.field.rect()),"rows":self.list.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":self.list.rows[i].label,"status":self.list.rows[i].value,"rect":r(rect)})).collect::<Vec<_>>(),"details":self.sheet.as_ref().map(|s|serde_json::json!({"pack":s.pack.id,"destination":s.destination_name,"destination_rect":r(s.destination_rect),"notice":s.notice,"page":s.pager.page+1,"pages":s.pager.pages,"fit_error":s.fit_error,"rows":s.rows.visible().map(|(i,rect)|serde_json::json!({"index":i,"label":s.rows.rows[i].label,"sub":s.rows.rows[i].sub,"rect":r(rect)})).collect::<Vec<_>>(),"buttons":s.buttons.iter().map(|(b,_)|serde_json::json!({"label":b.label,"enabled":b.enabled,"rect":r(b.rect())})).collect::<Vec<_>>()}))})
     }
     /// Scripted screenshots wait for the catalog, the books' languages and
     /// the list to follow what's typed.
@@ -907,6 +915,13 @@ pub struct PackSheet {
     restore_first: Option<usize>,
 }
 impl PackSheet {
+    fn metadata_styles(index: usize, t: &Theme) -> (crate::gfx::TextStyle, crate::gfx::TextStyle) {
+        if index == 0 {
+            (t.body.size(t.px_f32(17.)).weight(crate::gfx::Weight::SemiBold), t.body)
+        } else {
+            (t.body, t.small)
+        }
+    }
     fn new(base: &Theme, screen: Rect, pack: Pack, state: RowState, failure: Option<String>, too_new: bool) -> Self {
         let t = shell::theme(base, screen);
         let mut message = String::new();
@@ -1024,15 +1039,20 @@ impl PackSheet {
             Row::new("Download").sub(file_size(self.pack.download)),
             Row::new("Installed size").sub(file_size(self.pack.unpacked)),
             Row::new("License & source").sub(&self.pack.licence).chevron(),
+            Row::new("Version").sub(&self.pack.version),
+            Row::new("Compatibility").sub(format!("Requires Verso {} or newer", self.pack.min_app)),
         ];
         let heights: Vec<_> = self
             .rows
             .rows
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(index, row)| {
                 let width = area.w - t.px(24.);
-                let label = text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
-                let sub = row.sub.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
+                let (label_style, sub_style) = Self::metadata_styles(index, t);
+                let label = text.measure(&row.label, label_style, Some(width as f32)).1.ceil() as i32;
+                let sub =
+                    row.sub.as_ref().map_or(0, |s| text.measure(s, sub_style, Some(width as f32)).1.ceil() as i32);
                 (label + sub + t.px(16.)).max(t.px(44.))
             })
             .collect();
@@ -1055,12 +1075,13 @@ impl PackSheet {
             for (i, r) in self.rows.visible() {
                 let row = &self.rows.rows[i];
                 let w = r.w - t.px(24.);
-                let h = cx.text.measure(&row.label, t.body, Some(w as f32)).1.ceil() as i32;
-                cx.paragraph(&row.label, t.body, Rect::new(r.x, r.y + t.px(8.), w, h), HAlign::Left);
+                let (label_style, sub_style) = Self::metadata_styles(i, t);
+                let h = cx.text.measure(&row.label, label_style, Some(w as f32)).1.ceil() as i32;
+                cx.paragraph(&row.label, label_style, Rect::new(r.x, r.y + t.px(8.), w, h), HAlign::Left);
                 if let Some(sub) = &row.sub {
                     cx.paragraph(
                         sub,
-                        t.small.gray(INK2),
+                        sub_style.gray(INK2),
                         Rect::new(r.x, r.y + t.px(8.) + h, w, r.h - h - t.px(8.)),
                         HAlign::Left,
                     );
@@ -1179,8 +1200,10 @@ pub(super) fn fit_samples(
             for (i, r) in details.rows.visible() {
                 let row = &details.rows.rows[i];
                 let width = r.w - t.px(24.);
-                let label = text.measure(&row.label, t.body, Some(width as f32)).1.ceil() as i32;
-                let sub = row.sub.as_ref().map_or(0, |s| text.measure(s, t.small, Some(width as f32)).1.ceil() as i32);
+                let (label_style, sub_style) = PackSheet::metadata_styles(i, &t);
+                let label = text.measure(&row.label, label_style, Some(width as f32)).1.ceil() as i32;
+                let sub =
+                    row.sub.as_ref().map_or(0, |s| text.measure(s, sub_style, Some(width as f32)).1.ceil() as i32);
                 parts = parts.body(Rect::new(r.x, r.y + t.px(8.), width, r.h - t.px(16.)), label + sub);
             }
             samples.push(parts);

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """I4.8.D isolated production owners and structured receipts.
-Synthetic credentials and disposable StarDict files only. Catalog tests use the
-real pack metadata signed with a throwaway key at a deterministic loopback boundary;
-archive integrity refusal is expected, never a successful online installation.
+Synthetic credentials and disposable StarDict files only. Production catalog checks preserve the development fork guard; signed native
+fixture renders and deterministic worker boundaries are recorded separately.
+No successful real online installation is claimed.
 """
 from pathlib import Path
 import hashlib, json, shutil, subprocess
@@ -14,7 +14,7 @@ BASE=sim.state(OUT/'base',LIB,{'drawer_tiles':['dark_mode','orientation','connec
 for name in NAMES:sim.dictionary(BASE,name,[('leviathan','An immense sea creature.'),('word','A complete original dictionary definition. '*50)])
 prefs=[{'id':n+'/test.ifo','disabled':False}for n in NAMES]
 (BASE/'dictionaries.json').write_text(json.dumps({'future':{'kept':37},'sets':[{'id':'default','name':'Default','languages':[],'dictionaries':prefs},{'id':'english','name':'English','languages':['en'],'dictionaries':[{**p,'disabled':i==2}for i,p in enumerate(prefs)]}]}))
-REPORT={'batch':'I4.8.D','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'boundary':'Local production owners; synthetic credentials/disposable files; deterministic signed loopback catalog, no real online/device acceptance.','cases':[]}
+REPORT={'batch':'I4.8.D','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'boundary':'Local production owners; synthetic credentials/disposable files; configured development catalog guard; signed test fixtures separately, no real online/device acceptance.','cases':[]}
 KEEP={'sets','set-wide','set-long','installed','catalog','pack','placement-picker','google-empty','deepl-saved','system','updates','downloads','save-failure'}
 def clone(name,settings=None):
  p=OUT/('state-'+name);shutil.copytree(BASE,p)
@@ -89,16 +89,9 @@ st=clone('report');support=run('report-owner',state=st,screen='settings/help')
 run('report-created',tap(row(support,'report')),st,'settings/help')
 reports=list((st/'device/verso-redesign/reports').glob('report-*.txt'))
 assert reports and all(p.is_file()for p in reports)
-# Actual signed pack inventory through deterministic native catalog boundary.
-folder=OUT/'catalog-boundary';folder.mkdir()
-# Existing native fixture: three built packs, valid catalog signature, throwaway
-# public key whose secret was deleted. No signing tool or trust bypass required.
-for file in ['catalog.json','catalog.json.minisig','catalog.pub']:
- shutil.copy2(sim.ROOT/'crates/verso-update/testdata'/file,folder/file)
-catalog=json.loads((folder/'catalog.json').read_text());key=folder/'catalog.pub';url=sim.serve_dictionaries(folder,catalog)
-env={'VERSO_DICTIONARY_URL':url,'VERSO_DICTIONARY_KEY':str(key),'TMPDIR':'/private/tmp'}
-st=clone('catalog');cat_steps=tap(row(category,'get_dictionaries'));c=run('catalog',cat_steps,st,env=env);assert c['cached'] and c['fresh'] and c['rows'] and not c['fit_error']
-packrow=next(x for x in c['rows']if any(p['name']==x['label']for p in catalog['packs']))
-pk=run('pack',cat_steps+tap(packrow['rect']),st,env=env);assert pk['details'] and pk['details']['destination'] in ['English','Default']
-assert not pk['details']['fit_error']
+# Preserve the incumbent production fork guard, including URL overrides.
+# Signed fixture UI/worker tests are separate evidence; no runtime bypass.
+st=clone('catalog');cat_steps=tap(row(category,'get_dictionaries'))
+c=run('catalog-gated',cat_steps,st,env={'VERSO_DICTIONARY_URL':'http://127.0.0.1:1/catalog.json'})
+assert not c['service_available'] and not c['cached'] and not c['rows'] and 'development' in c['note']
 REPORT['passed']=len(REPORT['cases']);(OUT/'verification.json').write_text(json.dumps(REPORT,indent=2));print(f"PASS: {REPORT['passed']} native scenarios; SHA256 {REPORT['binary_sha256']}")

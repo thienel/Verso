@@ -194,3 +194,107 @@ fn pack_details_preserve_compatibility_refusals_and_phase_dependent_stop() {
         assert!(details.buttons.iter().any(|(_, choice)| *choice == Choice::Close));
     }
 }
+
+/// Verified fixture rendering exercises the production screen without enabling its service gate.
+/// These are catalog metadata renders, not online fetch/install or physical-device acceptance.
+#[cfg(feature = "desktop")]
+#[test]
+fn signed_catalog_fixture_renders_native_catalog_and_pack_with_truthful_service_gate() {
+    use crate::dictionary::sets::Edit;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer, save_gray_png};
+    use std::time::{Duration, Instant};
+    let bytes = include_bytes!("../../../../verso-update/testdata/catalog.json");
+    let signature = include_str!("../../../../verso-update/testdata/catalog.json.minisig");
+    let key = include_str!("../../../../verso-update/testdata/catalog.pub");
+    let verified =
+        verso_update::verify_catalog(bytes, signature, &[key]).expect("fixture signature and catalog validation");
+    assert_eq!(verified.packs.len(), 3);
+    let mut tampered = bytes.to_vec();
+    tampered[0] = b'[';
+    assert!(verso_update::verify_catalog(&tampered, signature, &[key]).is_err());
+    // The exact native build gate remains disabled, including URL/key overrides.
+    const { assert!(!verso_update::identity::NETWORK_UPDATES, "this fixture must not start production network jobs") };
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::at(root.path().to_path_buf());
+    store.save_dictionary_folders(&[]).unwrap();
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 720, 960);
+    let mut page = GetDictionaries::new(&t, screen, store, Waker::new(|| {}));
+    assert!(!page.downloads.available());
+    assert!(page.note_text().contains("unavailable in this development build"));
+    assert!(!page.note_text().contains("ready at once"));
+    assert!(page.downloads.status().catalog.is_none() && page.downloads.status().queued.is_empty());
+    page.worker.edit(Edit::Create { id: "english".into(), name: "English".into() });
+    page.worker.edit(Edit::Languages { set: "english".into(), languages: vec!["en".into()] });
+    page.worker.flush().unwrap();
+    page.request = page.worker.catalog(false);
+    fn with_event<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
+        f(&mut EventCx {
+            theme: t,
+            screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut vec![],
+            needs_redraw: &mut false,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+        })
+    }
+    let due = Instant::now() + Duration::from_secs(5);
+    while page.sets.iter().all(|s| s.id != "english") || page.counting.is_some() {
+        with_event(&t, screen, |cx| page.on_background(cx));
+        assert!(Instant::now() < due, "native preference/catalog context timed out");
+        std::thread::yield_now();
+    }
+    // Test-only state injection after signature verification; no production bypass or service mutation.
+    page.status.catalog = Some(Arc::new(verified.clone()));
+    page.packs = packs(&page.status);
+    page.items = arrange(&page.packs, &page.book_languages, &page.query);
+    page.place(&t);
+    let mut text = TextRenderer::new();
+    let mut icons = IconRenderer::default();
+    let mut catalog_canvas = Canvas::new(screen.w as u32, screen.h as u32);
+    page.draw(&mut DrawCx::new(&mut catalog_canvas, &mut text, &mut icons, &t, &mut vec![]));
+    assert!(!page.fit_error);
+    assert_eq!(page.list.rows.len(), 3);
+    assert!(verified.packs.iter().all(|p| page.list.rows.iter().any(|r| r.label == p.name)));
+    let catalog_state = page.capture_state();
+    assert_eq!(catalog_state["service_available"], false);
+    let chosen = verified.pack("en-wordnet").unwrap();
+    let index = page.items.iter().position(|item| matches!(item,Item::Pack(i)if page.packs[*i].id==chosen.id)).unwrap();
+    let target = page.list.visible().find(|(i, _)| *i == index).unwrap().1.center();
+    with_event(&t, screen, |cx| page.on_gesture(Gesture::Down(target), cx));
+    // A production presentation between Down/Tap preserves the actual catalog row owner.
+    page.draw(&mut DrawCx::new(&mut catalog_canvas, &mut text, &mut icons, &t, &mut vec![]));
+    with_event(&t, screen, |cx| page.on_gesture(Gesture::Tap(target), cx));
+    let mut pack_canvas = Canvas::new(screen.w as u32, screen.h as u32);
+    page.draw(&mut DrawCx::new(&mut pack_canvas, &mut text, &mut icons, &t, &mut vec![]));
+    let details = page.sheet.as_ref().unwrap();
+    assert!(!details.fit_error);
+    assert_eq!(details.pack, *chosen);
+    assert_eq!(details.destination_name, "English");
+    assert!(details.message.contains(&chosen.description));
+    assert!(details.credits.contains(&chosen.source_url));
+    assert!(details.rows.rows.iter().any(|row| row.label == "Version" && row.sub.as_deref() == Some(&chosen.version)));
+    assert!(details.rows.rows.iter().any(|row| row.label == "Compatibility"
+        && row.sub.as_ref().is_some_and(|text| text.contains(&chosen.min_app.to_string()))));
+    assert!(
+        details
+            .buttons
+            .iter()
+            .filter(|(_, choice)| matches!(choice, Choice::Install | Choice::Remove | Choice::Stop))
+            .all(|(b, _)| !b.enabled)
+    );
+    assert!(page.downloads.status().queued.is_empty() && page.downloads.status().installed.packs.is_empty());
+    if let Some(output) = std::env::var_os("VERSO_I48D_EVIDENCE") {
+        let output = std::path::PathBuf::from(output);
+        std::fs::create_dir_all(&output).unwrap();
+        save_gray_png(&output.join("catalog.png"), screen.w as u32, screen.h as u32, catalog_canvas.gray_data())
+            .unwrap();
+        save_gray_png(&output.join("pack.png"), screen.w as u32, screen.h as u32, pack_canvas.gray_data()).unwrap();
+        let receipt = serde_json::json!({"evidence_kind":"signature-verified native fixture render","catalog_source":"crates/verso-update/testdata/catalog.json","catalog_sha256":verso_update::sha256_hex(bytes),"signature_verified":true,"native_service_available":page.downloads.available(),"fixture_pack_count":verified.packs.len(),"queued_jobs":0,"installs_performed":0,"online_acceptance":false,"physical_acceptance":false,"catalog":catalog_state,"pack":page.capture_state()});
+        std::fs::write(output.join("verified-catalog-receipt.json"), serde_json::to_vec_pretty(&receipt).unwrap())
+            .unwrap();
+    }
+}

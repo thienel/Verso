@@ -584,6 +584,12 @@ impl Downloads {
         self.state.lock_unpoisoned()
     }
 
+    /// Whether this build's incumbent catalog and pack-job boundary is available.
+    /// URL/key overrides never bypass the native derivative-build capability gate.
+    pub fn available(&self) -> bool {
+        self.source.enabled
+    }
+
     pub fn status(&self) -> Status {
         self.lock().status.clone()
     }
