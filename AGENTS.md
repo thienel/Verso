@@ -11,6 +11,24 @@ Transfer even in Developer mode; report success requires an actual local file.
 Exactly **166 canonical IDs** remain. D is **not owner-accepted**. C acceptance is
 recorded separately at native `27409fc4` / specifications `17a5921`.
 
+Final application **`79b07d6e`** (`79b07d6eab11a08ba60188a058a7c3ebee92269a`):
+**1,887 workspace tests pass / zero failures / six existing ignored** with
+`TMPDIR=/private/tmp` and default concurrency. Strict Clippy, fmt/diff and native
+desktop build pass; 35 final-binary scenarios pass. Binary SHA-256:
+`2844316a79e0d4a7f77513611a0ea03742f515478c3b1671294f16a1b8450769`.
+The earlier `29a6f1d2` full run reproduced the existing Finished worker timeout
+(1,886 pass / one failure / six ignored); an isolated pass and final workspace
+pass do not resolve I5. No timeout or assertion was weakened.
+
+Frozen design typecheck/build, shared pagination and canonical checks pass:
+exactly 166 IDs. Exactly four sheets and structured receipts distinguish
+final-binary evidence from two signature-verified catalog/pack fixture renders,
+with zero fixture jobs/installs and no real online or physical-device acceptance.
+See the [authoritative D execution record](<../Verso Reader Redesign/specs/native-implementation-plan.md#i48d--dictionaries--system-preferences>)
+for defaults, native owners, agent contributions, checkpoints, security limits
+and all four sheets. This handoff changes documentation only; the binary stays
+pinned to the final application above.
+
 I4.9/I4.10 scheduling/security and full lifecycle integration remain deferred;
 compatible native handlers and dictionary job machinery are retained.
 The fork’s existing `NETWORK_UPDATES=false` gate blocks release/module and
