@@ -13,7 +13,7 @@ NAMES=['Webster’s Unabridged Dictionary of the English Language','The Century 
 BASE=sim.state(OUT/'base',LIB,{'drawer_tiles':['dark_mode','orientation','connections','refresh'],'auto_rotate':'all','koreader_progress':False,'translate_language':'de'})
 for name in NAMES:sim.dictionary(BASE,name,[('leviathan','An immense sea creature.'),('word','A complete original dictionary definition. '*50)])
 prefs=[{'id':n+'/test.ifo','disabled':False}for n in NAMES]
-(BASE/'dictionaries.json').write_text(json.dumps({'future':{'kept':37},'sets':[{'id':'default','name':'Default','languages':[],'dictionaries':prefs},{'id':'english','name':'English','languages':['en'],'dictionaries':[{**p,'disabled':i==2}for i,p in enumerate(prefs)]},{'id':'other','name':'Other','languages':['de','fr'],'dictionaries':[{**p,'disabled':True}for p in prefs]}]}))
+(BASE/'dictionaries.json').write_text(json.dumps({'future':{'kept':37},'sets':[{'id':'default','name':'Default','languages':[],'dictionaries':prefs},{'id':'english','name':'English','languages':['en'],'dictionaries':[{**p,'disabled':i==2}for i,p in enumerate(prefs)]}]}))
 REPORT={'batch':'I4.8.D','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'boundary':'Local production owners; synthetic credentials/disposable files; deterministic signed loopback catalog, no real online/device acceptance.','cases':[]}
 KEEP={'sets','set-wide','set-long','installed','catalog','pack','placement-picker','google-empty','deepl-saved','system','updates','downloads','save-failure'}
 def clone(name,settings=None):
@@ -36,14 +36,14 @@ def raw(p,file='settings.json'):return json.loads((p/file).read_text())
 category=run('category');assert all(any(x['id']==id for x in category['rows'])for id in ['dictionaries','get_dictionaries','word_forms','lookup_position','translate'])
 OPEN=tap(row(category,'dictionaries'));root=run('sets',OPEN);assert root['view']=='sets' and not root['pending']
 custom=OPEN+tap(row(root,'English'));s=run('set-long',custom);assert s['view']=='set' and s['entries'] and not s['fit_error']
-assert all(e['rect'][3]>=264 and e['toggle'][2:] == [132,132]for e in s['entries'])
+assert all(e['rect']['h']>=264 and e['toggle']['w']==132 and e['toggle']['h']==132 for e in s['entries'])
 # Full measured dictionary rows paginate intact; independent controls persist.
 st=clone('flags');r=run('flags',custom+tap(s['entries'][0]['toggle']),st)
 assert raw(st,'dictionaries.json')['sets'][1]['dictionaries'][1]['id']==prefs[0]['id']
 assert raw(st,'dictionaries.json')['sets'][0]['dictionaries']==prefs
 assert raw(st,'dictionaries.json')['future']=={'kept':37}
 st=clone('landscape',{'orientation':'landscape'});widecat=run('wide-category',state=st);wideopen=tap(row(widecat,'dictionaries'));wr=run('wide-root',wideopen,st);wsteps=wideopen+tap(row(wr,'English'));ws=run('set-wide',wsteps,st);assert not ws['fit_error']
-assert all(e['rect'][3]>=168 and e['toggle'][2:]==[132,132] for e in ws['entries'])
+assert all(e['rect']['h']>=168 and e['toggle']['w']==132 and e['toggle']['h']==132 for e in ws['entries'])
 rot=run('set-rotation',custom+['--turn','landscape'],clone('rotate'),device='oasis3');assert rot['view']=='set' and not rot['fit_error']
 # Default restriction is expressed by actual actions, with no language/delete control.
 d=run('default',OPEN+tap(row(root,'Default')));assert [x['label']for x in d['toolbar']]==['Rename']
@@ -59,6 +59,7 @@ run('placement-save',tap(row(p,'lookup_position'))+tap(pp['picker']['options'][0
 for provider,key,name in [('google',None,'google-empty'),('google','synthetic-saved:fx','google-retained'),('deepl',None,'deepl-empty'),('deepl','synthetic-saved:fx','deepl-saved')]:
  st=clone(name,{'translate_provider':provider,'deepl_api_key':key,'orientation':'landscape'if name=='deepl-saved'else'portrait'})
  r=run(name,state=st,screen='settings/translate');assert r['overlay']['provider']==provider and r['overlay']['has_key']==bool(key)
+ if name=='deepl-saved':assert r['pages']==1 and any(x['id']=='key_status'for x in r['rows'])
  assert 'synthetic'not in json.dumps(r) and 'saved:fx'not in json.dumps(r)
 # Durable preference failure uses actual atomic obstruction, preserving prior values.
 st=clone('failure');p=run('failure-page',state=st,screen='settings/dictionaries');before=(st/'settings.json').read_bytes();marker=OUT/'obstruct'
@@ -89,10 +90,15 @@ run('report-created',tap(row(support,'report')),st,'settings/help')
 reports=list((st/'device/verso-redesign/reports').glob('report-*.txt'))
 assert reports and all(p.is_file()for p in reports)
 # Actual signed pack inventory through deterministic native catalog boundary.
-folder=OUT/'catalog-boundary';catalog,key=sim.dictionary_catalog(folder);url=sim.serve_dictionaries(folder,catalog)
+folder=OUT/'catalog-boundary';folder.mkdir()
+# Existing native fixture: three built packs, valid catalog signature, throwaway
+# public key whose secret was deleted. No signing tool or trust bypass required.
+for file in ['catalog.json','catalog.json.minisig','catalog.pub']:
+ shutil.copy2(sim.ROOT/'crates/verso-update/testdata'/file,folder/file)
+catalog=json.loads((folder/'catalog.json').read_text());key=folder/'catalog.pub';url=sim.serve_dictionaries(folder,catalog)
 env={'VERSO_DICTIONARY_URL':url,'VERSO_DICTIONARY_KEY':str(key),'TMPDIR':'/private/tmp'}
 st=clone('catalog');cat_steps=tap(row(category,'get_dictionaries'));c=run('catalog',cat_steps,st,env=env);assert c['cached'] and c['fresh'] and c['rows'] and not c['fit_error']
-packrow=next(x for x in c['rows']if x['status']is not None or 'Wiktionary'in x['label']or 'WordNet'in x['label'])
+packrow=next(x for x in c['rows']if any(p['name']==x['label']for p in catalog['packs']))
 pk=run('pack',cat_steps+tap(packrow['rect']),st,env=env);assert pk['details'] and pk['details']['destination'] in ['English','Default']
 assert not pk['details']['fit_error']
 REPORT['passed']=len(REPORT['cases']);(OUT/'verification.json').write_text(json.dumps(REPORT,indent=2));print(f"PASS: {REPORT['passed']} native scenarios; SHA256 {REPORT['binary_sha256']}")

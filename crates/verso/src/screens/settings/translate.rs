@@ -80,12 +80,34 @@ pub(super) struct TranslatePage {
     draft_revision: u64,
     removal: Option<Removal>,
     pending: Option<Pending>,
+    key_action: Button,
+    remove_action: Button,
 }
 impl TranslatePage {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let panel =
             InputPanel::new(t, screen, &store.settings().keyboard_layouts, "DeepL API key", "Enter key").sensitive();
-        Self { store, waker, panel, draft_revision: 0, removal: None, pending: None }
+        Self {
+            store,
+            waker,
+            panel,
+            draft_revision: 0,
+            removal: None,
+            pending: None,
+            key_action: Button::control("Add key", ButtonKind::Secondary),
+            remove_action: Button::control("Remove key", ButtonKind::Secondary),
+        }
+    }
+    /// The approved key actions share one row but retain disjoint 44px targets.
+    fn place_key_actions(&mut self, rect: Rect, t: &Theme) {
+        let saved = self.store.settings().deepl_api_key.is_some();
+        let gap = t.px(8.);
+        let width = if saved { (rect.w - gap) / 2 } else { rect.w };
+        self.key_action.label = if saved { "Replace key" } else { "Add key" }.into();
+        self.key_action.enabled = self.pending.is_none();
+        self.remove_action.enabled = self.pending.is_none();
+        self.key_action.place(Rect { w: width, ..rect }, t);
+        self.remove_action.place(Rect::new(rect.right() - width, rect.y, width, rect.h), t);
     }
     fn commit(
         &mut self,
@@ -166,7 +188,7 @@ impl Page for TranslatePage {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let s = self.store.settings();
-        serde_json::json!({"provider":s.translate_provider,"has_key":s.deepl_api_key.is_some(),"tier":s.deepl_api_key.as_deref().map(deepl_tier).map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some()})
+        serde_json::json!({"provider":s.translate_provider,"has_key":s.deepl_api_key.is_some(),"tier":s.deepl_api_key.as_deref().map(deepl_tier).map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some(),"key_action":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.rect())),"remove_action":(s.translate_provider==TranslateProvider::DeepL && s.deepl_api_key.is_some()).then(||super::shell::rect_json(self.remove_action.rect()))})
     }
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
@@ -196,25 +218,16 @@ impl Page for TranslatePage {
             let mut rows = vec![Row::custom("key_status", "").current_value(status)];
             if deepl {
                 rows.push(
-                    Row::button(
-                        "deepl_key",
-                        if key.is_some() { "Replace key" } else { "Add key" },
-                        ButtonKind::Secondary,
-                    )
-                    .search("DeepL API key")
-                    .keywords(&["token", "add", "replace"])
-                    .enabled(can),
+                    Row::custom("deepl_key", "DeepL API key")
+                        .search("DeepL API key")
+                        .keywords(&["token", "add", "replace", "remove", "remove key"])
+                        .enabled(can),
                 );
-            }
-            if key.is_some() {
+            } else if key.is_some() {
                 rows.push(Row::button("remove_key", "Remove key", ButtonKind::Secondary).enabled(can));
             }
             if deepl {
-                rows.push(
-                    Row::button("transfer", "Set key via Wi-Fi transfer", ButtonKind::Secondary)
-                        .enabled(can)
-                        .keywords(&["paste", "key"]),
-                );
+                rows.push(Row::link("transfer", "Set key via Wi-Fi transfer").enabled(can).keywords(&["paste", "key"]));
             }
             sections.push(Section::labelled("DeepL", rows));
         }
@@ -256,6 +269,14 @@ impl Page for TranslatePage {
         t.px(44.)
     }
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
+        if id == "deepl_key" {
+            self.place_key_actions(rect, cx.theme);
+            self.key_action.draw(cx);
+            if self.store.settings().deepl_api_key.is_some() {
+                self.remove_action.draw(cx);
+            }
+            return;
+        }
         if id != "key_status" {
             return;
         }
@@ -266,6 +287,24 @@ impl Page for TranslatePage {
             .map_or_else(|| "Not added".into(), |key| format!("Saved · {}", deepl_tier(key).label()));
         cx.line("API key", cx.theme.body, rect, HAlign::Left);
         cx.line(&value, cx.theme.body.gray(INK2), rect, HAlign::Right);
+    }
+    fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
+        if id != "deepl_key" || self.pending.is_some() {
+            return Action::None;
+        }
+        self.place_key_actions(rect, cx.theme);
+        let key = self.key_action.on_gesture(g);
+        let remove = self.store.settings().deepl_api_key.is_some() && self.remove_action.on_gesture(g);
+        if key {
+            self.on_row("deepl_key", RowEvent::Tap, cx)
+        } else if remove {
+            self.on_row("remove_key", RowEvent::Tap, cx)
+        } else {
+            Action::None
+        }
+    }
+    fn custom_pressed(&self) -> u32 {
+        u32::from(self.key_action.is_pressed()) | u32::from(self.remove_action.is_pressed()) << 1
     }
     fn has_overlay(&self) -> bool {
         self.panel.open || self.removal.is_some()
@@ -367,6 +406,61 @@ mod tests {
         }
         panic!("writer did not acknowledge");
     }
+    #[test]
+    fn saved_deepl_actions_share_the_first_landscape_page_with_provider_and_status() {
+        use super::super::screen::tests::{draw, tap};
+        for r in [Rect::new(0, 0, 480, 360), Rect::new(0, 0, 1448, 1072)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("data"));
+            store
+                .update_settings(|s| {
+                    s.translate_provider = TranslateProvider::DeepL;
+                    s.deepl_api_key = Some("synthetic-layout:fx".into());
+                })
+                .unwrap();
+            let base = Theme::for_dpi(300);
+            let t = super::super::shell::theme(&base, r);
+            let mut page =
+                SettingsPage::new(&base, r, store.clone(), TranslatePage::new(&t, r, store.clone(), Waker::new(|| {})));
+            draw(&mut page, &base, r);
+            let controls = ["provider", "key_status", "deepl_key", "transfer"].map(|id| page.control(id));
+            for control in controls {
+                assert!(
+                    control.y >= t.px(44.) && control.bottom() <= r.bottom(),
+                    "the complete saved-key page stays visible"
+                );
+            }
+            let replace = page.page.key_action.rect();
+            let remove = page.page.remove_action.rect();
+            assert_eq!(replace.y, remove.y);
+            assert_eq!(replace.h, t.px(44.));
+            assert_eq!(remove.h, t.px(44.));
+            assert!(replace.right() < remove.x, "independent targets have a safe gap");
+            let mut text = TextRenderer::new();
+            for action in [&page.page.key_action, &page.page.remove_action] {
+                assert!(
+                    text.width(&action.label, t.text(crate::ui::theme::TypeRole::Label))
+                        <= (action.rect().w - t.px(16.)) as f32,
+                    "native labels fit without shrinking"
+                );
+            }
+            #[cfg(feature = "desktop")]
+            {
+                let capture = page.capture_state();
+                assert_eq!(capture["page"], 1);
+                assert_eq!(capture["pages"], 1);
+                assert!(!capture.to_string().contains("synthetic-layout"));
+            }
+            // Each independent action reaches the existing transactional owner.
+            tap(&mut page, &base, r, replace);
+            assert!(page.page.panel.open && page.page.panel.field.value().is_empty());
+            page.page.panel.close();
+            tap(&mut page, &base, r, remove);
+            assert!(page.page.removal.is_some());
+            assert_eq!(store.settings().deepl_api_key.as_deref(), Some("synthetic-layout:fx"));
+        }
+    }
+
     #[test]
     fn provider_and_key_transactions_preserve_retention_and_sensitive_drafts() {
         let dir = tempfile::tempdir().unwrap();
