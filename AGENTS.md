@@ -1,3 +1,17 @@
+## I4.8.C local owner acceptance — 13 December 2026
+
+Owner “Implement I4.8.D — Dictionaries & System Preferences” accepts native
+application **`fddf9a67`**, native handoff **`652b95e0`**, specifications/evidence
+**`9743e85`** and approved orientation amendment **`2874390`**, with exactly
+**166 canonical IDs**. This separate acceptance supersedes earlier C
+review-pending statements; historical evidence retains its original scope.
+I4.8.D is authorized and is **not owner-accepted**. I4.9/I4.10 service work and
+all physical I6 gates remain deferred. Preserve I5 Reader grayscale, Finished
+worker timeout, asynchronous position waker, intermittent Library rebuild,
+indeterminate post-rename fsync, incompatible legacy drawer reconciliation
+(I5.2.A) and archive/backup security investigations. No push, deployment or
+packaging. Stop for owner review after D.
+
 ## I4.8.C final combined refinement — owner review pending
 
 C-R01–C-R06 implement approved canonical amendment `2874390` at native
