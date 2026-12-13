@@ -19,7 +19,7 @@ m.sheet('B-adaptive-capacity.png','B. Visibility, capability exceptions and full
   'Native 16-level grays and INK_FILL are retained; service fixtures do not certify hardware success.'])
 m.sheet('C-child-panels.png','C. Connections and Orientation children',[
  ('Connections / confirmed native state, truthful I4.9 Wi-Fi boundary',d/'66A.png',n/'connections.png',360,480),
- ('Orientation / four independent manual targets and conditional Auto-rotate',d/'orientation.png',n/'orientation.png',360,480)],
+ ('Orientation / three relative Aa previews and conditional Auto-rotate',d/'orientation.png',n/'orientation.png',360,480)],
  ['Both children use top/right anchoring and consumed one-level dismissal; landscape receipts verify 288 px.',
   'Connections rows grow for real unavailable reasons/endpoints; fixtures do not establish service success.'])
 m.sheet('D-widget-editor.png','D. Selected, Available, pagination and persistence recovery',[

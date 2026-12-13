@@ -1,3 +1,20 @@
+## I4.8.C final combined refinement — owner review pending
+
+C-R01–C-R06 implement approved canonical amendment `2874390` at native
+`2b8342c1` / final application `fddf9a67`. Final workspace 1,869 pass, zero
+failures, six ignored; strict Clippy/fmt/native desktop build and 15 affected
+final-binary scenarios pass. The sole security subagent audited read-only:
+historical raw settings archive was downloadable to authenticated Transfer
+clients. Authoritative Files confidentiality and every-component FAT spelling
+checks now deny archive/backup/temp/direct/alias access even in developer mode;
+31 Files regressions use synthetic data and preserve local originals. Reading
+previews are three relative Aa alternatives; manual save/application failures
+retain the contextual panel. Settings Orientation stays unchanged. Existing
+baseline receipts remain historical; four existing sheets update affected regions.
+Exactly 166 canonical IDs remain. Legacy reconciliation is I5.2.A; all existing
+I5/I6 gates and I4.9/I4.10 boundaries remain. C is not owner-accepted; D is
+unstarted. No push, deployment or packaging. Stop for final owner review.
+
 ## I4.8.C final verification — owner review pending
 
 Final application source **`2f6e942b`**: **1,865 workspace tests pass**, zero

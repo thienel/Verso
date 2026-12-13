@@ -508,8 +508,9 @@ pages complete rows only when they do not fit. Existing incompatible preferences
 remain available for reading and are preserved for recovery; their editor writes
 are deferred until they can be reconciled safely.
 
-**Orientation** (also in **Settings → Display**) shows four arrows: tap the one
-on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
+The drawer's **Orientation** panel shows three reading previews: choose another
+edge to become the top. The outline stays still while the reading content turns.
+The Orientation page in Settings keeps its existing controls. Oasis Kindles and the Kindle Scribe 2
 also have **Auto-rotate**, which turns the screen to follow the way you hold
 the Kindle. It has four choices:
 
@@ -523,9 +524,10 @@ Choosing Portrait while the screen is wide, or Landscape while it is tall,
 turns it at once.
 Auto-rotate turns the screen while reading and on Home, Library, Stats and
 Settings. It waits while the Kindle lies flat or while a menu, sheet or
-keyboard is open. Tapping an arrow turns Auto-rotate off. The tile reads
-**Locked** when Auto-rotate is off, and **Auto**, **Portrait** or
-**Landscape** when it is on.
+keyboard is open. Choosing a reading preview turns Auto-rotate off. The drawer
+closes after successful application; a failed save or rotation retains the panel
+and reports the error. The widget reads **Portrait** or **Landscape** from the
+current display direction when locked, and **Auto** for any enabled sensor policy.
 
 **Automatic Wi-Fi** (on by default, in **Settings → Connections**) keeps
 Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
