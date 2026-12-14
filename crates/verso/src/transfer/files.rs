@@ -818,26 +818,12 @@ impl Files {
         }
         match open_regular(&target.canon) {
             // The length of the file that was opened, even if it was replaced since.
-            Ok(Some((mut file, len))) => {
+            Ok(Some((file, len))) => {
                 if target.class == Class::Report {
-                    use std::io::{Read, Seek};
-                    let name = target.name();
-                    let mut prefix = [0; 40];
-                    let count = file.read(&mut prefix).unwrap_or(0);
-                    let prefix = &prefix[..count];
-                    if !(name.ends_with(".txt")
-                        && (name.starts_with("report-") || name.starts_with("crash-"))
-                        && (prefix.starts_with(b"Verso crash report - format 3\n")
-                            || prefix.starts_with(b"Verso problem report - format 3\n")))
-                    {
-                        return err(
-                            403,
-                            "This older report needs a local privacy review. Create a new report for Transfer.",
-                        );
-                    }
-                    if file.rewind().is_err() {
-                        return err(500, "Couldn't read the report.");
-                    }
+                    return err(
+                        403,
+                        "Report export requires local privacy review. Safe retrieval remains unavailable until supported.",
+                    );
                 }
                 Response::file(file, len, target.name())
             }

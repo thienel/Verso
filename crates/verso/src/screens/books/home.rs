@@ -669,7 +669,7 @@ impl CrashSheet {
 
     pub(super) fn message(&self) -> String {
         format!(
-            "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.",
+            "A crash report was saved to:\n{}\n\nCopy it over USB and review locally before attaching it to a bug report. Secure Wi-Fi report export is unavailable. For full device details, use Settings → Help → Create problem report.",
             self.notice.display_path(),
         )
     }

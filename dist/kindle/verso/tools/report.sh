@@ -4,7 +4,7 @@
 #
 #   sh report.sh crash <ended-description>
 #       Writes <root>/verso-redesign/reports/crash-<date>-<time>.txt (session header,
-#       last 300 log lines projected to safe diagnostic events, how Verso ended) and keeps the newest 5.
+#       last 300 log lines projected to safe diagnostic events, how Verso ended) without deleting historical reports.
 #
 #   sh report.sh report [--output FILE]
 #       Writes <root>/verso-redesign/reports/report-<date>-<time>.txt (or FILE):
@@ -171,16 +171,148 @@ library_roots() {
 # Project diagnostic categories rather than attempting to scrub arbitrary text.
 # The originals remain on the device; reports do not export them.
 redact_stream() {
+    # Each input record keeps an ordered slot. Only event-specific enum/scalar
+    # projections cross this boundary, never arbitrary messages or identifiers.
     awk '
-    /"reason":"exit"/ { print "rollback: exit"; next }
-    /Ended: crash/ { print "crash: recorded"; next }
-    /launched from library/ { print "launcher: launched from library"; next }
-    /frame check/ { print "diagnostic: frame check"; next }
-    /Verso ended: bye/ { print "launcher: Verso ended: bye"; next }
-    /sync: wrong username or password/ { print "sync: authentication failed"; next }
-    /TLS|certificate/ { print "network: secure connection failed"; next }
-    /Permission denied|Read-only file system|No space left/ { print "storage: write failure"; next }
-    /[Tt]imed out|timeout/ { print "worker: timeout"; next }
+    function timestamp(s, t) {
+        t=s; sub(/^\[/,"",t)
+        if (t ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T ][0-9][0-9]:[0-9][0-9]:[0-9][0-9]/) { match(t,/^[0-9-]+[T ][0-9:]+([.][0-9]+)?Z?/);t=substr(t,1,RLENGTH);gsub(/ /,"T",t);return t }
+        return "time-unavailable"
+    }
+    {
+        line=$0; if(length(line)>16384) {printf "record=%d oversized-record-omitted\n",NR;next}
+        component="legacy"; severity="unknown"; event="unclassified"; cause="unspecified"; detail="none"; metrics="none"
+        if (line ~ / WARN /) severity="WARN"
+        if (line ~ / ERROR /) severity="ERROR"
+        if (line ~ / INFO /) severity="INFO"
+        if (line ~ / DEBUG /) severity="DEBUG"
+        if (line ~ /verso::store::position/) component="position"
+        else if (line ~ /verso::store/) component="store"
+        else if (line ~ /verso::online/) component="online"
+        else if (line ~ /verso::sync/) component="sync"
+        else if (line ~ /verso::dictionary/) component="dictionary"
+        else if (line ~ /verso::library/) component="library"
+        else if (line ~ /verso::transfer/) component="transfer"
+        else if (line ~ /verso::platform/) component="platform"
+        else if (line ~ /verso::screens::reader/) component="reader"
+        else if (line ~ /verso::update/) component="update"
+        else if (line ~ /launcher:/) component="launcher"
+        else if (line ~ /verso::logging/) component="crash"
+        if (line ~ /saving position:/) event="position-save"
+        else if (line ~ /translation settings|credential/) event="credential-save"
+        else if (line ~ /reading|loading|read /) event="read"
+        else if (line ~ /saving|writing|write /) event="write"
+        else if (line ~ /rename/) event="rename"
+        else if (line ~ /fsync|sync_all/) event="durability-barrier"
+        if (line ~ /online: translation/) event="translation-request"
+        if (line ~ /starting.*thread|worker.*failed/) event="worker-start"
+        if (line ~ /[Tt]imed out|timeout|worker did not/) { event="worker-timeout"; cause="timeout" }
+        if (line ~ /Permission denied|os error 13/) cause="permission-denied"
+        else if (line ~ /No space left|os error 28|disk full/) cause="disk-full"
+        else if (line ~ /Read-only file system|os error 30/) cause="read-only"
+        else if (line ~ /os error 2|No such file/) cause="not-found"
+        else if (line ~ /os error 5|Input.output error/) cause="io-error"
+        else if (line ~ /indeterminate|outcome.*unknown/) cause="indeterminate"
+        else if (line ~ /TLS|certificate/) cause="tls-validation"
+        else if (line ~ /[Uu]nauthorized|wrong username or password|HTTP 401/) cause="authentication"
+        else if (line ~ /HTTP 403|[Ff]orbidden/) cause="authorization"
+        else if (line ~ /HTTP 429/) cause="rate-limit"
+        else if (line ~ /unreachable|Connection refused|no Wi-Fi|NoConnection/) cause="unreachable"
+        if (line ~ /panic:|panicked at/) { component="crash"; event="panic" }
+        if (line ~ /^fatal |^Ended: crash/) { component="crash"; event="fatal-signal" }
+        if (line ~ /fatal backtrace/) { component="crash"; event="backtrace-start" }
+        if (line ~ /event=fatal-signal/) { component="crash"; event="fatal-signal" }
+        if (line ~ /SIGSEGV/) detail="SIGSEGV"
+        else if (line ~ /SIGBUS/) detail="SIGBUS"
+        else if (line ~ /SIGILL/) detail="SIGILL"
+        else if (line ~ /SIGFPE/) detail="SIGFPE"
+        else if (line ~ /SIGABRT/) detail="SIGABRT"
+        if (line ~ /SEGV_MAPERR/) cause="unmapped-address"
+        if (line ~ /SEGV_ACCERR/) cause="access-violation"
+        if (line ~ /rollback|"reason"/) { component="update"; event="rollback" }
+        if (line ~ /"reason":"exit"/) cause="process-exit"
+        if (line ~ /rollback.*(failed|failure)/) cause="rollback-failed"
+        if (line ~ /trial|Trial/) { component="update"; event="trial" }
+        if (line ~ /launched from library/) { component="launcher"; event="launch-library" }
+        if (line ~ /starting Verso|=== Verso session/) event="session-start"
+        if (line ~ /Verso ended: bye/) event="clean-exit"
+        if (line ~ /frame check/) event="frame-check"
+        if (line ~ /first frame on screen/) event="first-frame"
+        if (line ~ /first touch/) event="first-touch"
+        if (line ~ /^--- verso-redesign.log.old/) event="previous-log-boundary"
+        if (line ~ /^--- verso-redesign.log ---/) event="current-log-boundary"
+        # Scalar diagnostics have event-specific grammars; never copy the rest
+        # of a provider error, path, symbol, register dump or arbitrary JSON.
+        if (component=="online" && match(line, /(in |after )[0-9]+([.][0-9]+)?(ms|s|µs)/)) {
+            metrics=substr(line,RSTART,RLENGTH); sub(/^(in |after )/,"",metrics)
+        }
+        if (match(line, /[(]os error [0-9]+[)]/)) {
+            metrics=substr(line,RSTART,RLENGTH); gsub(/[^0-9]/,"",metrics); metrics="errno:" metrics
+        }
+        if (line ~ /^  #[0-9]+ (verso|verso-redesign|libc[.]so|libc[.]so[.]6)[+]0x[0-9a-f]+$/) {
+            component="crash"; event="module-offset"; metrics=line; sub(/^  #/,"",metrics); gsub(/ /,":",metrics)
+        }
+        if (line ~ /^version: [0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]* [(][a-f0-9]+(, (static musl|musl|static glibc|glibc|other))?[)]$/) {
+            event="application-identity"; metrics=line; sub(/^version: /,"",metrics); gsub(/ /,"_",metrics)
+        }
+        if (line ~ /^orientation: (Portrait|Landscape|PortraitFlipped|LandscapeFlipped)(, auto-rotate (Off|All|Portrait|Landscape))?$/) {
+            event="orientation"; metrics=line; sub(/^orientation: /,"",metrics);gsub(/ /,"_",metrics)
+        }
+        if (match(line, /perf: first_frame_ms=([0-9]+|-|[0-9]+[.][0-9]+) page_turns=[0-9]+ turn_median_ms=([0-9.]+|-) turn_p95_ms=([0-9.]+|-) peak_rss_kib=([0-9]+|-) failed_refreshes=[0-9]+ sleeps=[0-9]+$/)) {
+            event="session-perf"; metrics=substr(line,RSTART+6);gsub(/ /,",",metrics)
+        }
+        if (match(line, /frame check: [0-9]+/)) { metrics=substr(line,RSTART+13);sub(/[^0-9].*$/,"",metrics) }
+        if (line ~ /^screen: [a-zA-Z0-9_-]+ [0-9]+x[0-9]+ @ [0-9]+ dpi$/) {
+            event="screen-geometry"; metrics=line;sub(/^screen: [^ ]+ /,"",metrics);gsub(/ /,"_",metrics)
+        }
+        if (line ~ /fatal signal handler faulted/) { component="crash"; event="nested-signal-failure" }
+        if (line ~ /mDNS|mdns/) { component="mdns"; if(event=="unclassified")event="service-event" }
+        if (line ~ /cancelled|canceled|Obsolete/) cause="cancelled"
+        if (line ~ /unreadable|invalid response|bad response/) cause="invalid-response"
+        if (line ~ /QuotaExceeded/) cause="quota"
+        if (line ~ /not HTTPS/) cause="insecure-endpoint"
+        if (line ~ /HTTP 500/) cause="server-error"
+        if (match(line, /Verso ended: (bye|crash|panic|unsupported|exit|restart)( [(](SIGSEGV|SIGABRT|SIGBUS|SIGILL|SIGFPE), code [0-9]+[)]| [(]code [0-9]+[)])? [(]after [0-9]+s, [0-9]+B logged[)]$/)) {
+            event="session-end";metrics=substr(line,RSTART+13);gsub(/ /,"_",metrics)
+        }
+        if (match(line, /frame check [0-9]+[.][0-9]+ s after the (launch|wake) frame/)) {
+            metrics=substr(line,RSTART,RLENGTH);gsub(/ /,"_",metrics);event="frame-check"
+            if (line ~ /framebuffer intact/) cause="frame-intact"
+            if (line ~ /framebuffer OVERWRITTEN/) cause="frame-overwritten"
+        }
+        if (match(line, /first (touch|frame on screen) [0-9]+([.][0-9]+)?( s|ms|s|µs)/)) {
+            metrics=substr(line,RSTART,RLENGTH);gsub(/ /,"_",metrics);event="display-timing"
+        }
+        if (match(line, /first touch: [0-9]+ refresh[(]es[)], largest [0-9]+x[0-9]+/)) {
+            metrics=substr(line,RSTART,RLENGTH);gsub(/ /,"_",metrics);event="touch-refresh"
+        }
+        if (line ~ /first touch: refreshed nothing/) { event="touch-refresh";cause="no-refresh" }
+        if (match(line, /(BUS_ADRALN|BUS_ADRERR|BUS_OBJERR|ILL_ILLOPC|ILL_ILLOPN|ILL_ILLADR|ILL_PRVOPC|FPE_INTDIV|FPE_FLTDIV|SI_USER|SI_TKILL)/)) cause=substr(line,RSTART,RLENGTH)
+        # Re-project canonical event records field-by-field, never by report
+        # version. Unknown enum/metric values fail closed instead of being echoed.
+        count=split(line,parts," ")
+        if(count==8 && parts[1] ~ /^record=[0-9]+$/ && parts[2] ~ /^time=([0-9T:.Z-]+|time-unavailable)$/) {
+            c=parts[3];sub(/^component=/,"",c)
+            l=parts[4];sub(/^level=/,"",l)
+            e=parts[5];sub(/^event=/,"",e)
+            why=parts[6];sub(/^cause=/,"",why)
+            sig=parts[7];sub(/^detail=/,"",sig)
+            met=parts[8];sub(/^metrics=/,"",met)
+            if(c ~ /^(legacy|position|store|online|sync|dictionary|library|transfer|platform|reader|update|launcher|crash|mdns)$/ && l ~ /^(unknown|WARN|ERROR|INFO|DEBUG)$/ && e ~ /^(unclassified|position-save|credential-save|read|write|rename|durability-barrier|translation-request|worker-start|worker-timeout|panic|fatal-signal|backtrace-start|rollback|trial|launch-library|session-start|clean-exit|frame-check|first-frame|first-touch|previous-log-boundary|current-log-boundary|module-offset|application-identity|orientation|screen-geometry|session-perf|nested-signal-failure|service-event|session-end|display-timing|touch-refresh)$/ && why ~ /^(unspecified|timeout|permission-denied|disk-full|read-only|not-found|io-error|indeterminate|tls-validation|authentication|authorization|rate-limit|unreachable|unmapped-address|access-violation|process-exit|rollback-failed|cancelled|invalid-response|server-error|quota|insecure-endpoint|frame-intact|frame-overwritten|no-refresh|BUS_ADRALN|BUS_ADRERR|BUS_OBJERR|ILL_ILLOPC|ILL_ILLOPN|ILL_ILLADR|ILL_PRVOPC|FPE_INTDIV|FPE_FLTDIV|SI_USER|SI_TKILL)$/ && sig ~ /^(none|SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGABRT)$/) {
+                component=c;severity=l;event=e;cause=why;detail=sig
+                if(e=="session-perf" && met ~ /^first_frame_ms=([0-9.]+|-),page_turns=[0-9]+,turn_median_ms=([0-9.]+|-),turn_p95_ms=([0-9.]+|-),peak_rss_kib=([0-9]+|-),failed_refreshes=[0-9]+,sleeps=[0-9]+$/)metrics=met
+                if(e=="application-identity" && met ~ /^[0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]*_[(][a-f0-9]+(,_(static_musl|musl|static_glibc|glibc|other))?[)]$/)metrics=met
+                if(e=="display-timing" && met ~ /^first_(touch|frame_on_screen)_[0-9]+([.][0-9]+)?(_s|ms|s|µs)$/)metrics=met
+                if(e=="frame-check" && met ~ /^frame_check_[0-9]+[.][0-9]+_s_after_the_(launch|wake)_frame$/)metrics=met
+                if(e=="touch-refresh" && met ~ /^first_touch:_[0-9]+_refresh[(]es[)],_largest_[0-9]+x[0-9]+$/)metrics=met
+                if(e=="session-end" && met ~ /^(bye|crash|panic|unsupported|exit|restart)(_[(](SIGSEGV|SIGABRT|SIGBUS|SIGILL|SIGFPE),_code_[0-9]+[)]|_[(]code_[0-9]+[)])?_[(]after_[0-9]+s,_[0-9]+B_logged[)]$/)metrics=met
+                if(e=="orientation" && met ~ /^(Portrait|Landscape|PortraitFlipped|LandscapeFlipped)(,_auto-rotate_(Off|All|Portrait|Landscape))?$/)metrics=met
+                if(e=="screen-geometry" && met ~ /^[0-9]+x[0-9]+_@_[0-9]+_dpi$/)metrics=met
+                if(met ~ /^(none|errno:[0-9]+|[0-9]+([.][0-9]+)?(ms|s|µs)|[0-9]+:(verso|verso-redesign|libc[.]so|libc[.]so[.]6)[+]0x[0-9a-f]+)$/) metrics=met
+            }
+        }
+        printf "record=%d time=%s component=%s level=%s event=%s cause=%s detail=%s metrics=%s\n", NR,(count==8 && parts[2] ~ /^time=[0-9T:.Z-]+$/ ? substr(parts[2],6) : timestamp(line)),component,severity,event,cause,detail,metrics
+    }
     END { print "[Raw log and historical report text omitted for credential privacy.]" }
     '
 }
@@ -232,7 +364,7 @@ last_session_version() {
         awk '/^[ \t]*version: / {
             v = $0
             sub(/^[ \t]*version: /, "", v)
-        } END { if (v ~ /^[0-9]+[.][0-9]+[.][0-9]+([-a-zA-Z0-9.]*)? [(][a-f0-9]+[)]$/) print v }' "${LOG}" 2>/dev/null
+        } END { if (v ~ /^[0-9]+[.][0-9]+[.][0-9]+([-a-zA-Z0-9.]*)? [(][a-f0-9]+(, (static musl|musl|static glibc|glibc|other))?[)]$/) print v }' "${LOG}" 2>/dev/null
     fi
 }
 
@@ -357,7 +489,8 @@ installed_summary() {
             if (match(content, /"version"[ \t]*:[ \t]*"[^"]*"/)) {
                 v = substr(content, RSTART, RLENGTH)
                 sub(/^"version"[ \t]*:[ \t]*"/, "", v); sub(/"$/, "", v)
-                printf "Installed version: %s\n", v
+                if (v ~ /^[0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]*$/) printf "Installed version: %s\n", v
+                else print "Installed version: unavailable (invalid metadata)"
             }
             if (match(content, /"dev"[ \t]*:[ \t]*(true|false)/)) {
                 d = substr(content, RSTART, RLENGTH)
@@ -410,20 +543,9 @@ list_crash_reports() {
     # matches chronological order reliably even when mtimes are identical.
     (cd "${REPORTS_DIR}" 2>/dev/null && for f in crash-*.txt; do
         [ -f "${f}" ] || continue
+        printf '%s\n' "${f}" | awk '/^crash-[0-9]+-[0-9]+(_[0-9]+)?[.]txt$/ {ok=1} END {exit !ok}' || continue
         printf '%s\n' "${f}"
     done) | sort -r
-}
-
-# Keeps the newest 5 crash-*.txt files.
-rotate_crash_reports() {
-    count=0
-    list_crash_reports | while IFS= read -r f; do
-        [ -n "${f}" ] || continue
-        count=$((count + 1))
-        if [ "${count}" -gt 5 ]; then
-            rm -f "${REPORTS_DIR}/${f}" 2>/dev/null
-        fi
-    done
 }
 
 # Prints a brief non-PII device/ABI summary (Kindle model code, firmware,
@@ -446,7 +568,7 @@ do_crash() {
     {
         printf '%s\n' 'Verso crash report - format 3'
         printf 'Created: %s (log times are UTC)\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
-        printf 'Ended: %s\n' "${ended}"
+        printf '%s\n' "Ended: ${ended}" | redact_stream
         installed_summary
         printf '\n== Device identity ==\n'
         device_identity
@@ -462,7 +584,7 @@ do_crash() {
         rm -f "${tmp}"
         exit 1
     }
-    rotate_crash_reports
+    # Preserve historical owner reports; retention/export policy belongs to I4.10.B.
     printf '%s\n' "${out}"
 }
 
@@ -498,18 +620,24 @@ do_report() {
         installed_summary
         if [ -r "${UPDATE_DIR}/previous/plan.txt" ]; then
             prev_ver="$(sed -n "s/^from${TAB}//p" "${UPDATE_DIR}/previous/plan.txt" 2>/dev/null | head -n 1)"
-            printf 'Previous version (available to go back): %s\n' "${prev_ver:-unknown}"
+            printf 'Previous version (available to go back): %s\n' "$(printf '%s\n' "${prev_ver}" | awk '/^[0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]*$/ {print;ok=1} END {if(!ok)print "unknown"}')"
         else
             printf '%s\n' 'Previous version: none'
         fi
         if [ -r "${UPDATE_DIR}/trial" ]; then
-            printf 'Trial attempts: %s\n' "$(cat "${UPDATE_DIR}/trial" 2>/dev/null)"
+            printf 'Trial attempts: %s\n' "$(awk '/^[0-9]+$/ {print;ok=1} END {if(!ok)print "unknown"}' "${UPDATE_DIR}/trial" 2>/dev/null)"
         else
             printf '%s\n' 'Trial: none'
         fi
         if [ -r "${UPDATE_DIR}/rollback.json" ]; then
             printf '%s\n' 'Last rollback:'
-            # One log line a line, so that a path ends with its own.
+            # The launcher owns this root-field order. Copy only a validated
+            # scalar prefix; log strings and unknown records never bypass projection.
+            awk '
+              /^\{"format":1,"from":"[0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]*","to":"[0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]*","reason":"(exit|hang|install|interrupted|requested)","status":([0-9]+|null),"time":[0-9]+,"log":/ {
+                safe=$0;sub(/,"log":.*$/,"",safe);print "Rollback metadata: " safe "}"
+              }
+            ' "${UPDATE_DIR}/rollback.json"
             awk '{ gsub(/","/, "\",\n\""); print }' "${UPDATE_DIR}/rollback.json" | redact_stream
         else
             printf '%s\n' 'Last rollback: none'

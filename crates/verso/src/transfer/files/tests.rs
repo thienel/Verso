@@ -439,7 +439,8 @@ fn reports_have_a_shortcut_and_download_but_stay_read_only() {
     assert_eq!(env.list("verso-redesign/reports").1["writable"], false);
     assert_eq!(env.entry("verso-redesign/reports", "crash-20261122-123000.txt")["writable"], false);
     let (status, _, body) = env.req("GET", &format!("/api/files/download?path={report}"), b"");
-    assert_eq!((status, body.as_slice()), (200, &b"Verso crash report - format 3\nsafe diagnostic"[..]));
+    assert_eq!(status, 403);
+    assert!(!String::from_utf8_lossy(&body).contains("safe diagnostic"));
     assert_eq!(env.put(report, true, b"x").0, 403);
     assert_eq!(env.put("verso-redesign/reports/new.txt", false, b"x").0, 403);
     assert_eq!(env.delete(report, false).0, 403);

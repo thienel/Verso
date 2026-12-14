@@ -398,10 +398,10 @@ mod tests {
 
         // The summary has the sessions' key lines and nothing else.
         let summary: Vec<_> = text[sessions..s1].lines().filter(|l| !l.is_empty()).skip(1).collect();
-        assert_eq!(summary.len(), 4, "{summary:?}");
-        for (line, part) in summary.iter().zip(["launched from library", "frame check", "Verso ended: bye"]) {
-            assert!(line.contains(part), "{line}");
-        }
+        assert!(summary.len() >= 4, "every selected input retains an ordered event slot");
+        assert!(summary.iter().any(|line| line.contains("launch-library")));
+        assert!(summary.iter().any(|line| line.contains("frame-check")));
+        assert!(summary.iter().any(|line| line.contains("session-end") && line.contains("bye")));
 
         // 2. Version, commit, settings summary without library folders, hostname or API keys.
         assert!(text.contains("Installed version: 0.1.0"));
@@ -427,13 +427,13 @@ mod tests {
 
         // 3. Update state present.
         assert!(text.contains("Previous version (available to go back): 0.0.9"));
-        assert!(text.contains("rollback: exit"));
+        assert!(text.contains("event=rollback cause=process-exit"));
         assert!(!text.contains("Private Book.epub"), "book in rollback.json leaked");
         assert!(!text.contains("opening /mnt/us/"), "raw rollback/log paths are omitted");
 
         // 4. Crash report listed and included.
         assert!(text.contains("--- Newest crash report: crash-"));
-        assert!(text.contains("crash: recorded"));
+        assert!(text.contains("component=crash"));
         assert!(!text.contains("session frontlight:"));
 
         // 5. Book names redacted consistently; same book keeps same number.
@@ -549,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn crash_reports_rotate_to_newest_five_and_unseen_notice_tracks_dismissal() {
+    fn crash_reports_preserve_history_and_unseen_notice_tracks_dismissal() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
         let app = root.join(verso_update::identity::PREFIX);
@@ -580,7 +580,7 @@ mod tests {
             .map(|e| e.file_name().into_string().unwrap())
             .filter(|n| n.starts_with("crash-") && n.ends_with(".txt"))
             .collect();
-        assert_eq!(reports.len(), 5, "should keep only 5 crash reports: {reports:?}");
+        assert_eq!(reports.len(), 7, "report generation must retain owner history: {reports:?}");
 
         // Newest unseen crash is detected, then dismissed.
         // Point VERSO_STORAGE_ROOT via direct helper test using reports dir.
@@ -589,7 +589,7 @@ mod tests {
         let newest = sorted.last().unwrap().clone();
         // Verify newest file contains crash #7.
         let body = fs::read_to_string(app.join("reports").join(&newest)).unwrap();
-        assert!(body.contains("Ended: crash #7"), "newest crash body:\n{body}");
+        assert!(body.contains("event=fatal-signal"), "newest crash body:\n{body}");
         assert!(body.contains("Raw log and historical report text omitted"));
 
         // Verify seen marker logic directly on a data dir whose device root has reports.
@@ -697,5 +697,111 @@ mod tests {
         assert!(crash_text.contains("Kindle firmware: Kindle 5.18.2.1.1 (4358970010)"), "{crash_text}");
         assert!(crash_text.contains("host libc: "), "{crash_text}");
         assert!(!crash_text.contains("9876543210"), "serial digits leaked into crash report:\n{crash_text}");
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_parity {
+    use super::*;
+    #[test]
+    fn production_reports_keep_ordered_actionable_fault_context_without_raw_payloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let app = root.join("verso-redesign");
+        let data = app.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/kindle/verso/tools/report.sh");
+        let fixtures = [
+            (
+                "verso::screens::settings::translate",
+                "saving translation settings: No space left (os error 28)",
+                "event=credential-save cause=disk-full",
+                "metrics=errno:28",
+            ),
+            (
+                "verso::store::position",
+                "saving position: Read-only file system (os error 30)",
+                "event=position-save cause=read-only",
+                "component=position",
+            ),
+            (
+                "verso::store",
+                "reading record: Permission denied (os error 13)",
+                "event=read cause=permission-denied",
+                "metrics=errno:13",
+            ),
+            (
+                "verso::online::worker",
+                "online: translation: HTTP 401 after 25ms",
+                "cause=authentication",
+                "metrics=25ms",
+            ),
+            (
+                "verso::dictionary::worker",
+                "worker timed out waiting for result",
+                "event=worker-timeout cause=timeout",
+                "component=dictionary",
+            ),
+            (
+                "verso::update",
+                "rollback failed: Input/output error (os error 5)",
+                "event=rollback cause=rollback-failed",
+                "metrics=errno:5",
+            ),
+        ];
+        let log = fixtures
+            .iter()
+            .enumerate()
+            .map(|(i, (target, msg, _, _))| format!("[2026-12-14T10:00:0{i}.123Z ERROR {target}] {msg}\n"))
+            .collect::<String>();
+        let secrets = "former-canary 当前秘密 escaped-canary https://user:password-canary@private.invalid Authorization: secret-header SSH-PRIVATE-MATERIAL Personal-Book-Title";
+        let header = "=== Verso session ===\nversion: 0.4.0 (69ab4917, static musl)\norientation: Portrait\nscreen: pw5 1236x1648 @ 300 dpi\n=== end session ===\n";
+        std::fs::write(data.join("settings.json"), r#"{"deepl_api_key":"x","future":{"key":"unknown-canary"}}"#)
+            .unwrap();
+        std::fs::write(
+            app.join("verso-redesign.log"),
+            format!("{header}{log}{secrets}\nfatal signal: SIGSEGV (11) code=1 (SEGV_MAPERR)\n  #0 verso+0x1234\n"),
+        )
+        .unwrap();
+        let collector = root.join("collector.sh");
+        std::fs::write(&collector, "echo 'Hardware fixture: memory=1024 KiB'\n").unwrap();
+        for mode in ["crash", "report"] {
+            if mode == "report" {
+                std::fs::rename(app.join("verso-redesign.log"), root.join("retained-original.log")).unwrap();
+            }
+            let output = Command::new("sh")
+                .arg(&script)
+                .arg(mode)
+                .env("VERSO_STORAGE_ROOT", root)
+                .env("VERSO_DATA", &data)
+                .env("VERSO_COLLECTOR", &collector)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let path = String::from_utf8(output.stdout).unwrap();
+            let report = std::fs::read_to_string(path.trim()).unwrap();
+            let mut cursor = 0;
+            for (_, _, category, context) in fixtures {
+                let found = report[cursor..].find(category).expect("failure remains actionable");
+                cursor += found + category.len();
+                assert!(report.contains(context), "typed context preserved: {context}");
+            }
+            for positive in [
+                "2026-12-14T10:00:00",
+                "detail=SIGSEGV",
+                "cause=unmapped-address",
+                "event=module-offset",
+                "0:verso+0x1234",
+                "0.4.0",
+                "69ab4917",
+                "static_musl",
+            ] {
+                assert!(report.contains(positive), "lost {positive}");
+            }
+            for secret in secrets.split_whitespace().chain(["unknown-canary"]) {
+                assert!(!report.contains(secret), "raw sensitive field exported");
+            }
+        }
+        assert!(std::fs::read_to_string(root.join("retained-original.log")).unwrap().contains(secrets));
     }
 }
