@@ -26,7 +26,7 @@ impl ReportSheet {
 
     fn message(&self) -> String {
         format!(
-            "Saved to:\n{}/reports/{}\n\nRetrieve with Wi-Fi transfer → Files → Reports or USB. Review before sharing; local network addresses are kept.",
+            "Saved to:\n{}/reports/{}\n\nRetrieve over USB and review locally before sharing. Secure Wi-Fi report export is unavailable.",
             verso_update::identity::PREFIX,
             self.filename,
         )
