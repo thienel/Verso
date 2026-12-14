@@ -205,7 +205,8 @@ redact_stream() {
         else if (line ~ /rename/) event="rename"
         else if (line ~ /fsync|sync_all/) event="durability-barrier"
         if (line ~ /online: translation/) event="translation-request"
-        if (line ~ /starting.*thread|worker.*failed/) event="worker-start"
+        if (line ~ /starting.*thread/) event="worker-start"
+        if (line ~ /worker.*failed|book thread stopped/ || (severity ~ /WARN|ERROR/ && line ~ /starting.*thread|start.*thread|starting an online lookup|starting progress sync/)) event="worker-failure"
         if (line ~ /[Tt]imed out|timeout|worker did not/) { event="worker-timeout"; cause="timeout" }
         if (line ~ /Permission denied|os error 13/) cause="permission-denied"
         else if (line ~ /No space left|os error 28|disk full/) cause="disk-full"
@@ -267,6 +268,14 @@ redact_stream() {
         }
         if (line ~ /fatal signal handler faulted/) { component="crash"; event="nested-signal-failure" }
         if (line ~ /mDNS|mdns/) { component="mdns"; if(event=="unclassified")event="service-event" }
+        if (line ~ /mDNS:.*missing/) { event="service-unavailable";cause="not-found" }
+        if (line ~ /mDNS:.*couldn.t start|mDNS: the responder didn.t start/) event="service-start-failed"
+        if (line ~ /mDNS: restarting|mDNS responder .* exited; will restart/) event="service-restart"
+        if (line ~ /mDNS: the responder didn.t stop/) event="service-stop-failed"
+        if (line ~ /mDNS: advertising the device name/) event="service-ready"
+        if (line ~ /Wi-Fi transfer: port [0-9]+ is in use/) { event="listener-bind-failed";cause="address-in-use" }
+        if (line ~ /Wi-Fi transfer: Wi-Fi didn.t turn on/) { event="service-start-failed";cause="unreachable" }
+        if (line ~ /Wi-Fi transfer: writing the firewall marker/) event="firewall-marker-write"
         if (line ~ /cancelled|canceled|Obsolete/) cause="cancelled"
         if (line ~ /unreadable|invalid response|bad response/) cause="invalid-response"
         if (line ~ /QuotaExceeded/) cause="quota"
@@ -279,9 +288,14 @@ redact_stream() {
             metrics=substr(line,RSTART,RLENGTH);gsub(/ /,"_",metrics);event="frame-check"
             if (line ~ /framebuffer intact/) cause="frame-intact"
             if (line ~ /framebuffer OVERWRITTEN/) cause="frame-overwritten"
+            if (match(line, /framebuffer OVERWRITTEN in [0-9]+ of [0-9]+ rows, panel rows -?[0-9]+ to -?[0-9]+/)) {
+                rows=substr(line,RSTART,RLENGTH);sub(/^framebuffer OVERWRITTEN in /,"",rows);gsub(/ /,"_",rows)
+                metrics=metrics ",overwritten=" rows
+            }
         }
         if (match(line, /first (touch|frame on screen) [0-9]+([.][0-9]+)?( s|ms|s|µs)/)) {
             metrics=substr(line,RSTART,RLENGTH);gsub(/ /,"_",metrics);event="display-timing"
+            if (match(line, / after the (launch|wake) frame/)) {context=substr(line,RSTART,RLENGTH);gsub(/ /,"_",context);metrics=metrics context}
         }
         if (match(line, /first touch: [0-9]+ refresh[(]es[)], largest [0-9]+x[0-9]+/)) {
             metrics=substr(line,RSTART,RLENGTH);gsub(/ /,"_",metrics);event="touch-refresh"
@@ -298,12 +312,12 @@ redact_stream() {
             why=parts[6];sub(/^cause=/,"",why)
             sig=parts[7];sub(/^detail=/,"",sig)
             met=parts[8];sub(/^metrics=/,"",met)
-            if(c ~ /^(legacy|position|store|online|sync|dictionary|library|transfer|platform|reader|update|launcher|crash|mdns)$/ && l ~ /^(unknown|WARN|ERROR|INFO|DEBUG)$/ && e ~ /^(unclassified|position-save|credential-save|read|write|rename|durability-barrier|translation-request|worker-start|worker-timeout|panic|fatal-signal|backtrace-start|rollback|trial|launch-library|session-start|clean-exit|frame-check|first-frame|first-touch|previous-log-boundary|current-log-boundary|module-offset|application-identity|orientation|screen-geometry|session-perf|nested-signal-failure|service-event|session-end|display-timing|touch-refresh)$/ && why ~ /^(unspecified|timeout|permission-denied|disk-full|read-only|not-found|io-error|indeterminate|tls-validation|authentication|authorization|rate-limit|unreachable|unmapped-address|access-violation|process-exit|rollback-failed|cancelled|invalid-response|server-error|quota|insecure-endpoint|frame-intact|frame-overwritten|no-refresh|BUS_ADRALN|BUS_ADRERR|BUS_OBJERR|ILL_ILLOPC|ILL_ILLOPN|ILL_ILLADR|ILL_PRVOPC|FPE_INTDIV|FPE_FLTDIV|SI_USER|SI_TKILL)$/ && sig ~ /^(none|SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGABRT)$/) {
+            if(c ~ /^(legacy|position|store|online|sync|dictionary|library|transfer|platform|reader|update|launcher|crash|mdns)$/ && l ~ /^(unknown|WARN|ERROR|INFO|DEBUG)$/ && e ~ /^(unclassified|position-save|credential-save|read|write|rename|durability-barrier|translation-request|worker-start|worker-failure|worker-timeout|panic|fatal-signal|backtrace-start|rollback|trial|launch-library|session-start|clean-exit|frame-check|first-frame|first-touch|previous-log-boundary|current-log-boundary|module-offset|application-identity|orientation|screen-geometry|session-perf|nested-signal-failure|service-event|service-unavailable|service-start-failed|service-restart|service-stop-failed|service-ready|listener-bind-failed|firewall-marker-write|session-end|display-timing|touch-refresh)$/ && why ~ /^(unspecified|timeout|permission-denied|disk-full|read-only|not-found|io-error|indeterminate|tls-validation|authentication|authorization|rate-limit|unreachable|unmapped-address|access-violation|process-exit|rollback-failed|cancelled|invalid-response|server-error|quota|insecure-endpoint|frame-intact|frame-overwritten|no-refresh|address-in-use|BUS_ADRALN|BUS_ADRERR|BUS_OBJERR|ILL_ILLOPC|ILL_ILLOPN|ILL_ILLADR|ILL_PRVOPC|FPE_INTDIV|FPE_FLTDIV|SI_USER|SI_TKILL)$/ && sig ~ /^(none|SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGABRT)$/) {
                 component=c;severity=l;event=e;cause=why;detail=sig
                 if(e=="session-perf" && met ~ /^first_frame_ms=([0-9.]+|-),page_turns=[0-9]+,turn_median_ms=([0-9.]+|-),turn_p95_ms=([0-9.]+|-),peak_rss_kib=([0-9]+|-),failed_refreshes=[0-9]+,sleeps=[0-9]+$/)metrics=met
                 if(e=="application-identity" && met ~ /^[0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]*_[(][a-f0-9]+(,_(static_musl|musl|static_glibc|glibc|other))?[)]$/)metrics=met
-                if(e=="display-timing" && met ~ /^first_(touch|frame_on_screen)_[0-9]+([.][0-9]+)?(_s|ms|s|µs)$/)metrics=met
-                if(e=="frame-check" && met ~ /^frame_check_[0-9]+[.][0-9]+_s_after_the_(launch|wake)_frame$/)metrics=met
+                if(e=="display-timing" && met ~ /^first_(touch|frame_on_screen)_[0-9]+([.][0-9]+)?(_s|ms|s|µs)(_after_the_(launch|wake)_frame)?$/)metrics=met
+                if(e=="frame-check" && met ~ /^frame_check_[0-9]+[.][0-9]+_s_after_the_(launch|wake)_frame(,overwritten=[0-9]+_of_[0-9]+_rows,_panel_rows_-?[0-9]+_to_-?[0-9]+)?$/)metrics=met
                 if(e=="touch-refresh" && met ~ /^first_touch:_[0-9]+_refresh[(]es[)],_largest_[0-9]+x[0-9]+$/)metrics=met
                 if(e=="session-end" && met ~ /^(bye|crash|panic|unsupported|exit|restart)(_[(](SIGSEGV|SIGABRT|SIGBUS|SIGILL|SIGFPE),_code_[0-9]+[)]|_[(]code_[0-9]+[)])?_[(]after_[0-9]+s,_[0-9]+B_logged[)]$/)metrics=met
                 if(e=="orientation" && met ~ /^(Portrait|Landscape|PortraitFlipped|LandscapeFlipped)(,_auto-rotate_(Off|All|Portrait|Landscape))?$/)metrics=met
