@@ -1,3 +1,22 @@
+## I4.10.A local owner acceptance — 15 December 2026
+
+The owner explicitly accepts I4.10.A, including R01, at native **`8c233e62`**
+and specifications/evidence **`667c861`**, against original Verso **`141e247a`**.
+This separate acceptance supersedes historical A review-pending statements only.
+Existing verification receipts keep their original source, runtime and fixture
+scope; no new build, test, live-provider or physical-device acceptance is claimed.
+
+I4.F Phase 1 is authorized as a read-only source/design audit before I4.10.B.
+Setup recovery presentation remains within that audit; preserve the accepted
+durable completion barrier and Back to setup / Retry saving behavior.
+Exactly **166 canonical IDs**, accepted I4.9, `NETWORK_UPDATES=false`, development
+fork isolation, I5.2.A full storage discovery parity, isolated KOReader inputs,
+I4.10.B/C/D release blockers, all I5 investigations, nine inherited ARM warnings
+and all PPW5-first physical gates remain. System/UI font size customization and
+adaptive implementation remain outside this scope. I4.F is **not accepted**.
+No production/canonical source changes, future batch implementation, push, PR,
+deployment, packaging or release are authorized by this audit.
+
 ## I4.10.A-R01 — focused refinement, owner review pending
 
 Ready guidance follows the accepted production top/bottom-center tap contract.
