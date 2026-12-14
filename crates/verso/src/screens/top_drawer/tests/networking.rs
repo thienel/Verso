@@ -437,54 +437,55 @@ fn shutdown_cannot_switch_radio_before_service_acknowledgement_or_accept_racing_
     assert_eq!(ops.calls(), ["wifi false", "wifi true"]);
 }
 
-#[test]
-fn source_owned_pending_unknown_failure_and_lost_prerequisites_share_every_projection() {
-    fn receipt(name: &str, state: NetState) {
-        use crate::ui::layout::ReferenceViewport;
-        let Some(folder) = std::env::var_os("VERSO_CONNECTIVITY_FIXTURE_OUT") else { return };
-        let folder = std::path::PathBuf::from(folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        for (wide, dark) in [(false, false), (true, true)] {
-            let screen = if wide { Rect::new(0, 0, 1440, 1080) } else { Rect::new(0, 0, 1080, 1440) };
-            let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
-            let mut drawer = TopDrawer::new(
-                &t,
-                screen,
-                if wide { Orientation::Landscape } else { Orientation::Portrait },
-                dark,
-                Some(LIGHT),
-                LightRange::default(),
-                state.clone(),
-                vec![Tile::Wifi, Tile::Bluetooth, Tile::Ssh],
-                None,
-                Instant::now(),
-            );
-            let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
+fn connectivity_receipt(name: &str, state: NetState) {
+    use crate::ui::layout::ReferenceViewport;
+    let Some(folder) = std::env::var_os("VERSO_CONNECTIVITY_FIXTURE_OUT") else { return };
+    let folder = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (wide, dark) in [(false, false), (true, true)] {
+        let screen = if wide { Rect::new(0, 0, 1440, 1080) } else { Rect::new(0, 0, 1080, 1440) };
+        let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
+        let mut drawer = TopDrawer::new(
+            &t,
+            screen,
+            if wide { Orientation::Landscape } else { Orientation::Portrait },
+            dark,
+            Some(LIGHT),
+            LightRange::default(),
+            state.clone(),
+            vec![Tile::Wifi, Tile::Bluetooth, Tile::Ssh],
+            None,
+            Instant::now(),
+        );
+        let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
+        canvas.fill(PAPER);
+        let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+        for (child, suffix) in [(true, "panel"), (false, "widgets")] {
+            drawer.connections_open = child;
+            drawer.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            let stem = format!("{name}-{suffix}-{}", if wide { "wide-dark" } else { "portrait" });
+            if dark {
+                canvas.invert_rect(screen);
+            } // Match the native output polarity, not hardware acceptance.
+            crate::gfx::save_gray_png(
+                &folder.join(format!("{stem}.png")),
+                screen.w as u32,
+                screen.h as u32,
+                canvas.gray_data(),
+            )
+            .unwrap();
+            std::fs::write(
+                folder.join(format!("{stem}.json")),
+                serde_json::to_vec_pretty(&drawer.capture_state()).unwrap(),
+            )
+            .unwrap();
             canvas.fill(PAPER);
-            let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-            for (child, suffix) in [(true, "panel"), (false, "widgets")] {
-                drawer.connections_open = child;
-                drawer.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-                let stem = format!("{name}-{suffix}-{}", if wide { "wide-dark" } else { "portrait" });
-                if dark {
-                    canvas.invert_rect(screen);
-                } // Match the native output polarity, not hardware acceptance.
-                crate::gfx::save_gray_png(
-                    &folder.join(format!("{stem}.png")),
-                    screen.w as u32,
-                    screen.h as u32,
-                    canvas.gray_data(),
-                )
-                .unwrap();
-                std::fs::write(
-                    folder.join(format!("{stem}.json")),
-                    serde_json::to_vec_pretty(&drawer.capture_state()).unwrap(),
-                )
-                .unwrap();
-                canvas.fill(PAPER);
-            }
         }
     }
+}
+
+#[test]
+fn source_owned_pending_unknown_failure_and_lost_prerequisites_share_every_projection() {
     let ops = Arc::new(FakeNet::new(true, true));
     *ops.bluetooth.lock().unwrap() = Some(true);
     let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
@@ -508,7 +509,7 @@ fn source_owned_pending_unknown_failure_and_lost_prerequisites_share_every_proje
     settle(&worker);
     assert_eq!(worker.state().wifi, None);
     assert!(!worker.state().connection(Connection::Wifi).enabled);
-    receipt("unknown-unavailable", worker.state());
+    connectivity_receipt("unknown-unavailable", worker.state());
     ops.fail_read.store(false, Ordering::SeqCst);
     worker.probe();
     settle(&worker);
@@ -529,7 +530,7 @@ fn source_owned_pending_unknown_failure_and_lost_prerequisites_share_every_proje
     let pending = worker.state();
     assert_eq!((pending.wifi, pending.wifi_pending), (Some(true), Some(false)));
     assert!(!pending.connection(Connection::Wifi).enabled);
-    receipt("pending-off", pending);
+    connectivity_receipt("pending-off", pending);
     ops.fail_wifi.store(true, Ordering::SeqCst);
     release.send(()).unwrap();
     settle(&worker);
@@ -537,13 +538,13 @@ fn source_owned_pending_unknown_failure_and_lost_prerequisites_share_every_proje
     let failure = worker.state();
     assert_eq!((failure.wifi, failure.wifi_pending), (Some(true), None));
     assert_eq!(failure.connection(Connection::Wifi).detail, "Wi-Fi Off not confirmed. Check radio state, then retry.");
-    receipt("failure", failure);
+    connectivity_receipt("failure", failure);
     assert!(!worker.state().ssh.running, "stopped services never restart after radio failure");
     let gate = ops.gated();
     assert!(worker.set_connection(Connection::Bluetooth, false, String::new()));
     assert_eq!(worker.state().bluetooth, Some(true));
     assert!(worker.state().connection(Connection::Bluetooth).enabled);
-    receipt("bluetooth-reversible", worker.state());
+    connectivity_receipt("bluetooth-reversible", worker.state());
     assert!(worker.set_connection(Connection::Bluetooth, true, String::new()));
     gate.send(()).unwrap();
     gate.send(()).unwrap();
@@ -739,4 +740,30 @@ fn shared_automatic_preference_transaction_preserves_saved_state_on_failure_and_
     worker.set_automatic(&store, true).unwrap();
     assert!(store.settings().wifi_auto && keeper.auto());
     assert_eq!(keeper.snapshot().active_requests, 0);
+}
+
+#[test]
+fn source_owned_recovery_pending_retains_services_and_actual_off_reading() {
+    let ops = Arc::new(FakeNet::new(true, true));
+    *ops.bluetooth.lock().unwrap() = Some(true);
+    let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
+    let worker = DrawerWorker::new(ops.clone(), keeper.clone(), Waker::new(|| {}));
+    worker.probe();
+    settle(&worker);
+    keeper.keep(ssh::SSH_HOLD, true);
+    let (permit, started) = ops.gated_with_start();
+    *ops.wifi.lock().unwrap() = false;
+    keeper.refresh();
+    assert_eq!(started.recv_timeout(Duration::from_secs(5)).unwrap(), "wifi true");
+    let pending = worker.state();
+    assert_eq!((pending.wifi, pending.wifi_recovery, pending.wifi_pending), (Some(false), Some(true), Some(true)));
+    assert!(pending.ssh.running);
+    assert_eq!(pending.connection_action(Connection::Wifi), Some(DrawerEvent::Wifi(false)));
+    connectivity_receipt("recovering", pending);
+    permit.send(()).unwrap();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    worker.poll_recovery();
+    settle(&worker);
+    assert!(worker.state().ssh.running);
+    assert!(!ops.calls().iter().any(|call| call == "ssh stop"));
 }

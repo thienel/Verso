@@ -185,6 +185,7 @@ struct ConnectionsPanel {
     policy: Toggle,
     handle: Rect,
     content_bottom: i32,
+    ssh_endpoint: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
