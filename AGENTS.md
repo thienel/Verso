@@ -1,3 +1,18 @@
+## I4.9.A local owner acceptance — 14 December 2026
+
+The owner's P0 request explicitly accepts I4.9.A at application **`961914cf`**,
+native handoff **`c9f8ddfc`** and specifications/evidence **`2b8240c`**, with
+**166 canonical IDs**. Retained final-source evidence: **1,924 workspace passed,
+zero failed, six ignored; 49 final-binary scenarios; 48 adaptive-fit cases;
+Kindle cross-build and read-only ELF guard passed**. Nine ARM compile warnings
+remain; desktop strict Clippy is not strict ARM lint or physical acceptance.
+This separate local acceptance supersedes earlier review-pending status only;
+historical receipts retain their exact scopes. P0 precedes I4.9.B and authorizes
+publication preparation only. First native remote publication requires separate
+explicit owner authorization; no push, release, package or deployment is authorized.
+Design Explorer remains local. I4.9.B/I4.10, production Sync consent/account gates,
+`NETWORK_UPDATES=false`, every I5 investigation and every I6 gate remain open.
+
 ## I4.9.A final combined refinement — final owner review pending
 
 Owner approves baseline `3df13a24` / native handoff `818a2593` / specs `1b17fba`
