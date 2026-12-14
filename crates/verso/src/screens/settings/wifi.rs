@@ -6,12 +6,11 @@ use std::time::Instant;
 
 use crate::platform::ssh;
 use crate::screens::top_drawer::{Connection, NetState, SshRecheck};
-use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{Env, PageId, join, save};
+use super::{Env, PageId, join};
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let state = match store.wifi().confirmed_enabled() {
@@ -20,6 +19,21 @@ pub(super) fn summary(s: &Settings, store: &Store) -> String {
         None => None,
     };
     join(&[state, s.wifi_auto.then(|| "automatic".into())])
+}
+
+/// The shared UI intent owner retains the panel and shows Store-confirmed state
+/// after either success or failure. No optimistic policy or radio intent.
+pub(crate) fn select_automatic_wifi(
+    store: &Store,
+    net: &crate::screens::top_drawer::DrawerWorker,
+    on: bool,
+    cx: &mut EventCx,
+) {
+    if let Err(error) = net.set_automatic(store, on) {
+        log::error!("saving Automatic Wi-Fi: {error:#}");
+        cx.toast("Couldn't change Automatic Wi-Fi. Check availability, then try again.", None);
+    }
+    cx.redraw();
 }
 
 pub(super) struct WifiPage {
@@ -42,6 +56,7 @@ impl WifiPage {
             wifi_operation: 0,
             wifi_failure: None,
             wifi_joined: None,
+            wifi_recovery: None,
             bluetooth_reversible: true,
             bluetooth_restoring: false,
             bluetooth: None,
@@ -136,33 +151,32 @@ impl Page for WifiPage {
             }
             services.push(row);
         }
+        services.push(
+            Row::link("transfer", "File transfer")
+                .service_icon(crate::gfx::Icon::Transfer)
+                .enabled(!self.switching())
+                .keywords(&["wi-fi transfer", "wifi transfer", "upload", "send", "computer", "browser"]),
+        );
         let mut policy = vec![
             Row::switch("wifi_auto", "Automatic Wi-Fi", self.env.store.settings().wifi_auto)
                 .note(auto_note)
-                .enabled(keeper.auto_available() && self.net.wifi_pending.is_none())
+                .enabled(keeper.auto_available() && !self.switching() && !self.env.net.automatic_saving())
                 .keywords(&["wireless", "network"]),
         ];
         if !keeper.auto_available() {
             policy.push(Row::text("wifi_auto_unavailable", auto_note));
         }
-        vec![
-            Section::labelled("Radios & services", services),
-            Section::labelled("Wi-Fi policy", policy),
-            Section::labelled(
-                "Transfer",
-                vec![
-                    Row::link("transfer", "Wi-Fi transfer")
-                        .enabled(!self.switching())
-                        .keywords(&["upload", "send", "computer", "browser"]),
-                ],
-            ),
-        ]
+        vec![Section::labelled("Radios & services", services), Section::labelled("Wi-Fi policy", policy)]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
-            ("wifi", RowEvent::Switch(on)) if !self.switching() => {
-                self.env.net.set_connection(Connection::Wifi, on, String::new());
+            ("wifi", RowEvent::Switch(on)) if !self.switching() || self.net.wifi_recovery == Some(true) => {
+                self.env.net.set_connection(
+                    Connection::Wifi,
+                    if self.net.wifi_recovery == Some(true) { false } else { on },
+                    String::new(),
+                );
                 self.sync_net(cx.now);
             }
             ("bluetooth", RowEvent::Switch(on)) => {
@@ -170,18 +184,11 @@ impl Page for WifiPage {
                 self.sync_net(cx.now);
             }
             ("wifi_auto", RowEvent::Switch(on)) if !self.switching() && self.env.store.wifi().auto_available() => {
-                let store = &self.env.store;
-                if save(store, cx, "Automatic Wi-Fi", |s| s.wifi_auto = on) {
-                    let keeper = store.wifi();
-                    keeper.set_auto(on);
-                    // SSH holds Wi-Fi in Automatic mode only.
-                    keeper.keep(ssh::SSH_HOLD, self.net.ssh.running);
-                }
+                select_automatic_wifi(&self.env.store, &self.env.net, on, cx);
                 self.sync_net(cx.now);
             }
             ("transfer", RowEvent::Tap) if !self.switching() => {
-                let (store, waker) = (self.env.store.clone(), self.env.waker.clone());
-                return Action::Push(Box::new(TransferScreen::new(cx.theme, cx.screen, store, waker)));
+                return Action::OpenTransfer;
             }
             ("ssh", RowEvent::Switch(on)) if !self.switching() => {
                 let hostname = self.env.store.settings().hostname;

@@ -25,6 +25,8 @@ impl TopDrawer {
         now: Instant,
     ) -> Self {
         let mut drawer = Self {
+            connections_measured_font: None,
+            policy: WifiPolicy { saved: net.wifi_auto, available: true, saving: false },
             range,
             chosen: tiles,
             screen,
@@ -41,7 +43,16 @@ impl TopDrawer {
             warmth: None,
             tiles: Vec::new(),
             rotation: RotationPanel::new(t, screen, orientation, None),
-            connections: ConnectionsPanel { panel: screen, rows: Vec::new() },
+            connections: ConnectionsPanel {
+                panel: screen,
+                rows: Vec::new(),
+                transfer: (Rect::default(), Press::default()),
+                policy_heading: Rect::default(),
+                policy_row: Rect::default(),
+                policy: Toggle::control(false),
+                handle: Rect::default(),
+                content_bottom: 0,
+            },
             connections_open: false,
             rotation_open: false,
             auto_rotate: None,
@@ -122,6 +133,26 @@ impl TopDrawer {
         Some(cells[i])
     }
 
+    pub fn set_wifi_policy(&mut self, t: &Theme, saved: bool, available: bool, saving: bool) -> bool {
+        let policy = WifiPolicy { saved, available, saving };
+        if policy == self.policy {
+            return false;
+        }
+        self.policy = policy;
+        let t = t.with_reference(ReferenceViewport::new(self.screen));
+        self.place_connections(&t);
+        true
+    }
+
+    pub fn open_connections(&mut self) {
+        self.dismiss_child();
+        self.connections_open = true;
+    }
+
+    pub(super) fn transfer_available(&self) -> bool {
+        self.net.wifi_pending.is_none() && self.net.ssh_pending.is_none()
+    }
+
     /// The visible panel.
     pub fn rect(&self) -> Rect {
         if self.rotation_open {
@@ -150,10 +181,13 @@ impl TopDrawer {
                 let (state,_,label,detail)=self.tile_view(*tile);
                 serde_json::json!({"id":tile,"rect":rect(*r),"state":format!("{state:?}"),"label":label,"detail":detail})
             }).collect::<Vec<_>>(),
+            "file_transfer":{"row":rect(self.connections.transfer.0),"enabled":self.transfer_available()},
+            "automatic_wifi":{"saved":self.policy.saved,"available":self.policy.available,"saving":self.policy.saving,"row":rect(self.connections.policy_row),"target":rect(self.connections.policy.hit_rect()),"enabled":self.connections.policy.enabled},
+            "connections_handle":rect(self.connections.handle),"connections_content_bottom":self.connections.content_bottom,
             "orientation_arrows":self.rotation.arrows.map(rect),
             "connections":self.connections.rows.iter().map(|(c,r,t)|{
                 let view=self.net.connection(*c);
-                serde_json::json!({"service":c.name(),"row":rect(*r),"target":rect(t.hit_rect()),"confirmed":view.confirmed,"pending":view.pending,"enabled":view.enabled,"detail":view.detail})
+                serde_json::json!({"service":c.name(),"row":rect(*r),"target":rect(t.hit_rect()),"confirmed":view.confirmed,"pending":view.pending,"enabled":view.enabled,"detail":view.detail,"display_detail":self.net.connection_panel_detail(*c)})
             }).collect::<Vec<_>>()})
     }
 
@@ -280,24 +314,26 @@ impl TopDrawer {
     }
 
     fn place_connections(&mut self, t: &Theme) {
+        self.connections_measured_font = None;
+        self.place_connections_measured(t, &mut crate::gfx::TextRenderer::new());
+    }
+
+    pub(super) fn place_connections_measured(&mut self, t: &Theme, text: &mut crate::gfx::TextRenderer) {
         let v = ReferenceViewport::new(self.screen);
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
         let mut y = 36.;
         let mut rows = Vec::new();
-        let mut text = crate::gfx::TextRenderer::new();
         for connection in Connection::ALL {
             if connection == Connection::Bluetooth && !self.bluetooth_seen {
                 continue;
             }
             let view = self.net.connection(connection);
+            let detail = self.net.connection_panel_detail(connection);
             let style = t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5);
             let text_width = t.px_f32(width - 32. - 78.);
-            let secondary = if view.detail.is_empty() {
-                0.
-            } else {
-                text.measure(&view.detail, style, Some(text_width)).1.ceil() / v.scale
-            };
+            let secondary =
+                if detail.is_empty() { 0. } else { text.measure(&detail, style, Some(text_width)).1.ceil() / v.scale };
             let height = (32. + secondary).max(44.);
             let row = v.rect(x + 16., y, width - 32., height);
             let mut toggle = Toggle::control(view.confirmed.unwrap_or(false));
@@ -307,7 +343,49 @@ impl TopDrawer {
             rows.push((connection, row, toggle));
             y += height;
         }
-        self.connections = ConnectionsPanel { panel: v.rect(x, 0., width, if wide { 360. } else { y + 1. }), rows };
+        let transfer = (v.rect(x + 16., y, width - 32., 44.), Press::default());
+        y += 44.;
+        let policy_heading = v.rect(x + 16., y, width - 32., 28.);
+        y += 28.;
+        let policy_note =
+            if !self.policy.available { "Unavailable with this launcher · saved preference retained." } else { "" };
+        let policy_secondary = if policy_note.is_empty() {
+            0.
+        } else {
+            text.measure(
+                policy_note,
+                t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5),
+                Some(t.px_f32(width - 32. - 52.)),
+            )
+            .1
+            .ceil()
+                / v.scale
+        };
+        let policy_height = (32. + policy_secondary).max(44.);
+        let policy_row = v.rect(x + 16., y, width - 32., policy_height);
+        let mut policy = Toggle::control(self.policy.saved);
+        policy.enabled = self.policy.available && !self.policy.saving && self.transfer_available();
+        let hit = Rect::new(
+            policy_row.right() - t.px(44.),
+            policy_row.y + (policy_row.h - t.px(44.)) / 2,
+            t.px(44.),
+            t.px(44.),
+        );
+        policy.place_with_hit(policy_row.right(), hit.center().y, t, hit);
+        y += policy_height;
+        let content_bottom = v.rect(x, y, 0., 0.).y;
+        let bottom = if wide { 360. } else { y + 12. };
+        let handle = v.rect(x + (width - 36.) / 2., bottom - 7., 36., 3.);
+        self.connections = ConnectionsPanel {
+            panel: v.rect(x, 0., width, bottom),
+            rows,
+            transfer,
+            policy_heading,
+            policy_row,
+            policy,
+            handle,
+            content_bottom,
+        };
     }
 
     /// Adds the light controls if the drawer opened before the startup

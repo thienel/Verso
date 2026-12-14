@@ -48,21 +48,32 @@ impl NetState {
             Connection::Wifi => ConnectionView {
                 confirmed: self.wifi,
                 pending: self.wifi_pending,
-                detail: if self.wifi_pending == Some(true) {
-                    "Turning on…"
-                } else if self.wifi_pending == Some(false) {
-                    "Turning off…"
-                } else if self.wifi.is_none() {
-                    if self.probing {
-                        "Unknown · checking…"
+                detail: {
+                    let detail = if self.wifi_recovery == Some(false) {
+                        "Stopping affected services…"
+                    } else if self.wifi_recovery == Some(true) {
+                        "Recovering Wi-Fi… Tap to stop."
+                    } else if self.wifi_pending == Some(true) {
+                        "Turning on…"
+                    } else if self.wifi_pending == Some(false) {
+                        "Turning off…"
+                    } else if self.wifi.is_none() {
+                        if self.probing {
+                            "Unknown · checking…"
+                        } else {
+                            self.wifi_failure.unwrap_or("Unknown · radio reading failed")
+                        }
                     } else {
-                        self.wifi_failure.unwrap_or("Unknown · radio reading failed")
+                        self.wifi_failure.unwrap_or_default()
+                    };
+                    if self.wifi_pending.is_none() && self.wifi.is_none() && !detail.starts_with("Unknown") {
+                        format!("Unknown · {detail}")
+                    } else {
+                        detail.into()
                     }
-                } else {
-                    self.wifi_failure.unwrap_or_default()
-                }
-                .into(),
-                enabled: self.wifi_pending.is_none() && self.wifi.is_some(),
+                },
+                enabled: self.wifi_recovery == Some(true)
+                    || (self.wifi_recovery.is_none() && self.wifi_pending.is_none() && self.wifi.is_some()),
                 unavailable: false,
             },
             Connection::Bluetooth => {
@@ -116,6 +127,29 @@ impl NetState {
         }
     }
 
+    /// Owner-approved compact Drawer diagnostics keep the complete actionable
+    /// reason in Settings and incumbent contextual feedback, without ellipsis.
+    pub fn connection_panel_detail(&self, connection: Connection) -> String {
+        let view = self.connection(connection);
+        if connection != Connection::Wifi || view.pending.is_some() {
+            return view.detail;
+        }
+        for summary in [
+            "File transfer cleanup failed.",
+            "SSH didn't stop.",
+            "Requests still active.",
+            "Wi-Fi Off not confirmed.",
+            "Wi-Fi recovery failed.",
+            "Wi-Fi did not join.",
+            "Wi-Fi lost again.",
+        ] {
+            if view.detail.contains(summary) {
+                return if view.confirmed.is_none() { format!("Unknown · {summary}") } else { summary.into() };
+            }
+        }
+        view.detail
+    }
+
     /// Both grouped and individual controls call this guard against the same
     /// snapshot. Worker guards check again before accepting actual work.
     pub fn connection_action(&self, connection: Connection) -> Option<DrawerEvent> {
@@ -124,7 +158,9 @@ impl NetState {
             return None;
         }
         match connection {
-            Connection::Wifi => Some(DrawerEvent::Wifi(!self.wifi?)),
+            Connection::Wifi => {
+                Some(DrawerEvent::Wifi(if self.wifi_recovery == Some(true) { false } else { !self.wifi? }))
+            }
             Connection::Bluetooth => {
                 Some(DrawerEvent::Bluetooth(self.bluetooth_pending == Some(false) || !self.bluetooth?))
             }
@@ -147,6 +183,7 @@ mod tests {
             wifi_operation: 0,
             wifi_failure: None,
             wifi_joined: None,
+            wifi_recovery: None,
             bluetooth_reversible: true,
             bluetooth_restoring: false,
             bluetooth: Some(true),

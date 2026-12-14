@@ -81,6 +81,7 @@ pub enum Action {
     OpenTopDrawer,
     /// Open Settings (the list when `None`, or a specific page).
     OpenSettings(Option<settings::PageId>),
+    OpenTransfer,
     /// The interface font was saved: draw the interface in it (`None`:
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.
@@ -155,6 +156,11 @@ pub trait Screen {
     fn name(&self) -> &'static str {
         let path = std::any::type_name::<Self>();
         path.rsplit("::").next().unwrap_or(path)
+    }
+
+    /// An existing Transfer destination owns its session across drawer re-entry.
+    fn owns_transfer(&self) -> bool {
+        false
     }
 
     /// True when drawing replaces every pixel, so the app can skip its clear.

@@ -31,6 +31,15 @@ impl TopDrawer {
                     }
                 }
             } else {
+                if self.connections.transfer.1.on_gesture(g, self.connections.transfer.0) == Some(PressEvent::Tap)
+                    && self.transfer_available()
+                {
+                    return Some(DrawerEvent::Transfer);
+                }
+                if self.connections.policy.on_gesture(g).is_some() {
+                    self.connections.policy.on = self.policy.saved;
+                    return Some(DrawerEvent::AutomaticWifi(!self.policy.saved));
+                }
                 for (connection, _, toggle) in &mut self.connections.rows {
                     if toggle.on_gesture(g).is_some() {
                         let net = self.press_net.take().unwrap_or_else(|| self.net.clone());

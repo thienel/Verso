@@ -14,7 +14,7 @@ mod keeper;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, ServiceRegistration, State, Wait};
+pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, RecoveryNotice, ServiceRegistration, State, Wait};
 
 use crate::lock::MutexExt;
 use anyhow::Result;

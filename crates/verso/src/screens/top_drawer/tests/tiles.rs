@@ -288,3 +288,45 @@ fn all_twelve_relative_reading_directions_use_confirmed_orientation() {
         assert_eq!(d.tile_view(Tile::Orientation).3, "Auto");
     }
 }
+
+#[test]
+fn compact_connectivity_status_never_ellipsizes_diagnostics_or_implies_pending_off() {
+    let (t, mut d) = drawer(NetState {
+        bluetooth: Some(true),
+        bluetooth_pending: Some(false),
+        wifi_failure: Some("File transfer cleanup failed. Retry cleanup there; restart Verso if blocked."),
+        ..net(Some(true), false)
+    });
+    assert_eq!(d.tile_view(Tile::Wifi).3, "Failed");
+    assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Pending);
+    assert_eq!(d.tile_view(Tile::Bluetooth).3, "Turning off…");
+    assert!(d.net.bluetooth == Some(true));
+    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
+    d.set_net(
+        &t,
+        NetState { wifi_recovery: Some(true), wifi_pending: Some(true), ..net(Some(false), false) },
+        Instant::now(),
+    );
+    assert_eq!(
+        tap_tile(&mut d, Tile::Wifi),
+        Some(DrawerEvent::Wifi(false)),
+        "Manual Off cancels a pending recovery even while actual radio is Off"
+    );
+}
+
+#[test]
+fn connections_file_transfer_and_policy_keep_context_and_guard_unsupported_intent() {
+    let (t, mut d) = drawer(NetState { bluetooth: Some(false), ..net(Some(true), false) });
+    d.open_connections();
+    let transfer_center = d.connections.transfer.0.center();
+    assert_eq!(tap(&mut d, transfer_center), Some(DrawerEvent::Transfer));
+    d.set_wifi_policy(&t, true, true, false);
+    let target = d.connections.policy.hit_rect().center();
+    assert_eq!(tap(&mut d, target), Some(DrawerEvent::AutomaticWifi(false)));
+    assert!(d.connections_open && d.policy.saved, "intent leaves panel and confirmed preference untouched");
+    d.set_wifi_policy(&t, true, false, false);
+    assert_eq!(tap(&mut d, target), None);
+    assert!(d.policy.saved);
+    d.set_wifi_policy(&t, true, true, true);
+    assert_eq!(tap(&mut d, target), None, "conflicting pending preference writes are disabled");
+}

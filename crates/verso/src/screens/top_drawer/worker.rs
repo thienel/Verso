@@ -38,6 +38,7 @@ impl DrawerWorker {
             wifi_operation: 0,
             wifi_failure: None,
             wifi_joined: None,
+            wifi_recovery: None,
             bluetooth_reversible: ops.bluetooth_reversible(),
             bluetooth_restoring: false,
             bluetooth: None,
@@ -46,13 +47,44 @@ impl DrawerWorker {
             ssh_pending: None,
             finished: 0,
         };
-        let shared =
-            Arc::new(Mutex::new(Shared { state, errors: Vec::new(), bluetooth_revision: 0, verify_restore: false }));
+        let shared = Arc::new(Mutex::new(Shared {
+            state,
+            errors: Vec::new(),
+            bluetooth_revision: 0,
+            verify_restore: false,
+            saving_policy: false,
+        }));
         Self { ops, wifi, shared, waker, worker: Mutex::new(None) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.shared.lock_unpoisoned()
+    }
+
+    pub fn automatic_saving(&self) -> bool {
+        self.lock().saving_policy
+    }
+
+    /// One durable preference transaction shared by Settings and Connections.
+    /// Publish scheduler policy only after Store confirms the saved value.
+    pub fn set_automatic(&self, store: &crate::store::Store, on: bool) -> anyhow::Result<()> {
+        {
+            let mut shared = self.lock();
+            anyhow::ensure!(self.wifi.auto_available(), "Unavailable with this launcher · saved preference retained");
+            anyhow::ensure!(
+                !shared.saving_policy && self.wifi.status().pending.is_none() && shared.state.ssh_pending.is_none(),
+                "Wait for the connection change to finish"
+            );
+            shared.saving_policy = true;
+        }
+        let result = store.update_settings(|settings| settings.wifi_auto = on);
+        if result.is_ok() {
+            self.wifi.set_auto(store.settings().wifi_auto);
+            self.wifi.keep(ssh::SSH_HOLD, self.lock().state.ssh.running);
+        }
+        self.lock().saving_policy = false;
+        self.waker.wake();
+        result.map(|_| ())
     }
 
     /// The worker's state, with Wi-Fi as the keeper has it.
@@ -84,9 +116,18 @@ impl DrawerWorker {
         state.wifi_operation = observation.operation;
         state.wifi_failure = observation.failure;
         state.wifi_joined = observation.joined;
+        state.wifi_recovery = observation.recovery;
         state.probing |= wifi.state.is_none() && wifi.reading;
         state.wifi_auto = wifi.auto;
         state
+    }
+
+    /// Run even with no Drawer open. The existing network worker owns all
+    /// service revalidation/cleanup; Keeper only publishes generation-bound notices.
+    pub fn poll_recovery(&self) {
+        if let Some(notice) = self.wifi.take_recovery_notice() {
+            self.send(Job::Recovery(notice));
+        }
     }
 
     /// Failures since the last call, to show as toasts.
@@ -144,7 +185,8 @@ impl DrawerWorker {
     /// Accept direct intent at the shared owner. The shutdown fence is installed
     /// synchronously before queued service work can race a newly arriving demand.
     pub fn set_wifi(&self, on: bool) -> bool {
-        if self.state().wifi_pending.is_some() {
+        let state = self.state();
+        if state.wifi_pending.is_some() && !(state.wifi_recovery == Some(true) && !on) {
             return false;
         }
         if on {
@@ -209,8 +251,7 @@ impl DrawerWorker {
     }
 
     /// Safe redesigned entry point. Both Connections and individual widgets
-    /// use the same guards; legacy Settings/manual-hold behavior stays separate.
-    /// No direct Wi-Fi request is forwarded before the I4.9 lifecycle exists.
+    /// use the same guards and the incumbent connectivity lifecycle.
     pub fn set_connection(&self, connection: Connection, on: bool, hostname: String) -> bool {
         let expected = match connection {
             Connection::Wifi => DrawerEvent::Wifi(on),
@@ -350,6 +391,25 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                 }
                 s.finished += 1;
             }
+            Job::Recovery(wifi::RecoveryNotice::Cleanup { operation: id }) => {
+                let ssh = cleanup_dependencies(ops, wifi, id, Duration::from_secs(35), true);
+                let mut shared = lock();
+                shared.state.ssh = ssh;
+                shared.state.finished += 1;
+            }
+            Job::Recovery(wifi::RecoveryNotice::Revalidate { incident, epoch, operation }) => {
+                if wifi.recovery_current(incident, epoch, operation) {
+                    let ssh = ops.ssh_status();
+                    if wifi.recovery_current(incident, epoch, operation) {
+                        if ssh.known {
+                            wifi.keep(ssh::SSH_HOLD, ssh.running);
+                        }
+                        let mut shared = lock();
+                        shared.state.ssh = ssh;
+                        shared.state.finished += 1;
+                    }
+                }
+            }
             Job::WifiOff { id } => {
                 let ssh = shutdown_dependencies(ops, wifi, id, Duration::from_secs(35));
                 let mut shared = lock();
@@ -406,6 +466,16 @@ fn result_is_current(request: &Option<wifi::Hold>) -> bool {
 /// request-drain boundary, injectable in deterministic tests; it never confirms
 /// hardware. Service callbacks must acknowledge their actual cleanup separately.
 pub(super) fn shutdown_dependencies(ops: &dyn NetOps, wifi: &wifi::Keeper, id: u64, timeout: Duration) -> ssh::Status {
+    cleanup_dependencies(ops, wifi, id, timeout, false)
+}
+
+fn cleanup_dependencies(
+    ops: &dyn NetOps,
+    wifi: &wifi::Keeper,
+    id: u64,
+    timeout: Duration,
+    recovery: bool,
+) -> ssh::Status {
     if !wifi.shutdown_current(id) {
         return ops.ssh_status();
     }
@@ -414,11 +484,11 @@ pub(super) fn shutdown_dependencies(ops: &dyn NetOps, wifi: &wifi::Keeper, id: u
     if status.running || !status.known {
         if let Err(error) = ops.ssh_stop() {
             log::warn!("SSH shutdown not acknowledged: {error:#}");
-            failure = Some("Couldn't stop SSH. Wi-Fi shutdown aborted.");
+            failure = Some("SSH didn't stop. Stop SSH, then retry Wi-Fi Off.");
         }
         let status = ops.ssh_status();
         if status.running || !status.known {
-            failure = Some("Couldn't stop SSH. Wi-Fi shutdown aborted.");
+            failure = Some("SSH didn't stop. Stop SSH, then retry Wi-Fi Off.");
         }
     }
     let ssh = ops.ssh_status();
@@ -430,12 +500,14 @@ pub(super) fn shutdown_dependencies(ops: &dyn NetOps, wifi: &wifi::Keeper, id: u
     }
     if let Err(error) = wifi.stop_services(id) {
         log::warn!("Transfer shutdown not acknowledged: {error:#}");
-        failure.get_or_insert("Couldn't stop Wi-Fi transfer. Wi-Fi shutdown aborted.");
+        failure.get_or_insert("File transfer cleanup failed. Retry cleanup there; restart Verso if blocked.");
     }
     if !wifi.wait_quiescent(id, timeout) {
-        failure.get_or_insert("Network cancellation not acknowledged. Wi-Fi shutdown aborted.");
+        failure.get_or_insert("Requests still active. Wait, then retry Wi-Fi Off.");
     }
-    if let Some(reason) = failure {
+    if recovery {
+        wifi.finish_recovery_cleanup(id, failure);
+    } else if let Some(reason) = failure {
         wifi.abort_shutdown(id, reason);
     } else {
         wifi.finish_shutdown(id);

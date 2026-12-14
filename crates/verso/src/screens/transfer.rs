@@ -515,6 +515,9 @@ fn draw_qr(cx: &mut DrawCx, rect: Rect, qr: &qrcode::QrCode) {
 }
 
 impl Screen for TransferScreen {
+    fn owns_transfer(&self) -> bool {
+        true
+    }
     fn draw(&mut self, cx: &mut DrawCx) {
         self.top.draw(cx);
         match self.message() {

@@ -112,13 +112,13 @@ fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
     assert_eq!(ops.calls(), ["ssh stop"], "Wi-Fi is left alone");
     let state = worker.state();
     assert_eq!((state.wifi, state.ssh.running, state.wifi_pending), (Some(true), true, None));
-    assert_eq!(worker.take_errors(), ["Couldn't stop SSH. Wi-Fi shutdown aborted."]);
+    assert_eq!(worker.take_errors(), ["SSH didn't stop. Stop SSH, then retry Wi-Fi Off."]);
     assert!(worker.take_errors().is_empty(), "each failure is shown once");
     ops.fail_wifi.store(true, Ordering::SeqCst);
     *ops.ssh.lock().unwrap() = false;
     worker.set_wifi(false);
     settle(&worker);
-    assert_eq!(worker.take_errors(), ["Couldn't confirm Wi-Fi off"]);
+    assert_eq!(worker.take_errors(), ["Wi-Fi Off not confirmed. Check radio state, then retry."]);
     assert_eq!(worker.state().wifi, Some(true));
 }
 
@@ -536,7 +536,7 @@ fn source_owned_pending_unknown_failure_and_lost_prerequisites_share_every_proje
     drop(registration);
     let failure = worker.state();
     assert_eq!((failure.wifi, failure.wifi_pending), (Some(true), None));
-    assert_eq!(failure.connection(Connection::Wifi).detail, "Couldn't confirm Wi-Fi off");
+    assert_eq!(failure.connection(Connection::Wifi).detail, "Wi-Fi Off not confirmed. Check radio state, then retry.");
     receipt("failure", failure);
     assert!(!worker.state().ssh.running, "stopped services never restart after radio failure");
     let gate = ops.gated();
@@ -666,4 +666,77 @@ fn airplane_restore_pending_and_completion_reprobe_the_same_bluetooth_owner() {
             assert!(worker.take_errors().contains(&"Bluetooth restoration not confirmed"));
         }
     }
+}
+
+#[test]
+fn unexpected_recovery_keeps_service_ownership_then_cleans_up_once_on_second_loss() {
+    let ops = Arc::new(FakeNet::new(true, true));
+    let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
+    keeper.refresh();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    keeper.keep(ssh::SSH_HOLD, true);
+    let transfer_running = Arc::new(AtomicBool::new(true));
+    let stopped = transfer_running.clone();
+    let calls = ops.clone();
+    let _registration = keeper.register_service(
+        "Wi-Fi transfer",
+        Arc::new(move || {
+            calls.calls.lock().unwrap().push("transfer stop".into());
+            stopped.store(false, Ordering::SeqCst);
+            Ok(())
+        }),
+    );
+    let request = keeper.transfer_request(keeper.generation()).unwrap();
+    let worker = DrawerWorker::new(ops.clone(), keeper.clone(), Waker::new(|| {}));
+    let wait_for = |predicate: &dyn Fn() -> bool| {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !predicate() {
+            assert!(Instant::now() < until, "owner transition");
+            std::thread::yield_now();
+        }
+    };
+    *ops.wifi.lock().unwrap() = false;
+    keeper.refresh();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    worker.poll_recovery();
+    wait_for(&|| !worker.busy());
+    assert!(ops.ssh_status().running && transfer_running.load(Ordering::SeqCst));
+    assert!(!request.cancelled());
+    assert_eq!(ops.calls().iter().filter(|s| *s == "wifi true").count(), 1);
+    assert!(
+        !ops.calls().iter().any(|s| s.ends_with(" stop")),
+        "recovery never restarts or stops valid owners on success"
+    );
+    *ops.wifi.lock().unwrap() = false;
+    keeper.refresh();
+    wait_for(&|| request.cancelled());
+    drop(request); // real socket owner acknowledgement; not a fabricated cancellation
+    worker.poll_recovery();
+    wait_for(&|| !ops.ssh_status().running && !transfer_running.load(Ordering::SeqCst));
+    wait_for(&|| keeper.status().pending.is_none());
+    assert_eq!(ops.calls().iter().filter(|s| *s == "wifi true").count(), 1);
+    assert!(!ops.calls().iter().any(|s| s == "wifi false"), "recovery cleanup is not another radio cycle");
+    assert!(ops.calls().windows(2).any(|s| s == ["ssh stop", "transfer stop"]));
+}
+
+#[test]
+fn shared_automatic_preference_transaction_preserves_saved_state_on_failure_and_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let ops = Arc::new(FakeNet::new(true, false));
+    let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
+    let store = Store::at(dir.path().join("data")).with_wifi(keeper.clone());
+    store.save_settings(&store.settings()).unwrap();
+    let worker = DrawerWorker::new(ops, keeper.clone(), Waker::new(|| {}));
+    let path = store.root().join("settings.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap(); // deterministic durable-write failure
+    assert!(worker.set_automatic(&store, false).is_err());
+    assert!(store.settings().wifi_auto && keeper.auto());
+    assert!(!worker.automatic_saving());
+    std::fs::remove_dir(&path).unwrap();
+    worker.set_automatic(&store, false).unwrap();
+    assert!(!store.settings().wifi_auto && !keeper.auto());
+    worker.set_automatic(&store, true).unwrap();
+    assert!(store.settings().wifi_auto && keeper.auto());
+    assert_eq!(keeper.snapshot().active_requests, 0);
 }

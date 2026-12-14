@@ -98,6 +98,51 @@ impl App {
         self.needs_redraw = true;
     }
 
+    /// Reuse the existing Transfer owner from either Connections entry point.
+    pub(super) fn open_transfer(&mut self, from_connections: bool) {
+        // Re-entry keeps the incumbent Session/server/code. Rendering
+        // Connections never constructs a Transfer destination.
+        if let Some(index) = self.stack.iter().rposition(|screen| screen.owns_transfer()) {
+            self.drop_drawer();
+            self.stack.truncate(index + 1);
+            if self.settings_drawer_caller_depth.is_some_and(|depth| depth > index) {
+                self.settings_drawer_caller_depth = None;
+            }
+            self.with_screen(|screen, cx| {
+                screen.on_return(cx);
+                crate::screens::Action::None
+            });
+            return;
+        }
+        // As with Settings, caller-owned required-save recovery must be
+        // visible if the transition is refused.
+        if from_connections {
+            self.drop_drawer();
+        }
+        if let Some(caller) = self.stack.last_mut()
+            && let Err(error) = caller.before_settings()
+        {
+            if !caller.owns_save_recovery() {
+                self.toast = Some(Toast::new(error.to_string(), None, Instant::now()));
+            }
+            self.needs_redraw = true;
+            return;
+        }
+        let Some(services) = &self.services else {
+            return;
+        };
+        let (store, waker) = (services.store.clone(), services.waker.clone());
+        if from_connections {
+            self.connections_drawer_caller_depth = Some(self.stack.len());
+        }
+        self.drop_drawer();
+        self.with_screen(|_, cx| {
+            crate::screens::Action::Push(Box::new(crate::screens::transfer::TransferScreen::new(
+                cx.theme, cx.screen, store, waker,
+            )))
+        });
+    }
+
     /// Opens the Top Drawer over the top screen, unless a prompt is up.
     pub(super) fn open_drawer(&mut self) {
         if self.drawer.is_some()
@@ -112,7 +157,7 @@ impl App {
             log::warn!("Top Drawer: no services");
             return;
         };
-        let net = self.net.get_or_insert_with(|| services.drawer_worker());
+        let net = self.net.get_or_insert_with(|| services.drawer_worker()).clone();
         // SSH is read here (no subprocess); Wi-Fi and Bluetooth in the background.
         net.read_ssh();
         net.probe();
@@ -149,6 +194,14 @@ impl App {
             .with_quick_controls(&self.theme, configuration.enabled)
             .with_legacy_projection(&self.theme, legacy),
         );
+        if let Some(drawer) = &mut self.drawer {
+            drawer.set_wifi_policy(
+                &self.theme,
+                settings.wifi_auto,
+                services.wifi.auto_available(),
+                net.automatic_saving(),
+            );
+        }
         self.needs_redraw = true;
     }
 
@@ -237,6 +290,25 @@ impl App {
                     net.set_connection(top_drawer::Connection::Ssh, on, services.store.settings().hostname);
                 }
                 self.sync_drawer();
+            }
+            DrawerEvent::AutomaticWifi(on) => {
+                if let (Some(net), Some(services)) = (&self.net, &self.services) {
+                    let (net, store) = (net.clone(), services.store.clone());
+                    self.with_screen(|_, cx| {
+                        crate::screens::settings::select_automatic_wifi(&store, &net, on, cx);
+                        crate::screens::Action::None
+                    });
+                }
+                self.sync_drawer();
+            }
+            DrawerEvent::Transfer => {
+                if self
+                    .drawer
+                    .as_ref()
+                    .is_some_and(|drawer| drawer.net().wifi_pending.is_none() && drawer.net().ssh_pending.is_none())
+                {
+                    self.open_transfer(true);
+                }
             }
             DrawerEvent::DarkMode(dark) => {
                 self.drop_drawer();
@@ -354,6 +426,7 @@ impl App {
     pub(super) fn sync_drawer(&mut self) {
         let Some(net) = &self.net else { return };
         let now = Instant::now();
+        net.poll_recovery();
         if let Some(message) = net.take_errors().pop() {
             self.toast = Some(Toast::new(message, None, now));
             self.needs_redraw = true;
@@ -368,11 +441,19 @@ impl App {
                 }
             }
         }
-        if let Some(drawer) = &mut self.drawer
-            && drawer.net() != &state
-        {
-            drawer.set_net(&self.theme, state, now);
-            self.needs_redraw = true;
+        if let Some(drawer) = &mut self.drawer {
+            if let Some(services) = &self.services {
+                self.needs_redraw |= drawer.set_wifi_policy(
+                    &self.theme,
+                    services.store.settings().wifi_auto,
+                    services.wifi.auto_available(),
+                    net.automatic_saving(),
+                );
+            }
+            if drawer.net() != &state {
+                drawer.set_net(&self.theme, state, now);
+                self.needs_redraw = true;
+            }
         }
     }
 
@@ -1369,5 +1450,74 @@ mod refinement_tests {
         assert!(d.app.drawer.as_ref().unwrap().rotation_is_open());
         std::fs::remove_dir(path).unwrap();
         d.app.on_gesture(Gesture::Cancel(Point::default()));
+    }
+}
+
+#[cfg(test)]
+mod transfer_reentry_tests {
+    use super::*;
+    use crate::screens::{Action, EventCx, Screen};
+    struct Owned(bool);
+    impl Screen for Owned {
+        fn owns_transfer(&self) -> bool {
+            self.0
+        }
+        fn draw(&mut self, _: &mut crate::ui::widget::DrawCx) {}
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+    }
+    #[test]
+    fn transfer_reentry_reuses_existing_session_owner_and_clears_removed_settings_caller() {
+        let info = crate::platform::DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: crate::gfx::ColorMode::Gray8,
+        };
+        let mut app = App::new(&info, crate::ui::theme::Theme::for_dpi(150), Box::new(Owned(false)));
+        app.stack.push(Box::new(Owned(true)));
+        let depth = app.stack.len();
+        app.stack.push(Box::new(Owned(false)));
+        app.settings_drawer_caller_depth = Some(depth);
+        app.connections_drawer_caller_depth = Some(depth - 1);
+        app.open_transfer(true);
+        assert_eq!(app.stack.len(), depth);
+        assert!(app.stack.last().unwrap().owns_transfer());
+        assert!(app.settings_drawer_caller_depth.is_none());
+        assert_eq!(app.connections_drawer_caller_depth, Some(depth - 1));
+    }
+}
+
+#[cfg(test)]
+mod transfer_save_barrier_tests {
+    use super::*;
+    use crate::screens::{Action, EventCx, Screen};
+    struct RequiredRecovery;
+    impl Screen for RequiredRecovery {
+        fn draw(&mut self, _: &mut crate::ui::widget::DrawCx) {}
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+        fn before_settings(&mut self) -> anyhow::Result<()> {
+            anyhow::bail!("required save failed")
+        }
+        fn owns_save_recovery(&self) -> bool {
+            true
+        }
+    }
+    #[test]
+    fn grouped_transfer_required_save_failure_exposes_incumbent_reader_recovery() {
+        let mut d = super::tests::drawer_app(true, true);
+        d.app.push_screen(Box::new(RequiredRecovery));
+        d.app.open_drawer();
+        d.app.drawer.as_mut().unwrap().open_connections();
+        let depth = d.app.stack.len();
+        d.app.open_transfer(true);
+        assert!(d.app.drawer.is_none(), "required-save recovery is not covered by Connections");
+        assert_eq!(d.app.stack.len(), depth, "no Transfer/session starts before required save");
+        assert!(d.app.connections_drawer_caller_depth.is_none());
+        assert!(d.app.toast.is_none(), "caller retains its existing recovery UI");
     }
 }

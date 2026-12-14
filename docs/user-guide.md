@@ -493,7 +493,9 @@ shutdown can offer a request to keep it on. Wi-Fi directly controls the radio;
 it does not change Automatic Wi-Fi. SSH waits for a joined network and a running
 server can be stopped even if its startup prerequisites later disappear.
 The drawer's Sync and Transfer shortcuts retain their disclosed integration limits;
-Wi-Fi transfer remains available through its existing Settings destination.
+File transfer opens its existing destination immediately below SSH in Connections,
+followed by the separate Wi-Fi policy section. Automatic Wi-Fi uses the same saved
+preference in Settings and grouped Connections; direct radio actions never change it.
 
 Choose **Settings → Display & interface → Top Drawer** to edit Quick controls.
 The master switch hides the widgets while retaining their order. Selected lists
@@ -531,7 +533,7 @@ and reports the error. The widget reads **Portrait** or **Landscape** from the
 current display direction when locked, and **Auto** for any enabled sensor policy.
 
 **Automatic Wi-Fi** is on by default in **Settings → Connections → Wi-Fi
-policy**. Eligible lookup requests and active services keep the radio available.
+policy** and in grouped **Connections → Wi-Fi policy**. Eligible lookup requests and active services keep the radio available.
 It turns off after 3 minutes without demand. Direct On with no demand starts the
 same countdown. Direct Off cancels old requests and stops SSH and Wi-Fi transfer
 before requesting radio Off; if a required stop cannot be confirmed, shutdown
@@ -540,6 +542,15 @@ reconnect later. Cached results and opening Settings or the drawer create no dem
 With Automatic off, lookups and SSH need an existing connection. Explicit Wi-Fi
 transfer can turn the radio on for its session. Updates and dictionary downloads
 remain unavailable in this development build.
+
+If a confirmed enabled radio unexpectedly turns Off while eligible demand remains,
+Automatic permits one recovery attempt. A joined readback revalidates the services;
+interrupted SSH connections, sockets or uploads are not claimed to resume. If it
+fails, or Wi-Fi is lost again before all affected demand and requests are released,
+Verso cancels obsolete work and asks the actual service owners to clean up. Check
+Wi-Fi before starting affected services again. Manual Off, sleep and exit take
+precedence. Unknown readings, a disconnected router or a failed provider request
+do not trigger radio cycling. Automatic Off permits no implicit recovery.
 
 When you leave Verso, even through a crash, Wi-Fi goes back to how it was
 before, unless that would cut off a running SSH server. Bluetooth stays on, but
@@ -973,8 +984,8 @@ and Transfer access before sharing it.
 ## 7. Wi-Fi transfer web app
 
 Start it from the **Transfer** (`⇄`) icon on Home or Library, from **Top
-Drawer → Wi-Fi transfer**, or from **Settings → Connections → Wi-Fi
-transfer**.
+Drawer → Connections → File transfer**, or from **Settings → Connections → File
+transfer**. The standalone Transfer shortcut retains its current integration gate.
 
 On a phone or computer on the same Wi-Fi network, scan the **QR code** on the
 Kindle's screen to sign straight in, or open **`http://verso.local`** (or the
@@ -1209,7 +1220,8 @@ Display preferences use the same native owners:
   or Both (default) for paginated lists and panels. Reader page turns, Calendar
   months and Web scrolling keep their own gestures.
 - **Connections** groups Wi-Fi, supported Bluetooth and SSH under Radios &
-  services, Automatic Wi-Fi under Wi-Fi policy, and Wi-Fi transfer separately.
+  services, followed immediately by File transfer. Automatic Wi-Fi stays separate
+  under Wi-Fi policy; the grouped Drawer exposes the same saved preference.
   SSH is the fork-owned Dropbear with `sftp-server`, on port 2222, using key-only
   login and explicitly provisioned keys in `/mnt/us/verso-redesign/ssh/authorized_keys`.
   The row shows its actual advertised endpoint. Turning Wi-Fi off stops dependent
