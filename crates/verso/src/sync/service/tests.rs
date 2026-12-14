@@ -20,6 +20,9 @@ pub(crate) struct Fake {
     after_request: Mutex<Option<Box<AfterRequest>>>,
 }
 impl Fake {
+    pub(crate) fn set_record(&self, key: &str, remote: Remote) {
+        lock(&self.records).insert(key.into(), remote);
+    }
     pub(crate) fn clear_records(&self) {
         lock(&self.records).clear();
     }
@@ -1157,3 +1160,5 @@ fn exact_anchor_equivalence_is_independent_of_missing_or_rounded_percentage() {
         assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /same-anchor"]);
     }
 }
+
+mod local_resolution;

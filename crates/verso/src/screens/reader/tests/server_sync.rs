@@ -9,7 +9,10 @@ use crate::sync::{Config, Direction};
 /// A reader for the setup's book, opened with `generation`, with the
 /// service's progress sync settings, On.
 fn sync_reader(t: &Setup, generation: u64) -> Reader {
-    let (worker, _commands) = Worker::recording_stub();
+    sync_reader_commands(t, generation).0
+}
+fn sync_reader_commands(t: &Setup, generation: u64) -> (Reader, std::sync::mpsc::Receiver<Command>) {
+    let (worker, commands) = Worker::recording_stub();
     let store = Store::at(t.data.clone()).with_sync(t.service.clone());
     let mut settings = with_bars(false, false);
     settings.progress_sync = Config { on: true, ..t.config.lock().unwrap().clone() };
@@ -26,7 +29,7 @@ fn sync_reader(t: &Setup, generation: u64) -> Reader {
     );
     reader.layout = LayoutState::Idle { trying: false };
     reader.start_sync(&t.book.path, &BookState::default());
-    reader
+    (reader, commands)
 }
 
 /// Shows page `number` and lets the frame reach the screen.
@@ -326,4 +329,74 @@ fn saved_redirect_grant_and_revocation_refresh_open_reader_ownership_without_rep
     t.service.wait_idle();
     assert_eq!(t.service.answer(id), Some(Ok(())));
     assert!(t.fake.requests()[count..].iter().any(|s| s == "GET a.epub"));
+}
+
+#[test]
+fn local_resolution_stay_at_42_then_manual_confirm_sends_without_go_or_return() {
+    use crate::sync::service::{Ask, Asker};
+    use crate::sync::{Remote, RemoteTime, SyncError};
+    let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
+    let remote = Remote {
+        cached: false,
+        time: RemoteTime::Unknown,
+        position: Some(Position("/remote65".into())),
+        percent: Some(0.65),
+        device: "Phone".into(),
+        device_id: "PHONE".into(),
+        timestamp: 0,
+    };
+    t.fake.set_record("a.epub", remote.clone());
+    let (mut reader, commands) = sync_reader_commands(&t, 1);
+    let theme = Theme::for_dpi(150);
+    test_cx(&theme, |cx| {
+        reader.receive(
+            Reply::Opened {
+                contents_pending: false,
+                generation: 1,
+                metadata: Metadata::default(),
+                toc: vec![],
+                page_map: Default::default(),
+                pages: 20,
+                current: 0,
+                part: 0,
+                pdf: None,
+                lost: false,
+                flows: vec![],
+                starts: vec![],
+            },
+            cx,
+        )
+    });
+    let mut page = test_page(1, 0);
+    Arc::get_mut(&mut page).unwrap().position = Position("/local42".into());
+    Arc::get_mut(&mut page).unwrap().progress = 4200;
+    test_cx(&theme, |cx| reader.receive(Reply::Page(page), cx));
+    reader.after_present();
+    test_cx(&theme, |cx| reader.offer_server(remote, 0, cx));
+    let request = commands
+        .try_iter()
+        .find_map(|cmd| match cmd {
+            Command::Locate { request, .. } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    test_cx(&theme, |cx| reader.receive(Reply::Located { request, found: Some((9, 6500)) }, cx));
+    assert!(reader.offer.card().is_some());
+    test_cx(&theme, |cx| reader.offer_answer(super::super::offer::Answer::Stay, Some(cx)));
+    assert!(reader.offer.card().is_none());
+    assert!(t.service.open().unwrap().0.seen.is_none());
+    assert_eq!(reader.last_presented.as_ref().unwrap().position.0, "/local42");
+    let id = t.service.ask(Asker::Settings, Ask::SyncNow);
+    t.service.wait_idle();
+    assert_eq!(t.service.answer(id), Some(Err(SyncError::ServerNewer)));
+    let c = t.service.local_conflict().unwrap();
+    assert_eq!((c.local.progress, c.remote.percent), (4200, Some(0.65)));
+    assert!(c.remote_reference.is_some(), "resolved Reader reference is retained after Stay");
+    let id = t.service.resolve_local(c).unwrap();
+    t.service.wait_idle();
+    assert_eq!(t.service.answer(id), Some(Ok(())));
+    assert_eq!(t.fake.requests().iter().filter(|r| r.starts_with("PUT")).count(), 1);
+    assert!(!t.state().pending.contains_key("a"));
+    assert_eq!(t.state().acknowledged["a"].position.as_ref().unwrap().0, "/local42");
+    assert_eq!(reader.last_presented.as_ref().unwrap().position.0, "/local42");
 }

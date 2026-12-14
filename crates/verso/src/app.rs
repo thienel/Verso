@@ -29,6 +29,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
 
 mod drawer;
+mod sync_conflict;
 pub use drawer::Services;
 
 const DARK_SWITCH_WAIT: Duration = Duration::from_millis(500);
@@ -150,6 +151,8 @@ pub struct App {
     /// The drawer's Sync tile sent *Sync now* and waits for the answer
     /// with this id.
     syncing: Option<u64>,
+    sync_confirmation:
+        Option<Box<crate::screens::dictionaries::confirm::Confirmation<crate::sync::service::LocalConflict>>>,
 }
 
 impl App {
@@ -207,6 +210,7 @@ impl App {
             sleep_request: false,
             report: None,
             syncing: None,
+            sync_confirmation: None,
         }
     }
 
@@ -360,6 +364,7 @@ impl App {
     fn can_auto_turn(&self) -> bool {
         !self.touch_down
             && self.exit_prompt.is_none()
+            && self.sync_confirmation.is_none()
             && self.notices.is_empty()
             && self.stack.iter().all(|s| s.can_auto_turn())
     }
@@ -514,6 +519,10 @@ impl App {
     /// The tail of `relayout` and `rebuild`: the new screens, a fresh USB
     /// prompt and a full refresh.
     fn replace_stack(&mut self, stack: Vec<Box<dyn Screen>>) {
+        self.sync_confirmation = None;
+        if let Some(services) = &self.services {
+            services.store.sync().dismiss_local_conflict();
+        }
         self.stack = stack;
         assert!(!self.stack.is_empty(), "relayout needs at least one screen");
         if self.usb_prompt.is_some() {
@@ -642,6 +651,7 @@ impl App {
         let keeps = self.stack.last().is_some_and(|s| s.keeps_canvas());
         let overlays = self.drawer.is_some()
             || !self.notices.is_empty()
+            || self.sync_confirmation.is_some()
             || self.usb_prompt.is_some()
             || self.exit_prompt.is_some()
             || self.toast.is_some();
@@ -688,6 +698,9 @@ impl App {
             }
             if let Some(drawer) = &mut self.drawer {
                 drawer.draw(&mut cx);
+            }
+            if let Some(sheet) = &mut self.sync_confirmation {
+                sheet.draw_reference(&mut cx);
             }
             if let Some(notice) = self.notices.front_mut() {
                 notice.draw(&mut cx);
@@ -809,6 +822,9 @@ impl App {
             }
             return;
         }
+        if self.sync_conflict_gesture(&g) {
+            return;
+        }
         if self.toast_touch {
             // Touches on the toast only dismiss it.
             if g.ends_touch() {
@@ -830,8 +846,22 @@ impl App {
     /// Prompts, notices and the Top Drawer ignore it; the screen below them
     /// decides what it means.
     pub fn on_key(&mut self, key: KeyAction, button: bool) {
+        if !self.asleep
+            && self.exit_prompt.is_none()
+            && self.usb_prompt.is_none()
+            && let Some(mut sheet) = self.sync_confirmation.take()
+        {
+            self.with_screen(|_, cx| {
+                sheet.key(key, cx);
+                Action::None
+            });
+            self.sync_confirmation = Some(sheet);
+            return;
+        }
+
         if self.asleep
             || self.exit_prompt.is_some()
+            || self.sync_confirmation.is_some()
             || self.usb_prompt.is_some()
             || !self.notices.is_empty()
             || self.drawer.is_some()
@@ -862,6 +892,22 @@ impl App {
             }
             return true;
         }
+        if let Some(mut sheet) = self.sync_confirmation.take() {
+            let mut cancel = false;
+            self.with_screen(|_, cx| {
+                cancel = sheet.input(input, cx);
+                Action::None
+            });
+            if cancel {
+                if let Some(services) = &self.services {
+                    services.store.sync().dismiss_local_conflict();
+                }
+            } else {
+                self.sync_confirmation = Some(sheet);
+            }
+            self.needs_redraw = true;
+            return true;
+        }
         if let Some(drawer) = &mut self.drawer {
             if matches!(input, TextInput::Dismiss) {
                 if drawer.dismiss_child() {
@@ -890,15 +936,30 @@ impl App {
         let idle = self.stack.last().filter(|s| s.has_idle_work()).map(|_| Instant::now());
         let drawer = self.drawer.as_ref().and_then(TopDrawer::deadline);
         let dark = self.dark_pending.map(|(_, due)| due);
-        [screen, idle, drawer, self.toast.as_ref().map(|t| t.until), self.wake_cleanup, dark]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            screen,
+            idle,
+            drawer,
+            self.toast.as_ref().map(|t| t.until),
+            self.wake_cleanup,
+            dark,
+            self.sync_confirmation.as_ref().and_then(|s| s.deadline()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub fn on_tick(&mut self, now: Instant) {
         if self.asleep {
             return;
+        }
+        if let Some(mut sheet) = self.sync_confirmation.take() {
+            self.with_screen(|_, cx| {
+                sheet.tick(cx);
+                Action::None
+            });
+            self.sync_confirmation = Some(sheet);
         }
         // A pending redraw (usually input) is presented before more layout.
         if !self.needs_redraw
@@ -958,6 +1019,7 @@ impl App {
         self.sync_drawer();
         self.finish_report();
         self.finish_sync();
+        self.poll_sync_conflict();
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
             Action::None
@@ -974,6 +1036,10 @@ impl App {
         let mut state = self.stack.last().map_or(serde_json::Value::Null, |s| s.capture_state());
         if let Some(object) = state.as_object_mut() {
             object.insert("transient_notice".into(), serde_json::json!(self.toast.as_ref().map(|t| &t.text)));
+            object.insert(
+                "sync_confirmation".into(),
+                serde_json::json!(self.sync_confirmation.as_ref().map(|s| s.capture())),
+            );
             object.insert("drawer".into(), serde_json::json!(self.drawer.as_ref().map(TopDrawer::capture_state)));
             object.insert(
                 "settings_drawer_origin".into(),
@@ -985,6 +1051,7 @@ impl App {
     pub fn after_present(&mut self) {
         let covered = self.drawer.is_some()
             || self.exit_prompt.is_some()
+            || self.sync_confirmation.is_some()
             || self.usb_prompt.is_some()
             || !self.notices.is_empty();
         if let Some(s) = self.stack.last_mut() {
@@ -1099,6 +1166,10 @@ impl App {
     }
 
     pub fn on_sleep(&mut self) {
+        self.sync_confirmation = None;
+        if let Some(s) = &self.services {
+            s.store.sync().dismiss_local_conflict();
+        }
         // Cancel captures before dropping raw touch state, including overlays.
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.drop_drawer();

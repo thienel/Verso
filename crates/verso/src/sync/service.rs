@@ -114,6 +114,10 @@ pub struct Book {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
+    Resolve {
+        id: u64,
+        conflict: Box<LocalConflict>,
+    },
     InspectRetained,
     /// Asks for the open book's record (checking Automatic only; otherwise,
     /// or when that fails, a remembered refusal answers); a wake's
@@ -267,6 +271,47 @@ impl RedirectChallenge {
     }
 }
 
+/// Ephemeral consent for one observed open-book conflict. Never serialized.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalConflict {
+    pub book: Book,
+    pub local: Local,
+    pub remote: Remote,
+    pub local_reference: Option<String>,
+    pub remote_reference: Option<String>,
+    generation: u64,
+    request: u64,
+    config: Config,
+    authorization: Option<crate::store::credentials::Authorization>,
+    wifi_generation: Option<u64>,
+}
+impl LocalConflict {
+    pub fn comparison_message(&self) -> String {
+        let remote = self.remote_reference.clone().unwrap_or_else(|| {
+            self.remote
+                .percent
+                .map(|p| format!("{:.0}% (reported)", p * 100.0))
+                .unwrap_or_else(|| "Position reference unavailable".into())
+        });
+        let local =
+            self.local_reference.clone().unwrap_or_else(|| format!("{:.0}%", f64::from(self.local.progress) / 100.0));
+        format!(
+            "This device: {local}\nServer: {remote}\n\nSending this position will replace the position saved on the server. Cancel keeps local progress and pending work.\n\nAccount: {}\nDestination: {}",
+            self.config.username,
+            super::kosync::base(&self.config)
+        )
+    }
+    fn matches(&self, shared: &Shared, config: &Config) -> bool {
+        self.config == *config
+            && self.authorization.as_ref().is_none_or(|a| a.current())
+            && shared
+                .open
+                .as_ref()
+                .is_some_and(|(b, g)| b.id == self.book.id && b.path == self.book.path && *g == self.generation)
+            && shared.page.as_ref() == Some(&(self.generation, self.local.clone()))
+    }
+}
+
 struct Dispatch {
     wifi_generation: Option<u64>,
     job: Job,
@@ -292,6 +337,9 @@ pub struct QueueSummary {
 }
 #[derive(Default)]
 struct Shared {
+    conflict: Option<LocalConflict>,
+    local_reference: Option<(u64, crate::document::Position, String)>,
+    remote_reference: Option<(u64, String, String)>,
     replies: VecDeque<ScopedReply>,
     /// Questions sent and not answered yet.
     asked: Vec<(u64, Asker, Ask)>,
@@ -374,6 +422,7 @@ impl Service {
                 uncertain: false,
                 storage_failed: false,
                 manual: false,
+                request_conflict: None,
                 active_account: None,
                 dispatched: Config::default(),
                 server: None,
@@ -406,11 +455,42 @@ impl Service {
     pub fn queue_summary(&self) -> QueueSummary {
         lock(&self.shared).counts.clone()
     }
+    pub fn local_conflict(&self) -> Option<LocalConflict> {
+        let (config, _) = self.snapshot();
+        let shared = lock(&self.shared);
+        shared
+            .conflict
+            .clone()
+            .filter(|c| c.matches(&shared, &config) && c.wifi_generation == self.cancellation_generation())
+    }
+    pub fn dismiss_local_conflict(&self) {
+        lock(&self.shared).conflict = None;
+    }
+    /// Consume a single decision. Invalidated or replayed decisions send nothing.
+    pub fn resolve_local(&self, conflict: LocalConflict) -> Option<u64> {
+        let (config, authorization) = self.snapshot();
+        let mut shared = lock(&self.shared);
+        if shared.conflict.as_ref() != Some(&conflict)
+            || !conflict.matches(&shared, &config)
+            || conflict.authorization != authorization
+            || conflict.wifi_generation != self.cancellation_generation()
+        {
+            return None;
+        }
+        shared.conflict = None;
+        shared.next_id += 1;
+        let id = shared.next_id;
+        shared.asked.push((id, Asker::Drawer, Ask::SyncNow));
+        drop(shared);
+        self.send(Job::Resolve { id, conflict: Box::new(conflict) });
+        Some(id)
+    }
     pub fn cancel(&self) {
         if let Some(store) = &self.credentials {
             store.cancel_sync_requests();
         }
         self.cancel_redirect();
+        self.dismiss_local_conflict();
     }
     fn snapshot(&self) -> (Config, Option<crate::store::credentials::Authorization>) {
         match &self.credentials {
@@ -667,6 +747,14 @@ impl Service {
             return;
         }
         let mut shared = lock(&self.shared);
+        if shared
+            .open
+            .as_ref()
+            .is_none_or(|(prior, g)| prior.id != book.id || prior.path != book.path || *g != generation)
+        {
+            shared.local_reference = None;
+            shared.remote_reference = None;
+        }
         shared.open = Some((book, generation));
         shared.open_scope = Some((config, current));
     }
@@ -677,6 +765,8 @@ impl Service {
         if shared.open.as_ref().is_some_and(|(_, open)| *open == generation) {
             shared.open = None;
             shared.open_scope = None;
+            shared.local_reference = None;
+            shared.remote_reference = None;
         }
         shared.page.take_if(|(open, _)| *open == generation);
     }
@@ -690,6 +780,19 @@ impl Service {
         }
     }
 
+    /// Labels are measured/resolved by the incumbent Reader, never guessed here.
+    pub fn set_local_reference(&self, generation: u64, position: crate::document::Position, label: String) {
+        let mut shared = lock(&self.shared);
+        if shared.open.as_ref().is_some_and(|(_, g)| *g == generation) {
+            shared.local_reference = Some((generation, position, label));
+        }
+    }
+    pub fn set_remote_reference(&self, generation: u64, remote: &Remote, label: String) {
+        let mut shared = lock(&self.shared);
+        if shared.open.as_ref().is_some_and(|(_, g)| *g == generation) {
+            shared.remote_reference = Some((generation, remote.fingerprint(), label));
+        }
+    }
     /// The book the reader has open, for [`Job::SyncNow`].
     pub fn open(&self) -> Option<(Book, u64)> {
         lock(&self.shared).open.clone()
@@ -864,7 +967,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
 enum SendOutcome {
     /// Pushed, refused (remote ahead), or already absent from `pending`.
     Done,
-    Protected,
+    Protected(Remote),
     /// Server rejected `PUT` with 404 or 422 (e.g. a local-only book).
     Rejected(SyncError),
 }
@@ -877,6 +980,7 @@ struct Worker {
     uncertain: bool,
     storage_failed: bool,
     manual: bool,
+    request_conflict: Option<LocalConflict>,
     active_account: Option<String>,
     state: State,
     /// `state` came from `sync-state.json`. Until it does (the file
@@ -969,7 +1073,11 @@ impl Worker {
             self.loaded();
             return;
         }
-        self.manual = matches!(job, Job::SyncNow { .. });
+        self.manual = matches!(job, Job::SyncNow { .. } | Job::Resolve { .. });
+        self.request_conflict = match &job {
+            Job::Resolve { conflict, .. } => Some((**conflict).clone()),
+            _ => None,
+        };
         let config = self.dispatched.clone();
         if !self.profile_current(&config) {
             // Cancellation fences transmission, not the ownership of an event
@@ -991,7 +1099,7 @@ impl Worker {
                     log::debug!("sync: cancelled request retained its presented position");
                 }
             }
-            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
+            if let Job::Resolve { id, .. } | Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered {
                     id,
                     result: Err(SyncError::Network("Profile changed; request cancelled".into())),
@@ -1001,13 +1109,13 @@ impl Worker {
         }
         if !config.on && !matches!(job, Job::Check { .. }) {
             // Settings and the Top Drawer wait for these.
-            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
+            if let Job::Resolve { id, .. } | Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::Off) });
             }
             return;
         }
         if !config.has_login() {
-            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
+            if let Job::Resolve { id, .. } | Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::NoLogin) });
             }
             return;
@@ -1060,7 +1168,7 @@ impl Worker {
         if !self.loaded() {
             // Positions stay in `books/<id>.json`: the next open or close
             // queues them again.
-            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
+            if let Job::Resolve { id, .. } | Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
             }
             return;
@@ -1068,12 +1176,29 @@ impl Worker {
         self.activate(&config);
         // No socket or consent acknowledgement precedes the durable barrier.
         if self.save().is_err() {
-            if let Job::SyncNow { id, .. } | Job::History { id } = job {
+            if let Job::Resolve { id, .. } | Job::SyncNow { id, .. } | Job::History { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
             }
             return;
         }
         match job {
+            Job::Resolve { id, conflict } => {
+                let result = (|| {
+                    self.validate_conflict(&config, &conflict)?;
+                    self.reach(Trigger::SyncNow, None, config.wifi)
+                        .map_err(|_| SyncError::Network("no Wi-Fi connection".into()))?;
+                    let key = self.state.pending_keys.get(&conflict.book.id).cloned().ok_or(SyncError::Storage)?;
+                    match self.send_one(&config, &conflict.book.id, &key, None, Some(&conflict))? {
+                        SendOutcome::Done => Ok(()),
+                        SendOutcome::Protected(_) => Err(SyncError::ServerNewer),
+                        SendOutcome::Rejected(e) => Err(e),
+                    }
+                })();
+                self.outcome(&config, result.clone());
+                self.record_result(&result);
+                let result = self.save().and(result);
+                self.reply(Reply::Answered { id, result });
+            }
             Job::Pull { book, generation, trigger, battery } => {
                 // Each moment's own toggle; Manual checking ignores them.
                 let toggle = match trigger {
@@ -1102,7 +1227,7 @@ impl Worker {
                     None => false,
                 };
                 if sends {
-                    let _ = self.flush(&config, Some(&book));
+                    let _ = self.flush(&config, Some(&book), None);
                 }
                 // After the send, so a record that stopped this wake's own
                 // send is offered now, not at the next open or wake.
@@ -1117,7 +1242,7 @@ impl Worker {
                 if self.sends(&config) && !self.backoff.blocked(Instant::now()) {
                     let Ok(_hold) = self.reach(trigger, battery, config.wifi) else { return };
                     self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
-                    let _ = self.flush(&config, Some(&book));
+                    let _ = self.flush(&config, Some(&book), None);
                     self.deadline = None;
                 }
             }
@@ -1127,9 +1252,12 @@ impl Worker {
                 }
                 let Ok(_hold) = self.reach(trigger, battery, config.wifi) else { return };
                 let open = lock(&self.shared).open.as_ref().map(|(book, _)| book.clone());
-                let _ = self.flush(&config, open.as_ref());
+                let _ = self.flush(&config, open.as_ref(), None);
             }
             Job::SyncNow { id, open, page } => {
+                lock(&self.shared).conflict = None;
+                let reviewed = page.clone();
+                let mut observed_conflict = None;
                 // Queued first, so it waits in `pending` when offline.
                 if let (Some((book, _)), Some(local)) = (&open, page)
                     && !self.queue(&config, book, local)
@@ -1151,7 +1279,8 @@ impl Worker {
                             self.outcome(&config, result.clone());
                             result
                         } else {
-                            let sent = self.flush(&config, open.as_ref().map(|(book, _)| book));
+                            let sent =
+                                self.flush(&config, open.as_ref().map(|(book, _)| book), Some(&mut observed_conflict));
                             let checked = match &open {
                                 Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
                                 None => Ok(()),
@@ -1160,6 +1289,41 @@ impl Worker {
                         }
                     }
                 };
+                if self.profile_current(&config)
+                    && let (Some((book, generation)), Some(local)) = (&open, reviewed)
+                    && self.state.pending.get(&book.id) == Some(&local)
+                    && let Some(remote) = observed_conflict
+                    && self.state.refused.get(&book.id).is_some_and(|r| super::same_record(r, &remote))
+                {
+                    let shared = lock(&self.shared);
+                    let local_reference = shared
+                        .local_reference
+                        .as_ref()
+                        .filter(|(g, p, _)| g == generation && *p == local.position)
+                        .map(|(_, _, label)| label.clone());
+                    let remote_reference = shared
+                        .remote_reference
+                        .as_ref()
+                        .filter(|(g, fp, _)| g == generation && *fp == remote.fingerprint())
+                        .map(|(_, _, label)| label.clone());
+                    drop(shared);
+                    let conflict = LocalConflict {
+                        local_reference,
+                        remote_reference,
+                        book: book.clone(),
+                        generation: *generation,
+                        local,
+                        remote,
+                        request: id,
+                        config: config.clone(),
+                        authorization: self.authorization.clone(),
+                        wifi_generation: self.wifi_generation,
+                    };
+                    let mut shared = lock(&self.shared);
+                    if conflict.matches(&shared, &config) {
+                        shared.conflict = Some(conflict);
+                    }
+                }
                 let result = if self.profile_current(&config) {
                     self.record_result(&result);
                     self.save().and(result)
@@ -1269,9 +1433,12 @@ impl Worker {
             let generation = self.wifi_generation;
             let settings = self.hooks.config.clone();
             let captured = config.clone();
+            let conflict = self.request_conflict.clone();
+            let shared = self.shared.clone();
             server.set_guard(Arc::new(move || {
                 let current = settings();
-                current.on == captured.on
+                conflict.as_ref().is_none_or(|c| c.matches(&lock(&shared), &current))
+                    && current.on == captured.on
                     && current.login() == captured.login()
                     && current.redirect_origins == captured.redirect_origins
                     && authorization.as_ref().is_none_or(|a| a.current())
@@ -1389,7 +1556,12 @@ impl Worker {
     /// first, tie-broken by `id`), each after reading the server's record.
     /// Stops at the first error (except per-book `PUT` 404/422 rejections),
     /// keeping the rest pending.
-    fn flush(&mut self, config: &Config, open: Option<&Book>) -> Result<(), SyncError> {
+    fn flush(
+        &mut self,
+        config: &Config,
+        open: Option<&Book>,
+        mut review: Option<&mut Option<Remote>>,
+    ) -> Result<(), SyncError> {
         let open_id = open.map(|b| b.id.as_str());
         let mut ids: Vec<String> = self
             .state
@@ -1425,7 +1597,7 @@ impl Worker {
                 None => (self.hooks.seen)(&id),
             };
             let seen = seen.filter(|seen| seen.account == config.account_fingerprint());
-            match self.send_one(config, &id, &key, seen.as_ref()) {
+            match self.send_one(config, &id, &key, seen.as_ref(), None) {
                 Ok(SendOutcome::Done) => {
                     succeeded += 1;
                     self.outcome(config, Ok(()));
@@ -1435,7 +1607,12 @@ impl Worker {
                         unsaved = 0;
                     }
                 }
-                Ok(SendOutcome::Protected) => {
+                Ok(SendOutcome::Protected(remote)) => {
+                    if open.is_some_and(|book| book.id == id)
+                        && let Some(review) = review.as_mut()
+                    {
+                        **review = Some(remote);
+                    }
                     protected = true;
                     unsaved += 1;
                 }
@@ -1480,12 +1657,25 @@ impl Worker {
         Ok(())
     }
 
+    fn validate_conflict(&self, config: &Config, conflict: &LocalConflict) -> Result<(), SyncError> {
+        self.check_profile(config)?;
+        if !conflict.matches(&lock(&self.shared), config)
+            || self.authorization != conflict.authorization
+            || self.wifi_generation != conflict.wifi_generation
+            || self.state.pending.get(&conflict.book.id) != Some(&conflict.local)
+        {
+            return Err(SyncError::Network("Position or authorization changed. Sync now again to review.".into()));
+        }
+        Ok(())
+    }
+
     fn send_one(
         &mut self,
         config: &Config,
         id: &str,
         key: &Key,
         seen: Option<&Seen>,
+        conflict: Option<&LocalConflict>,
     ) -> Result<SendOutcome, SyncError> {
         let Some(local) = self.state.pending.get(id).cloned() else { return Ok(SendOutcome::Done) };
         let device_id = self.state.device_id.clone();
@@ -1494,21 +1684,31 @@ impl Worker {
         self.in_time()?;
         let remote = self.server(config).pull(key)?;
         self.check_profile(config)?;
+        if let Some(conflict) = conflict {
+            self.validate_conflict(config, conflict)?;
+            if !remote.as_ref().is_some_and(|r| super::same_record(r, &conflict.remote)) {
+                return Err(SyncError::ServerNewer);
+            }
+        }
         let outcome = match remote {
             Some(remote)
-                if !may_push(Some(&remote), &device_id, seen, pushed)
+                if conflict.is_none()
+                    && !may_push(Some(&remote), &device_id, seen, pushed)
                     && !self.state.acknowledged.get(id).is_some_and(|ack| super::same_record(&remote, ack))
                     && !(remote.position.as_ref() == Some(&local.position)
                         || remote.position.is_none()
                             && remote.percent == Some(f64::from(local.progress) / 10_000.0)) =>
             {
                 log::info!("sync: book {id} was read further on another device; not sending");
-                self.state.refuse(id, remote, &config.account_fingerprint());
-                SendOutcome::Protected
+                self.state.refuse(id, remote.clone(), &config.account_fingerprint());
+                SendOutcome::Protected(remote)
             }
             _ => {
                 self.check_profile(config)?;
                 self.in_time()?;
+                if let Some(conflict) = conflict {
+                    self.validate_conflict(config, conflict)?;
+                }
                 match self.server(config).push(key, &local) {
                     Ok(timestamp) => {
                         self.check_profile(config)?;
@@ -1529,6 +1729,7 @@ impl Worker {
                         self.state.refused.remove(id);
                         SendOutcome::Done
                     }
+                    Err(e @ SyncError::Status(404 | 422)) if conflict.is_some() => return Err(e),
                     Err(e @ SyncError::Status(404 | 422)) => {
                         self.check_profile(config)?;
                         log::info!("sync: book {id} was rejected by the server ({e}); dropping");
@@ -1538,7 +1739,7 @@ impl Worker {
                 }
             }
         };
-        if !matches!(outcome, SendOutcome::Protected) {
+        if !matches!(outcome, SendOutcome::Protected(_)) {
             self.state.pending.remove(id);
             self.state.reading_pending.remove(id);
             self.state.pending_keys.remove(id);

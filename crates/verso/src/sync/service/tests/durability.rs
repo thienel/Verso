@@ -45,6 +45,7 @@ fn fixture() -> (tempfile::TempDir, Worker, Arc<Fake>, Arc<Mutex<Config>>, Book)
         uncertain: false,
         storage_failed: false,
         manual: false,
+        request_conflict: None,
         active_account: None,
         dispatched: lock(&config).clone(),
         server: None,
@@ -242,7 +243,7 @@ fn cancelled_request_keeps_its_lease_until_quiescence_and_cannot_push_or_retry()
         }
     }));
     let config = lock(&config).clone();
-    assert!(worker.send_one(&config, "a", &Key("a.epub".into()), None).is_err());
+    assert!(worker.send_one(&config, "a", &Key("a.epub".into()), None, None).is_err());
     let id = lock(&shutdown).unwrap();
     assert_eq!(fake.requests(), ["GET a.epub"]);
     assert!(!keeper.wait_quiescent(id, Duration::ZERO), "invalidated socket retains lease");
@@ -382,4 +383,197 @@ fn a_queued_presented_event_survives_sleep_epoch_and_account_cancellation_withou
     assert!(saved.pending.is_empty());
     assert_eq!(saved.retained[&account].pending.get("a"), Some(&later));
     assert!(fake.requests().is_empty());
+}
+
+#[test]
+fn local_resolution_storage_barrier_and_restart_preserve_work_without_permission() {
+    use crate::store::{AtomicFault, inject_atomic_fault};
+    for fault in [
+        AtomicFault::Write,
+        AtomicFault::Sync,
+        AtomicFault::Rename,
+        AtomicFault::PostRename,
+        AtomicFault::DirectorySync,
+    ] {
+        let (_dir, mut worker, fake, config, book) = fixture();
+        let local = local();
+        {
+            let mut shared = lock(&worker.shared);
+            shared.open = Some((book.clone(), 1));
+            shared.page = Some((1, local.clone()));
+        }
+        lock(&fake.records).insert(
+            "a.epub".into(),
+            Remote {
+                cached: false,
+                time: crate::sync::RemoteTime::Unknown,
+                position: Some(Position("/remote65".into())),
+                percent: Some(0.65),
+                device: "Phone".into(),
+                device_id: "PHONE".into(),
+                timestamp: 0,
+            },
+        );
+        dispatch(&mut worker, &config, Job::History { id: 1 });
+        dispatch(&mut worker, &config, Job::SyncNow { id: 2, open: Some((book.clone(), 1)), page: Some(local) });
+        let c = lock(&worker.shared).conflict.take().unwrap();
+        inject_atomic_fault(worker.path.clone(), fault);
+        dispatch(&mut worker, &config, Job::Resolve { id: 3, conflict: Box::new(c) });
+        assert_eq!(result(&worker), Err(SyncError::Storage));
+        assert!(fake.requests().iter().all(|r| !r.starts_with("PUT")));
+        let restarted = State::load(&worker.path).unwrap();
+        assert!(restarted.pending.contains_key("a"));
+        assert!(restarted.acknowledged.is_empty());
+        assert!(!std::fs::read_to_string(&worker.path).unwrap().contains("conflict"), "no persisted permission");
+    }
+}
+
+#[test]
+fn local_resolution_cancelled_authorization_never_recaptures_a_fresh_token() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    let store = crate::store::Store::at(_dir.path().join("store"));
+    store.update_settings(|s| s.progress_sync = lock(&config).clone()).unwrap();
+    worker.authorization = Some(store.credential_authorization());
+    worker.hooks.credentials = Some(store.clone());
+    let page = local();
+    {
+        let mut shared = lock(&worker.shared);
+        shared.open = Some((book.clone(), 1));
+        shared.page = Some((1, page.clone()));
+    }
+    lock(&fake.records).insert(
+        "a.epub".into(),
+        Remote {
+            cached: false,
+            time: crate::sync::RemoteTime::Unknown,
+            position: Some(Position("/remote65".into())),
+            percent: Some(0.65),
+            device: "Phone".into(),
+            device_id: "PHONE".into(),
+            timestamp: 0,
+        },
+    );
+    dispatch(&mut worker, &config, Job::History { id: 1 });
+    dispatch(&mut worker, &config, Job::SyncNow { id: 2, open: Some((book, 1)), page: Some(page) });
+    let conflict = lock(&worker.shared).conflict.take().unwrap();
+    store.cancel_sync_requests();
+    assert!(!conflict.authorization.as_ref().unwrap().current());
+    // Even a fresh dispatch token cannot renew the old confirmation.
+    worker.authorization = Some(store.credential_authorization());
+    dispatch(&mut worker, &config, Job::Resolve { id: 3, conflict: Box::new(conflict) });
+    assert!(result(&worker).is_err());
+    assert!(fake.requests().iter().all(|r| !r.starts_with("PUT")));
+    assert!(State::load(&worker.path).unwrap().pending.contains_key("a"));
+}
+
+#[test]
+fn local_resolution_transport_guard_fences_book_and_page_between_redirect_hops() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for change in ["none", "book", "local"] {
+        let (_dir, mut worker, fake, config, book) = fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        lock(&config).address = format!("http://{}", listener.local_addr().unwrap());
+        let page = local();
+        {
+            let mut shared = lock(&worker.shared);
+            shared.open = Some((book.clone(), 1));
+            shared.page = Some((1, page.clone()));
+        }
+        lock(&fake.records).insert(
+            "a.epub".into(),
+            Remote {
+                cached: false,
+                time: crate::sync::RemoteTime::Unknown,
+                position: Some(Position("/remote65".into())),
+                percent: Some(0.65),
+                device: "Phone".into(),
+                device_id: "PHONE".into(),
+                timestamp: 0,
+            },
+        );
+        dispatch(&mut worker, &config, Job::History { id: 1 });
+        dispatch(&mut worker, &config, Job::SyncNow { id: 2, open: Some((book, 1)), page: Some(page) });
+        let conflict = lock(&worker.shared).conflict.take().unwrap();
+        let shared = worker.shared.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let finished = done.clone();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            let until = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < until {
+                let (mut socket, _) = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        if finished.load(Ordering::Acquire) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut bytes = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let n = socket.read(&mut buffer).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buffer[..n]);
+                    if let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&bytes[..end]);
+                        let length = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|n| n.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap_or(0);
+                        if bytes.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let request = String::from_utf8_lossy(&bytes).lines().next().unwrap().to_owned();
+                requests.push(request);
+                let response = if requests.len() == 1 {
+                    match change {
+                        "book" => lock(&shared).open = None,
+                        "local" => lock(&shared).page.as_mut().unwrap().1.position = Position("/changed".into()),
+                        _ => {}
+                    }
+                    "HTTP/1.1 302 Found\r\nLocation: /redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_owned()
+                } else {
+                    let body = if requests.last().unwrap().starts_with("PUT") {
+                        r#"{"timestamp":1}"#
+                    } else {
+                        r#"{"progress":"/remote65","percentage":0.65,"device":"Phone","device_id":"PHONE","timestamp":0}"#
+                    };
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                };
+                socket.write_all(response.as_bytes()).unwrap();
+            }
+            requests
+        });
+        worker.hooks.server = Box::new(|config, device, _| Box::new(crate::sync::kosync::Kosync::new(config, device)));
+        dispatch(&mut worker, &config, Job::Resolve { id: 3, conflict: Box::new(conflict) });
+        done.store(true, Ordering::Release);
+        let requests = server.join().unwrap();
+        if change == "none" {
+            assert_eq!(result(&worker), Ok(()));
+            assert_eq!(requests.len(), 3, "control follows GET redirect then PUT: {requests:?}");
+            assert!(requests[2].starts_with("PUT"));
+        } else {
+            assert!(result(&worker).is_err());
+            assert_eq!(requests.len(), 1, "{change}: no redirected GET or PUT after the decision changes");
+            assert!(State::load(&worker.path).unwrap().pending.contains_key("a"));
+        }
+    }
 }

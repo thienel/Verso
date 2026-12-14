@@ -1,3 +1,82 @@
+## I4.9.C-R02 — explicit local-position resolution, owner review pending
+
+The owner approves a narrowly scoped manual conflict confirmation. Stay remains
+session-only and authorizes no replacement; automatic sending still protects
+unresolved remote data. Sync now for the open book can show **Sync current
+position?**, **This device / Server**, replacement disclosure and **Cancel / Send**
+on the incumbent measured, paginated confirmation sheet. No third offer action,
+new Settings screen, canonical frame or general overwrite permission is added.
+
+Send consumes an ephemeral account/profile/authorization, book/open-generation,
+local-position and exact-remote-version decision. A required durable checkpoint
+precedes transport. The worker revalidates the local candidate and authorization,
+GETs the remote immediately before PUT and stops if the exact version changed.
+The incumbent transport guard rechecks the consumed book/local decision at every
+HTTP hop, together with existing profile/auth/radio checks. Only the reviewed
+book is sent; unrelated pending work receives no permission.
+Cancel, stale decisions and failed uploads retain pending work; restart retains
+work but no overwrite decision. Successful upload uses existing exact-version
+acknowledgement and durable state ownership. Protocol has no atomic server CAS:
+the GET–PUT window still permits a concurrent server race.
+
+The comparison reuses incumbent Reader page references and located percentages,
+bound to the presented local anchor and exact remote fingerprint/open generation.
+Without a resolved reference, it uses actual local or labelled server-reported
+percentage; unavailable references stay unavailable, never guessed page numbers. The shared sheet wraps and
+paginates identity/destination text using the selected Inter/Literata metrics.
+R01 Go/Retry/Return evidence remains applicable; focused R02 evidence is separate
+under `artifacts/i49cr02`. C remains **not owner-accepted**. Production Sync stays
+available, default Off. Redirect/credential protections, NETWORK_UPDATES=false,
+I4.9.D, I4.10, all I5/I6 gates and nine ARM warnings remain. No push, PR,
+deployment, packaging, release, D or adaptive implementation.
+
+## Owner roadmap amendment — I4.9.C-R02, 15 December 2026
+
+This amendment supersedes the earlier pre-device I4.11 sequence, including
+historical handoffs below. Paperwhite 5 (PPW5) is the primary reference device.
+
+| Milestone | Current sequence and acceptance boundary |
+| --- | --- |
+| I4 | Complete I4.9.C/D, then I4.10.A–D. Existing release blockers remain. |
+| I5 | Integration/performance; compatibility, persistence/recovery; security and functional parity. All existing investigations stay open. |
+| I6.1 | Complete physical PPW5 testing, owner feedback and necessary refinements; establish the stable reference design before broader adaptive work. |
+| I6.2 | Former I4.11 scope: architecture/UX review informed by PPW5 feedback, small/large display adaptation, Library grid customization, content/metadata resilience and cross-device compatibility. Deferred; no implementation authorized by this amendment. |
+| I6.3 | Final PPW5 regression after shared changes and verification of other supported devices. |
+| I7 | Release and maintenance, subject to existing owner approval and gates. |
+
+User-adjustable system/UI font size is outside the current release scope. It is
+an optional future backlog item subject to actual demand. Reading font size is
+unchanged. This postponement never excuses actual layout defects or breaking
+legitimate existing device compatibility; necessary PPW5 fixes remain in their
+owning feature/device milestones. Exactly 166 canonical IDs remain.
+
+### R02 final verification and scope
+
+Final source: **1,986 workspace pass / zero fail / six ignored**, including eleven
+focused local-resolution tests; strict Clippy/fmt, desktop/Kindle release and
+read-only ELF guard pass. **16 shipping-binary scenes** and four actual-font
+portrait/landscape long-reference renders are recorded in
+[the R02 verification receipt](<../Verso Reader Redesign/artifacts/i49cr02/verification.json>).
+The literal 42%/65% journey uses production Reader owners with a recording-stub
+page worker; the real EPUB binary receipt records actual located references.
+No percentages are fabricated to match the example. Nine ARM warnings remain.
+
+The preexisting Drawer Sync tile is still **Unavailable** at baseline42e9ae89
+and is unchanged by R02. The usable reviewed path is Drawer → Settings → Reading
+→ Progress sync → Sync now. This remaining baseline limitation is not accepted
+as a functional loss, deferred to I5, or silently claimed restored. C remains
+not owner-accepted; this R02 review does not close overall functional parity.
+
+### Existing I5 Finished timeout reproduced during R02 verification
+
+The final-source workspace attempt reproduced
+`finished_card_retry_retains_exact_destination_and_revalidates_before_closing`
+at `screens/reader/tests/ending.rs:863` (worker readiness timeout). The unchanged
+test passed in isolation, followed by a passing full workspace rerun. Both failed
+attempt and rerun receipts are retained under `artifacts/i49cr02`. No assertion
+or timeout was changed. This recurrence remains an open I5 investigation;
+subsequent passes do not resolve it or any physical gate.
+
 ## I4.9.C-R01 — production Sync restored, owner review pending
 
 The owner-approved exact-origin redirect trust policy, atomic grant/revoke and
