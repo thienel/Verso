@@ -297,23 +297,105 @@ impl Client {
     /// GETs `url` with extra request headers and returns the answer
     /// whatever its status. Bodies longer than `limit` are refused.
     pub fn get_answer(&self, url: &str, headers: &[(&str, &str)], limit: u64) -> Result<Answer, FetchError> {
-        let response = call_get_with_retry(|| {
-            let mut request = self.configure(self.agent.get(url), false).config().max_redirects(0).build();
-            for (name, value) in headers {
-                request = request.header(*name, *value);
-            }
-            request.call()
-        });
-        answer(response, limit).map_err(private_error)
+        self.credential_answer(url, headers, None, limit, &|| true)
     }
 
-    /// PUTs `json` to `url`, otherwise like `get_answer`.
+    /// PUT with the original redirect method semantics. Credential destinations
+    /// are checked at every hop, before constructing the next request.
     pub fn put_json(&self, url: &str, headers: &[(&str, &str)], json: &[u8], limit: u64) -> Result<Answer, FetchError> {
-        let mut request = self.configure(self.agent.put(url), false).config().max_redirects(0).build();
-        for (name, value) in headers {
-            request = request.header(*name, *value);
+        self.credential_answer(url, headers, Some(json), limit, &|| true)
+    }
+
+    pub fn get_answer_guarded(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        limit: u64,
+        authorized: &dyn Fn() -> bool,
+    ) -> Result<Answer, FetchError> {
+        self.credential_answer(url, headers, None, limit, authorized)
+    }
+    pub fn put_json_guarded(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        json: &[u8],
+        limit: u64,
+        authorized: &dyn Fn() -> bool,
+    ) -> Result<Answer, FetchError> {
+        self.credential_answer(url, headers, Some(json), limit, authorized)
+    }
+
+    fn credential_answer(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        mut json: Option<&[u8]>,
+        limit: u64,
+        authorized: &dyn Fn() -> bool,
+    ) -> Result<Answer, FetchError> {
+        let started = std::time::Instant::now();
+        let mut current = url.to_owned();
+        for hop in 0..=MAX_REDIRECTS {
+            if !authorized() {
+                return Err(FetchError::Other("request cancelled".into()));
+            }
+            if self.total.is_some_and(|budget| started.elapsed() >= budget) {
+                return Err(FetchError::Timeout);
+            }
+            let remaining = || self.total.map(|budget| budget.saturating_sub(started.elapsed()));
+            let mut response = if let Some(body) = json {
+                let mut request = self
+                    .configure(self.agent.put(&current), false)
+                    .config()
+                    .max_redirects(0)
+                    .timeout_global(remaining())
+                    .build();
+                for (name, value) in headers {
+                    request = request.header(*name, *value);
+                }
+                request.header("Content-Type", "application/json").send(body)
+            } else {
+                call_get_with_retry(|| {
+                    if !authorized() {
+                        return Err(ureq::Error::ConnectionFailed);
+                    }
+                    if self.total.is_some_and(|budget| started.elapsed() >= budget) {
+                        return Err(ureq::Error::Timeout(ureq::Timeout::Global));
+                    }
+                    let mut request = self
+                        .configure(self.agent.get(&current), false)
+                        .config()
+                        .max_redirects(0)
+                        .timeout_global(remaining())
+                        .build();
+                    for (name, value) in headers {
+                        request = request.header(*name, *value);
+                    }
+                    request.call()
+                })
+            }
+            .map_err(|e| private_error(classify(e, limit)))?;
+            let status = response.status().as_u16();
+            if !matches!(status, 301 | 302 | 303 | 307 | 308) || json.is_some() && matches!(status, 307 | 308) {
+                return answer(Ok(response), limit).map_err(private_error);
+            }
+            if hop == MAX_REDIRECTS {
+                return Err(FetchError::Other("too many redirects".into()));
+            }
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|h| h.to_str().ok())
+                .ok_or_else(|| FetchError::Other("invalid redirect".into()))?;
+            let next = credential_redirect(&current, location)?;
+            // Drain only within the same bounded response policy; no unbounded
+            // redirect body and no credential-bearing error text is projected.
+            let _ = response.body_mut().with_config().limit(limit).read_to_vec();
+            current = next;
+            json = None; // original ureq converts PUT 301/302/303 to GET
         }
-        answer(request.header("Content-Type", "application/json").send(json), limit).map_err(private_error)
+        unreachable!()
     }
 }
 
@@ -472,8 +554,11 @@ pub(crate) mod tests {
 
         /// A server that works out each reply from the request.
         pub(crate) fn answering(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Self {
+            Self::answering_at("127.0.0.1:0", handler)
+        }
+        pub(crate) fn answering_at(bind: &str, handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Self {
             let handler: Arc<Handler> = Arc::new(handler);
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let listener = TcpListener::bind(bind).unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let requests = Arc::new(Mutex::new(Vec::new()));
             let ranges = Arc::new(Mutex::new(Vec::new()));
@@ -896,14 +981,14 @@ mod credential_tests {
     use super::tests::{Reply, Server};
     use super::*;
     #[test]
-    fn credential_requests_never_follow_redirects_but_public_downloads_do() {
+    fn untrusted_cross_origin_credentials_stay_gated_but_public_downloads_follow() {
         let target = Server::start(vec![("/target", Reply::Ok(b"safe".to_vec()))]);
         let url = format!("{}/target", target.base);
         let redirect = Server::answering(move |_| Reply::Redirect(url.clone()));
         let client = Client::new(Duration::from_secs(1), Duration::from_secs(2), false);
         let headers = [("x-auth-user", "synthetic-reader"), ("x-auth-key", "synthetic-secret")];
-        assert_eq!(client.get_answer(&redirect.base, &headers, 1024).unwrap().status, 302);
-        assert_eq!(client.put_json(&redirect.base, &headers, br#"{"private":"payload"}"#, 1024).unwrap().status, 302);
+        assert!(client.get_answer(&redirect.base, &headers, 1024).is_err());
+        assert!(client.put_json(&redirect.base, &headers, br#"{"private":"payload"}"#, 1024).is_err());
         let _ = client.post_form_headers(
             &redirect.base,
             &[("Authorization", "DeepL-Auth-Key synthetic")],
@@ -922,5 +1007,236 @@ mod credential_tests {
             .unwrap_err();
         assert!(matches!(error, FetchError::Insecure(_)));
         assert!(!error.to_string().contains("canary") && !error.to_string().contains("invalid"));
+    }
+}
+
+/// Resolve ordinary HTTP Location forms without decoding path bytes. Same-origin
+/// compatibility is restored. Cross-origin authenticated routing stays explicitly
+/// gated for owner review; this is not an approved permanent product restriction.
+fn credential_redirect(base: &str, location: &str) -> Result<String, FetchError> {
+    let invalid = || FetchError::Other("invalid credential redirect".into());
+    let location = location.split('#').next().unwrap_or("");
+    if location.chars().any(|c| c.is_control() || c.is_whitespace()) || location.contains('\\') {
+        return Err(invalid());
+    }
+    let original: ureq::http::Uri = base.parse().map_err(|_| invalid())?;
+    let scheme = original.scheme_str().ok_or_else(invalid)?;
+    let authority = original.authority().ok_or_else(invalid)?;
+    let next = if location.contains("://") {
+        location.to_owned()
+    } else if location.starts_with("//") {
+        format!("{scheme}:{location}")
+    } else if location.starts_with('/') {
+        format!("{scheme}://{authority}{location}")
+    } else if location.starts_with('?') {
+        format!("{scheme}://{authority}{}{location}", original.path())
+    } else if location.is_empty() {
+        base.split('#').next().unwrap_or(base).to_owned()
+    } else {
+        let prefix = original.path().rsplit_once('/').map_or("", |(p, _)| p);
+        format!("{scheme}://{authority}{prefix}/{location}")
+    };
+    let target: ureq::http::Uri = next.parse().map_err(|_| invalid())?;
+    let origin = |uri: &ureq::http::Uri| -> Option<(String, String, u16)> {
+        let scheme = uri.scheme_str()?.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "http" | "https") || uri.authority()?.as_str().contains('@') {
+            return None;
+        }
+        let port = uri.port_u16().unwrap_or(if scheme == "https" { 443 } else { 80 });
+        Some((scheme, uri.host()?.to_ascii_lowercase(), port))
+    };
+    if origin(&original).is_none() || origin(&original) != origin(&target) {
+        return Err(FetchError::Other("Cross-origin credential redirect needs a trusted destination decision".into()));
+    }
+    let mut parts = Vec::new();
+    for part in target.path().strip_prefix('/').ok_or_else(invalid)?.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    // Root is structural, never a poppable path segment. The final assembled
+    // URI is parsed and origin-checked again before it can carry credentials.
+    let mut path = format!("/{}", parts.join("/"));
+    if (target.path().ends_with("/.") || target.path().ends_with("/..")) && !path.ends_with('/') {
+        path.push('/');
+    }
+    let query = target.query().map_or(String::new(), |q| format!("?{q}"));
+    let resolved = format!(
+        "{}://{}{}{}",
+        target.scheme_str().ok_or_else(invalid)?,
+        target.authority().ok_or_else(invalid)?,
+        path,
+        query
+    );
+    let checked: ureq::http::Uri = resolved.parse().map_err(|_| invalid())?;
+    if origin(&checked) != origin(&original) {
+        return Err(invalid());
+    }
+    Ok(resolved)
+}
+
+#[cfg(test)]
+mod sync_redirect_compatibility {
+    use super::tests::{Reply, Server};
+    use super::*;
+
+    #[test]
+    fn original_and_current_same_origin_methods_headers_and_body_match() {
+        for status in [301, 302, 303, 307, 308] {
+            for put in [false, true] {
+                let server = Server::answering(move |request| {
+                    if request.path == "/prefix/start" {
+                        Reply::Answer(status, "Location: ../final?accepted=1\r\n".into(), Vec::new())
+                    } else {
+                        Reply::Ok(b"{}".to_vec())
+                    }
+                });
+                let client = Client::new(Duration::from_secs(1), Duration::from_secs(2), false);
+                let url = format!("{}/prefix/start", server.base);
+                let headers = [("x-auth-user", "synthetic"), ("x-auth-key", "synthetic-key")];
+                // Exact original 141e247a agent settings, pinned dependency.
+                let old = if put {
+                    client
+                        .configure(client.agent.put(&url), false)
+                        .config()
+                        .max_redirects(5)
+                        .build()
+                        .header("x-auth-user", "synthetic")
+                        .header("x-auth-key", "synthetic-key")
+                        .header("Content-Type", "application/json")
+                        .send(b"{}")
+                } else {
+                    client
+                        .configure(client.agent.get(&url), false)
+                        .config()
+                        .max_redirects(5)
+                        .build()
+                        .header("x-auth-user", "synthetic")
+                        .header("x-auth-key", "synthetic-key")
+                        .call()
+                };
+                let _ = answer(old, 1024);
+                let original = std::mem::take(&mut *server.requests.lock().unwrap());
+                let current = if put {
+                    client.put_json(&url, &headers, b"{}", 1024)
+                } else {
+                    client.get_answer(&url, &headers, 1024)
+                };
+                let current_requests = server.requests.lock().unwrap();
+                assert_eq!(current_requests.len(), original.len(), "status={status}, put={put}, result={current:?}");
+                for (before, after) in original.iter().zip(current_requests.iter()) {
+                    assert_eq!((&before.method, &before.path, &before.body), (&after.method, &after.path, &after.body));
+                    assert_eq!(after.header("x-auth-user"), before.header("x-auth-user"));
+                    assert_eq!(after.header("x-auth-key"), before.header("x-auth-key"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn original_cross_origin_leaks_custom_auth_current_never_dispatches_it() {
+        let target = Server::answering(|_| Reply::Ok(b"{}".to_vec()));
+        let destination = format!("{}/target", target.base);
+        let redirect = Server::answering(move |_| Reply::Redirect(destination.clone()));
+        let client = Client::new(Duration::from_secs(1), Duration::from_secs(2), false);
+        let old = client
+            .configure(client.agent.get(&redirect.base), false)
+            .config()
+            .max_redirects(5)
+            .build()
+            .header("x-auth-key", "synthetic-canary")
+            .call();
+        assert!(answer(old, 1024).is_ok());
+        assert_eq!(target.requests.lock().unwrap()[0].header("x-auth-key"), Some("synthetic-canary"));
+        target.requests.lock().unwrap().clear();
+        assert!(client.get_answer(&redirect.base, &[("x-auth-key", "synthetic-canary")], 1024).is_err());
+        assert!(target.requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn relative_locations_origin_ports_and_downgrade_are_checked_before_dispatch() {
+        for (location, expected) in [
+            ("../auth", "https://example.test/root/auth"),
+            ("/../.attacker.test/path", "https://example.test/.attacker.test/path"),
+            ("../../../../.attacker.test/path", "https://example.test/.attacker.test/path"),
+            ("/auth", "https://example.test/auth"),
+            ("?x=1", "https://example.test/root/v1/start?x=1"),
+            ("//EXAMPLE.test:443/auth", "https://EXAMPLE.test:443/auth"),
+        ] {
+            assert_eq!(credential_redirect("https://example.test/root/v1/start", location).unwrap(), expected);
+        }
+        for location in [
+            "http://example.test/auth",
+            "https://example.test:444/auth",
+            "https://untrusted.test/auth",
+            "https://user@example.test/auth",
+            "https://example.test\\evil/auth",
+        ] {
+            assert!(credential_redirect("https://example.test/root/v1/start", location).is_err());
+        }
+    }
+    #[test]
+    fn cancellation_before_a_redirect_hop_or_retry_never_sends_credentials() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let allowed = Arc::new(AtomicBool::new(true));
+        let cancel = allowed.clone();
+        let server = Server::answering(move |request| {
+            if request.path == "/first" {
+                cancel.store(false, Ordering::Release);
+                Reply::Redirect("/second".into())
+            } else {
+                Reply::Ok(b"{}".to_vec())
+            }
+        });
+        let client = Client::new(Duration::from_secs(1), Duration::from_secs(2), false);
+        assert!(
+            client
+                .get_answer_guarded(&format!("{}/first", server.base), &[("x-auth-key", "synthetic")], 100, &|| allowed
+                    .load(Ordering::Acquire))
+                .is_err()
+        );
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
+        allowed.store(true, Ordering::Release);
+        let attempts = std::cell::Cell::new(0);
+        let guard = || {
+            attempts.set(attempts.get() + 1);
+            allowed.load(Ordering::Acquire)
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let cancel = allowed.clone();
+        let reset = std::thread::spawn(move || {
+            use std::os::fd::AsRawFd;
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 4096];
+            let n = stream.read(&mut bytes).unwrap();
+            assert!(n > 0);
+            cancel.store(false, Ordering::Release);
+            let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+            // SAFETY: valid TCP socket and correctly sized live linger value.
+            assert_eq!(
+                unsafe {
+                    libc::setsockopt(
+                        stream.as_raw_fd(),
+                        libc::SOL_SOCKET,
+                        libc::SO_LINGER,
+                        (&linger as *const libc::linger).cast(),
+                        std::mem::size_of_val(&linger) as libc::socklen_t,
+                    )
+                },
+                0
+            );
+        });
+        assert!(
+            client
+                .get_answer_guarded(&format!("http://{address}/"), &[("x-auth-key", "synthetic")], 100, &guard)
+                .is_err()
+        );
+        reset.join().unwrap();
+        assert_eq!(attempts.get(), 3, "initial admission, first attempt, cancelled retry");
     }
 }
