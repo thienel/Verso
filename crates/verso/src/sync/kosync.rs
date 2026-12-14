@@ -46,6 +46,7 @@ pub fn is_plain_http(url: &str) -> bool {
 /// A kosync server and the login for it.
 pub struct Kosync {
     base: String,
+    guard: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     valid_endpoint: bool,
     client: Client,
     username: String,
@@ -68,6 +69,7 @@ impl Kosync {
             valid_endpoint: config.preset == Preset::Koreader
                 || super::parse_address(&config.address).is_ok_and(|address| !address.is_empty()),
             base,
+            guard: None,
             client,
             username: config.username.clone(),
             key: config.key.clone(),
@@ -84,11 +86,18 @@ impl Kosync {
             return Err(SyncError::NoLogin);
         }
         let url = format!("{}{path}", self.base);
-        self.client.get_answer(&url, &self.headers(), MAX_REPLY).map_err(fetch_error)
+        match &self.guard {
+            Some(guard) => self.client.get_answer_guarded(&url, &self.headers(), MAX_REPLY, guard.as_ref()),
+            None => self.client.get_answer(&url, &self.headers(), MAX_REPLY),
+        }
+        .map_err(fetch_error)
     }
 }
 
 impl Server for Kosync {
+    fn set_guard(&mut self, guard: std::sync::Arc<dyn Fn() -> bool + Send + Sync>) {
+        self.guard = Some(guard);
+    }
     fn book_key(&self, path: &Path) -> io::Result<Key> {
         partial_md5(path)
     }
@@ -115,8 +124,14 @@ impl Server for Kosync {
             "device_id": self.device_id,
         });
         let url = format!("{}/syncs/progress", self.base);
-        let answer =
-            self.client.put_json(&url, &self.headers(), body.to_string().as_bytes(), MAX_REPLY).map_err(fetch_error)?;
+        let body = body.to_string();
+        let answer = match &self.guard {
+            Some(guard) => {
+                self.client.put_json_guarded(&url, &self.headers(), body.as_bytes(), MAX_REPLY, guard.as_ref())
+            }
+            None => self.client.put_json(&url, &self.headers(), body.as_bytes(), MAX_REPLY),
+        }
+        .map_err(fetch_error)?;
         if !matches!(answer.status, 200 | 202) {
             return Err(status_error(&answer));
         }

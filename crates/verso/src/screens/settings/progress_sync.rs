@@ -4,21 +4,21 @@
 //! *Sync now* with the last result. Syncs run on `verso-sync`; the page sends
 //! the job and picks up the answer in `on_background`. Reading the last result
 //! never starts the service. The server page (the preset, the address, the
-//! login and *Test connection*) is in `server.rs`; the options page is in
+//! login and atomic Save) is in `server.rs`; the options page is in
 //! `options.rs`.
 use std::cell::Cell;
 use std::time::Instant;
 
 use crate::clock::LocalDateTime;
+#[cfg(test)]
 use crate::geom::Rect;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
 use crate::sync::service::{Ask, Asker, Status, UNAVAILABLE_REASON};
 use crate::sync::{Config, Direction, Preset};
-use crate::ui::gesture::Gesture;
+#[cfg(test)]
 use crate::ui::theme::Theme;
-use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind};
+use crate::ui::widgets::ButtonKind;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, relabel_due, save};
@@ -28,7 +28,6 @@ mod server;
 pub(super) use options::{SyncOptionsPage, options_summary};
 pub(super) use server::{SyncServerPage, server_summary};
 
-const ON_NAMES: [&str; 2] = ["Off", "On"];
 /// A direction's choices, by index.
 const DIRECTIONS: [Direction; 2] = [Direction::Automatic, Direction::Manual];
 const DIRECTION_NAMES: [&str; 2] = ["Automatic", "Manual"];
@@ -114,16 +113,22 @@ struct Asking {
     kind: Ask,
     /// The question's id, until its answer comes.
     id: Option<u64>,
+    authorization: crate::store::credentials::Authorization,
 }
 
 impl Asking {
     fn new(env: &Env, kind: Ask) -> Self {
         let waiting = env.store.sync_started().and_then(|sync| sync.waiting(Asker::Settings));
-        Self { kind, id: waiting.filter(|&(_, ask)| ask == kind).map(|(id, _)| id) }
+        Self {
+            kind,
+            id: waiting.filter(|&(_, ask)| ask == kind).map(|(id, _)| id),
+            authorization: env.store.credential_authorization(),
+        }
     }
 
     /// Sends the question; the answer comes back through the waker.
     fn ask(&mut self, env: &Env, cx: &mut EventCx) {
+        self.authorization = env.store.credential_authorization();
         let sync = env.store.sync();
         sync.set_waker(env.waker.clone());
         self.id = Some(sync.ask(Asker::Settings, self.kind));
@@ -142,7 +147,9 @@ pub(super) struct ProgressSyncPage {
     env: Env,
     /// *Sync now*, until its answer comes.
     asking: Asking,
-    sync_now: Button,
+    testing: Asking,
+    feedback: Option<(crate::store::credentials::Authorization, String)>,
+    history: Option<(Config, crate::store::credentials::Authorization)>,
     /// When the request whose "… ago" the rows last showed was made.
     shown_at: Cell<Option<u64>>,
     /// When that "… ago" next changes. Stored, not worked out from now in
@@ -154,9 +161,11 @@ impl ProgressSyncPage {
     pub(super) fn new(env: Env) -> Self {
         let asking = Asking::new(&env, Ask::SyncNow);
         Self {
-            env,
+            env: env.clone(),
             asking,
-            sync_now: Button::new("Sync now", ButtonKind::Primary),
+            testing: Asking::new(&env, Ask::Check),
+            feedback: None,
+            history: None,
             shown_at: Cell::new(None),
             relabel_at: Cell::new(None),
         }
@@ -170,8 +179,11 @@ impl ProgressSyncPage {
     /// The login is complete and nothing is on its way.
     fn can_sync(&self) -> bool {
         transport_available(&self.env.store)
+            && self.env.store.settings().progress_sync.on
             && self.env.store.settings().progress_sync.has_login()
             && self.asking.id.is_none()
+            && self.testing.id.is_none()
+            && self.history.is_none()
     }
 }
 
@@ -183,18 +195,16 @@ impl Page for ProgressSyncPage {
     fn sections(&self) -> Vec<Section> {
         let s = self.env.store.settings();
         let sync = &s.progress_sync;
-        let sync_row = Row::choice("sync", "Sync", ON_NAMES.to_vec(), Some(usize::from(sync.on)))
-            .search("Progress sync")
-            .keywords(&["sync", "position", "bookorbit", "koreader", "server"]);
-        if !sync.on {
-            return vec![Section::new(vec![sync_row.note(if transport_available(&self.env.store) {
-                OFF_NOTE
-            } else {
-                UNAVAILABLE_REASON
-            })])];
-        }
+        let sync_row = Row::switch("sync", "Progress sync", sync.on).search("Progress sync").keywords(&[
+            "sync",
+            "position",
+            "bookorbit",
+            "koreader",
+            "server",
+        ]);
+
         let direction = |id: RowId, label: &str, value: Direction| {
-            Row::choice(id, label, DIRECTION_NAMES.to_vec(), Some(index(&DIRECTIONS, &value)))
+            Row::picker(id, label, DIRECTION_NAMES.to_vec(), Some(index(&DIRECTIONS, &value)))
         };
         let check_row =
             direction("check", "Check the server", sync.check).keywords(&["sync", "automatic", "manual", "pull"]);
@@ -202,14 +212,25 @@ impl Page for ProgressSyncPage {
             direction("send", "Send my position", sync.send).keywords(&["sync", "automatic", "manual", "push"]);
         let server =
             Row::link("server", PageId::SyncServer.title()).value(server_summary(&s)).opens(PageId::SyncServer);
-        let options = Row::link("options", PageId::ProgressSyncOptions.title())
-            .value(options_summary(&s))
-            .opens(PageId::ProgressSyncOptions);
+        let mut options = Row::link("options", PageId::ProgressSyncOptions.title()).opens(PageId::ProgressSyncOptions);
+        let summary = options_summary(&s);
+        if summary != "Default" {
+            options = options.value(summary);
+        }
         let status = self.asking.id.is_none().then(|| self.env.store.sync_started().map(|service| service.status()));
         let shown = status.as_ref().and_then(Option::as_ref).filter(|s| !waits_for_login(s, sync));
         self.shown_at.set(shown.and_then(|s| s.last_for(sync)).map(|(at, _)| *at));
         self.schedule_relabel();
-        let note = if !transport_available(&self.env.store) {
+        let note = if !sync.has_login() {
+            format!(
+                "Setup needed. {}",
+                if transport_available(&self.env.store) {
+                    "Save a complete server profile."
+                } else {
+                    UNAVAILABLE_REASON
+                }
+            )
+        } else if !transport_available(&self.env.store) {
             UNAVAILABLE_REASON.to_owned()
         } else {
             match status {
@@ -217,45 +238,78 @@ impl Page for ProgressSyncPage {
                 Some(status) => status_note(status.as_ref(), sync, unix_now()),
             }
         };
-        let actions = Row::custom("actions", "Sync now").keywords(&["check", "send"]).note(note);
-        vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, options, actions])]
-    }
-
-    fn custom_height(&self, _id: RowId, _w: i32, t: &Theme, _text: &mut crate::gfx::TextRenderer) -> i32 {
-        t.button_h
-    }
-
-    fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
-        self.sync_now.enabled = self.can_sync();
-        self.sync_now.place(rect, cx.theme);
-        self.sync_now.draw(cx);
-    }
-
-    fn custom_pressed(&self) -> u32 {
-        u32::from(self.sync_now.is_pressed())
-    }
-
-    fn custom_gesture(&mut self, _id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
-        self.sync_now.place(rect, cx.theme);
-        self.sync_now.enabled = self.can_sync();
-        if self.sync_now.on_gesture(g) {
-            self.asking.ask(&self.env, cx);
+        let test = Row::link("test", "Test connection")
+            .service_icon(crate::gfx::Icon::Globe)
+            .action()
+            .enabled(
+                transport_available(&self.env.store)
+                    && sync.has_login()
+                    && self.testing.id.is_none()
+                    && self.asking.id.is_none(),
+            )
+            .note(if self.testing.id.is_some() {
+                "Testing…".to_owned()
+            } else {
+                self.feedback
+                    .as_ref()
+                    .filter(|(authorization, _)| authorization.current())
+                    .map(|(_, text)| text.clone())
+                    .unwrap_or_else(|| {
+                        "Uses the saved profile. Does not enable Sync or upload reading progress.".into()
+                    })
+            });
+        let actions = Row::link("actions", "Sync now")
+            .service_icon(crate::gfx::Icon::Sync)
+            .action()
+            .enabled(self.can_sync())
+            .keywords(&["check", "send"])
+            .note(note);
+        let mut sections = if sync.on {
+            vec![
+                Section::new(vec![sync_row, check_row, send_row]),
+                Section::labelled("Configuration", vec![server, options]),
+                Section::new(vec![test, actions]),
+            ]
+        } else {
+            vec![Section::new(vec![sync_row.note(OFF_NOTE)]), Section::new(vec![server, options, test])]
+        };
+        if let Some((profile, _)) = &self.history {
+            sections.push(Section::labelled("Historical progress", vec![
+                Row::text("history_scope", "Upload the saved reading positions of previously opened eligible books to this account? Cancel keeps all local data and pending work. Completed uploads cannot be rolled back."),
+                Row::text("history_account", format!("Account: {}", profile.username)),
+                Row::text("history_endpoint", format!("Destination: {}", crate::sync::kosync::base(profile))),
+                Row::button("history_accept", "Upload historical progress", ButtonKind::Primary),
+                Row::button("history_cancel", "Cancel", ButtonKind::Secondary),
+            ]));
         }
-        Action::None
+        sections
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let store = &self.env.store;
         match (id, event) {
             // Off keeps the directions for turning sync on again.
-            ("sync", RowEvent::Choose(i)) => {
-                save(store, cx, "progress sync", |s| s.progress_sync.on = i == 1);
+            ("sync", RowEvent::Switch(on)) => {
+                save(store, cx, "progress sync", |s| s.progress_sync.on = on);
             }
             ("check", RowEvent::Choose(i)) => {
                 save(store, cx, "progress sync", |s| s.progress_sync.check = DIRECTIONS[i]);
             }
             ("send", RowEvent::Choose(i)) => {
                 save(store, cx, "progress sync", |s| s.progress_sync.send = DIRECTIONS[i]);
+            }
+            ("actions", RowEvent::Tap) if self.can_sync() => self.asking.ask(&self.env, cx),
+            ("test", RowEvent::Tap) => self.testing.ask(&self.env, cx),
+            ("history_cancel", RowEvent::Tap) => {
+                self.history = None;
+                cx.redraw();
+            }
+            ("history_accept", RowEvent::Tap) => {
+                if let Some((profile, authorization)) = self.history.take() {
+                    self.asking.kind = Ask::History;
+                    self.asking.id = Some(store.sync().approve_history(profile, Some(authorization)));
+                    cx.redraw();
+                }
             }
             ("server", RowEvent::Tap) => return Action::Push(PageId::SyncServer.open(cx.theme, cx.screen, &self.env)),
             ("options", RowEvent::Tap) => {
@@ -268,12 +322,40 @@ impl Page for ProgressSyncPage {
 
     /// Takes the answer to the sync sent, and no one else's.
     fn on_background(&mut self, cx: &mut EventCx) {
+        if let Some(result) = self.testing.answer(&self.env) {
+            let message = match result {
+                Ok(()) => "Connection verified. No progress uploaded.".into(),
+                Err(e) => e.to_string(),
+            };
+            self.feedback = Some((self.testing.authorization.clone(), message.clone()));
+            cx.toast(message, None);
+            cx.redraw();
+        }
+        let kind = self.asking.kind;
         let Some(result) = self.asking.answer(&self.env) else { return };
+        if kind == Ask::History {
+            self.asking.kind = Ask::SyncNow;
+            match result {
+                Ok(()) => self.asking.ask(&self.env, cx),
+                Err(e) => cx.toast(e.to_string(), None),
+            }
+            cx.redraw();
+            return;
+        }
+        if result == Err(crate::sync::SyncError::ConsentRequired) {
+            self.history = Some((self.env.store.sync_profile().0, self.env.store.credential_authorization()));
+            cx.redraw();
+            return;
+        }
         match result {
             Ok(()) => cx.toast("Synced", None),
             Err(e) => cx.toast(e.to_string(), None),
         }
         cx.redraw();
+    }
+
+    fn on_sleep(&mut self) {
+        self.history = None;
     }
 
     /// "Synced 5 min ago" moves on with the clock.
@@ -288,13 +370,13 @@ impl Page for ProgressSyncPage {
     }
 
     fn busy(&self) -> bool {
-        self.asking.id.is_some()
+        self.asking.id.is_some() || self.testing.id.is_some()
     }
 
     /// A rebuilt page waits on for the question (`Service::waiting`), but
     /// an answer arriving in between would go unshown.
     fn can_auto_turn(&self) -> bool {
-        self.asking.id.is_none()
+        self.history.is_none() && self.testing.id.is_none() && self.asking.id.is_none()
     }
 }
 

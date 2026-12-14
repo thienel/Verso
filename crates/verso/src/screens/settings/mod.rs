@@ -436,6 +436,9 @@ impl PageId {
                     | Self::KeyboardLayouts
                     | Self::TextFiles
                     | Self::ProgressImport
+                    | Self::ProgressSync
+                    | Self::SyncServer
+                    | Self::ProgressSyncOptions
                     | Self::TopDrawer
                     | Self::Translate
                     | Self::Updates

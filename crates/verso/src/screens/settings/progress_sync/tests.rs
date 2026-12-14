@@ -20,6 +20,15 @@ fn page(store: &Store) -> (Theme, Rect, SettingsPage<ProgressSyncPage>) {
     (t, screen, page)
 }
 
+fn choose<P: Page>(page: &mut SettingsPage<P>, t: &Theme, screen: Rect, id: RowId, index: usize) {
+    // Selection behavior and persistence at the page owner; shared picker hit,
+    // drawing and pagination have their own production-widget regression suite.
+    with_cx(t, screen, &mut false, |cx| {
+        page.page.on_row(id, RowEvent::Choose(index), cx);
+    });
+    draw(page, t, screen);
+}
+
 fn server_page(store: &Store) -> (Theme, Rect, SettingsPage<SyncServerPage>) {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
     let mut page = SettingsPage::new(&t, screen, store.clone(), SyncServerPage::new(screen, env(store)));
@@ -102,36 +111,33 @@ fn profile_drafts_are_obscured_cancelable_and_saved_as_one_transaction() {
 /// Each direction saves on its own, and turning sync Off hides every other
 /// row but keeps both directions for turning it On again (§2 of the plan).
 #[test]
-fn off_hides_the_other_rows_and_keeps_the_directions() {
+fn off_keeps_server_options_test_and_saved_directions() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let (t, screen, mut page) = page(&store);
-    assert_eq!(page.row_ids(), ["sync"], "Off shows only the Sync row");
-    let on = page.control("sync").columns(2, 0)[1];
+    assert_eq!(page.row_ids(), ["sync", "server", "options", "test"], "Off retains configuration and Test");
+    let on = page.control("sync");
     tap(&mut page, &t, screen, on);
     draw(&mut page, &t, screen);
     assert_eq!(page.row_ids()[..3], ["sync", "check", "send"]);
 
-    let check_manual = page.control("check").columns(2, 0)[1];
-    tap(&mut page, &t, screen, check_manual);
+    choose(&mut page, &t, screen, "check", 1);
     let sync = store.settings().progress_sync;
     assert_eq!((sync.check, sync.send), (Direction::Manual, Direction::Automatic));
     assert_eq!(PageId::ProgressSync.summary(&store), "BookOrbit · send only");
     draw(&mut page, &t, screen);
-    let send_manual = page.control("send").columns(2, 0)[1];
-    tap(&mut page, &t, screen, send_manual);
+    choose(&mut page, &t, screen, "send", 1);
     assert_eq!(store.settings().progress_sync.send, Direction::Manual);
     assert_eq!(PageId::ProgressSync.summary(&store), "BookOrbit · Manual");
     draw(&mut page, &t, screen);
-    let check_automatic = page.control("check").columns(2, 0)[0];
-    tap(&mut page, &t, screen, check_automatic);
+    choose(&mut page, &t, screen, "check", 0);
     assert_eq!(PageId::ProgressSync.summary(&store), "BookOrbit · check only");
 
     draw(&mut page, &t, screen);
-    let off = page.control("sync").columns(2, 0)[0];
+    let off = page.control("sync");
     tap(&mut page, &t, screen, off);
     draw(&mut page, &t, screen);
-    assert_eq!(page.row_ids(), ["sync"]);
+    assert_eq!(page.row_ids(), ["sync", "server", "options", "test"]);
     assert_eq!(PageId::ProgressSync.summary(&store), "Off");
     tap(&mut page, &t, screen, on);
     let sync = store.settings().progress_sync;
@@ -153,8 +159,7 @@ fn changed_preset_without_new_password_preserves_the_committed_profile() {
     };
     store.update_settings(|s| s.progress_sync = login.clone()).unwrap();
     let (t, screen, mut page) = server_page(&store);
-    let presets = page.control("preset").columns(3, 0);
-    tap(&mut page, &t, screen, presets[1]);
+    choose(&mut page, &t, screen, "preset", 1);
     assert_eq!(store.settings().progress_sync, login);
     assert!(save_profile(&mut page, &t, screen).unwrap().contains("new password"));
     assert_eq!(store.settings().progress_sync, login);
@@ -190,7 +195,7 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     // The reader's open book is checked too.
     sync.service.set_open(sync.book.clone(), 3);
     let (t, screen, mut page) = page(&store);
-    let sync_now = page.page.sync_now.rect();
+    let sync_now = page.control("actions");
     tap(&mut page, &t, screen, sync_now);
     assert_eq!(settle(&mut page, &t, screen).as_deref(), Some("Synced"));
     assert_eq!(sync.fake.requests(), ["check", "GET a.epub"]);
@@ -260,21 +265,18 @@ fn sync_options_save_each_field_and_summarize() {
     );
 
     draw(&mut page, &t, screen);
-    let send_15 = page.control("send_every").columns(4, 0)[3];
-    tap(&mut page, &t, screen, send_15);
+    choose(&mut page, &t, screen, "send_every", 3);
     assert_eq!(store.settings().progress_sync.send_every, 15);
 
     draw(&mut page, &t, screen);
-    let wifi_never = page.control("wifi").columns(5, 0)[0];
-    tap(&mut page, &t, screen, wifi_never);
+    choose(&mut page, &t, screen, "wifi", 0);
     assert_eq!(store.settings().progress_sync.wifi, WifiRule::Never);
     assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Checks off · every 15 min · Wi-Fi never");
 
     draw(&mut page, &t, screen);
     tap(&mut page, &t, screen, open);
     draw(&mut page, &t, screen);
-    let send_off = page.control("send_every").columns(4, 0)[0];
-    tap(&mut page, &t, screen, send_off);
+    choose(&mut page, &t, screen, "send_every", 0);
     assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Open only · no reading send · Wi-Fi never");
     for (send_every, wifi, want) in [
         (1, WifiRule::Battery10, "Open only · every 1 min · Wi-Fi 10%+"),
@@ -317,9 +319,9 @@ fn sync_options_disabled_states_and_search() {
     tap(&mut page, &t, screen, open);
     let wake = page.control("check_on_wake");
     tap(&mut page, &t, screen, wake);
-    let send_off = page.control("send_every").columns(4, 0)[0];
+    let send_off = page.control("send_every");
     tap(&mut page, &t, screen, send_off);
-    let wifi_always = page.control("wifi").columns(5, 0)[4];
+    let wifi_always = page.control("wifi");
     tap(&mut page, &t, screen, wifi_always);
     let sync = store.settings().progress_sync;
     assert!(sync.check_on_open && sync.check_on_wake && sync.send_every == 5 && sync.wifi == WifiRule::Battery20);
@@ -333,9 +335,9 @@ fn sync_options_disabled_states_and_search() {
             .map(|i| (idx[i].page, idx[i].row))
             .collect::<Vec<_>>()
     };
-    assert!(pages("sync options").is_empty());
-    assert!(pages("turn wifi on to sync").is_empty());
-    assert!(pages("send while reading").is_empty());
+    assert!(!pages("sync options").is_empty(), "saved configuration remains inspectable while Off");
+    assert!(!pages("turn wifi on to sync").is_empty());
+    assert!(!pages("send while reading").is_empty());
     store.update_settings(|s| s.progress_sync.on = true).unwrap();
     let idx = crate::screens::settings::search::index(&t, screen, &env(&store));
     let rows = |q: &str| {
@@ -367,7 +369,7 @@ fn production_sync_actions_are_truthfully_gated_without_creating_a_service() {
     let original = store.settings().progress_sync;
     let (_, _, page) = page(&store);
     let (_, _, server) = server_page(&store);
-    assert!(!page.page.sync_now.enabled);
+    assert!(!enabled(&page, "actions"));
     assert!(!server.row_ids().contains(&"test"));
     assert_eq!(note(&page, "actions").as_deref(), Some(UNAVAILABLE_REASON));
     assert!(server.row_ids().contains(&"transport_note"));

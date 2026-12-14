@@ -1,0 +1,294 @@
+//! Faults run the production Worker and atomic writer directly on this thread,
+//! so the existing thread-local storage injector exercises real checkpoints.
+use super::*;
+
+fn fixture() -> (tempfile::TempDir, Worker, Arc<Fake>, Arc<Mutex<Config>>, Book) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = State::path(dir.path());
+    let state = State::load(&path).unwrap();
+    state.save(&path).unwrap();
+    let book = Book { id: "a".into(), path: dir.path().join("a.epub"), seen: None };
+    std::fs::write(&book.path, b"synthetic book").unwrap();
+    let config = Arc::new(Mutex::new(Config {
+        on: true,
+        preset: Preset::Other,
+        address: "https://synthetic.invalid/root".into(),
+        username: "reader".into(),
+        key: "synthetic".into(),
+        ..Config::default()
+    }));
+    let fake = Arc::new(Fake::default());
+    let (settings, server, opened) = (config.clone(), fake.clone(), book.clone());
+    let hooks = Hooks {
+        credentials: None,
+        wifi: None,
+        config: Arc::new(move || lock(&settings).clone()),
+        server: Box::new(move |_, device, _| Box::new(Handle(server.clone(), device.into()))),
+        reach: Box::new(|_, _, _| Ok(None)),
+        seen: Box::new(|_| None),
+        opened_books: Box::new(move || {
+            Some(vec![OpenedBook {
+                id: opened.id.clone(),
+                path: opened.path.clone(),
+                local: Local { position: Position("/history".into()), progress: 1200, at: 1 },
+            }])
+        }),
+    };
+    let worker = Worker {
+        path,
+        state,
+        loaded: true,
+        hooks,
+        authorization: None,
+        wifi_generation: None,
+        lease: None,
+        uncertain: false,
+        active_account: None,
+        dispatched: lock(&config).clone(),
+        server: None,
+        deadline: None,
+        backoff: Backoff::default(),
+        stopped: None,
+        shared: Arc::new(Mutex::new(Shared::default())),
+    };
+    (dir, worker, fake, config, book)
+}
+fn local() -> Local {
+    Local { position: Position("/presented".into()), progress: 5000, at: 2 }
+}
+fn result(worker: &Worker) -> Result<(), SyncError> {
+    match &lock(&worker.shared).replies.back().unwrap().reply {
+        Reply::Answered { result, .. } => result.clone(),
+        _ => panic!("action result expected"),
+    }
+}
+fn dispatch(worker: &mut Worker, config: &Mutex<Config>, job: Job) {
+    worker.dispatched = lock(config).clone();
+    worker.server = None;
+    worker.job(job);
+    worker.lease = None;
+}
+
+#[test]
+fn no_consent_test_off_and_interrupted_consent_never_upload_or_infer_approval() {
+    let (_dir, mut worker, fake, config, _) = fixture();
+    dispatch(&mut worker, &config, Job::SyncNow { id: 1, open: None, page: None });
+    assert_eq!(result(&worker), Err(SyncError::ConsentRequired));
+    assert!(fake.requests().is_empty());
+    let before = std::fs::read(&worker.path).unwrap();
+    lock(&config).on = false;
+    dispatch(&mut worker, &config, Job::Check { id: 2 });
+    assert_eq!(result(&worker), Ok(()));
+    assert_eq!(fake.requests(), ["check"]);
+    assert_eq!(std::fs::read(&worker.path).unwrap(), before);
+    assert!(!lock(&config).on && !worker.state.history_consent);
+    assert!(!State::load(&worker.path).unwrap().history_consent, "restart/interrupted UI is not consent");
+    lock(&config).on = true;
+    dispatch(&mut worker, &config, Job::History { id: 3 });
+    assert_eq!(result(&worker), Ok(()));
+    dispatch(&mut worker, &config, Job::SyncNow { id: 4, open: None, page: None });
+    assert_eq!(result(&worker), Ok(()));
+    assert_eq!(fake.requests(), ["check", "GET a.epub", "PUT a.epub /history"]);
+    let durable = State::load(&worker.path).unwrap();
+    assert!(durable.history_consent && durable.backfilled && durable.last_success.is_some());
+}
+
+#[test]
+fn all_atomic_fault_stages_prevent_dispatch_and_post_rename_requires_restart() {
+    use crate::store::{AtomicFault, inject_atomic_fault};
+    for stage in [
+        AtomicFault::Write,
+        AtomicFault::Sync,
+        AtomicFault::Rename,
+        AtomicFault::PostRename,
+        AtomicFault::DirectorySync,
+    ] {
+        let (_dir, mut worker, fake, config, book) = fixture();
+        worker.state.for_login(&lock(&config).account_fingerprint());
+        worker.save().unwrap();
+        inject_atomic_fault(worker.path.clone(), stage);
+        assert!(!worker.queue(&lock(&config), &book, local()));
+        assert!(fake.requests().is_empty());
+        assert!(worker.state.pending.contains_key("a"));
+        let uncertain = matches!(stage, AtomicFault::PostRename | AtomicFault::DirectorySync);
+        assert_eq!(worker.uncertain, uncertain);
+        if uncertain {
+            assert_eq!(worker.save(), Err(SyncError::Storage));
+            dispatch(&mut worker, &config, Job::SyncNow { id: 1, open: None, page: None });
+            assert!(fake.requests().is_empty(), "readback is not acknowledgement");
+        } else {
+            worker.save().unwrap();
+            assert!(State::load(&worker.path).unwrap().pending.contains_key("a"));
+        }
+    }
+}
+
+#[test]
+fn endpoint_account_key_changes_keep_queues_and_history_bound_to_their_owner() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    lock(&config).send = Direction::Manual;
+    dispatch(&mut worker, &config, Job::History { id: 1 });
+    dispatch(
+        &mut worker,
+        &config,
+        Job::Push { book: book.clone(), local: local(), trigger: Trigger::Close, battery: None },
+    );
+    let account = worker.state.account.clone();
+    lock(&config).username = "second".into();
+    dispatch(&mut worker, &config, Job::SyncNow { id: 2, open: None, page: None });
+    assert_eq!(result(&worker), Err(SyncError::ConsentRequired));
+    assert!(fake.requests().is_empty() && worker.state.pending.is_empty());
+    assert!(worker.state.retained[&account].pending.contains_key("a"));
+    lock(&config).username = "reader".into();
+    lock(&config).key = "replacement".into();
+    dispatch(&mut worker, &config, Job::SyncNow { id: 3, open: None, page: None });
+    assert_eq!(result(&worker), Ok(()));
+    assert!(worker.state.history_consent && worker.state.pending.is_empty());
+    assert_eq!(fake.requests(), ["GET a.epub", "PUT a.epub /presented"]);
+    assert!(State::load(&worker.path).unwrap().last_success.is_some());
+}
+
+#[test]
+fn stale_put_ack_is_not_attributed_to_new_account_and_old_pending_survives() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    let settings = config.clone();
+    *lock(&fake.after_request) = Some(Box::new(move |request| {
+        if request.starts_with("PUT") {
+            lock(&settings).username = "replacement".into();
+        }
+    }));
+    dispatch(&mut worker, &config, Job::Push { book, local: local(), trigger: Trigger::Close, battery: None });
+    assert_eq!(fake.requests(), ["GET a.epub", "PUT a.epub /presented"]);
+    let durable = State::load(&worker.path).unwrap();
+    assert!(durable.pending.contains_key("a") && durable.pushed.is_empty() && durable.last_success.is_none());
+    *lock(&fake.after_request) = None;
+    dispatch(&mut worker, &config, Job::SyncNow { id: 1, open: None, page: None });
+    assert_eq!(result(&worker), Err(SyncError::ConsentRequired));
+    assert_eq!(fake.requests().len(), 2, "new account sends none of the prior work");
+}
+
+#[test]
+fn saved_credential_generation_fences_off_on_and_account_aba() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::at(dir.path().join("data"));
+    store.update_settings(|s| s.progress_sync.on = true).unwrap();
+    let old = store.credential_authorization();
+    store.update_settings(|s| s.progress_sync.on = false).unwrap();
+    store.update_settings(|s| s.progress_sync.on = true).unwrap();
+    assert!(!old.current());
+    let old = store.credential_authorization();
+    store.update_settings(|s| s.progress_sync.username = "second".into()).unwrap();
+    store.update_settings(|s| s.progress_sync.username.clear()).unwrap();
+    assert!(!old.current());
+}
+
+#[test]
+fn protected_only_sync_restores_protected_status_after_restart() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    lock(&fake.records).insert(
+        "a.epub".into(),
+        Remote {
+            position: Some(Position("/remote".into())),
+            percent: Some(0.7),
+            device: "Phone".into(),
+            device_id: "PHONE".into(),
+            timestamp: 500,
+        },
+    );
+    dispatch(&mut worker, &config, Job::History { id: 1 });
+    dispatch(&mut worker, &config, Job::SyncNow { id: 2, open: Some((book, 1)), page: Some(local()) });
+    assert_eq!(result(&worker), Err(SyncError::ServerNewer));
+    assert_eq!(lock(&worker.shared).status.last.as_ref().unwrap().1, Err(SyncError::ServerNewer));
+    let durable = State::load(&worker.path).unwrap();
+    assert_eq!(durable.last_result.as_ref().unwrap().1, Err(SyncError::ServerNewer));
+    assert!(durable.pushed.is_empty() && fake.requests().iter().all(|r| !r.starts_with("PUT")));
+    worker.state = durable;
+    worker.active_account = None;
+    // A network-free new job models service activation after restart.
+    lock(&config).check = Direction::Manual;
+    dispatch(
+        &mut worker,
+        &config,
+        Job::Pull {
+            book: Book { id: "a".into(), path: _dir.path().join("a.epub"), seen: None },
+            generation: 2,
+            trigger: Trigger::Open,
+            battery: None,
+        },
+    );
+    assert_eq!(lock(&worker.shared).status.last.as_ref().unwrap().1, Err(SyncError::ServerNewer));
+}
+
+#[test]
+fn cancelled_request_keeps_its_lease_until_quiescence_and_cannot_push_or_retry() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    let keeper = Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(true), false));
+    worker.hooks.wifi = Some(keeper.clone());
+    worker.wifi_generation = Some(keeper.generation());
+    worker.state.for_login(&lock(&config).account_fingerprint());
+    assert!(worker.queue(&lock(&config), &book, local()));
+    worker.lease = keeper.request("synthetic sync", keeper.generation(), false);
+    let shutdown = Arc::new(Mutex::new(None));
+    let id = shutdown.clone();
+    let wifi = keeper.clone();
+    *lock(&fake.after_request) = Some(Box::new(move |request| {
+        if request.starts_with("GET") {
+            *lock(&id) = wifi.begin_shutdown();
+        }
+    }));
+    let config = lock(&config).clone();
+    assert!(worker.send_one(&config, "a", &Key("a.epub".into()), None).is_err());
+    let id = lock(&shutdown).unwrap();
+    assert_eq!(fake.requests(), ["GET a.epub"]);
+    assert!(!keeper.wait_quiescent(id, Duration::ZERO), "invalidated socket retains lease");
+    worker.lease = None;
+    assert!(keeper.wait_quiescent(id, Duration::from_secs(1)));
+    assert!(worker.state.pending.contains_key("a"));
+    assert!(!worker.profile_current(&config), "old retry cannot borrow a new radio epoch");
+}
+
+#[test]
+fn failed_test_before_first_sync_persists_auth_stop_without_history_or_upload() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    lock(&config).on = false;
+    *lock(&fake.error) = Some(SyncError::Unauthorized);
+    dispatch(&mut worker, &config, Job::Check { id: 1 });
+    assert_eq!(result(&worker), Err(SyncError::Unauthorized));
+    let durable = State::load(&worker.path).unwrap();
+    assert!(durable.auth_stopped && !durable.history_consent && durable.pending.is_empty());
+    assert!(durable.last_success.is_none() && durable.last_result.is_none());
+    worker.state = durable;
+    worker.active_account = None;
+    worker.stopped = None;
+    lock(&config).on = true;
+    *lock(&fake.error) = None;
+    dispatch(&mut worker, &config, Job::Push { book, local: local(), trigger: Trigger::Close, battery: None });
+    assert_eq!(fake.requests(), ["check"], "restart preserves authentication stop");
+    dispatch(&mut worker, &config, Job::Check { id: 2 });
+    assert_eq!(result(&worker), Ok(()));
+    assert!(!State::load(&worker.path).unwrap().auth_stopped);
+}
+
+#[test]
+fn testing_another_account_or_replacement_key_never_borrows_old_auth_stop() {
+    for failure in [SyncError::Forbidden, SyncError::Network("synthetic failure".into())] {
+        let (_dir, mut worker, fake, config, _) = fixture();
+        *lock(&fake.error) = Some(SyncError::Unauthorized);
+        dispatch(&mut worker, &config, Job::Check { id: 1 });
+        let original = worker.state.account.clone();
+        lock(&config).username = "second".into();
+        *lock(&fake.error) = Some(failure.clone());
+        dispatch(&mut worker, &config, Job::Check { id: 2 });
+        assert_eq!(result(&worker), Err(failure.clone()));
+        assert!(!worker.state.auth_stopped && worker.stopped.is_none());
+        assert!(worker.state.retained[&original].auth_stopped);
+        *lock(&fake.error) = Some(SyncError::Unauthorized);
+        dispatch(&mut worker, &config, Job::Check { id: 3 });
+        assert!(worker.state.auth_stopped);
+        lock(&config).key = "replacement".into();
+        *lock(&fake.error) = Some(failure.clone());
+        dispatch(&mut worker, &config, Job::Check { id: 4 });
+        assert!(!worker.state.auth_stopped && worker.stopped.is_none(), "old key cannot stop replacement");
+        assert!(!worker.state.history_consent);
+    }
+}

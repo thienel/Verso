@@ -25,10 +25,13 @@ pub use crate::online::translate::Provider as TranslateProvider;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
+use atomic::atomic_batch_with_progress;
+pub(crate) use atomic::frozen;
 #[cfg(test)]
-pub(crate) use atomic::batch_sync_count;
-pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside};
-use atomic::{atomic_batch_with_progress, frozen};
+pub(crate) use atomic::{Fault as AtomicFault, batch_sync_count, inject as inject_atomic_fault};
+pub(crate) use atomic::{
+    IndeterminateWrite, atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside,
+};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
@@ -548,7 +551,10 @@ impl Store {
             }
             return Err(error);
         }
-        if !credentials::same_protected(before, s) || !forced.is_empty() {
+        if !credentials::same_protected(before, s)
+            || before.progress_sync.on != s.progress_sync.on
+            || !forced.is_empty()
+        {
             credentials::invalidate(self);
         }
         *self.settings_cache.lock_unpoisoned() = Some(normalize_settings(s.clone()));

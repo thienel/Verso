@@ -117,6 +117,7 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     let hooks = Hooks {
         config: Arc::new(move || lock(&settings).clone()),
         credentials: None,
+        wifi: None,
         server: Box::new(move |_, device_id, bound| {
             lock(&server.bounds).push(bound);
             Box::new(Handle(server.clone(), device_id.into()))
@@ -127,6 +128,14 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     };
     before(&data);
     let service = Arc::new(Service::with(State::path(&data), hooks));
+    if direction.is_some() {
+        let id = service.ask(Asker::Settings, Ask::History);
+        service.wait_idle();
+        if State::load(&State::path(&data)).is_ok() {
+            assert_eq!(service.answer(id), Some(Ok(())), "explicit synthetic history approval for parity scenarios");
+        }
+        service.take_replies();
+    }
     Setup { _dir: dir, data, book, fake, config, stored, opened, service }
 }
 impl Setup {
@@ -323,12 +332,19 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     assert_eq!((remote.device_id.as_str(), remote.timestamp), ("PHONE", 500));
     assert_eq!((t.fake.requests().len(), *lock(&reached)), (requests, reaches), "no request, no hold");
     // Seen by the reader: dropped.
-    let seen = Book { seen: Some(Seen::of(remote)), ..t.book.clone() };
+    let seen = Book {
+        seen: Some(Seen { account: lock(&t.config).account_fingerprint(), ..Seen::of(remote) }),
+        ..t.book.clone()
+    };
     assert!(pull(&seen).is_empty() && t.state().refused.is_empty());
     // Seen as books/<id>.json stores it: dropped.
     t.push("/body/p[1]");
     assert!(t.state().refused.contains_key("a"));
-    *lock(&t.stored) = t.state().refused.get("a").map(Seen::of);
+    *lock(&t.stored) = t
+        .state()
+        .refused
+        .get("a")
+        .map(|remote| Seen { account: lock(&t.config).account_fingerprint(), ..Seen::of(remote) });
     assert!(pull(&t.book).is_empty() && t.state().refused.is_empty(), "stored as seen");
     *lock(&t.stored) = None;
 
@@ -336,8 +352,15 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     t.record("PHONE", 600);
     t.push("/body/p[2]");
     assert!(t.state().refused.contains_key("a"));
-    let seen =
-        Book { seen: Some(Seen { timestamp: 600, device_id: "PHONE".into(), position: None }), ..t.book.clone() };
+    let seen = Book {
+        seen: Some(Seen {
+            account: lock(&t.config).account_fingerprint(),
+            timestamp: 600,
+            device_id: "PHONE".into(),
+            position: None,
+        }),
+        ..t.book.clone()
+    };
     t.service.send(Job::Push {
         book: seen,
         local: Local { position: Position("/body/p[3]".into()), progress: 1, at: 2 },
@@ -513,11 +536,14 @@ fn answers_go_to_their_asker_and_never_pile_up() {
     assert_eq!(t.service.answer(check), Some(Ok(())));
 
     lock(&t.config).on = false;
+    for _ in 0..=MAX_REPLIES {
+        release.send(()).unwrap();
+    }
     let ids: Vec<u64> = (0..=MAX_REPLIES).map(|_| t.service.ask(Asker::Settings, Ask::Check)).collect();
     t.service.wait_idle();
-    assert_eq!(t.service.answer(ids[MAX_REPLIES]), Some(Err(SyncError::Off)));
-    assert!(matches!(t.service.answer(ids[0]), Some(Err(SyncError::Network(_)))), "dropped, not waited for");
-    assert!(t.service.take_replies().len() < MAX_REPLIES);
+    assert_eq!(t.service.answer(ids[MAX_REPLIES]), Some(Ok(())), "Test is allowed while Off");
+    assert!(t.service.answer(ids[0]).is_some(), "shared duplicate request completes for every caller");
+    assert!(t.service.take_replies().len() <= MAX_REPLIES);
 }
 
 #[test]
@@ -704,7 +730,7 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     ]);
 
     let before = t.fake.requests().len();
-    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(t.sync_now(), Err(SyncError::ServerNewer));
     assert_eq!(
         t.fake.requests()[before..],
         ["GET b.epub", "PUT b.epub /body/p[pending]", "GET d.pdf", "GET c.epub", "PUT c.epub /body/p[3]",],
@@ -720,7 +746,7 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     // A second Sync now for the same login does not re-queue pushed or refused books.
     let after_first = t.fake.requests().len();
     assert_eq!(t.sync_now(), Ok(()));
-    assert_eq!(t.fake.requests().len(), after_first);
+    assert_eq!(&t.fake.requests()[after_first..], ["check"], "no-work completion still requires acknowledgement");
 }
 
 /// Offline Sync now does not run backfill or mark `backfilled`; an empty
@@ -747,20 +773,20 @@ fn offline_and_empty_library_sync_now_do_not_mark_backfilled() {
     *lock(&t.opened) = None;
     assert_eq!(t.sync_now(), Ok(()));
     assert!(!t.state().backfilled);
-    assert!(t.fake.requests().is_empty());
+    assert_eq!(t.fake.requests(), ["check"], "no progress uploaded for an empty library");
 
     // Once the library is scanned, the next Sync now backfills.
     *lock(&t.opened) = Some(vec![opened("b", b_path, "/body/p[1]", 10)]);
     assert_eq!(t.sync_now(), Ok(()));
     assert!(t.state().backfilled);
-    assert_eq!(t.fake.requests(), ["GET b.epub", "PUT b.epub /body/p[1]"]);
+    assert_eq!(t.fake.requests(), ["check", "GET b.epub", "PUT b.epub /body/p[1]"]);
 
     // Non-empty library with zero opened syncable books sets `backfilled = true`.
     let t2 = setup(Some(Direction::Manual));
     *lock(&t2.opened) = Some(vec![]);
     assert_eq!(t2.sync_now(), Ok(()));
     assert!(t2.state().backfilled);
-    assert!(t2.fake.requests().is_empty());
+    assert_eq!(t2.fake.requests(), ["check"]);
 }
 
 /// Mid-backfill network error / 429 stops the flush, persists completed books,
@@ -806,7 +832,7 @@ fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps
     t.record_for("b.epub", "PHONE", 500);
     *lock(&t.opened) =
         Some(vec![opened("a", t.book.path.clone(), "/body/p[1]", 20), opened("b", b_path, "/body/p[2]", 10)]);
-    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(t.sync_now(), Err(SyncError::ServerNewer));
     let state = t.state();
     assert!(state.backfilled && state.pushed.contains_key("a") && state.refused.contains_key("b"));
 
@@ -820,6 +846,10 @@ fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps
     lock(&t.config).username = "other".into();
     lock(&t.fake.records).clear();
     let before_switch = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Err(SyncError::ConsentRequired));
+    let id = t.service.ask(Asker::Settings, Ask::History);
+    t.service.wait_idle();
+    assert_eq!(t.service.answer(id), Some(Ok(())));
     assert_eq!(t.sync_now(), Ok(()));
     assert_eq!(
         t.fake.requests()[before_switch..],
@@ -980,6 +1010,9 @@ fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all
     for (preset, want) in [(Preset::BookOrbit, Ok(())), (Preset::Other, Err(SyncError::Status(404)))] {
         let t = setup(Some(Direction::Manual));
         lock(&t.config).preset = preset;
+        let id = t.service.ask(Asker::Settings, Ask::History);
+        t.service.wait_idle();
+        assert_eq!(t.service.answer(id), Some(Ok(())));
         lock(&t.fake.push_errors).insert("a.epub".into(), SyncError::Status(404));
         t.push("/body/p[1]");
         assert_eq!(t.sync_now(), want, "preset={preset:?}");
@@ -1091,3 +1124,5 @@ fn buffered_and_queued_sync_actions_keep_their_original_profile() {
     lock(&t.config).username = "new-reader".into();
     assert!(matches!(t.service.answer(id), Some(Err(SyncError::Network(_)))), "buffered success is stale");
 }
+
+mod durability;

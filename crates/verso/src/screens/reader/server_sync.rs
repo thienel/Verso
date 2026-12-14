@@ -28,6 +28,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub(super) struct State {
+    authorization: Option<crate::store::credentials::Authorization>,
+    pub cached: bool,
+    cancellation_generation: Option<u64>,
     /// The open book, when sync isn't Off and its format syncs.
     book: Option<Book>,
     /// A pull to send with the next page shown.
@@ -55,16 +58,32 @@ pub(super) struct State {
 }
 
 impl Reader {
+    pub(super) fn sync_authorized(&self) -> bool {
+        self.settings.progress_sync.on
+            && self.sync.book.is_some()
+            && self.store.sync().cancellation_generation() == self.sync.cancellation_generation
+            && self.sync.authorization.as_ref().is_none_or(|a| a.current())
+    }
     /// The book opened with `saved`: a pull goes with its first page.
     pub(super) fn start_sync(&mut self, path: &std::path::Path, saved: &BookState) {
         let config = &self.settings.progress_sync;
         if !config.on || !crate::sync::syncable(path) {
             return;
         }
-        let book = Book { id: self.id.clone(), path: path.to_path_buf(), seen: saved.sync_seen.clone() };
+        let book = Book {
+            id: self.id.clone(),
+            path: path.to_path_buf(),
+            seen: saved.sync_seen.clone().filter(|seen| seen.account == config.account_fingerprint()),
+        };
         let sync = self.store.sync();
         sync.set_open(book.clone(), self.bars.opened);
-        self.sync = State { book: Some(book), pull_due: Some(Trigger::Open), ..State::default() };
+        self.sync = State {
+            book: Some(book),
+            pull_due: Some(Trigger::Open),
+            authorization: Some(self.store.credential_authorization()),
+            cancellation_generation: sync.cancellation_generation(),
+            ..State::default()
+        };
         sync.set_waker(self.worker.waker());
     }
 
@@ -78,11 +97,19 @@ impl Reader {
             self.sync.next_push = None;
         }
         if old.login() != config.login() {
+            self.offer.invalidate_server();
             if self.sync.book.is_some() {
                 self.store.sync().closed(self.bars.opened);
             }
             self.sync = State::default();
-            // No new demand, record reassignment or history consent on identity/key edits.
+            // Register the book for a subsequent explicit action without creating demand.
+            if config.on
+                && let Some(path) = self.book_path.clone()
+            {
+                let saved = self.store.book(&self.id);
+                self.start_sync(&path, &saved);
+                self.sync.pull_due = None;
+            }
             return;
         }
         let was = old.on;
@@ -92,6 +119,7 @@ impl Reader {
             let saved = self.store.book(&self.id);
             self.start_sync(&path, &saved);
         } else if was && !config.on {
+            self.offer.invalidate_server();
             if self.sync.book.is_some() {
                 self.store.sync().closed(self.bars.opened);
             }
@@ -145,9 +173,12 @@ impl Reader {
             return false;
         }
         let job = Job::Push { book: book.clone(), local: local(page), trigger, battery: self.bars.battery };
-        self.sync.sent = Some(page.position.clone());
-        self.store.sync().send(job);
-        true
+        if self.store.sync().send(job) {
+            self.sync.sent = Some(page.position.clone());
+            true
+        } else {
+            false
+        }
     }
 
     /// The Kindle woke: a pull goes with the next page shown.
@@ -166,19 +197,33 @@ impl Reader {
     /// Takes the pull replies: a new position for this open is offered,
     /// the rest (an earlier open's, one already dealt with) dropped.
     pub(super) fn receive_sync(&mut self, cx: &mut EventCx) {
-        if self.sync.book.is_none() {
+        if !self.sync_authorized() {
+            self.offer.invalidate_server();
+            self.sync.pulled = None;
+            self.sync.pill = None;
+            self.sync.lookup = None;
+        }
+        if self.sync.book.is_none() || !self.settings.progress_sync.on {
             return;
         }
         for reply in self.store.sync().take_pulls() {
             let Some(book) = &self.sync.book else { return };
-            let Reply::Pulled { generation, id, remote, pushed, ours } = reply else { continue };
-            if generation != self.bars.opened || id != book.id {
+            let Reply::Pulled { generation, id, remote, pushed, ours, cached, account } = reply else { continue };
+            if generation != self.bars.opened
+                || id != book.id
+                || account != self.settings.progress_sync.account_fingerprint()
+            {
                 log::debug!("sync: dropping a reply for an earlier open");
                 continue;
             }
+            // take_pulls revalidates dispatch/profile/radio generation. Only this
+            // admitted new reply can renew Reader ownership after cancellation.
+            self.sync.authorization = Some(self.store.credential_authorization());
+            self.sync.cancellation_generation = self.store.sync().cancellation_generation();
             match remote {
                 Some(remote) if crate::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
                     log::info!("sync: the server has a newer position from another device");
+                    self.sync.cached = cached;
                     self.offer_server(remote, pushed, cx);
                 }
                 _ => {}
@@ -198,7 +243,8 @@ impl Reader {
     /// pushes for this open see it, and the next open reads it from
     /// `books/<id>.json`.
     pub(super) fn record_sync_seen(&mut self, remote: &Remote) {
-        let seen = Seen::of(remote);
+        let mut seen = Seen::of(remote);
+        seen.account = self.settings.progress_sync.account_fingerprint();
         if let Some(book) = &mut self.sync.book {
             book.seen = Some(seen.clone());
             self.store.sync().set_open(book.clone(), self.bars.opened);

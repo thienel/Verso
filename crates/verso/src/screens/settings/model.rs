@@ -59,6 +59,7 @@ pub(super) struct Row {
     pub(super) compact: bool,
     /// Shared Connections row geometry, optional for other Settings owners.
     pub(super) service_icon: Option<Icon>,
+    pub(super) action: bool,
     pub(super) value_override: Option<String>,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
@@ -106,6 +107,7 @@ impl Row {
             enabled: true,
             compact: false,
             service_icon: None,
+            action: false,
             value_override: None,
             search: None,
             keywords: &[],
@@ -128,6 +130,11 @@ impl Row {
 
     pub(super) fn button(id: RowId, label: &str, kind: ButtonKind) -> Self {
         Self::new(id, label, Kind::Button { kind })
+    }
+
+    pub(super) fn action(mut self) -> Self {
+        self.action = true;
+        self
     }
 
     pub(super) fn service_icon(mut self, icon: Icon) -> Self {

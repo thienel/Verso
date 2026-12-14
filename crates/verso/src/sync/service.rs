@@ -81,7 +81,7 @@ const SAVE_BATCH: usize = 10;
 
 /// No legacy transport may bypass the approved consent/account-isolation gates.
 pub const UNAVAILABLE_REASON: &str =
-    "Progress sync is unavailable until account isolation and upload consent are supported.";
+    "Progress sync is unavailable pending redirect compatibility and Reader verification.";
 
 /// Why a job runs. [`Reach`] decides from it whether a request may go out
 /// and whether it may hold Wi-Fi on for it.
@@ -133,6 +133,8 @@ pub enum Job {
     SyncNow { id: u64, open: Option<(Book, u64)>, page: Option<Local> },
     /// *Test connection*: checks the address and login (Manual too).
     Check { id: u64 },
+    /// Explicit historical-upload decision, bound at admission to the profile.
+    History { id: u64 },
 }
 
 /// What Settings or the Top Drawer asks for; [`Service::ask`] sends it.
@@ -140,6 +142,7 @@ pub enum Job {
 pub enum Ask {
     SyncNow,
     Check,
+    History,
 }
 
 /// Who asked, so a rebuilt Settings page finds its own question again
@@ -154,7 +157,15 @@ pub enum Asker {
 pub enum Reply {
     /// The server's record of the open book. `pushed` is our last push's
     /// timestamp and `ours` this device's id, for [`super::offer`].
-    Pulled { generation: u64, id: String, remote: Option<Remote>, pushed: u64, ours: String },
+    Pulled {
+        account: String,
+        cached: bool,
+        generation: u64,
+        id: String,
+        remote: Option<Remote>,
+        pushed: u64,
+        ours: String,
+    },
     /// *Sync now* or *Test connection* `id` finished.
     Answered { id: u64, result: Result<(), SyncError> },
 }
@@ -208,6 +219,7 @@ pub(crate) struct Hooks {
     /// `Settings::progress_sync` now.
     pub config: Arc<dyn Fn() -> Config + Send + Sync>,
     pub credentials: Option<crate::store::Store>,
+    pub wifi: Option<Arc<Keeper>>,
     /// The server for a configuration and this device's id.
     pub server: Box<MakeServer>,
     pub reach: Box<Reach>,
@@ -220,6 +232,7 @@ pub(crate) struct Hooks {
 }
 
 struct Dispatch {
+    wifi_generation: Option<u64>,
     job: Job,
     config: Config,
     authorization: Option<crate::store::credentials::Authorization>,
@@ -253,6 +266,7 @@ pub struct Service {
     config: Arc<dyn Fn() -> Config + Send + Sync>,
     credentials: Option<crate::store::Store>,
     available: bool,
+    wifi: Option<Arc<Keeper>>,
     jobs: Mutex<Option<mpsc::Sender<Message>>>,
     shared: Arc<Mutex<Shared>>,
 }
@@ -270,6 +284,7 @@ impl Service {
         let library = store.clone();
         let hooks = Hooks {
             credentials: Some(store.clone()),
+            wifi: Some(wifi.clone()),
             config: Arc::new(move || {
                 let mut config = store.sync_profile().0;
                 // Preserve persisted values; the legacy worker must never dispatch
@@ -286,7 +301,10 @@ impl Service {
             reach: Box::new(move |trigger, battery, rule| {
                 reach(&wifi, &wifi::link, wifi::CONNECT_WAIT, trigger, battery, rule)
             }),
-            seen: Box::new(move |id| books.book(id).sync_seen),
+            seen: Box::new(move |id| {
+                let account = books.sync_profile().0.account_fingerprint();
+                books.book(id).sync_seen.filter(|seen| seen.account == account)
+            }),
             opened_books: Box::new(move || opened_books(&library)),
         };
         let mut service = Self::with(path, hooks);
@@ -297,6 +315,7 @@ impl Service {
     pub(crate) fn with(path: PathBuf, hooks: Hooks) -> Self {
         let config = hooks.config.clone();
         let credentials = hooks.credentials.clone();
+        let wifi = hooks.wifi.clone();
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, rx) = mpsc::channel();
         let thread_shared = shared.clone();
@@ -308,6 +327,10 @@ impl Service {
                 state: state.unwrap_or_default(),
                 hooks,
                 authorization: None,
+                wifi_generation: None,
+                lease: None,
+                uncertain: false,
+                active_account: None,
                 dispatched: Config::default(),
                 server: None,
                 deadline: None,
@@ -324,7 +347,11 @@ impl Service {
                 None
             }
         };
-        Self { available: true, jobs: Mutex::new(jobs), shared, config, credentials }
+        Self { available: true, jobs: Mutex::new(jobs), shared, config, credentials, wifi }
+    }
+
+    pub fn cancellation_generation(&self) -> Option<u64> {
+        self.wifi.as_ref().map(|wifi| wifi.generation())
     }
 
     /// Whether this owner may dispatch network work. Production remains gated.
@@ -338,6 +365,7 @@ impl Service {
             && lock(&self.jobs).as_ref().is_some_and(|tx| {
                 tx.send(Message::Job(Box::new(Dispatch {
                     job,
+                    wifi_generation: self.wifi.as_ref().map(|wifi| wifi.generation()),
                     config: (self.config)(),
                     authorization: self.credentials.as_ref().map(|s| s.credential_authorization()),
                 })))
@@ -364,19 +392,26 @@ impl Service {
     pub fn ask(&self, asker: Asker, ask: Ask) -> u64 {
         let (id, open, page) = {
             let mut shared = lock(&self.shared);
+            if let Some(&(id, _, _)) = shared.asked.iter().find(|(_, _, pending)| *pending == ask) {
+                if !shared.asked.iter().any(|(known, from, _)| *known == id && *from == asker) {
+                    shared.asked.push((id, asker, ask));
+                }
+                return id;
+            }
             shared.next_id += 1;
             let id = shared.next_id;
             shared.asked.push((id, asker, ask));
             let open = shared.open.clone();
             let page = match ask {
                 Ask::SyncNow => shared.page.clone().filter(|(g, _)| open.as_ref().is_some_and(|(_, o)| o == g)),
-                Ask::Check => None,
+                Ask::Check | Ask::History => None,
             };
             (id, open, page.map(|(_, local)| local))
         };
         let sent = match ask {
             Ask::SyncNow => self.send(Job::SyncNow { id, open, page }),
             Ask::Check => self.send(Job::Check { id }),
+            Ask::History => self.send(Job::History { id }),
         };
         if !sent {
             let error = SyncError::Network(
@@ -385,9 +420,48 @@ impl Service {
             answer(
                 &self.shared,
                 ScopedReply {
+                    wifi: self.wifi.as_ref().map(|wifi| (wifi.clone(), wifi.generation())),
                     reply: Reply::Answered { id, result: Err(error) },
                     config: (self.config)(),
                     authorization: self.credentials.as_ref().map(|s| s.credential_authorization()),
+                },
+            );
+        }
+        id
+    }
+
+    /// Explicit consent uses the profile/generation displayed to the user,
+    /// never a fresh profile captured after the decision was opened.
+    pub fn approve_history(
+        &self,
+        config: Config,
+        authorization: Option<crate::store::credentials::Authorization>,
+    ) -> u64 {
+        let id = {
+            let mut shared = lock(&self.shared);
+            shared.next_id += 1;
+            let id = shared.next_id;
+            shared.asked.push((id, Asker::Settings, Ask::History));
+            id
+        };
+        let sent = self.available
+            && lock(&self.jobs).as_ref().is_some_and(|tx| {
+                tx.send(Message::Job(Box::new(Dispatch {
+                    job: Job::History { id },
+                    config: config.clone(),
+                    authorization: authorization.clone(),
+                    wifi_generation: self.wifi.as_ref().map(|wifi| wifi.generation()),
+                })))
+                .is_ok()
+            });
+        if !sent {
+            answer(
+                &self.shared,
+                ScopedReply {
+                    wifi: self.wifi.as_ref().map(|wifi| (wifi.clone(), wifi.generation())),
+                    reply: Reply::Answered { id, result: Err(SyncError::Network(UNAVAILABLE_REASON.into())) },
+                    config,
+                    authorization,
                 },
             );
         }
@@ -404,12 +478,12 @@ impl Service {
     /// Takes question `id`'s answer: None while it is on its way. One
     /// dropped unanswered (too many waiting) answers that it was lost.
     pub fn answer(&self, id: u64) -> Option<Result<(), SyncError>> {
-        let mut shared = lock(&self.shared);
+        let shared = lock(&self.shared);
         let found = shared
             .replies
             .iter()
             .position(|r| matches!(&r.reply, Reply::Answered { id: answered, .. } if *answered == id));
-        match found.and_then(|i| shared.replies.remove(i)) {
+        match found.and_then(|i| shared.replies.get(i).cloned()) {
             Some(scoped) => {
                 if !scoped.current(&(self.config)()) {
                     Some(Err(SyncError::Network("Profile changed; request cancelled".into())))
@@ -468,7 +542,7 @@ impl Service {
         if let Some(jobs) = lock(&self.jobs).as_ref() {
             let _ = jobs.send(Message::Ping(tx));
         }
-        let _ = rx.recv_timeout(Duration::from_secs(10));
+        rx.recv_timeout(Duration::from_secs(10)).expect("sync worker did not reach its queue barrier");
     }
 }
 
@@ -615,6 +689,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
 enum SendOutcome {
     /// Pushed, refused (remote ahead), or already absent from `pending`.
     Done,
+    Protected,
     /// Server rejected `PUT` with 404 or 422 (e.g. a local-only book).
     Rejected(SyncError),
 }
@@ -622,6 +697,10 @@ enum SendOutcome {
 /// The thread's side: everything here lives on `verso-sync`.
 struct Worker {
     path: PathBuf,
+    wifi_generation: Option<u64>,
+    lease: Option<Hold>,
+    uncertain: bool,
+    active_account: Option<String>,
     state: State,
     /// `state` came from `sync-state.json`. Until it does (the file
     /// couldn't be read), jobs wait and nothing is saved.
@@ -651,8 +730,9 @@ impl Worker {
                         self.backoff.until = None;
                         Message::Job(Box::new(Dispatch {
                             job: Job::Flush { trigger: Trigger::Retry, battery: None },
-                            config: (self.hooks.config)(),
-                            authorization: self.hooks.credentials.as_ref().map(|s| s.credential_authorization()),
+                            config: self.dispatched.clone(),
+                            wifi_generation: self.wifi_generation,
+                            authorization: self.authorization.clone(),
                         }))
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -664,9 +744,12 @@ impl Worker {
             };
             match message {
                 Message::Job(dispatch) => {
+                    self.server = None;
+                    self.wifi_generation = dispatch.wifi_generation;
                     self.dispatched = dispatch.config;
                     self.authorization = dispatch.authorization;
                     self.job(dispatch.job);
+                    self.lease = None;
                 }
                 #[cfg(test)]
                 Message::Ping(done) => {
@@ -679,7 +762,7 @@ impl Worker {
     fn job(&mut self, job: Job) {
         let config = self.dispatched.clone();
         if !self.profile_current(&config) {
-            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered {
                     id,
                     result: Err(SyncError::Network("Profile changed; request cancelled".into())),
@@ -687,29 +770,79 @@ impl Worker {
             }
             return;
         }
-        if !config.on {
+        if !config.on && !matches!(job, Job::Check { .. }) {
             // Settings and the Top Drawer wait for these.
-            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::Off) });
             }
             return;
         }
         if !config.has_login() {
-            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::NoLogin) });
             }
+            return;
+        }
+        if let Job::Check { id } = job {
+            if !self.loaded() {
+                self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
+                return;
+            }
+            // Test may persist account-isolated auth/retry metadata. It never
+            // grants history, queues positions or reassigns a parked record.
+            self.activate(&config);
+            if self.save().is_err() {
+                self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
+                return;
+            }
+            let result = self
+                .reach(Trigger::SyncNow, None, config.wifi)
+                .map_err(|_| SyncError::Network("no Wi-Fi connection".into()))
+                .and_then(|()| self.check_profile(&config))
+                .and_then(|()| self.server(&config).check());
+            let result = self.check_profile(&config).and(result);
+            if self.profile_current(&config) {
+                match &result {
+                    Ok(()) => {
+                        self.stopped = None;
+                        self.backoff.succeed();
+                    }
+                    Err(SyncError::Unauthorized) => self.stopped = Some(config.login()),
+                    _ => {}
+                }
+                // Authentication metadata is durable even before the first Sync.
+                // No successful Test is recorded as a completed synchronization.
+                if self.state.account == config.account_fingerprint() {
+                    self.state.auth_stopped = self.stopped.is_some();
+                    if result.is_ok() {
+                        self.state.retry_at = None;
+                        self.state.failures = 0;
+                    }
+                    if self.save().is_err() {
+                        self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
+                        return;
+                    }
+                }
+                lock(&self.shared).status.stopped = self.stopped.clone();
+            }
+            self.reply(Reply::Answered { id, result });
             return;
         }
         if !self.loaded() {
             // Positions stay in `books/<id>.json`: the next open or close
             // queues them again.
-            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+            if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
             }
             return;
         }
-        if self.state.for_login(&config.login().fingerprint()) {
-            self.save();
+        self.activate(&config);
+        // No socket or consent acknowledgement precedes the durable barrier.
+        if self.save().is_err() {
+            if let Job::SyncNow { id, .. } | Job::History { id } = job {
+                self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
+            }
+            return;
         }
         match job {
             Job::Pull { book, generation, trigger, battery } => {
@@ -727,8 +860,7 @@ impl Worker {
                 // Reach only for a request: a pull answered from memory
                 // holds no Wi-Fi.
                 let wants = (checks || sends) && !self.backoff.blocked(Instant::now());
-                let Some(_hold) = wants.then(|| (self.hooks.reach)(trigger, battery, config.wifi).ok()).flatten()
-                else {
+                let Some(_hold) = wants.then(|| self.reach(trigger, battery, config.wifi).ok()).flatten() else {
                     self.remembered(&book, generation);
                     return;
                 };
@@ -754,7 +886,7 @@ impl Worker {
                     return;
                 }
                 if self.sends(&config) && !self.backoff.blocked(Instant::now()) {
-                    let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
+                    let Ok(_hold) = self.reach(trigger, battery, config.wifi) else { return };
                     self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
                     let _ = self.flush(&config, Some(&book));
                     self.deadline = None;
@@ -764,53 +896,86 @@ impl Worker {
                 if self.state.pending.is_empty() || !self.sends(&config) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
-                let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
+                let Ok(_hold) = self.reach(trigger, battery, config.wifi) else { return };
                 let open = lock(&self.shared).open.as_ref().map(|(book, _)| book.clone());
                 let _ = self.flush(&config, open.as_ref());
             }
             Job::SyncNow { id, open, page } => {
                 // Queued first, so it waits in `pending` when offline.
-                if let (Some((book, _)), Some(local)) = (&open, page) {
-                    self.queue(&config, book, local);
-                }
-                let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
-                    Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
-                    Ok(_hold) => {
-                        self.backfill(&config);
-                        self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
-                            Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
-                            None => Ok(()),
-                        })
-                    }
-                };
-                self.reply(Reply::Answered { id, result });
-            }
-            Job::Check { id } => {
-                let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
-                    Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
-                    Ok(_hold) => self.check_profile(&config).and_then(|()| self.server(&config).check()),
-                };
-                if !self.profile_current(&config) {
-                    self.reply(Reply::Answered {
-                        id,
-                        result: Err(SyncError::Network("Profile changed; request cancelled".into())),
-                    });
+                if let (Some((book, _)), Some(local)) = (&open, page)
+                    && !self.queue(&config, book, local)
+                {
+                    self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
                     return;
                 }
-                // The answer says whether this login works: a 401 stops
-                // automatic sync as any request's would, and a success lifts
-                // the stop and the back-off (the server is reachable again).
-                match &result {
-                    Ok(()) => {
-                        self.stopped = None;
-                        self.backoff.succeed();
-                    }
-                    Err(SyncError::Unauthorized) => self.stopped = Some(config.login()),
-                    Err(e) => log::info!("sync: check: {}", loggable(e)),
+                let result = match self.reach(Trigger::SyncNow, None, config.wifi) {
+                    Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
+                    Ok(_hold) => self.backfill(&config).and_then(|()| {
+                        if self.state.pending.is_empty() && open.is_none() {
+                            let result = self.check_profile(&config).and_then(|()| self.server(&config).check());
+                            self.outcome(&config, result.clone());
+                            return result;
+                        }
+                        let sent = self.flush(&config, open.as_ref().map(|(book, _)| book));
+                        let checked = match &open {
+                            Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
+                            None => Ok(()),
+                        };
+                        sent.and(checked)
+                    }),
+                };
+                let result = if self.profile_current(&config) {
+                    self.record_result(&result);
+                    self.save().and(result)
+                } else {
+                    result
+                };
+                if self.profile_current(&config) {
+                    lock(&self.shared).status = Status {
+                        last: Some((unix_now(), result.clone())),
+                        last_login: Some(config.login()),
+                        stopped: self.stopped.clone(),
+                    };
                 }
-                lock(&self.shared).status.stopped = self.stopped.clone();
                 self.reply(Reply::Answered { id, result });
             }
+            Job::History { id } => {
+                let before = self.state.history_consent;
+                self.state.history_consent = true;
+                let result = self.save();
+                if result.is_err() {
+                    self.state.history_consent = before;
+                }
+                self.reply(Reply::Answered { id, result });
+            }
+            Job::Check { .. } => unreachable!("handled before state activation"),
+        }
+    }
+
+    fn activate(&mut self, config: &Config) {
+        let changed = self.state.for_login(&config.account_fingerprint());
+        if changed
+            || self.active_account.as_deref() != Some(self.state.account.as_str())
+            || self.state.credential != config.login().fingerprint()
+        {
+            self.active_account = Some(self.state.account.clone());
+            if self.state.credential != config.login().fingerprint() {
+                self.state.auth_stopped = false;
+                self.state.retry_at = None;
+                self.state.failures = 0;
+                self.state.credential = config.login().fingerprint();
+            }
+            self.backoff.failures = self.state.failures;
+            self.backoff.until = self
+                .state
+                .retry_at
+                .map(|at| Instant::now() + Duration::from_secs(at.saturating_sub(unix_now()).min(3600)));
+            self.stopped = self.state.auth_stopped.then(|| config.login());
+            lock(&self.shared).status = Status {
+                last: self.state.last_result.clone(),
+                last_login: Some(config.login()),
+                stopped: self.stopped.clone(),
+            };
         }
     }
 
@@ -837,7 +1002,13 @@ impl Worker {
 
     fn profile_current(&self, config: &Config) -> bool {
         let current = (self.hooks.config)();
-        current.on == config.on
+        !self.uncertain
+            && self
+                .wifi_generation
+                .zip(self.hooks.wifi.as_ref())
+                .is_none_or(|(generation, wifi)| wifi.generation() == generation)
+            && self.lease.as_ref().is_none_or(|lease| !lease.cancelled())
+            && current.on == config.on
             && current.login() == config.login()
             && self.authorization.as_ref().is_none_or(|a| a.current())
     }
@@ -855,7 +1026,19 @@ impl Worker {
         let login = config.login();
         let total = self.deadline.map(|d| d.saturating_duration_since(Instant::now()));
         if self.server.as_ref().is_none_or(|(built, bound, _)| *built != login || *bound != total) {
-            let server = (self.hooks.server)(config, &self.state.device_id, total);
+            let mut server = (self.hooks.server)(config, &self.state.device_id, total);
+            let authorization = self.authorization.clone();
+            let wifi = self.hooks.wifi.clone();
+            let generation = self.wifi_generation;
+            let settings = self.hooks.config.clone();
+            let captured = config.clone();
+            server.set_guard(Arc::new(move || {
+                let current = settings();
+                current.on == captured.on
+                    && current.login() == captured.login()
+                    && authorization.as_ref().is_none_or(|a| a.current())
+                    && wifi.as_ref().zip(generation).is_none_or(|(wifi, generation)| wifi.generation() == generation)
+            }));
             self.server = Some((login, total, server));
         }
         self.server.as_ref().map(|(_, _, server)| server.as_ref()).expect("just built")
@@ -904,47 +1087,52 @@ impl Worker {
     /// The book's key, computed from the file when its stamp changed.
     fn key(&mut self, config: &Config, book: &Book) -> Option<Key> {
         let (key, computed) = self.ensure_key(config, &book.id, &book.path)?;
-        if computed {
-            self.save();
+        if computed && self.save().is_err() {
+            return None;
         }
         Some(key)
     }
 
     /// Queues previously opened syncable books once per login, on the first
     /// online *Sync now*.
-    fn backfill(&mut self, config: &Config) {
+    fn backfill(&mut self, config: &Config) -> Result<(), SyncError> {
         if self.state.backfilled {
-            return;
+            return Ok(());
+        }
+        if !self.state.history_consent {
+            return Err(SyncError::ConsentRequired);
         }
         let Some(books) = (self.hooks.opened_books)() else {
-            return;
+            return Ok(());
         };
         let mut queued = 0usize;
         for book in books {
             if self.state.pending.contains_key(&book.id) || self.state.pushed.contains_key(&book.id) {
                 continue;
             }
-            if self.ensure_key(config, &book.id, &book.path).is_none() {
+            let Some((key, _)) = self.ensure_key(config, &book.id, &book.path) else {
                 continue;
-            }
+            };
+            self.state.pending_keys.insert(book.id.clone(), key);
             self.state.pending.insert(book.id, book.local);
             queued += 1;
         }
         self.state.backfilled = true;
-        self.save();
+        self.save()?;
         if queued > 0 {
             log::info!("sync: backfill queued {queued} books");
         }
+        Ok(())
     }
 
     /// Adds a position to `pending`; false when the book can't be named.
     fn queue(&mut self, config: &Config, book: &Book, local: Local) -> bool {
-        if self.ensure_key(config, &book.id, &book.path).is_none() {
+        let Some((key, _)) = self.ensure_key(config, &book.id, &book.path) else {
             return false;
-        }
+        };
+        self.state.pending_keys.insert(book.id.clone(), key);
         self.state.pending.insert(book.id.clone(), local);
-        self.save();
-        true
+        self.save().is_ok()
     }
 
     /// Sends every pending position (open book first, then newest `local.at`
@@ -968,43 +1156,42 @@ impl Worker {
         });
         let mut unsaved = 0usize;
         let mut succeeded = 0usize;
+        let mut protected = false;
         let mut last_rejected: Option<SyncError> = None;
         for id in ids {
-            let Some(key) = self.state.known_key(&id) else {
-                log::warn!("sync: book {id} has no key; dropping its position");
-                self.state.pending.remove(&id);
-                unsaved += 1;
-                if unsaved >= SAVE_BATCH {
-                    self.save();
-                    unsaved = 0;
-                }
-                continue;
+            let Some(key) = self.state.pending_keys.get(&id).cloned() else {
+                return Err(SyncError::Storage);
             };
             let seen = match open.filter(|book| book.id == id) {
                 Some(book) => book.seen.clone(),
                 None => (self.hooks.seen)(&id),
             };
+            let seen = seen.filter(|seen| seen.account == config.account_fingerprint());
             match self.send_one(config, &id, &key, seen.as_ref()) {
                 Ok(SendOutcome::Done) => {
                     succeeded += 1;
                     self.outcome(config, Ok(()));
                     unsaved += 1;
                     if unsaved >= SAVE_BATCH {
-                        self.save();
+                        self.save()?;
                         unsaved = 0;
                     }
+                }
+                Ok(SendOutcome::Protected) => {
+                    protected = true;
+                    unsaved += 1;
                 }
                 Ok(SendOutcome::Rejected(e)) => {
                     last_rejected = Some(e);
                     unsaved += 1;
                     if unsaved >= SAVE_BATCH {
-                        self.save();
+                        self.save()?;
                         unsaved = 0;
                     }
                 }
                 Err(e) => {
                     if unsaved > 0 {
-                        self.save();
+                        self.save()?;
                     }
                     self.outcome(config, Err(e.clone()));
                     return Err(e);
@@ -1012,7 +1199,10 @@ impl Worker {
             }
         }
         if unsaved > 0 {
-            self.save();
+            self.save()?;
+        }
+        if protected {
+            return Err(SyncError::ServerNewer);
         }
         if succeeded == 0
             && let Some(err) = last_rejected
@@ -1048,20 +1238,22 @@ impl Worker {
         let outcome = match remote {
             Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
                 log::info!("sync: book {id} was read further on another device; not sending");
-                self.state.refuse(id, remote, &config.login().fingerprint());
-                SendOutcome::Done
+                self.state.refuse(id, remote, &config.account_fingerprint());
+                SendOutcome::Protected
             }
             _ => {
                 self.check_profile(config)?;
                 self.in_time()?;
                 match self.server(config).push(key, &local) {
                     Ok(timestamp) => {
+                        self.check_profile(config)?;
                         log::info!("sync: sent book {id}");
                         self.state.pushed.insert(id.to_owned(), timestamp);
                         self.state.refused.remove(id);
                         SendOutcome::Done
                     }
                     Err(e @ SyncError::Status(404 | 422)) => {
+                        self.check_profile(config)?;
                         log::info!("sync: book {id} was rejected by the server ({e}); dropping");
                         SendOutcome::Rejected(e)
                     }
@@ -1070,6 +1262,7 @@ impl Worker {
             }
         };
         self.state.pending.remove(id);
+        self.state.pending_keys.remove(id);
         Ok(outcome)
     }
 
@@ -1086,11 +1279,19 @@ impl Worker {
         // supersedes the record it had when it stopped our send.
         if self.state.refused.get(&book.id).is_some_and(|old| remote.as_ref() != Some(old)) {
             self.state.refused.remove(&book.id);
-            self.save();
+            let _ = self.save();
         }
         let pushed = self.state.pushed.get(&book.id).copied().unwrap_or(0);
         let ours = self.state.device_id.clone();
-        self.reply(Reply::Pulled { generation, id: book.id.clone(), remote, pushed, ours });
+        self.reply(Reply::Pulled {
+            account: config.account_fingerprint(),
+            cached: false,
+            generation,
+            id: book.id.clone(),
+            remote,
+            pushed,
+            ours,
+        });
         Ok(true)
     }
 
@@ -1105,11 +1306,19 @@ impl Worker {
         let stored = (self.hooks.seen)(&book.id);
         if !(fresh(&remote, &ours, book.seen.as_ref(), pushed) && fresh(&remote, &ours, stored.as_ref(), pushed)) {
             self.state.refused.remove(&book.id);
-            self.save();
+            let _ = self.save();
             return;
         }
         log::info!("sync: book {}: offering the position that stopped our send", book.id);
-        self.reply(Reply::Pulled { generation, id: book.id.clone(), remote: Some(remote), pushed, ours });
+        self.reply(Reply::Pulled {
+            account: self.state.account.clone(),
+            cached: true,
+            generation,
+            id: book.id.clone(),
+            remote: Some(remote),
+            pushed,
+            ours,
+        });
     }
 
     /// Notes how a request ended: back-off, the 401 stop, and Settings' status.
@@ -1139,6 +1348,14 @@ impl Worker {
                 self.backoff.fail(now, None);
             }
         }
+        self.state.auth_stopped = self.stopped.is_some();
+        self.state.retry_at = self.backoff.until.map(|at| unix_now() + at.saturating_duration_since(now).as_secs());
+        self.state.failures = self.backoff.failures;
+        if result.is_ok() {
+            self.state.last_success = Some(unix_now());
+        }
+        self.record_result(&result);
+        let result = self.save().and(result);
         let mut shared = lock(&self.shared);
         shared.status = Status {
             last: Some((unix_now(), result)),
@@ -1147,19 +1364,75 @@ impl Worker {
         };
     }
 
+    /// Persist only typed/fixed failure information; never a transport URL or
+    /// arbitrary provider diagnostic. Aggregate protection survives restart.
+    fn record_result(&mut self, result: &Result<(), SyncError>) {
+        let safe = result.clone().map_err(|error| match error {
+            SyncError::Network(_) => SyncError::Network("network request failed".into()),
+            other => other,
+        });
+        self.state.last_result = Some((unix_now(), safe));
+    }
+
     fn reply(&self, reply: Reply) {
         answer(
             &self.shared,
-            ScopedReply { reply, config: self.dispatched.clone(), authorization: self.authorization.clone() },
+            ScopedReply {
+                reply,
+                config: self.dispatched.clone(),
+                authorization: self.authorization.clone(),
+                wifi: self
+                    .hooks
+                    .wifi
+                    .as_ref()
+                    .zip(self.wifi_generation)
+                    .map(|(wifi, generation)| (wifi.clone(), generation)),
+            },
         );
     }
 
-    fn save(&self) {
-        if !self.loaded {
-            return;
+    fn reach(&mut self, trigger: Trigger, battery: Option<Battery>, rule: WifiRule) -> Result<(), Offline> {
+        if let Some(wifi) = &self.hooks.wifi {
+            let generation = self.wifi_generation.ok_or(Offline)?;
+            let allowed = match rule {
+                WifiRule::Never => false,
+                WifiRule::Battery10 => battery.is_none_or(|b| b.charging || b.percent >= 10),
+                WifiRule::Battery20 => battery.is_none_or(|b| b.charging || b.percent >= 20),
+                WifiRule::Battery30 => battery.is_none_or(|b| b.charging || b.percent >= 30),
+                WifiRule::Always => true,
+            };
+            let activate = wifi.auto()
+                && (trigger == Trigger::SyncNow
+                    || allowed && matches!(trigger, Trigger::Open | Trigger::Wake | Trigger::Close));
+            let hold = wifi.request("progress sync", generation, activate).ok_or(Offline)?;
+            let ready = if activate {
+                hold.wait_connected(wifi::CONNECT_WAIT).is_ok()
+            } else {
+                matches!(wifi::link(), Ok(Link::Connected)) && !hold.cancelled()
+            };
+            if !ready {
+                return Err(Offline);
+            }
+            self.lease = Some(hold);
+        } else {
+            self.lease = (self.hooks.reach)(trigger, battery, rule)?;
         }
-        if let Err(e) = self.state.save(&self.path) {
-            log::warn!("sync: saving {}: {e:#}", super::state::FILE);
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<(), SyncError> {
+        if !self.loaded || self.uncertain {
+            return Err(SyncError::Storage);
+        }
+        match self.state.save(&self.path) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if e.is::<crate::store::IndeterminateWrite>() {
+                    self.uncertain = true;
+                }
+                log::warn!("sync: state checkpoint failed; pending retained");
+                Err(SyncError::Storage)
+            }
         }
     }
 }
@@ -1167,14 +1440,17 @@ impl Worker {
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[derive(Clone)]
 struct ScopedReply {
+    wifi: Option<(Arc<Keeper>, u64)>,
     reply: Reply,
     config: Config,
     authorization: Option<crate::store::credentials::Authorization>,
 }
 impl ScopedReply {
     fn current(&self, config: &Config) -> bool {
-        self.config.on == config.on
+        self.wifi.as_ref().is_none_or(|(wifi, generation)| wifi.generation() == *generation)
+            && self.config.on == config.on
             && self.config.login() == config.login()
             && self.authorization.as_ref().is_none_or(|a| a.current())
     }
