@@ -1,13 +1,17 @@
-## I4.9.B-R01 diagnostic context — partial restoration, parity blocker open
+## I4.9.B-R02 hybrid diagnostics — final owner review pending
 
-R01 restores bounded ordered diagnostic records and safe fault-specific fields at
-existing report owners; representative production comparisons pass. Full diagnostic
-parity is not claimed: unrecognized legacy causal details/symbols remain a B
-blocker. Owner decision is needed for a materially new local privacy-review/export
-workflow. Safe Transfer export remains I4.10.B; no
-report body is trusted by header. B is not owner-accepted; all 166 IDs/gates remain.
-[Restored evidence, remaining gaps and concrete alternatives](<../Verso Reader Redesign/specs/diagnostic-report-parity.md>).
-No future batch, push, deployment, packaging or release.
+The owner approves safe standard reports plus optional local USB/offline review of
+selected additional context. R02 demonstrates that workflow with existing private
+computer tooling; ordinary standard reports need no extra review step. R01 typed
+context remains, with focused kernel OOM/alignment categories added. No logger,
+report interface, schema or dependency is replaced. General improvements must stay
+independently reviewable and upstream-compatible where reasonably possible.
+
+B is not owner-accepted. Runtime-only raw `/tmp` retrieval remains I4.10.B; the
+pre-existing inaccessible Home crash notice remains I4.10 lifecycle/L07. Neither
+loss is accepted or claimed restored. Keep all 166 IDs, C/D, I4.10.B, I5/I6,
+production Sync and `NETWORK_UPDATES=false` gates. No future batch or publication.
+[Approved procedure, evidence and remaining gaps](<../Verso Reader Redesign/specs/diagnostic-report-parity.md>).
 
 ## Mandatory functional parity amendment — owner review pending
 
