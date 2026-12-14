@@ -1,3 +1,20 @@
+## I4.9.C local owner acceptance — 15 December 2026
+
+The owner accepts and freezes I4.9.C at native **`7966543b`** and
+specifications/evidence **`13fb789`**, against original **`141e247a`**.
+This is local implementation acceptance only, not live-provider, physical-device
+or release acceptance. It supersedes earlier C review-pending status; historical
+receipts retain their exact baseline and verification scope.
+
+I4.9.D Online Services Compatibility Verification is authorized and is **not
+owner-accepted**. Preserve accepted A/B/C, production Progress Sync default Off,
+Drawer Sync, redirect trust, explicit conflict resolution, `NETWORK_UPDATES=false`
+and exactly **166 canonical IDs**. I4.10 remains with its assigned owner; all
+release blockers, I5 investigations, nine inherited ARM warnings and physical
+gates remain open. Roadmap: I4 → I5 → I6.1 PPW5 physical/refinement → I6.2
+adaptive expansion → I6.3 final device regression → I7. System/UI font size
+customization is outside this release. No push, PR, deployment, package or release.
+
 ## Final Drawer Sync parity and I4.9.D scope amendment
 
 Source comparison at original141e247a / R02abfc64fe confirms an obsolete
