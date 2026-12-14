@@ -44,7 +44,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{INK, INK2, PAPER, RULE, Theme, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, Segmented, Toggle, TopBar};
+use crate::ui::widgets::recovery::Recovery;
+use crate::ui::widgets::{Button, ButtonKind, Segmented, Sheet, Toggle, TopBar};
 use verso_update::check::CHECK_EVERY;
 
 /// True until setup was finished or skipped once.
@@ -103,6 +104,9 @@ impl Page {
     }
 }
 
+const READY_GUIDANCE: &str = "Open a book from Home or Library.\nTap top center: Top Drawer. Bottom center: Reading Menu.\nSwipe to turn pages. Hold a word for the dictionary.\nTap top-right to bookmark, when enabled.";
+const COMPLETION_TITLE: &str = "Couldn't finish setup";
+
 const KOREADER_INTRO: &str =
     "Bring reading progress, highlights, notes and bookmarks over from KOReader, for every book in your library.";
 
@@ -121,6 +125,8 @@ pub struct SetupScreen {
     progress: Rect,
     theme: Theme,
     completion_failed: bool,
+    completion_detail: &'static str,
+    completion_recovery: Option<Recovery>,
     /// Between the top bar and the buttons.
     body: Rect,
     // Welcome
@@ -266,6 +272,8 @@ impl SetupScreen {
             progress,
             theme,
             completion_failed: false,
+            completion_detail: "",
+            completion_recovery: None,
             body,
             start,
             skip_setup,
@@ -332,15 +340,76 @@ impl SetupScreen {
     /// Skip, Skip setup or Start reading: setup is done.
     fn finish(&mut self, cx: &mut EventCx) -> Action {
         if !self.folders.save(cx) {
-            self.completion_failed = true;
+            // FolderChoice owns its save, but completion has one persistent 18.4 owner.
+            *cx.toast = None;
+            self.completion_failure(
+                "Library folder choices couldn't be saved. Setup stays open. Previously saved preferences are kept.",
+            );
             return Action::None;
         }
-        if !self.save(cx, "setup completion. Retry to finish", |s| s.setup_done = true) {
-            self.completion_failed = true;
+        if let Err(error) = self.store.update_settings(|s| s.setup_done = true) {
+            log::error!("saving setup completion: {error:#}");
+            self.completion_failure(
+                "Setup completion couldn't be saved. Setup stays open. Previously saved preferences are kept.",
+            );
             return Action::None;
         }
         self.completion_failed = false;
+        self.completion_recovery = None;
         Action::Pop
+    }
+
+    fn completion_failure(&mut self, detail: &'static str) {
+        self.completion_failed = true;
+        self.completion_detail = detail;
+        self.completion_recovery = None;
+    }
+
+    /// Pattern 18.4: no live Reader surface here, so recovery owns the full surface.
+    /// Existing Recovery body/actions and Sheet retain presentation, never persistence.
+    fn draw_completion_recovery(&mut self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        if self.completion_recovery.is_none() {
+            let r = self.screen;
+            let title_style = t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(19.));
+            let heading_h =
+                cx.text.measure(COMPLETION_TITLE, title_style, Some((r.w - t.px(58.)) as f32)).1.ceil() as i32;
+            let heading = Rect::new(r.x + t.px(42.), r.y + t.px(16.), r.w - t.px(58.), heading_h);
+            let body_h = cx
+                .text
+                .measure(self.completion_detail, t.text(TypeRole::Body).leading(1.45), Some((r.w - t.px(32.)) as f32))
+                .1
+                .ceil() as i32;
+            let body = Rect::new(r.x + t.px(16.), heading.bottom() + t.px(8.), r.w - t.px(32.), body_h);
+            let context = Rect::new(body.x, body.bottom() + t.px(12.), body.w, 0);
+            let w = (r.w - t.px(40.)) / 2;
+            let buttons = std::array::from_fn(|i| {
+                let mut b = Button::control(
+                    if i == 0 { "Back to setup" } else { "Retry saving" },
+                    if i == 0 { ButtonKind::Secondary } else { ButtonKind::Primary },
+                );
+                let hit = Rect::new(
+                    if i == 0 { r.x + t.px(16.) } else { r.right() - t.px(16.) - w },
+                    r.bottom() - t.px(52.),
+                    w,
+                    t.px(44.),
+                );
+                b.place_with_hit(hit.center_box(w, t.px(40.)), hit);
+                b
+            });
+            self.completion_recovery = Some(Recovery {
+                sheet: Sheet::contextual(r, r, false).expect("full recovery surface"),
+                areas: [heading, body, context],
+                buttons,
+            });
+        }
+        let view = self.completion_recovery.as_ref().unwrap();
+        view.sheet.draw(cx);
+        let fits = Recovery::body(cx, &view.sheet, view.areas, COMPLETION_TITLE, self.completion_detail, &[]);
+        debug_assert!(fits, "measured Setup recovery fits");
+        for b in &view.buttons {
+            b.draw(cx);
+        }
     }
 
     fn corner_px(&self, _t: &Theme) -> Option<i32> {
@@ -386,7 +455,7 @@ impl SetupScreen {
             );
         }
         self.start.draw(cx);
-        self.skip_setup.label = if self.completion_failed { "Retry" } else { "Skip setup" }.into();
+        self.skip_setup.label = "Skip setup".into();
         draw_skip(&self.skip_setup, cx);
     }
 
@@ -495,7 +564,7 @@ impl SetupScreen {
         let text = if self.folders.no_books() {
             "You’re ready to read.\nBooks can be added later\nwith Wi-Fi transfer."
         } else {
-            "Open a book from Home or Library.\nTap the middle for the menu; swipe down for tools.\nHold a word for the dictionary; tap the corner to bookmark."
+            READY_GUIDANCE
         };
         cx.paragraph(
             text,
@@ -552,12 +621,15 @@ impl SetupScreen {
     /// In landscape the intro and *Import* share the left column.
     fn koreader_areas(&self, text: &mut TextRenderer, t: &Theme) -> (Rect, Rect) {
         let c = self.body;
-        let w = self.import.rect().w;
+        // The frozen written variation permits two columns. The introduction is
+        // a column, not a label constrained by the intrinsic Import button width.
+        let wide = self.screen.w > self.screen.h;
+        let w = if wide { (c.w - t.px(20.)) / 2 } else { c.w };
         let h = text.measure(KOREADER_INTRO, t.body, Some(w as f32)).1.ceil() as i32;
         let intro = Rect { w, h, ..c };
-        if w < c.w {
+        if wide {
             // No button under the text: it may run to just above Back / Next.
-            let x = c.x + w + t.mm(6.0);
+            let x = c.x + w + t.px(20.);
             return (intro, Rect { x, w: c.right() - x, h: self.back.rect().y - t.mm(2.0) - c.y, ..c });
         }
         let y = c.y + h + t.mm(6.0);
@@ -631,7 +703,7 @@ impl SetupScreen {
 
 impl Screen for SetupScreen {
     fn allows_top_drawer(&self) -> bool {
-        true
+        !self.completion_failed
     }
 
     /// Takes the folders the walk found and saves the ticked ones when it
@@ -656,7 +728,11 @@ impl Screen for SetupScreen {
         if self.current() == Page::Koreader && (moved || waiting != self.flow.is_none()) {
             cx.redraw();
         }
-        if self.folders.on_background(cx) && self.current() == Page::Library {
+        let folders_changed = self.folders.on_background(cx);
+        if self.completion_failed {
+            *cx.toast = None;
+        }
+        if folders_changed && self.current() == Page::Library {
             cx.redraw();
         }
     }
@@ -700,6 +776,9 @@ impl Screen for SetupScreen {
     }
 
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.completion_failed {
+            return Action::None;
+        }
         if self.current() == Page::Koreader {
             self.import_pages.key(key);
             cx.redraw();
@@ -747,6 +826,10 @@ impl Screen for SetupScreen {
 impl SetupScreen {
     fn draw_page(&mut self, cx: &mut DrawCx) {
         cx.fill(self.screen, PAPER);
+        if self.completion_failed {
+            self.draw_completion_recovery(cx);
+            return;
+        }
         cx.fill(self.progress, RULE);
         cx.fill(Rect { w: self.progress.w * (self.page + 1) as i32 / self.pages.len() as i32, ..self.progress }, INK);
         let page = self.current();
@@ -759,7 +842,7 @@ impl SetupScreen {
             self.top.draw(cx);
         }
         if page != Page::Ready {
-            self.skip.label = if self.completion_failed { "Retry" } else { "Skip setup" }.into();
+            self.skip.label = "Skip setup".into();
             draw_skip(&self.skip, cx);
         }
         match page {
@@ -774,7 +857,7 @@ impl SetupScreen {
         self.back.draw(cx);
 
         if page == Page::Ready {
-            self.finish.label = if self.completion_failed { "Retry" } else { "Start reading" }.into();
+            self.finish.label = "Start reading".into();
             self.finish.draw(cx)
         } else {
             self.next.draw(cx)
@@ -786,6 +869,18 @@ impl SetupScreen {
 
     fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
+        if self.completion_failed {
+            let action = self.completion_recovery.as_mut().and_then(|v| v.gesture(&g));
+            match action {
+                Some(0) => {
+                    self.completion_failed = false;
+                    self.completion_recovery = None;
+                }
+                Some(1) => return self.finish(cx),
+                _ => {}
+            }
+            return Action::None;
+        }
         let page = self.current();
         if page == Page::Welcome {
             if self.start.on_gesture(&g) {
@@ -969,16 +1064,28 @@ mod tests {
         let blocked = dir.path().join("settings.json.tmp");
         std::fs::create_dir(&blocked)?;
         assert!(matches!(tap(&mut s, &t, |s| s.finish.rect()), Action::None));
+        with_cx(&t, |cx| {
+            assert!(matches!(s.finish(cx), Action::None));
+            assert!(cx.toast.is_none(), "completion has no parallel transient notice");
+        });
         assert!(due(&store.settings()));
         assert!(s.completion_failed && !s.can_auto_turn() && !s.can_relayout());
-        assert_eq!(s.finish.label, "Start reading"); // Draw publishes Retry on the next frame.
         draw(&mut s, &t);
-        assert_eq!(s.finish.label, "Retry");
+        assert_eq!(s.completion_recovery.as_ref().unwrap().buttons[1].label, "Retry saving");
+        assert!(!s.allows_top_drawer());
+        let before = store.settings().check_updates;
+        tap(&mut s, &t, |s| s.auto_check.rect());
+        assert!(s.completion_failed);
+        assert_eq!(store.settings().check_updates, before, "recovery owns hidden controls");
+        assert!(matches!(tap(&mut s, &t, |s| s.completion_recovery.as_ref().unwrap().buttons[0].rect()), Action::None));
+        assert!(!s.completion_failed && due(&store.settings()), "acknowledgment returns to setup, never completes it");
+        assert!(matches!(tap(&mut s, &t, |s| s.finish.rect()), Action::None));
+        draw(&mut s, &t);
         let (restarted, _) = setup(&store);
         assert_eq!(restarted.current(), Page::Welcome);
         assert_eq!((restarted.zones.selected, restarted.corner.on), (1, false));
         std::fs::remove_dir(blocked)?;
-        assert!(matches!(tap(&mut s, &t, |s| s.finish.rect()), Action::Pop));
+        assert!(matches!(tap(&mut s, &t, |s| s.completion_recovery.as_ref().unwrap().buttons[1].rect()), Action::Pop));
         let reopened = Store::at(dir.path().to_path_buf());
         assert!(!due(&reopened.settings()));
         assert_eq!(reopened.settings().tap_zones, TapZones::Mirrored);
@@ -1019,6 +1126,32 @@ mod tests {
                 let height = text.measure(help, t.small, Some(s.switches.w as f32)).1.ceil() as i32;
                 assert!(height <= t.px(36.));
                 assert!(s.switches.bottom() + height <= s.back.rect().y);
+                let wide = screen.w > screen.h;
+                let ready_h = text
+                    .measure(READY_GUIDANCE, t.body.size(t.px_f32(14.)).leading(1.5), Some(s.body.w as f32))
+                    .1
+                    .ceil() as i32;
+                assert!(
+                    ready_h <= t.px(if wide { 92. } else { 126. }),
+                    "Ready guidance, serif={serif}, wide={wide}: {ready_h}"
+                );
+                let (intro, status) = s.koreader_areas(&mut text, t);
+                if wide {
+                    assert!((intro.w - status.w).abs() <= 1);
+                }
+                s.completion_failure(
+                    "Setup completion couldn't be saved. Setup stays open. Previously saved preferences are kept.",
+                );
+                s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
+                let v = s.completion_recovery.as_ref().unwrap();
+                assert_eq!(v.sheet.rect(), screen);
+                assert!(v.areas[1].bottom() < v.buttons[0].rect().y);
+                for b in &v.buttons {
+                    assert!(
+                        text.width(&b.label, s.theme.text(TypeRole::Label)) + s.theme.px(24.) as f32
+                            <= b.rect().w as f32
+                    );
+                }
             }
         }
         Ok(())
