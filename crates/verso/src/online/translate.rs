@@ -256,7 +256,14 @@ pub enum Fallback<'a> {
 
 /// What sends a DeepL lookup to Google, if anything.
 pub fn deepl_fallback<'a>(api_key: Option<&str>, source: Option<&'a str>, target: &'a str) -> Option<Fallback<'a>> {
-    if !api_key.is_some_and(|k| !k.trim().is_empty()) {
+    deepl_fallback_for_presence(api_key.is_some_and(|k| !k.trim().is_empty()), source, target)
+}
+pub fn deepl_fallback_for_presence<'a>(
+    has_key: bool,
+    source: Option<&'a str>,
+    target: &'a str,
+) -> Option<Fallback<'a>> {
+    if !has_key {
         Some(Fallback::NoKey)
     } else if deepl_target_code(target).is_err() {
         Some(Fallback::Into(target))
@@ -270,6 +277,17 @@ pub fn deepl_fallback<'a>(api_key: Option<&str>, source: Option<&'a str>, target
 pub fn effective_provider(provider: Provider, api_key: Option<&str>, source: Option<&str>, target: &str) -> Provider {
     match provider {
         Provider::DeepL if deepl_fallback(api_key, source, target).is_none() => Provider::DeepL,
+        _ => Provider::Google,
+    }
+}
+pub fn effective_provider_for_presence(
+    provider: Provider,
+    has_key: bool,
+    source: Option<&str>,
+    target: &str,
+) -> Provider {
+    match provider {
+        Provider::DeepL if deepl_fallback_for_presence(has_key, source, target).is_none() => Provider::DeepL,
         _ => Provider::Google,
     }
 }

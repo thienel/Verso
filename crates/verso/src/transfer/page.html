@@ -404,7 +404,7 @@ footer a { color: inherit; }
             <button type="submit" class="primary" id="deepl-save">Save key</button>
             <button type="button" id="deepl-cancel" hidden>Cancel</button>
           </form>
-          <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. This page isn’t encrypted, so others on the network could read the key: paste it only on a network you trust.</p>
+          <p class="settings-hint">Free keys end with :fx; other saved keys use the Pro endpoint. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. New key entry is unavailable over unencrypted HTTP. Enter the key on the {{DEVICE}}. Saved means stored, not verified.</p>
         </div>
       </div>
     </section>
@@ -430,7 +430,7 @@ footer a { color: inherit; }
           <input type="password" id="sync-password" autocomplete="new-password">
         </div>
         <button type="submit" class="primary" id="sync-save">Save</button>
-        <p class="settings-hint">Only a hash of the password is kept on this {{DEVICE}}, and it is never shown again: leave the password empty to keep the saved one. This page isn’t encrypted, so others on the network could read the login: enter it only on a network you trust.</p>
+        <p class="settings-hint">Only a hash of the password is kept on this {{DEVICE}}, and it is never shown again: the native editor retains it only for the same server and account. Computer login entry is unavailable over unencrypted HTTP. Edit the profile on the {{DEVICE}}.</p>
       </form>
     </section>
   </main>
@@ -496,7 +496,8 @@ function show(view) {
   if (view !== "app") {
     closeConfirm();
     closeDialog(false);
-    $("deepl-key").value = "";
+    translateGeneration++;
+    $("deepl-key").value = ""; $("sync-password").value = "";
   }
   for (const v of views) $(v).hidden = v !== view;
 }
@@ -582,11 +583,13 @@ $("form").addEventListener("submit", (event) => {
 });
 
 let activeTab = "books";
+let translateGeneration = 0;
 for (const tab of document.querySelectorAll("[role=tab]")) {
   tab.addEventListener("click", () => select(tab.id.slice(4)));
 }
 function select(name) {
-  if (name !== "translate") $("deepl-key").value = "";
+  if (name !== "translate") { $("deepl-key").value = ""; translateGeneration++; }
+  $("sync-password").value = "";
   activeTab = name;
   for (const tab of document.querySelectorAll("[role=tab]")) {
     const on = tab.id === "tab-" + name;
@@ -2126,37 +2129,45 @@ $("files-mkdir-form").addEventListener("submit", async (ev) => {
 let translateData = { provider: "google", has_key: false, key_tier: null, restart: false };
 // True while the reader is pasting a key to replace the saved one.
 let replacingKey = false;
+let translateSaving = false;
 
 function addTranslateNotice(text, isError) {
   addNoticeTo("translate-notices", text, isError);
 }
 
 async function loadTranslate() {
+  const generation = ++translateGeneration;
   const response = await call("/api/translate");
   if (response.status === 401) {
     show("signin");
     return;
   }
   if (!response.ok) return;
-  translateData = await response.json();
+  const data = await response.json();
+  if (generation !== translateGeneration) return;
+  translateData = data;
   renderTranslate();
 }
 
 function renderTranslate() {
-  const locked = !!translateData.restart;
+  const locked = !!translateData.restart || translateSaving;
   const note = $("translate-readonly");
   note.hidden = !locked;
   note.replaceChildren(svgIcon("icon-lock"),
     document.createTextNode("Translation settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
+  if (!translateData.credential_entry_available) {
+    $("translate-readonly").hidden = false;
+    $("translate-readonly").replaceChildren(document.createTextNode("Computer key entry is unavailable over unencrypted HTTP. Enter the key on the {{DEVICE}}. Removal and provider changes remain available."));
+  }
   const isDeepl = translateData.provider === "deepl";
   $("tr-google").setAttribute("aria-pressed", String(!isDeepl));
   $("tr-deepl").setAttribute("aria-pressed", String(isDeepl));
   $("tr-google").disabled = locked;
   $("tr-deepl").disabled = locked;
-  $("deepl-key").disabled = locked;
-  $("deepl-save").disabled = locked;
+  $("deepl-key").disabled = locked || !translateData.credential_entry_available;
+  $("deepl-save").disabled = locked || !translateData.credential_entry_available;
   $("deepl-remove").disabled = locked;
-  $("deepl-replace").disabled = locked;
+  $("deepl-replace").disabled = locked || !translateData.credential_entry_available;
   if (!translateData.has_key) replacingKey = false;
   $("deepl-saved").hidden = !translateData.has_key || replacingKey;
   $("deepl-form").hidden = translateData.has_key && !replacingKey;
@@ -2166,9 +2177,9 @@ function renderTranslate() {
     $("tr-provider-hint").textContent = "Google Translate is active. Works out of the box with no API key.";
   } else if (translateData.has_key) {
     const tier = translateData.key_tier === "pro" ? "Pro" : "Free";
-    $("tr-provider-hint").textContent = "DeepL (" + tier + ") is active for supported languages; other languages fall back to Google Translate.";
+    $("tr-provider-hint").textContent = "DeepL (" + tier + ") is selected for supported languages; other languages fall back to Google Translate. Saved means stored, not verified.";
   } else {
-    $("tr-provider-hint").textContent = "DeepL is selected, but no API key is saved yet — using Google Translate until you paste one below.";
+    $("tr-provider-hint").textContent = "DeepL is selected, but no API key is saved yet — using Google Translate until you add one on the {{DEVICE}}.";
   }
 
   if (translateData.has_key) {
@@ -2177,6 +2188,12 @@ function renderTranslate() {
 }
 
 async function saveTranslate(payload, successText) {
+  if (translateSaving) return false;
+  translateSaving = true;
+  const generation = ++translateGeneration;
+  payload.revision = translateData.revision;
+  renderTranslate();
+  try {
   const response = await call("/api/translate", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -2192,10 +2209,12 @@ async function saveTranslate(payload, successText) {
     if (data.restart) loadStatus().catch(() => {});
     return false;
   }
+  if (generation !== translateGeneration) return false;
   translateData = data;
   renderTranslate();
   if (successText) addTranslateNotice(successText, false);
   return true;
+  } finally { translateSaving = false; renderTranslate(); }
 }
 
 $("tr-google").addEventListener("click", () => {
@@ -2219,7 +2238,7 @@ $("deepl-form").addEventListener("submit", async (ev) => {
   try {
     const ok = await saveTranslate({ api_key: key, provider: "deepl" }, "Saved DeepL API key and switched to DeepL.");
     if (ok) {
-      $("deepl-key").value = "";
+      $("deepl-key").value = ""; $("sync-password").value = "";
       replacingKey = false;
       renderTranslate();
     }
@@ -2229,13 +2248,13 @@ $("deepl-form").addEventListener("submit", async (ev) => {
 });
 $("deepl-replace").addEventListener("click", () => {
   replacingKey = true;
-  $("deepl-key").value = "";
+  $("deepl-key").value = ""; $("sync-password").value = "";
   renderTranslate();
   $("deepl-key").focus();
 });
 $("deepl-cancel").addEventListener("click", () => {
   replacingKey = false;
-  $("deepl-key").value = "";
+  $("deepl-key").value = ""; $("sync-password").value = "";
   renderTranslate();
 });
 $("deepl-remove").addEventListener("click", async () => {
@@ -2249,9 +2268,9 @@ $("deepl-remove").addEventListener("click", async () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) $("deepl-key").value = "";
+  if (document.hidden) { $("deepl-key").value = ""; $("sync-password").value = ""; translateGeneration++; }
 });
-window.addEventListener("pagehide", () => { $("deepl-key").value = ""; });
+window.addEventListener("pagehide", () => { $("deepl-key").value = ""; $("sync-password").value = ""; translateGeneration++; });
 
 // ---- Sync tab ----
 
@@ -2290,18 +2309,18 @@ function renderSyncAddressHint() {
 
 // fill: replace what the fields hold with the saved values.
 function renderSync(fill) {
-  const locked = !!syncData.restart;
+  const locked = !!syncData.restart || !syncData.credential_entry_available;
   const note = $("sync-readonly");
   note.hidden = !locked;
   note.replaceChildren(svgIcon("icon-lock"),
-    document.createTextNode("Sync settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
+    document.createTextNode("Computer login entry is unavailable over unencrypted HTTP. Edit the saved profile on the {{DEVICE}}."));
   for (const id of ["sync-address", "sync-username", "sync-password", "sync-save"]) $(id).disabled = locked;
   if (fill) {
     $("sync-address").value = syncData.address;
     $("sync-username").value = syncData.username;
     $("sync-password").value = "";
   }
-  $("sync-password").placeholder = syncData.has_password ? "Saved (leave empty to keep it)" : "";
+  $("sync-password").placeholder = syncData.has_password ? "Saved on device" : "";
   $("sync-mode-hint").textContent = !syncData.on
     ? "Progress sync is off. Turn it on and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync."
     : "Turn sync on or off and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync.";
@@ -2311,7 +2330,8 @@ function renderSync(fill) {
 $("sync-address").addEventListener("input", renderSyncAddressHint);
 $("sync-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const payload = { address: $("sync-address").value.trim(), username: $("sync-username").value.trim() };
+  if (!syncData.credential_entry_available) return;
+  const payload = { revision: syncData.revision, address: $("sync-address").value.trim(), username: $("sync-username").value.trim() };
   const password = $("sync-password").value;
   if (password) payload.password = password;
   else if (!syncData.has_password) {

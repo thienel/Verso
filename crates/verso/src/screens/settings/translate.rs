@@ -5,10 +5,11 @@ use std::sync::mpsc::{self, Receiver};
 
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
-use crate::online::translate::{DeepLTier, deepl_tier, parse_deepl_key};
+use crate::online::translate::{DeepLTier, parse_deepl_key};
 use crate::platform::{TextInput, Waker};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
+use crate::store::credentials::KeyChange;
 use crate::store::{Settings, Store, TranslateProvider};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
@@ -22,8 +23,8 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 pub(super) fn translate_summary(settings: &Settings) -> String {
     match settings.translate_provider {
         TranslateProvider::Google => "Google".into(),
-        TranslateProvider::DeepL => match settings.deepl_api_key.as_deref() {
-            Some(key) => format!("DeepL ({})", deepl_tier(key).label()),
+        TranslateProvider::DeepL => match settings.deepl_key_tier() {
+            Some(tier) => format!("DeepL ({})", tier.label()),
             None => "DeepL (no key)".into(),
         },
     }
@@ -70,7 +71,7 @@ impl Removal {
     }
 }
 struct Pending {
-    result: Receiver<Result<(), &'static str>>,
+    result: Receiver<Result<u64, String>>,
     key: bool,
 }
 pub(super) struct TranslatePage {
@@ -100,7 +101,7 @@ impl TranslatePage {
     }
     /// The approved key actions share one row but retain disjoint 44px targets.
     fn place_key_actions(&mut self, rect: Rect, t: &Theme, text: &mut TextRenderer) {
-        let saved = self.store.settings().deepl_api_key.is_some();
+        let saved = self.store.settings().has_deepl_key();
         self.key_action.label = if saved { "Replace key" } else { "Add key" }.into();
         self.key_action.enabled = self.pending.is_none();
         self.remove_action.enabled = self.pending.is_none();
@@ -116,7 +117,8 @@ impl TranslatePage {
         &mut self,
         revision: u64,
         key: bool,
-        edit: impl FnOnce(&mut Settings) + Send + 'static,
+        provider: Option<TranslateProvider>,
+        change: KeyChange,
         cx: &mut EventCx,
     ) {
         if self.pending.is_some() {
@@ -130,18 +132,16 @@ impl TranslatePage {
         let waker = self.waker.clone();
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new().name("translation-preferences".into()).spawn(move || {
-            let mut current = false;
-            let result = store.update_settings(|s| {
-                current = store.settings_saves() == revision && !store.live_data_edited();
-                if current {
-                    edit(s);
+            let answer = store.save_translation(revision, provider, change).map_err(|error| {
+                let message = error.to_string();
+                if message.contains("indeterminate") || message.contains("unknown") {
+                    "Save outcome is unknown. Restart before editing again.".to_owned()
+                } else if message.contains("Settings changed") {
+                    "Settings changed. Reopen the key editor and try again.".to_owned()
+                } else {
+                    "Couldn't save translation settings. Check storage and try again.".to_owned()
                 }
             });
-            let answer = match result {
-                Err(_) => Err("Couldn't save translation settings"),
-                Ok(_) if !current => Err("Settings changed. Reopen the key editor and try again."),
-                Ok(_) => Ok(()),
-            };
             let _ = tx.send(answer);
             waker.wake();
         });
@@ -158,15 +158,9 @@ impl TranslatePage {
             return;
         }
         match parse_deepl_key(self.panel.field.value()) {
-            Ok(Some(value)) => self.commit(
-                self.draft_revision,
-                true,
-                move |s| {
-                    s.deepl_api_key = Some(value);
-                    s.translate_provider = TranslateProvider::DeepL;
-                },
-                cx,
-            ),
+            Ok(Some(value)) => {
+                self.commit(self.draft_revision, true, Some(TranslateProvider::DeepL), KeyChange::Replace(value), cx)
+            }
             Ok(None) => cx.toast("Enter an API key", None),
             Err(msg) => cx.toast(msg, None),
         }
@@ -191,12 +185,12 @@ impl Page for TranslatePage {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let s = self.store.settings();
-        serde_json::json!({"provider":s.translate_provider,"has_key":s.deepl_api_key.is_some(),"tier":s.deepl_api_key.as_deref().map(deepl_tier).map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some(),"key_action":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.rect())),"remove_action":s.deepl_api_key.is_some().then(||super::shell::rect_json(self.remove_action.rect())),"key_hit":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.hit_rect())),"remove_hit":s.deepl_api_key.is_some().then(||super::shell::rect_json(self.remove_action.hit_rect()))})
+        serde_json::json!({"provider":s.translate_provider,"has_key":s.has_deepl_key(),"tier":s.deepl_key_tier().map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some(),"key_action":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.rect())),"remove_action":s.has_deepl_key().then(||super::shell::rect_json(self.remove_action.rect())),"key_hit":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.hit_rect())),"remove_hit":s.has_deepl_key().then(||super::shell::rect_json(self.remove_action.hit_rect()))})
     }
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
         let deepl = s.translate_provider == TranslateProvider::DeepL;
-        let key = s.deepl_api_key.as_deref().map(deepl_tier);
+        let key = s.deepl_key_tier();
         let can = self.pending.is_none();
         let provider = Row::picker(
             "provider",
@@ -229,10 +223,10 @@ impl Page for TranslatePage {
                 rows.push(Row::custom("remove_key", "Remove DeepL key").search("Remove key").enabled(can));
             }
             if deepl {
-                rows.push(Row::link("transfer", "Set key via Wi-Fi transfer").enabled(can).keywords(&["paste", "key"]));
+                rows.push(Row::link("transfer", "Wi-Fi transfer").enabled(can).keywords(&["paste", "key"]));
             }
             if deepl {
-                rows.push(Row::text("transfer_note", "Enter your key from a computer."));
+                rows.push(Row::text("transfer_note", "HTTP blocks computer key entry."));
             }
             rows.push(Row::text("provider_note", message(deepl, key)));
             sections.push(Section::labelled("DeepL", rows));
@@ -245,12 +239,7 @@ impl Page for TranslatePage {
         }
         match (id, event) {
             ("provider", RowEvent::Choose(i)) if i < TranslateProvider::ALL.len() => {
-                self.commit(
-                    self.store.settings_saves(),
-                    false,
-                    move |s| s.translate_provider = TranslateProvider::ALL[i],
-                    cx,
-                );
+                self.commit(self.store.settings_saves(), false, Some(TranslateProvider::ALL[i]), KeyChange::Keep, cx);
             }
             ("deepl_key", RowEvent::Tap) => {
                 self.draft_revision = self.store.settings_saves();
@@ -280,7 +269,7 @@ impl Page for TranslatePage {
             if self.store.settings().translate_provider == TranslateProvider::DeepL {
                 self.key_action.draw_with_style(cx, cx.theme.body.weight(crate::gfx::Weight::SemiBold));
             }
-            if self.store.settings().deepl_api_key.is_some() {
+            if self.store.settings().has_deepl_key() {
                 self.remove_action.draw_with_style(cx, cx.theme.body.weight(crate::gfx::Weight::SemiBold));
             }
             return;
@@ -289,10 +278,7 @@ impl Page for TranslatePage {
             return;
         }
         let s = self.store.settings();
-        let value = s
-            .deepl_api_key
-            .as_deref()
-            .map_or_else(|| "Not added".into(), |key| format!("Saved · {}", deepl_tier(key).label()));
+        let value = s.deepl_key_tier().map_or_else(|| "Not added".into(), |tier| format!("Saved · {}", tier.label()));
         cx.line("API key", cx.theme.body, rect, HAlign::Left);
         cx.line(&value, cx.theme.body.gray(INK2), rect, HAlign::Right);
         cx.hline(rect.bottom(), rect.x, rect.right(), cx.theme.hairline, crate::ui::theme::RULE);
@@ -304,7 +290,7 @@ impl Page for TranslatePage {
         // Drawing owns measured intrinsic geometry; retain its exact targets through a press.
         let _ = rect;
         let key = self.store.settings().translate_provider == TranslateProvider::DeepL && self.key_action.on_gesture(g);
-        let remove = self.store.settings().deepl_api_key.is_some() && self.remove_action.on_gesture(g);
+        let remove = self.store.settings().has_deepl_key() && self.remove_action.on_gesture(g);
         if key {
             self.on_row("deepl_key", RowEvent::Tap, cx)
         } else if remove {
@@ -336,7 +322,7 @@ impl Page for TranslatePage {
                 let revision = removal.revision;
                 self.removal = None;
                 if confirmed {
-                    self.commit(revision, true, |s| s.deepl_api_key = None, cx);
+                    self.commit(revision, true, None, KeyChange::Remove, cx);
                 }
             }
         } else {
@@ -362,16 +348,17 @@ impl Page for TranslatePage {
         let result = match pending.result.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Translation writer stopped before acknowledgement"),
+            Err(mpsc::TryRecvError::Disconnected) => Err("Translation writer stopped before acknowledgement".into()),
         };
         let pending = self.pending.take().expect("pending");
         self.panel.save.enabled = true;
         self.panel.field.disabled = false;
         match result {
-            Ok(()) => {
+            Ok(revision) if revision == self.store.settings_saves() => {
                 self.panel.close();
                 cx.toast(if pending.key { "DeepL key settings saved" } else { "Translation provider saved" }, None);
             }
+            Ok(_) => cx.toast("Settings changed again. Reopen the editor before saving.", None),
             Err(error) => cx.toast(error, None),
         }
         cx.redraw();
@@ -530,8 +517,8 @@ mod tests {
             p.on_row("remove_key", RowEvent::Tap, cx);
         });
         p.removal = None;
-        assert!(store.settings().deepl_api_key.is_some());
-        run(&mut p, &t, r, |p, cx| p.commit(p.store.settings_saves(), true, |s| s.deepl_api_key = None, cx));
+        assert!(store.settings().has_deepl_key());
+        run(&mut p, &t, r, |p, cx| p.commit(p.store.settings_saves(), true, None, KeyChange::Remove, cx));
         finish(&mut p, &t, r);
         assert!(store.settings().deepl_api_key.is_none());
         assert_eq!(store.settings().translate_provider, TranslateProvider::DeepL);

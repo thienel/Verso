@@ -10,8 +10,8 @@ use crate::{
     online::{
         Answer, Error, Reply, Request, Worker,
         translate::{
-            Fallback, Provider, Translation, check, deepl_fallback, deepl_tier, effective_provider, languages,
-            same_language,
+            Fallback, Provider, Translation, check, deepl_fallback_for_presence as deepl_fallback,
+            effective_provider_for_presence as effective_provider, languages, same_language,
         },
     },
     ui::{
@@ -135,7 +135,7 @@ impl Translate {
                     .map_or(Provider::Google, |target| {
                         effective_provider(
                             languages.provider,
-                            languages.deepl_api_key.as_deref(),
+                            languages.deepl_api_key.has_key(),
                             languages.source,
                             target,
                         )
@@ -158,7 +158,7 @@ fn attribution(translation: &Translation, l: &Languages) -> String {
     let service = translation.provider.service_name();
     let why = match (l.provider, translation.provider, l.target) {
         (Provider::DeepL, Provider::Google, Some(target)) => {
-            deepl_fallback(l.deepl_api_key.as_deref(), l.source, target)
+            deepl_fallback(l.deepl_api_key.has_key(), l.source, target)
         }
         _ => None,
     };
@@ -183,8 +183,8 @@ pub fn provider_rows(l: &Languages) -> Vec<Row> {
         .map(|&provider| match provider {
             Provider::Google => Row::new("Google Translate").sub("No setup needed").value(chosen(provider)),
             Provider::DeepL => {
-                let key = l.deepl_api_key.as_deref();
-                let name = format!("DeepL {}", key.map_or("", |k| deepl_tier(k).label()));
+                let key = l.deepl_api_key.has_key();
+                let name = format!("DeepL {}", l.deepl_api_key.tier().map_or("", |tier| tier.label()));
                 let why = l.target.and_then(|target| deepl_fallback(key, l.source, target));
                 let sub = match why {
                     Some(Fallback::Into(language)) => {

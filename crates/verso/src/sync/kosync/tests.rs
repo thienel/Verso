@@ -152,3 +152,13 @@ fn only_an_http_address_allows_plain_http() {
     assert!(server.paths().is_empty());
     assert!(is_plain_http("HTTP://sync.example") && !is_plain_http("https://sync.example"));
 }
+
+#[test]
+fn invalid_legacy_credential_urls_cannot_reach_transport() {
+    let server = Server::start(vec![("/users/auth", Reply::Status(200))]);
+    let address = server.base.replacen("http://", "http://user:synthetic-url-key@", 1);
+    let adapter = Kosync::new(&config(Preset::Other, &address), "synthetic-device");
+    assert_eq!(adapter.check(), Err(SyncError::NoLogin));
+    assert_eq!(adapter.push(&Key("book".into()), &local("/page", 1)), Err(SyncError::NoLogin));
+    assert!(server.requests.lock().unwrap().is_empty());
+}

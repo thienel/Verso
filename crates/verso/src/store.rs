@@ -10,6 +10,7 @@
 //! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
 //! writes before `EXIT_RESTART` after developer live-data edits.
 mod atomic;
+pub mod credentials;
 mod dictionary_folders;
 mod drawer;
 mod home;
@@ -473,6 +474,9 @@ impl Store {
     }
     /// The settings to change and save, or why they can't be read.
     fn settings_to_edit(&self) -> Result<Settings> {
+        if let Some(confirmed) = credentials::quarantined(self) {
+            return Ok(confirmed);
+        }
         let mut slot = self.settings_cache.lock_unpoisoned();
         if let Some(cached) = slot.as_ref() {
             return Ok(cached.clone());
@@ -504,22 +508,49 @@ impl Store {
     /// `(before, after)` `settings_saves` counters for this write.
     pub fn update_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(u64, u64)> {
         let _guard = self.settings_write.lock_unpoisoned();
+        credentials::ensure_writable(self)?;
         let mut settings = self.settings_to_edit()?;
         let before = settings.clone();
         edit(&mut settings);
+        #[cfg(not(test))]
+        anyhow::ensure!(credentials::same_protected(&before, &settings), "Use the credential transaction owner");
         self.write_settings_locked(&before, &settings)
     }
     fn write_settings_locked(&self, before: &Settings, s: &Settings) -> Result<(u64, u64)> {
+        self.write_settings_changes_locked(before, s, &[])
+    }
+    fn write_settings_changes_locked(&self, before: &Settings, s: &Settings, forced: &[&[&str]]) -> Result<(u64, u64)> {
+        anyhow::ensure!(
+            credentials::quarantined(self).is_none(),
+            "Storage outcome is unknown. Restart before editing again."
+        );
         let path = self.root.join("settings.json");
         let after = serde_json::to_value(s)?;
-        let value = match read_to_edit::<serde_json::Value>(&path)? {
+        let mut value = match read_checked::<serde_json::Value>(&path)? {
             Some(mut raw) => {
                 settings::merge_edit(&mut raw, &serde_json::to_value(before)?, &after);
                 raw
             }
-            None => after,
+            None => after.clone(),
         };
-        atomic(&path, &value)?;
+        for fields in forced {
+            let mut target = &mut value;
+            let mut source = &after;
+            for field in *fields {
+                source = &source[*field];
+                target = &mut target[*field];
+            }
+            *target = source.clone();
+        }
+        if let Err(error) = atomic(&path, &value) {
+            if error.is::<atomic::IndeterminateWrite>() {
+                credentials::quarantine(self, before.clone());
+            }
+            return Err(error);
+        }
+        if !credentials::same_protected(before, s) || !forced.is_empty() {
+            credentials::invalidate(self);
+        }
         *self.settings_cache.lock_unpoisoned() = Some(normalize_settings(s.clone()));
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
@@ -941,7 +972,7 @@ impl Store {
             .clone()
     }
     pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
-        self.online.get_or_init(|| crate::online::Service::new(self.wifi()))
+        self.online.get_or_init(|| crate::online::Service::new(self.wifi(), self.dictionary_context()))
     }
     /// Progress sync. Its thread holds a clone without the service handles.
     pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
@@ -1423,9 +1454,10 @@ mod tests {
         assert!(dir.path().join("settings.json").is_dir());
         std::fs::remove_dir(dir.path().join("settings.json"))?;
         std::fs::write(dir.path().join("settings.json"), "[1]")?;
-        store.update_settings(|s| s.page_flash = 3)?;
-        assert_eq!(std::fs::read(dir.path().join("settings.json.bad"))?, b"[1]");
-        assert_eq!(store.settings().page_flash, 3);
+        assert!(store.update_settings(|s| s.page_flash = 3).is_err());
+        assert_eq!(std::fs::read(dir.path().join("settings.json"))?, b"[1]");
+        assert!(!dir.path().join("settings.json.bad").exists());
+        assert_eq!(store.settings().page_flash, Settings::default().page_flash);
         Ok(())
     }
     #[test]

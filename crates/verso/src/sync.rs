@@ -241,20 +241,38 @@ pub fn parse_address(typed: &str) -> Result<String, &'static str> {
     if address.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("An address can’t contain spaces");
     }
-    let scheme = ["https://", "http://"]
-        .into_iter()
-        .find(|s| address.get(..s.len()).is_some_and(|start| start.eq_ignore_ascii_case(s)));
-    match scheme {
-        _ if address.is_empty() => Ok(String::new()),
-        Some(s) if address.len() > s.len() => Ok(address.to_owned()),
-        _ => Err("Start the address with https:// or http://"),
+    if address.is_empty() {
+        return Ok(String::new());
     }
+    let (scheme, rest) = address.split_once("://").ok_or("Start the address with https:// or http://")?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return Err("Start the address with https:// or http://");
+    }
+    // Native schemes are retained; credentials/query/fragment are never URL data.
+    if address.contains(['@', '?', '#', '\\']) {
+        return Err("Use a server address without login, query or fragment");
+    }
+    let normalized = format!("{}://{rest}", scheme.to_ascii_lowercase());
+    let uri: ureq::http::Uri = normalized.parse().map_err(|_| "Invalid server address")?;
+    let host = uri.host().filter(|h| !h.is_empty()).ok_or("Invalid server address")?;
+    if !host.bytes().all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c)) {
+        return Err("Invalid server address");
+    }
+    let authority = uri.authority().ok_or("Invalid server address")?.as_str();
+    let tail = authority.strip_prefix(host).ok_or("Invalid server address")?;
+    if !tail.is_empty() && (!tail.starts_with(':') || tail[1..].parse::<u16>().ok().is_none_or(|port| port == 0)) {
+        return Err("Invalid server port");
+    }
+    if uri.authority().is_none() {
+        return Err("Invalid server address");
+    }
+    Ok(address.to_owned())
 }
 
 /// `settings.json` `progress_sync`. The password is never stored: kosync
 /// takes its MD5 as the key. Problem reports redact the address, username
 /// and key (`report.sh`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Config {
     pub on: bool,
     /// Kept while sync is Off, for turning it On again.
@@ -310,7 +328,7 @@ impl Config {
     /// The address (KOReader's server has its own), username and password
     /// are all set, so a request can be tried.
     pub fn has_login(&self) -> bool {
-        (self.preset == Preset::Koreader || !self.address.is_empty())
+        (self.preset == Preset::Koreader || parse_address(&self.address).is_ok_and(|address| !address.is_empty()))
             && !self.username.is_empty()
             && !self.key.is_empty()
     }
@@ -318,7 +336,7 @@ impl Config {
 /// The server and account of a [`Config`]: what a 401 stop, the last
 /// result and the remembered refusals belong to. Changing a direction or
 /// an option keeps them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Login {
     pub preset: Preset,
     pub address: String,
@@ -362,5 +380,65 @@ impl<'de> Deserialize<'de> for Config {
             username: field(&v, "username").unwrap_or(d.username),
             key: field(&v, "key").unwrap_or(d.key),
         })
+    }
+}
+
+/// Native account identity is exact UTF-8 username after input-edge trimming;
+/// neither display name nor hostname implies account equivalence. Password
+/// changes do not change identity or grant consent. Endpoint paths are caseful.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountIdentity {
+    pub preset: Preset,
+    endpoint: String,
+    account: String,
+}
+impl Config {
+    pub fn account_identity(&self) -> anyhow::Result<AccountIdentity> {
+        let address = parse_address(&self.address).map_err(anyhow::Error::msg)?;
+        let mut config = self.clone();
+        config.address = address;
+        let effective = if config.address.is_empty() && config.preset != Preset::Koreader {
+            String::new()
+        } else {
+            kosync::base(&config)
+        };
+        let endpoint = if effective.is_empty() {
+            effective
+        } else {
+            let (scheme, rest) =
+                effective.split_once("://").ok_or_else(|| anyhow::anyhow!("Invalid server address"))?;
+            let uri: ureq::http::Uri = format!("{}://{rest}", scheme.to_ascii_lowercase())
+                .parse()
+                .map_err(|_| anyhow::anyhow!("Invalid server address"))?;
+            let host = uri.host().ok_or_else(|| anyhow::anyhow!("Invalid server address"))?.to_ascii_lowercase();
+            let scheme = scheme.to_ascii_lowercase();
+            let port = uri.port_u16().filter(|p| !matches!((scheme.as_str(), p), ("https", 443) | ("http", 80)));
+            format!(
+                "{scheme}://{host}{}{}",
+                port.map_or_else(String::new, |p| format!(":{p}")),
+                uri.path().trim_end_matches('/')
+            )
+        };
+        Ok(AccountIdentity { preset: self.preset, endpoint, account: self.username.clone() })
+    }
+}
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("on", &self.on)
+            .field("preset", &self.preset)
+            .field("login", &"<private>")
+            .finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Login { <private> }")
+    }
+}
+
+impl std::fmt::Debug for AccountIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AccountIdentity { <private> }")
     }
 }

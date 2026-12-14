@@ -116,8 +116,7 @@ fn every_page_fits_every_screen() {
             errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
         }
         sync.sync().set_status(Default::default());
-        let mut server = progress_sync::SyncServerPage::new(screen, env.clone());
-        server.set_tested(Err(long_net));
+        let server = progress_sync::SyncServerPage::new(screen, env.clone());
         errors.extend(fit(&t, screen, &sync, server));
         errors.extend(fit(&t, screen, &sync, progress_sync::SyncOptionsPage::new(sync.clone())));
         sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();

@@ -252,7 +252,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso-redesign"], Class::App),
         (&["verso-redesign", "verso-redesign"], Class::App),
         (&["verso-redesign", "verso-redesign.sh"], Class::App),
-        (&["verso-redesign", "verso-redesign.log"], Class::App),
+        (&["verso-redesign", "verso-redesign.log"], Class::Confidential),
         (&["verso-redesign", "installed.json"], Class::App),
         (&["verso-redesign", "data"], Class::App),
         (&["verso-redesign", "data", "sub", "x.json"], Class::App),
@@ -433,17 +433,22 @@ fn reports_have_a_shortcut_and_download_but_stay_read_only() {
     assert_eq!(shortcut(), None, "no reports yet");
     let report = "verso-redesign/reports/crash-20261122-123000.txt";
     fs::create_dir_all(env.root.join("verso-redesign/reports")).unwrap();
-    fs::write(env.root.join(report), "report").unwrap();
+    fs::write(env.root.join(report), "Verso crash report - format 3\nsafe diagnostic").unwrap();
     assert_eq!(shortcut().unwrap()["path"], "verso-redesign/reports");
 
     assert_eq!(env.list("verso-redesign/reports").1["writable"], false);
     assert_eq!(env.entry("verso-redesign/reports", "crash-20261122-123000.txt")["writable"], false);
     let (status, _, body) = env.req("GET", &format!("/api/files/download?path={report}"), b"");
-    assert_eq!((status, body.as_slice()), (200, &b"report"[..]));
+    assert_eq!((status, body.as_slice()), (200, &b"Verso crash report - format 3\nsafe diagnostic"[..]));
     assert_eq!(env.put(report, true, b"x").0, 403);
     assert_eq!(env.put("verso-redesign/reports/new.txt", false, b"x").0, 403);
     assert_eq!(env.delete(report, false).0, 403);
-    assert_eq!(fs::read(env.root.join(report)).unwrap(), b"report");
+    assert_eq!(fs::read(env.root.join(report)).unwrap(), b"Verso crash report - format 3\nsafe diagnostic");
+    fs::write(env.root.join(report), "Verso crash report - format 2\nold-canary").unwrap();
+    let (status, _, body) = env.req("GET", &format!("/api/files/download?path={report}"), b"");
+    assert_eq!(status, 403);
+    assert!(!String::from_utf8_lossy(&body).contains("old-canary"));
+    assert!(fs::read_to_string(env.root.join(report)).unwrap().contains("old-canary"));
 }
 
 #[test]
@@ -1193,4 +1198,50 @@ fn deep_custom_archive_short_name_alias_is_refused_before_reading() {
     fs::write(&path, original).unwrap();
     assert_eq!(env.req("GET", "/api/files/download?path=documents/custom/deep/SETTIN~1.JSO", b"").0, 400);
     assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn ssh_trust_material_and_raw_logs_are_confidential_in_all_modes() {
+    for developer in [false, true] {
+        let env = Env::with_developer(developer);
+        let folder = env.root.join("verso-redesign/ssh");
+        fs::create_dir_all(&folder).unwrap();
+        for name in ["dropbear_ed25519_host_key", "authorized_keys", "authorized_keys.tmp", "host-key.backup"] {
+            let path = folder.join(name);
+            fs::write(&path, b"synthetic-private-key").unwrap();
+            let relative = format!("verso-redesign/ssh/{name}");
+            assert_eq!(env.req("GET", &format!("/api/files/download?path={relative}"), b"").0, 404);
+            assert_ne!(env.put(&relative, true, b"overwrite").0, 200);
+            assert_ne!(env.delete(&relative, false).0, 200);
+            let payload = serde_json::json!({"path":relative,"name":"exposed.txt"}).to_string();
+            assert_ne!(env.json("POST", "/api/files/rename", payload.as_bytes()).0, 200);
+            assert_eq!(fs::read(&path).unwrap(), b"synthetic-private-key");
+        }
+        assert!(!env.names("verso-redesign", true).contains(&"ssh".into()));
+        assert_eq!(env.list("verso-redesign/ssh").0, 404);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(folder.join("dropbear_ed25519_host_key"), env.root.join("documents/alias.txt"))
+                .unwrap();
+            assert_eq!(env.req("GET", "/api/files/download?path=documents/alias.txt", b"").0, 404);
+        }
+        let log = env.root.join("verso-redesign/verso-redesign.log.old");
+        fs::write(&log, "old-secret").unwrap();
+        assert_eq!(env.req("GET", "/api/files/download?path=verso-redesign/verso-redesign.log.old", b"").0, 404);
+    }
+}
+
+#[test]
+fn canonical_and_lexical_class_composition_never_broadens_visibility_or_writes() {
+    let classes =
+        [Class::User, Class::App, Class::LiveData, Class::Report, Class::System, Class::Cache, Class::Confidential];
+    for developer in [false, true] {
+        for left in classes {
+            for right in classes {
+                let merged = left.stricter(right);
+                assert!(!merged.visible(developer) || (left.visible(developer) && right.visible(developer)));
+                assert!(!merged.writable(developer) || (left.writable(developer) && right.writable(developer)));
+            }
+        }
+    }
 }

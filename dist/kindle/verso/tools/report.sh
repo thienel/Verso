@@ -4,7 +4,7 @@
 #
 #   sh report.sh crash <ended-description>
 #       Writes <root>/verso-redesign/reports/crash-<date>-<time>.txt (session header,
-#       last 300 redacted log lines, how Verso ended) and keeps the newest 5.
+#       last 300 log lines projected to safe diagnostic events, how Verso ended) and keeps the newest 5.
 #
 #   sh report.sh report [--output FILE]
 #       Writes <root>/verso-redesign/reports/report-<date>-<time>.txt (or FILE):
@@ -12,9 +12,9 @@
 #         1. Verso version, commit and settings summary (no library folders/book names)
 #         2. Update state (installed, previous, trial, last rollback)
 #         3. Crash report list + newest crash report
-#         4. Tail of verso-redesign.log and verso-redesign.log.old (up to 1,000 lines, redacted)
+#         4. Tail of verso-redesign.log and verso-redesign.log.old (up to 1,000 lines projected to safe diagnostic events)
 #         5. Hardware diagnostics (collect-diagnostics.sh)
-#         6. /tmp space and the mDNS responder's log (names redacted, addresses kept)
+#         6. /tmp space and the mDNS responder's log (safe diagnostic events only)
 #
 # Environment overrides (simulator / tests):
 #   VERSO_STORAGE_ROOT  replaces /mnt/us
@@ -22,6 +22,7 @@
 #   VERSO_COLLECTOR     replaces <tools>/collect-diagnostics.sh
 #   VERSO_BOOKS         colon-separated library folders to redact in addition to settings
 
+umask 077
 LC_ALL=C
 export LC_ALL
 PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
@@ -166,262 +167,21 @@ library_roots() {
         "${ROOT}/documents"
 }
 
-# Extracts stored secrets (API keys) from settings.json so redact_stream scrubs
-# them if they ever appear in logs or crash reports.
-stored_secrets() {
-    if [ -r "${SETTINGS}" ]; then
-        awk '
-        function unescape(s,    out, i, c, n) {
-            out = ""
-            n = length(s)
-            for (i = 1; i <= n; i++) {
-                c = substr(s, i, 1)
-                if (c == "\\" && i < n) {
-                    i++
-                    c = substr(s, i, 1)
-                }
-                out = out c
-            }
-            return out
-        }
-        # Prints the string after the first match of pattern (a key, its colon
-        # and the opening quote) in s, when it has at least min characters.
-        function value_at(s, pattern, min,    esc, cur, n, i, c, v) {
-            if (!match(s, pattern)) return
-            s = substr(s, RSTART + RLENGTH)
-            esc = 0; cur = ""
-            n = length(s)
-            for (i = 1; i <= n; i++) {
-                c = substr(s, i, 1)
-                if (esc) { cur = cur "\\" c; esc = 0 }
-                else if (c == "\\") { esc = 1 }
-                else if (c == "\"") {
-                    v = unescape(cur)
-                    if (v != "" && length(v) >= min) print v
-                    return
-                } else { cur = cur c }
-            }
-        }
-        { content = content "\n" $0 }
-        END {
-            value_at(content, "\"deepl_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
-            # Scrub every nonempty current login value, including short ones.
-            # Conservative substitution can obscure ordinary text; it must not
-            # disclose a credential to preserve diagnostic readability.
-            if (match(content, /"progress_sync"[ \t\r\n]*:[ \t\r\n]*[{][^}]*[}]/)) {
-                login = substr(content, RSTART, RLENGTH)
-                value_at(login, "\"address\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
-                value_at(login, "\"username\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
-                value_at(login, "\"key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
-            }
-        }
-        ' "${SETTINGS}" 2>/dev/null
-    fi
-}
-
-# Redacts book paths, stored secrets and the device name on stdin -> stdout. A
-# path is replaced by <book N>, numbered per stream by its spelling. Where a
-# path ends is a guess, as names hold quotes, colons and arrows: when unsure,
-# redact too much.
+# Raw logs can contain former credentials, escaped JSON and unknown future data.
+# Project diagnostic categories rather than attempting to scrub arbitrary text.
+# The originals remain on the device; reports do not export them.
 redact_stream() {
-    roots_data="$(library_roots | awk '
-        {
-            sub(/[\/]+$/, "")
-            if ($0 != "" && !seen[$0]++) print $0
-        }
-    ')"
-    secrets_data="$(stored_secrets)"
-    # ENVIRON preserves literal newlines and backslashes; BSD awk rejects
-    # multiline -v values, and other awks interpret their escape sequences.
-    VERSO_REPORT_ROOTS="${roots_data}" VERSO_REPORT_SECRETS="${secrets_data}" VERSO_REPORT_ROOT="${ROOT}" awk '
-    BEGIN {
-        roots_raw = ENVIRON["VERSO_REPORT_ROOTS"]
-        secrets_raw = ENVIRON["VERSO_REPORT_SECRETS"]
-        storage_root = ENVIRON["VERSO_REPORT_ROOT"]
-        n_roots = 0
-        if (roots_raw != "") {
-            m = split(roots_raw, tmp, "\n")
-            for (i = 1; i <= m; i++) {
-                if (tmp[i] != "") {
-                    n_roots++
-                    roots[n_roots] = tmp[i]
-                }
-            }
-        }
-        n_secrets = 0
-        if (secrets_raw != "") {
-            m = split(secrets_raw, stmp, "\n")
-            for (i = 1; i <= m; i++) {
-                if (stmp[i] != "") {
-                    n_secrets++
-                    secrets[n_secrets] = stmp[i]
-                }
-            }
-        }
-        # Sort roots by length descending (insertion sort) so nested roots match first.
-        for (i = 2; i <= n_roots; i++) {
-            key = roots[i]
-            j = i - 1
-            while (j >= 1 && length(roots[j]) < length(key)) {
-                roots[j + 1] = roots[j]
-                j--
-            }
-            roots[j + 1] = key
-        }
-        storage[1] = "/mnt/us"
-        n_storage = 1
-        if (storage_root != storage[1]) storage[++n_storage] = storage_root
-        # Every Kindle has this folder, so its own name tells nothing.
-        for (i = 1; i <= n_storage; i++) plain[storage[i] "/documents"] = 1
-        book_count = 0
-    }
-    function book_token(p) {
-        if (!(p in book_id)) {
-            book_count++
-            book_id[p] = book_count
-        }
-        return "<book " book_id[p] ">"
-    }
-    # Finds the first path to redact in s. Sets at (0: none), at_len (its root)
-    # and at_root ("" for the storage root, which counts on wide lines only).
-    function find_path(s, wide,    i, pos, base, rest) {
-        at = 0
-        for (i = 1; i <= n_roots; i++) {
-            pos = index(s, roots[i])
-            if (pos > 0 && (at == 0 || pos < at)) {
-                at = pos
-                at_len = length(roots[i])
-                at_root = roots[i]
-            }
-        }
-        for (i = 1; wide && i <= n_storage; i++) {
-            base = 0
-            rest = s
-            while ((pos = index(rest, storage[i] "/")) > 0) {
-                pos += base
-                base = pos + length(storage[i])
-                rest = substr(s, base + 1)
-                if (rest ~ /^(extensions\/)?verso-redesign([\/":]|$)/) continue
-                if (at == 0 || pos < at) {
-                    at = pos
-                    at_len = length(storage[i])
-                    at_root = ""
-                }
-                break
-            }
-        }
-        return at
-    }
-    # Whether a library root stands alone, given the text after it.
-    function is_bare(s, quoted) {
-        if (quoted) return s ~ /^\\?"/
-        return s == "" || s == "\r" || s ~ /^\\?"/ || s ~ /^: [^\/]*$/
-    }
-    # Last byte offset of case-folded `ext` in `low`, or 0 when absent.
-    function last_ext_end(low, ext,    n, pos) {
-        n = 0
-        while ((pos = index(substr(low, n + 1), ext)) > 0) n += pos + length(ext) - 1
-        return n
-    }
-    # The length of the path that s starts with; quoted: it follows a ".
-    function path_end(s, quoted, wide,    i, n, c, low, pos) {
-        n = length(s)
-        if (quoted) {
-            for (i = 1; i <= n; i++) {
-                c = substr(s, i, 1)
-                if (c == "\\") i++
-                else if (c == "\"") return i - 1
-            }
-            return n
-        }
-        if (find_path(s, wide)) s = substr(s, 1, at - 1)
-        # Files in the verso folder (crash-*.txt, report-*.txt) are not books: a path ends before them.
-        for (i = 1; i <= n_storage; i++) {
-            pos = index(s, storage[i] "/verso-redesign/")
-            if (pos > 0) s = substr(s, 1, pos - 1)
-        }
-        # The last book extension (.fb2.zip as .fb2), with what extends it (.zip, .part) unless it is a folder.
-        low = tolower(s)
-        n = last_ext_end(low, ".epub")
-        pos = last_ext_end(low, ".fb2"); if (pos > n) n = pos
-        pos = last_ext_end(low, ".fbz"); if (pos > n) n = pos
-        pos = last_ext_end(low, ".txt"); if (pos > n) n = pos
-        pos = last_ext_end(low, ".pdf"); if (pos > n) n = pos
-        pos = last_ext_end(low, ".cbz"); if (pos > n) n = pos
-        pos = last_ext_end(low, ".cbt"); if (pos > n) n = pos
-        pos = last_ext_end(low, ".markdown"); if (pos > n) n = pos
-        pos = last_ext_end(low, ".md"); if (pos > n) n = pos
-        if (n > 0) {
-            while (substr(s, n + 1, 1) ~ /[A-Za-z0-9._-]/) n++
-            if (substr(s, n + 1, 1) != "/") return n
-        }
-        # All of it, but for an OS error or the words between two paths.
-        if (match(s, /: [^:\/]*\(os error [0-9]+\)[]",}]*$/)) return RSTART - 1
-        if (match(s, / (→|to) $/)) return RSTART - 1
-        return length(s)
-    }
-    # Consume each source once: rescanning replacement text can loop forever
-    # for a short key such as "a" that also occurs in "<redacted>".
-    function replace_secret(line, secret,    out, pos) {
-        out = ""
-        while ((pos = index(line, secret)) > 0) {
-            out = out substr(line, 1, pos - 1) "<redacted>"
-            line = substr(line, pos + length(secret))
-        }
-        return out line
-    }
-    function redact_line(line,    out, wide, root, after, len, quoted, i, pos) {
-        # Never leak stored API keys or DeepL authorization headers.
-        gsub(/DeepL-Auth-Key [^ \t"'\''\r\n]+/, "DeepL-Auth-Key <redacted>", line)
-        for (i = 1; i <= n_secrets; i++) {
-            line = replace_secret(line, secrets[i])
-        }
-        # Never leak custom library folder lists in "library folders changed: [...]".
-        if (index(line, "library folders changed:") > 0) {
-            sub(/library folders changed: \[.*\]/, "library folders changed: [<redacted>]", line)
-        }
-        # Lines of earlier versions, kept in the log across updates: titles in
-        # "book \"...\", authors \"...\", language ...", and names that are not
-        # paths. The first arrow may be in the title; only the last one is
-        # followed by a slash.
-        if (index(line, "book \"") > 0 && index(line, ", authors \"") > 0 && index(line, ", language ") > 0) {
-            sub(/book ".*", authors ".*", language /, "book <redacted>, language ", line)
-        }
-        sub(/web app: received .* → \//, "web app: received /", line)
-        sub(/highlights zip entry .*\.md/, "highlights zip entry <redacted>", line)
-        sub(/web app: refusing .* in \//, "web app: refusing a name in /", line)
-        sub(/mDNS: advertising .*\.local/, "mDNS: advertising <redacted>", line)
-        if (index(line, "Wi-Fi transfer: ") > 0) {
-            sub(/ at Some\([0-9.]+\) as /, " at <redacted> as ", line)
-            sub(/ as Some\(".*"\)/, " as <redacted>", line)
-        }
-        sub(/web app: preparing a connection from [^ ]+: /, "web app: preparing a connection: ", line)
-        # crengine cache files are named after the book ("Book_Name.epub.571d7876.0.cr3").
-        if (index(line, ".cr3") > 0) {
-            gsub(/[^ \t\/"]+\.cr3/, "<cache>", line)
-        }
-        # These name the files and folders of the user anywhere in the storage.
-        # (Debug output may escape a folder so that it no longer matches its root.)
-        wide = line ~ /web app: |\] listing \/|collection switch |open book removed: /
-        out = ""
-        while (find_path(line, wide)) {
-            len = at_len
-            root = at_root
-            out = out substr(line, 1, at - 1)
-            line = substr(line, at)
-            after = substr(line, len + 1)
-            quoted = substr(out, length(out)) == "\""
-            if (root != "" && is_bare(after, quoted)) {
-                out = out ((root in plain) ? root : "<library folder>")
-            } else {
-                len += path_end(after, quoted, wide)
-                out = out book_token(substr(line, 1, len))
-            }
-            line = substr(line, len + 1)
-        }
-        return out line
-    }
-    { print redact_line($0) }
+    awk '
+    /"reason":"exit"/ { print "rollback: exit"; next }
+    /Ended: crash/ { print "crash: recorded"; next }
+    /launched from library/ { print "launcher: launched from library"; next }
+    /frame check/ { print "diagnostic: frame check"; next }
+    /Verso ended: bye/ { print "launcher: Verso ended: bye"; next }
+    /sync: wrong username or password/ { print "sync: authentication failed"; next }
+    /TLS|certificate/ { print "network: secure connection failed"; next }
+    /Permission denied|Read-only file system|No space left/ { print "storage: write failure"; next }
+    /[Tt]imed out|timeout/ { print "worker: timeout"; next }
+    END { print "[Raw log and historical report text omitted for credential privacy.]" }
     '
 }
 
@@ -472,7 +232,7 @@ last_session_version() {
         awk '/^[ \t]*version: / {
             v = $0
             sub(/^[ \t]*version: /, "", v)
-        } END { if (v != "") print v }' "${LOG}" 2>/dev/null
+        } END { if (v ~ /^[0-9]+[.][0-9]+[.][0-9]+([-a-zA-Z0-9.]*)? [(][a-f0-9]+[)]$/) print v }' "${LOG}" 2>/dev/null
     fi
 }
 
@@ -556,7 +316,12 @@ settings_summary() {
                 shown = ""
                 sync_n = split("on check send send_every wifi preset", sync_names, " ")
                 for (sync_f = 1; sync_f <= sync_n; sync_f++) {
-                    if (match(val, "\"" sync_names[sync_f] "\" ?: ?(\"[a-z0-9_]*\"|true|false|[0-9]+)")) {
+                    pattern = "(true|false)"
+                    if (sync_names[sync_f] == "check" || sync_names[sync_f] == "send") pattern = "\"(automatic|manual)\""
+                    if (sync_names[sync_f] == "preset") pattern = "\"(book_orbit|koreader|other)\""
+                    if (sync_names[sync_f] == "wifi") pattern = "\"(never|always|battery_10|battery_20|battery_30)\""
+                    if (sync_names[sync_f] == "send_every") pattern = "[0-9]+"
+                    if (match(val, "\"" sync_names[sync_f] "\" ?: ?" pattern)) {
                         shown = shown (shown == "" ? "" : ", ") substr(val, RSTART, RLENGTH)
                     }
                 }
@@ -567,8 +332,13 @@ settings_summary() {
             if (key == "library_folders" || key == "library_folder" || key == "hostname") {
                 continue
             }
-            printf "  %s: %s\n", key, val
-            printed++
+            safe = 0
+            if (key ~ /^(page_flash|daily_reading_goal_mins|text_files_min_kb)$/ && val ~ /^[0-9]+$/) safe = 1
+            if (key ~ /^(check_updates|auto_wifi|drawer_enabled|confirm_exit)$/ && val ~ /^(true|false)$/) safe = 1
+            if (key == "tap_zones" && val ~ /^"(standard|mirrored|halves)"$/) safe = 1
+            if (key == "sleep_show" && val ~ /^"(pictures|cover|nothing)"$/) safe = 1
+            if (key == "translate_provider" && val ~ /^"(google|deepl)"$/) safe = 1
+            if (safe) { printf "  %s: %s\n", key, val; printed++ }
         }
         if (printed == 0) print "[empty settings.json]"
     }
@@ -674,15 +444,15 @@ do_crash() {
     tmp="${out}.tmp"
     no_links "${out}" && no_links "${tmp}" || exit 1
     {
-        printf '%s\n' 'Verso crash report - format 2'
+        printf '%s\n' 'Verso crash report - format 3'
         printf 'Created: %s (log times are UTC)\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
         printf 'Ended: %s\n' "${ended}"
         installed_summary
         printf '\n== Device identity ==\n'
         device_identity
         printf '\n== Session header ==\n'
-        extract_session_header
-        printf '\n== Last 300 log lines (book names redacted) ==\n'
+        extract_session_header | redact_stream
+        printf '\n== Last 300 log lines (safe diagnostic events; raw text omitted) ==\n'
         if [ -r "${LOG}" ]; then
             tail -n 300 "${LOG}" 2>/dev/null | redact_stream
         else
@@ -709,9 +479,9 @@ do_report() {
     TAB="$(printf '\t')"
     {
         printf '%s\n' \
-            'Verso problem report - format 1' \
+            'Verso problem report - format 3' \
             "Created: $(date '+%Y-%m-%d %H:%M:%S %z') (log times are UTC)" \
-            'Review this file before sharing. Book paths under your library folders have been replaced with <book N>; local network addresses are kept.'
+            'Review this file before sharing. Raw log and historical report text is omitted; safe diagnostic events and settings are projected.'
 
         printf '\n== Sessions (newest last) ==\n'
         session_lines | redact_stream
@@ -767,7 +537,7 @@ do_report() {
             fi
         fi
 
-        printf '\n== 4. Logs (up to 1000 lines, book names redacted) ==\n'
+        printf '\n== 4. Logs (up to 1000 lines, safe diagnostic events; raw text omitted) ==\n'
         combined_log_tail 1000 | redact_stream
 
         printf '\n== 5. Hardware diagnostics ==\n'
@@ -783,7 +553,7 @@ do_report() {
         if [ -r /tmp/verso-redesign/mdns.log ]; then
             printf '%s\n' '--- /tmp/verso-redesign/mdns.log (last 40 lines) ---'
             tail -n 40 /tmp/verso-redesign/mdns.log 2>/dev/null |
-                sed -e 's/[A-Za-z0-9-]*\.local/<name>.local/g'
+                redact_stream
         else
             printf '%s\n' '[no /tmp/verso-redesign/mdns.log]'
         fi

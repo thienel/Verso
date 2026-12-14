@@ -488,6 +488,12 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
 - **One HTTPS stack:** updates and online lookup both go through `net.rs`
   (`ureq`, bundled `webpki-roots`, bounded replies). Looked-up text comes from
   someone's book: it never goes into the log, and replies are never stored.
-  Optional DeepL API keys are sent only in `Authorization: DeepL-Auth-Key`,
-  never echoed by Wi-Fi transfer GETs, and redacted from problem reports.
+  Credential-bearing methods refuse redirects; public downloads retain them.
+  `store/credentials.rs` owns atomic provider/profile edits, safe projections and
+  opaque original-generation lookup access. Credentials stay plaintext in private
+  POSIX settings/archive files (FAT modes are not confidentiality). Post-rename
+  errors quarantine all Settings writes until restart. Transfer HTTP cannot accept
+  new provider/Sync credentials; GET never returns keys/suffixes. Format-3 reports
+  project safe settings/events, omitting raw logs; Files denies legacy report
+  downloads, raw settings/logs and the SSH subtree even in Developer mode.
 - **Never edit `third_party/`:** patch library code at build time instead.

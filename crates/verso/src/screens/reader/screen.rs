@@ -578,7 +578,7 @@ impl Screen for Reader {
         // A retained online visit resumes only when its caller is visible.
         // Saving a credential under Settings never starts a validation/query.
         if let Overlay::Lookup(lookup) = &mut self.overlay {
-            lookup.settings_changed(&saved, cx.theme);
+            lookup.settings_changed(&saved, self.store.translation_access(), cx.theme);
         }
         self.refresh_lookup_placement(cx.theme);
         cx.redraw();
@@ -601,7 +601,7 @@ impl Screen for Reader {
             self.sync_settings(&saved);
             if !self.covered {
                 if let Overlay::Lookup(lookup) = &mut self.overlay {
-                    lookup.settings_changed(&saved, cx.theme);
+                    lookup.settings_changed(&saved, self.store.translation_access(), cx.theme);
                 }
                 self.refresh_lookup_placement(cx.theme);
                 cx.redraw();

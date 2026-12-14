@@ -1,6 +1,6 @@
 //! `settings.json`: the user's settings, their defaults and the fixes
 //! applied when an older or hand-edited file is read.
-use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
+use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_checked};
 use crate::document::{TextShaping, Typography};
 use crate::library::format::TextFiles;
 use crate::page_layout::{BarItem, PageLayout, PageNumbers};
@@ -42,7 +42,7 @@ pub enum PaginationSwipe {
     Both,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub pagination_swipe: PaginationSwipe,
@@ -161,6 +161,11 @@ pub struct Settings {
     pub translate_provider: TranslateProvider,
     /// Optional DeepL API key (Free keys end with `:fx`). Omitted/redacted from
     /// problem reports (`report.sh`).
+    #[cfg(not(test))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) deepl_api_key: Option<String>,
+    /// Synthetic fixtures can seed the same record; production uses Store transactions.
+    #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepl_api_key: Option<String>,
     /// Reading-position sync with a server; Off until set up. Settings →
@@ -317,6 +322,13 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn has_deepl_key(&self) -> bool {
+        self.deepl_api_key.is_some()
+    }
+    pub fn deepl_key_tier(&self) -> Option<crate::online::translate::DeepLTier> {
+        self.deepl_api_key.as_deref().map(crate::online::translate::deepl_tier)
+    }
+
     /// Which page numbering the reader uses outside the page bars.
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
@@ -607,28 +619,30 @@ pub(super) fn normalize_settings(mut s: Settings) -> Settings {
 
 /// Reads settings field by field when the whole file doesn't parse, so one
 /// invalid value (a typo in a hand-edited enum) resets only that setting.
-/// A missing file is the defaults, and so is one that isn't a JSON object,
-/// set aside as `settings.json.bad`. One that can't be read is an error, so
-/// the next save doesn't write the defaults over it (`read_to_edit`).
+/// Only a missing file is defaulted. Malformed, redirected and unreadable
+/// records remain in place and block edits; lenient supported-field projections
+/// never authorize erasing the raw record.
 pub(super) fn read_settings(path: &Path) -> anyhow::Result<Settings> {
+    anyhow::ensure!(verso_update::identity::writable(path), "unsafe settings path");
     // Archive exact original bytes before any forgiving deserialization or .bad
     // repair. This archive version is not a preference migration/version marker.
     if let Err(error) = super::drawer::preserve_original(path) {
         log::warn!("preserving original drawer preferences: {error:#}");
     }
-    let Some(mut fields) = read_to_edit::<serde_json::Map<String, serde_json::Value>>(path)? else {
+    let Some(mut fields) = read_checked::<serde_json::Map<String, serde_json::Value>>(path)? else {
         return Ok(Settings::default());
     };
     let legacy = LegacyDarkVariant::find(&fields);
     let mut settings = match serde_json::from_value::<Settings>(serde_json::Value::Object(fields.clone())) {
         Ok(s) => s,
         Err(e) => {
-            log::warn!("ignoring invalid {}: {e}", path.display());
+            let _ = e;
+            log::warn!("ignoring unsupported settings fields in {}", path.display());
             fields.retain(|key, value| {
                 let single = serde_json::Map::from_iter([(key.clone(), value.clone())]);
                 let ok = serde_json::from_value::<Settings>(serde_json::Value::Object(single)).is_ok();
                 if !ok {
-                    log::warn!("ignoring invalid setting {key} in {}", path.display());
+                    log::warn!("ignoring an unsupported setting in {}", path.display());
                 }
                 ok
             });
@@ -667,6 +681,12 @@ impl LegacyDarkVariant {
     fn migrate(self, s: &mut Settings) {
         // The rendering each one picked is the panel's choice now.
         s.dark_full_updates = matches!(self, Self::B | Self::C);
+    }
+}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Settings { <private preferences> }")
     }
 }
 
@@ -864,7 +884,8 @@ mod tests {
             assert_eq!(AutoRotate::Landscape.pick(Some(LandscapeFlipped), Portrait), LandscapeFlipped);
         }
         std::fs::write(&path, "not json")?;
-        assert_eq!(read_settings(&path).unwrap().page_flash, DEFAULT_PAGE_FLASH);
+        assert!(read_settings(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path)?, "not json");
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

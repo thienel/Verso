@@ -1,25 +1,25 @@
 //! Settings → Reading → Progress sync → Server: the preset, the address,
-//! the username and the password (each typed in a panel above the
-//! keyboard), the plain-HTTP warning and *Test connection*. The password is
+//! username and a blank obscured password draft, explicit atomic profile Save
+//! and the native plain-HTTP warning. The password is
 //! never stored: kosync takes its MD5 as the key, so only that is saved.
-//! The test runs on `verso-sync` like *Sync now*; its answer shows on this
-//! page only.
+//! Save never starts transport or historical upload; online verification stays gated.
 use crate::geom::Rect;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::kosync::is_plain_http;
-use crate::sync::service::Ask;
-use crate::sync::{Preset, SyncError, parse_address, password_key};
+use crate::sync::{Preset, parse_address};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, TextField};
+use crate::ui::widgets::{ButtonKind, TextField};
 
 use super::super::input_panel::{InputPanel, PanelEvent};
 use super::super::model::{Page, Row, RowEvent, RowId, Section};
-use super::super::{Env, PageId, save};
-use super::{Asking, PRESET_NAMES, PRESETS, UNAVAILABLE_REASON, index, preset_name, transport_available};
+use super::super::{Env, PageId};
+use super::{PRESET_NAMES, PRESETS, UNAVAILABLE_REASON, index, preset_name};
+use crate::store::credentials::{KeyChange, SyncProfileEdit};
+use std::sync::mpsc::{self, Receiver};
 
 /// Under an `http://` address.
 pub(in crate::screens::settings) const HTTP_WARNING: &str =
@@ -54,44 +54,51 @@ pub(super) enum Field {
 
 pub(in crate::screens::settings) struct SyncServerPage {
     env: Env,
+    draft: crate::store::credentials::SyncProfileState,
+    revision: u64,
+    password: Option<String>,
+    pending: Option<Receiver<Result<u64, String>>>,
     screen: Rect,
     /// The field being typed, with its panel open (built only then).
     pub(super) editing: Option<(Field, InputPanel)>,
-    /// *Test connection*, until its answer comes.
-    asking: Asking,
-    /// *Test connection*'s answer, while the page is open.
-    tested: Option<Result<(), SyncError>>,
     /// The login row: each field opens its panel.
     username_field: TextField,
     password_field: TextField,
-    pub(super) test: Button,
 }
 
 impl SyncServerPage {
     pub(in crate::screens::settings) fn new(screen: Rect, env: Env) -> Self {
-        let asking = Asking::new(&env, Ask::Check);
+        let draft = env.store.sync_profile_state();
+        let revision = draft.revision;
         Self {
             env,
+            draft,
+            revision,
+            password: None,
+            pending: None,
             screen,
             editing: None,
-            asking,
-            tested: None,
             username_field: TextField::new("Username"),
             password_field: TextField::new("Password"),
-            test: Button::new("Test connection", ButtonKind::Secondary),
         }
     }
 
     /// The login fields side by side: the saved username, and dots for a
     /// saved password (only its MD5 is kept, so there is nothing to show).
     fn show_login(&mut self, rect: Rect, t: &Theme) {
-        let sync = self.env.store.settings().progress_sync;
+        let sync = &self.draft;
         let (left, right) = halves(rect, t);
         if self.username_field.value() != sync.username {
             self.username_field.edit(&TextInput::Clear);
-            self.username_field.edit(&TextInput::Insert(sync.username));
+            self.username_field.edit(&TextInput::Insert(sync.username.clone()));
         }
-        self.password_field.placeholder = if sync.key.is_empty() { "Password" } else { "••••••••" };
+        self.password_field.placeholder = if self.password.is_some() {
+            "Entered"
+        } else if !sync.has_password {
+            "Password"
+        } else {
+            "Saved"
+        };
         self.username_field.place(left);
         self.password_field.place(right);
     }
@@ -99,13 +106,16 @@ impl SyncServerPage {
     /// Opens `field`'s panel with its saved value; the password's starts empty.
     fn edit(&mut self, field: Field, t: &Theme) {
         let s = self.env.store.settings();
-        let sync = &s.progress_sync;
+        let sync = &self.draft;
         let (heading, placeholder, value, limit) = match field {
             Field::Address => ("Server address", "https://…", sync.address.clone(), 512),
             Field::Username => ("Username", "Username", sync.username.clone(), 256),
             Field::Password => ("Password", "Password", String::new(), 256),
         };
         let mut panel = InputPanel::new(t, self.screen, &s.keyboard_layouts, heading, placeholder);
+        if field == Field::Password {
+            panel = panel.sensitive();
+        }
         panel.open(t, &value, limit);
         self.editing = Some((field, panel));
     }
@@ -119,26 +129,50 @@ impl SyncServerPage {
     fn save_field(&mut self, cx: &mut EventCx) {
         let Some((field, panel)) = &self.editing else { return };
         let (field, typed) = (*field, panel.field.value().to_owned());
-        let store = &self.env.store;
-        let saved = match field {
+        match field {
             Field::Address => match parse_address(&typed) {
-                Ok(address) => save(store, cx, "the sync address", |s| s.progress_sync.address = address),
+                Ok(address) => self.draft.address = address,
                 Err(why) => return cx.toast(why, None),
             },
             Field::Username => {
                 let username = typed.trim().to_owned();
-                save(store, cx, "the sync username", |s| s.progress_sync.username = username)
+                if username.chars().any(char::is_control) {
+                    return cx.toast("Invalid username", None);
+                }
+                self.draft.username = username;
             }
             Field::Password if typed.is_empty() => return cx.toast("Enter a password", None),
-            Field::Password => {
-                let key = password_key(&typed);
-                save(store, cx, "the sync password", |s| s.progress_sync.key = key)
-            }
-        };
-        if saved {
-            self.tested = None;
-            self.close();
+            Field::Password => self.password = Some(typed),
         }
+        self.close();
+    }
+
+    fn save_profile(&mut self, cx: &mut EventCx) {
+        if self.pending.is_some() {
+            return;
+        }
+        let edit = SyncProfileEdit {
+            preset: self.draft.preset,
+            address: self.draft.address.clone(),
+            username: self.draft.username.clone(),
+            password: self.password.clone().map_or(KeyChange::Keep, KeyChange::Replace),
+        };
+        let store = self.env.store.clone();
+        let revision = self.revision;
+        let waker = self.env.waker.clone();
+        let (tx, rx) = mpsc::channel();
+        if std::thread::Builder::new()
+            .name("sync-profile-preferences".into())
+            .spawn(move || {
+                let result = store.save_sync_profile(revision, edit).map_err(|error| error.to_string());
+                let _ = tx.send(result);
+                waker.wake();
+            })
+            .is_err()
+        {
+            return cx.toast("Couldn't start saving the profile", None);
+        }
+        self.pending = Some(rx);
     }
 
     fn apply_input(&mut self, input: &TextInput, cx: &mut EventCx) {
@@ -148,18 +182,6 @@ impl SyncServerPage {
             panel.field.edit(input);
         }
     }
-
-    /// The login is complete and no test is on its way.
-    fn can_test(&self) -> bool {
-        transport_available(&self.env.store)
-            && self.env.store.settings().progress_sync.has_login()
-            && self.asking.id.is_none()
-    }
-
-    #[cfg(test)]
-    pub(in crate::screens::settings) fn set_tested(&mut self, result: Result<(), SyncError>) {
-        self.tested = Some(result);
-    }
 }
 
 impl Page for SyncServerPage {
@@ -168,8 +190,7 @@ impl Page for SyncServerPage {
     }
 
     fn sections(&self) -> Vec<Section> {
-        let s = self.env.store.settings();
-        let sync = &s.progress_sync;
+        let sync = &self.draft;
         let preset = index(&PRESETS, &sync.preset);
         let mut preset_row = Row::choice("preset", "Server", PRESET_NAMES.to_vec(), Some(preset))
             .search("Sync server")
@@ -190,22 +211,23 @@ impl Page for SyncServerPage {
                 rows.push(Row::text("http_warning", HTTP_WARNING));
             }
         }
+        if sync.address_needs_recovery {
+            rows.push(Row::text("recovery", "Saved address needs recovery. Enter the server and a new password; the original profile is kept until Save."));
+        }
         rows.push(Row::custom("login", "Username and password").keywords(&["login", "account", "user name"]));
-        let note = if !transport_available(&self.env.store) {
-            UNAVAILABLE_REASON.to_owned()
-        } else {
-            match (self.asking.id, &self.tested) {
-                (Some(_), _) => "Testing the connection…".to_owned(),
-                (None, Some(Ok(()))) => "Connected: the address and login work.".to_owned(),
-                (None, Some(Err(SyncError::Network(_)))) => "Couldn't reach the server.".to_owned(),
-                (None, Some(Err(e))) => format!("{e}."),
-                (None, None) => "Checks the address and login without syncing.".to_owned(),
-            }
-        };
-        rows.push(Row::custom("test", "Test connection").keywords(&["check", "login"]).note(note));
-        // Two sections, so the login and the test start the second column
+        rows.push(
+            Row::button(
+                "save_profile",
+                if self.pending.is_some() { "Saving profile…" } else { "Save" },
+                ButtonKind::Primary,
+            )
+            .enabled(self.pending.is_none()),
+        );
+        rows.push(Row::text("profile_note", "Save stores the complete profile without testing or syncing. A changed server or account requires a new password."));
+        rows.push(Row::text("transport_note", UNAVAILABLE_REASON));
+        // Two sections, so the login and Save start the second column
         // on a screen held sideways.
-        let login = rows.split_off(rows.len() - 2);
+        let login = rows.split_off(rows.len() - 4);
         vec![Section::new(rows), Section::new(login)]
     }
 
@@ -218,18 +240,13 @@ impl Page for SyncServerPage {
             self.show_login(rect, cx.theme);
             self.username_field.draw(cx);
             self.password_field.draw(cx);
-            return;
         }
-        self.test.enabled = self.can_test();
-        self.test.place(rect, cx.theme);
-        self.test.draw(cx);
-    }
-
-    fn custom_pressed(&self) -> u32 {
-        u32::from(self.test.is_pressed())
     }
 
     fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
+        if self.pending.is_some() {
+            return Action::None;
+        }
         if id == "login" {
             self.show_login(rect, cx.theme);
             if self.username_field.on_gesture(g) {
@@ -237,25 +254,19 @@ impl Page for SyncServerPage {
             } else if self.password_field.on_gesture(g) {
                 self.edit(Field::Password, cx.theme);
             }
-            return Action::None;
-        }
-        self.test.place(rect, cx.theme);
-        self.test.enabled = self.can_test();
-        if self.test.on_gesture(g) {
-            self.tested = None;
-            self.asking.ask(&self.env, cx);
         }
         Action::None
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        if self.pending.is_some() {
+            return Action::None;
+        }
         match (id, event) {
-            // Only the kind of server changes: the login stays for switching back.
-            ("preset", RowEvent::Choose(i)) => {
-                if save(&self.env.store, cx, "the sync server", |s| s.progress_sync.preset = PRESETS[i]) {
-                    self.tested = None;
-                }
+            ("preset", RowEvent::Choose(i)) if i < PRESETS.len() && self.pending.is_none() => {
+                self.draft.preset = PRESETS[i];
             }
+            ("save_profile", RowEvent::Tap) => self.save_profile(cx),
             ("address", RowEvent::Tap) => self.edit(Field::Address, cx.theme),
             _ => {}
         }
@@ -273,6 +284,9 @@ impl Page for SyncServerPage {
     }
 
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
+        if self.pending.is_some() {
+            return Action::None;
+        }
         let Some((_, panel)) = &mut self.editing else { return Action::None };
         match panel.on_gesture(g, cx.theme) {
             Some(PanelEvent::Input(input)) => self.apply_input(&input, cx),
@@ -292,24 +306,45 @@ impl Page for SyncServerPage {
         true
     }
 
-    /// Takes the answer to the test sent, and no one else's.
+    /// Takes the acknowledged profile transaction.
     fn on_background(&mut self, cx: &mut EventCx) {
-        let Some(result) = self.asking.answer(&self.env) else { return };
-        match &result {
-            Ok(()) => cx.toast("Connected", None),
-            Err(e) => cx.toast(e.to_string(), None),
+        if let Some(pending) = &self.pending {
+            let answer = match pending.try_recv() {
+                Ok(answer) => answer,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => Err("Profile writer stopped before acknowledgement".into()),
+            };
+            self.pending = None;
+            match answer {
+                Ok(revision) if revision == self.env.store.settings_saves() => {
+                    self.draft = self.env.store.sync_profile_state();
+                    self.revision = self.draft.revision;
+                    self.password = None;
+                    cx.toast("Profile saved. Stored, not verified.", None);
+                }
+                Ok(_) => cx.toast("Profile changed again. Reopen the editor before saving.", None),
+                Err(error) => cx.toast(error, None),
+            }
+            cx.redraw();
         }
-        self.tested = Some(result);
-        cx.redraw();
     }
 
     fn busy(&self) -> bool {
-        self.asking.id.is_some()
+        self.pending.is_some()
     }
 
     /// As on the Progress sync page: an answer arriving during a rebuild
     /// would go unshown.
+    fn can_leave(&self) -> bool {
+        self.pending.is_none()
+    }
+
+    fn on_sleep(&mut self) {
+        self.close();
+        self.password = None;
+    }
+
     fn can_auto_turn(&self) -> bool {
-        self.asking.id.is_none()
+        self.pending.is_none() && self.editing.is_none()
     }
 }

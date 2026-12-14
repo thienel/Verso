@@ -391,13 +391,14 @@ mod tests {
         let s1 = text.find("== 1. Verso version and settings ==").expect("section 1");
         let s2 = text.find("== 2. Update state ==").expect("section 2");
         let s3 = text.find("== 3. Crash reports ==").expect("section 3");
-        let s4 = text.find("== 4. Logs (up to 1000 lines, book names redacted) ==").expect("section 4");
+        let s4 =
+            text.find("== 4. Logs (up to 1000 lines, safe diagnostic events; raw text omitted) ==").expect("section 4");
         let s5 = text.find("== 5. Hardware diagnostics ==").expect("section 5");
         assert!(sessions < s1 && s1 < s2 && s2 < s3 && s3 < s4 && s4 < s5, "sections out of order");
 
         // The summary has the sessions' key lines and nothing else.
         let summary: Vec<_> = text[sessions..s1].lines().filter(|l| !l.is_empty()).skip(1).collect();
-        assert_eq!(summary.len(), 3, "{summary:?}");
+        assert_eq!(summary.len(), 4, "{summary:?}");
         for (line, part) in summary.iter().zip(["launched from library", "frame check", "Verso ended: bye"]) {
             assert!(line.contains(part), "{line}");
         }
@@ -426,33 +427,26 @@ mod tests {
 
         // 3. Update state present.
         assert!(text.contains("Previous version (available to go back): 0.0.9"));
-        assert!(text.contains("\"reason\":\"exit\""));
+        assert!(text.contains("rollback: exit"));
         assert!(!text.contains("Private Book.epub"), "book in rollback.json leaked");
-        assert!(text.contains("\"opening <book 2>"), "a folder's path ended past its own log line:\n{text}");
+        assert!(!text.contains("opening /mnt/us/"), "raw rollback/log paths are omitted");
 
         // 4. Crash report listed and included.
         assert!(text.contains("--- Newest crash report: crash-"));
-        assert!(text.contains("Ended: crash (SIGSEGV, code 139)"));
-        assert!(text.contains("session frontlight: flIntensity=yes, currentAmberLevel=yes"));
+        assert!(text.contains("crash: recorded"));
+        assert!(!text.contains("session frontlight:"));
 
         // 5. Book names redacted consistently; same book keeps same number.
         assert!(!text.contains("The Hobbit.epub"), "book name leaked");
         assert!(!text.contains("Война и мир.epub"), "Cyrillic book name leaked");
         assert!(!text.contains("A.epub") && !text.contains("B.epub"), "moved book names leaked");
         assert!(!text.contains("Gwynne"), "comma/paren/cache book name leaked:\n{text}");
-        assert!(text.contains("deleted <book 1>"));
-        assert!(text.contains("open book removed: Some(\"<book 1>\")"));
-        assert!(text.contains("deleting <book 2>: Permission denied"));
-        assert!(text.contains("moved <book 3> to <book 4>"));
-        assert!(text.contains("opened <book 5>: parse 186 ms"));
-        assert!(text.contains("File <cache> is not found"));
-        assert!(!text.contains("The Secret Title") && !text.contains("Jane Doe"), "metadata log leaked:\n{text}");
-        assert!(text.contains("book <redacted>, language \"EN-US\""));
-        assert!(text.contains("library folders changed: [<redacted>]"));
-
-        let shown: String = redacted.iter().map(|(_, shown)| format!("{shown}\n")).collect();
-        let start = text[s4..].find("opened <book 6>").map(|i| s4 + i).expect("first line of the table");
-        assert!(text[start..].starts_with(&shown), "expected:\n{shown}\ngot:\n{}", &text[start..s5]);
+        assert!(text.contains("[Raw log and historical report text omitted for credential privacy.]"));
+        for (raw, _) in &redacted {
+            assert!(!text.contains(raw), "unstructured raw log line must not be exported");
+        }
+        assert!(!text.contains("The Secret Title") && !text.contains("Jane Doe"));
+        assert!(!text.contains("Ref in X.epub"));
 
         // 6. Diagnostics output included.
         assert!(text.contains("Fake hardware ok"));
@@ -470,7 +464,7 @@ mod tests {
             .unwrap();
         assert!(rep.status.success());
         let text = fs::read_to_string(&out_file).unwrap();
-        assert!(text.contains("Ended: old") && !text.contains("'s Guide"), "old crash report:\n{text}");
+        assert!(!text.contains("Ended: old") && !text.contains("'s Guide"), "old raw crash text is omitted:\n{text}");
 
         // 7. Original log on device still has real book names.
         let raw_log = fs::read_to_string(app.join("verso-redesign.log")).unwrap();
@@ -500,9 +494,58 @@ mod tests {
             .unwrap();
         assert!(result.status.success());
         let report = fs::read_to_string(output).unwrap();
-        assert!(report.contains("<redacted><redacted><redacted><redacted>"));
+        assert!(report.contains("Raw log and historical report text omitted"));
         assert!(!report.contains("aaaa"));
         assert!(!report.contains("QX") && !report.contains("JZ"));
+    }
+
+    #[test]
+    fn report_projects_no_unknown_escaped_or_historical_credentials() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let app = root.join(verso_update::identity::PREFIX);
+        let data = app.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let collector = write_fake_collector(root);
+        let fixtures = [
+            r#"{"deepl\u005fapi_key":"escaped-canary","future":{"token":"future-canary"},"page_flash":6}"#,
+            r#"{"deepl_api_key":"a","progress_sync":{"username":"}秘密\\\"unicode-canary","key":"KZ"},"future_secret":"unknown-canary"}"#,
+            r#"{"progress_sync":{"key":"\u79d8\u5bc6","on":"malformed-canary"},"tap_zones":{"secret":"nested-canary"}}"#,
+            r#"{"future":"malformed-canary","deepl_api_key":"unterminated"#,
+        ];
+        for fixture in fixtures {
+            fs::write(data.join("settings.json"), fixture).unwrap();
+            fs::write(app.join("verso-redesign.log"), "former-canary\nAuthorization: DeepL-Auth-Key old-canary\n{\"key\":\"escaped-canary\"}\n秘密 unicode-canary\n").unwrap();
+            let output = root.join("report-safe.txt");
+            let result = Command::new("sh")
+                .arg(script_path())
+                .args(["report", "--output", output.to_str().unwrap()])
+                .env("VERSO_STORAGE_ROOT", root)
+                .env("VERSO_DATA", &data)
+                .env("VERSO_COLLECTOR", &collector)
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+            let report = fs::read_to_string(output).unwrap();
+            for canary in [
+                "escaped-canary",
+                "future-canary",
+                "unicode-canary",
+                "unknown-canary",
+                "malformed-canary",
+                "nested-canary",
+                "former-canary",
+                "old-canary",
+                "秘密",
+                "KZ",
+                "unterminated",
+            ] {
+                assert!(!report.contains(canary), "credential canary escaped safe projection");
+            }
+            assert!(report.contains("Raw log and historical report text omitted"));
+            assert!(report.contains("Fake hardware ok"));
+            assert_eq!(fs::read_to_string(data.join("settings.json")).unwrap(), fixture);
+        }
     }
 
     #[test]
@@ -547,7 +590,7 @@ mod tests {
         // Verify newest file contains crash #7.
         let body = fs::read_to_string(app.join("reports").join(&newest)).unwrap();
         assert!(body.contains("Ended: crash #7"), "newest crash body:\n{body}");
-        assert!(body.contains("version: 0.1.0 (deadbee)"));
+        assert!(body.contains("Raw log and historical report text omitted"));
 
         // Verify seen marker logic directly on a data dir whose device root has reports.
         let dev_reports = data.join("device/verso-redesign/reports");

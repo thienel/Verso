@@ -173,7 +173,7 @@ fn request_diagnostics_redact_queries_passages_and_keys() {
             source: None,
             target: "de".into(),
             provider: Provider::DeepL,
-            api_key: Some("private credential".into()),
+            api_key: crate::store::credentials::TranslationAccess::synthetic(Some("private credential")),
         },
     ];
     for request in requests {
@@ -324,7 +324,11 @@ fn settings_reconciliation_preserves_dictionary_visit_and_translation_target() {
         dictionary_at_bottom: !lookup.fixed,
         ..Default::default()
     };
-    lookup.settings_changed(&settings, &t);
+    lookup.settings_changed(
+        &settings,
+        crate::store::credentials::TranslationAccess::synthetic(Some("synthetic-disposable:fx")),
+        &t,
+    );
     assert_eq!((lookup.query.clone(), lookup.selected.clone(), lookup.pager.page, lookup.content_origin()), identity);
     assert_eq!(lookup.tabs.languages().target, Some("de"));
     assert_eq!(lookup.tabs.languages().provider, crate::store::TranslateProvider::DeepL);

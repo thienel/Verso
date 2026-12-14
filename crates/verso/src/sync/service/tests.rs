@@ -3,6 +3,8 @@ use crate::document::Position;
 use crate::sync::{Direction, Preset};
 use std::path::Path;
 
+type AfterRequest = dyn Fn(&str) + Send;
+
 /// A server in memory: one record per key, and every request it saw.
 #[derive(Default)]
 pub(crate) struct Fake {
@@ -15,13 +17,17 @@ pub(crate) struct Fake {
     clock: Mutex<u64>,
     /// The request timeout each server was built with.
     bounds: Mutex<Vec<Option<Duration>>>,
+    after_request: Mutex<Option<Box<AfterRequest>>>,
 }
 impl Fake {
     pub(crate) fn requests(&self) -> Vec<String> {
         lock(&self.requests).clone()
     }
     fn answer(&self, what: String) -> Result<(), SyncError> {
-        lock(&self.requests).push(what);
+        lock(&self.requests).push(what.clone());
+        if let Some(callback) = lock(&self.after_request).as_ref() {
+            callback(&what);
+        }
         lock(&self.error).clone().map_or(Ok(()), Err)
     }
 }
@@ -109,7 +115,8 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     let opened = Arc::new(Mutex::new(None));
     let (server, settings, read, library) = (fake.clone(), config.clone(), stored.clone(), opened.clone());
     let hooks = Hooks {
-        config: Box::new(move || lock(&settings).clone()),
+        config: Arc::new(move || lock(&settings).clone()),
+        credentials: None,
         server: Box::new(move |_, device_id, bound| {
             lock(&server.bounds).push(bound);
             Box::new(Handle(server.clone(), device_id.into()))
@@ -1019,4 +1026,68 @@ fn production_transport_gate_preserves_imported_preferences_and_rejects_every_tr
     assert_eq!(store.settings().progress_sync, original);
     assert!(!State::path(&store.root()).exists(), "no pending/backfill record may be rewritten");
     assert!(!wifi.held());
+}
+
+#[test]
+fn profile_change_between_pull_and_push_keeps_pending_and_rejects_stale_authentication() {
+    let t = setup(Some(Direction::Automatic));
+    let settings = t.config.clone();
+    *lock(&t.fake.after_request) = Some(Box::new(move |what| {
+        if what.starts_with("GET") {
+            lock(&settings).username = "new-account".into();
+        }
+    }));
+    t.push("/page");
+    assert_eq!(t.fake.requests(), ["GET a.epub"]);
+    assert!(t.state().pending.contains_key("a"), "no old-account push or discard after replacement");
+    assert!(t.service.status().last.is_none(), "old result does not overwrite new profile status");
+    *lock(&t.fake.after_request) = None;
+    let settings = t.config.clone();
+    *lock(&t.fake.after_request) = Some(Box::new(move |what| {
+        if what == "check" {
+            lock(&settings).key = "replacement".into();
+        }
+    }));
+    *lock(&t.fake.error) = Some(SyncError::Unauthorized);
+    let id = t.service.ask(Asker::Settings, Ask::Check);
+    t.service.wait_idle();
+    assert!(matches!(t.service.answer(id), Some(Err(SyncError::Network(_)))));
+    assert!(t.service.status().stopped.is_none(), "old 401 cannot authenticate-stop the replacement");
+}
+#[test]
+fn buffered_and_queued_sync_actions_keep_their_original_profile() {
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let blocked = gate.clone();
+    let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let entry = entered.clone();
+    let t = setup_with(
+        Some(Direction::Manual),
+        Box::new(move |_, _, _| {
+            entry.store(true, std::sync::atomic::Ordering::Release);
+            let released = lock(&blocked.0);
+            let (released, _) = blocked.1.wait_timeout_while(released, Duration::from_secs(5), |v| !*v).unwrap();
+            assert!(*released);
+            Ok(None)
+        }),
+    );
+    let first = t.service.ask(Asker::Settings, Ask::Check);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !entered.load(std::sync::atomic::Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let second = t.service.ask(Asker::Drawer, Ask::Check);
+    lock(&t.config).address = "https://new-account.invalid".into();
+    *lock(&gate.0) = true;
+    gate.1.notify_all();
+    t.service.wait_idle();
+    assert!(t.fake.requests().is_empty(), "neither old action borrows new account credentials");
+    for id in [first, second] {
+        assert!(matches!(t.service.answer(id), Some(Err(SyncError::Network(_)))));
+    }
+    *lock(&t.fake.after_request) = None;
+    let id = t.service.ask(Asker::Settings, Ask::Check);
+    t.service.wait_idle();
+    lock(&t.config).username = "new-reader".into();
+    assert!(matches!(t.service.answer(id), Some(Err(SyncError::Network(_)))), "buffered success is stale");
 }

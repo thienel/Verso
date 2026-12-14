@@ -43,14 +43,15 @@ impl Reader {
         let language = self.book_language();
         let book = Edition::for_language(&language);
         let wikipedia = chosen.and_then(Edition::for_language).or(book);
+        let credentials = self.store.translation_access();
         Languages {
             wikipedia: wikipedia.unwrap_or(Edition::ENGLISH),
             book,
             source: None,
             target: settings.translate_language.as_deref().and_then(translate::language),
             written: translate::language(&language),
-            provider: settings.translate_provider,
-            deepl_api_key: settings.deepl_api_key.clone(),
+            provider: credentials.provider(),
+            deepl_api_key: credentials,
         }
     }
     fn lookup_obstacles(&self, t: &Theme) -> Vec<Rect> {

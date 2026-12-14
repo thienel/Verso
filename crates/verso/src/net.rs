@@ -283,33 +283,37 @@ impl Client {
         form: &[(&str, &str)],
         limit: u64,
     ) -> Result<Vec<u8>, FetchError> {
-        let mut request = self.configure(self.agent.post(url), true);
+        let mut request = self
+            .configure(self.agent.post(url), true)
+            .config()
+            .max_redirects(if headers.is_empty() { MAX_REDIRECTS } else { 0 })
+            .build();
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        read(request.send_form(form.iter().copied()), limit)
+        read(request.send_form(form.iter().copied()), limit).map_err(private_error)
     }
 
     /// GETs `url` with extra request headers and returns the answer
     /// whatever its status. Bodies longer than `limit` are refused.
     pub fn get_answer(&self, url: &str, headers: &[(&str, &str)], limit: u64) -> Result<Answer, FetchError> {
         let response = call_get_with_retry(|| {
-            let mut request = self.configure(self.agent.get(url), false);
+            let mut request = self.configure(self.agent.get(url), false).config().max_redirects(0).build();
             for (name, value) in headers {
                 request = request.header(*name, *value);
             }
             request.call()
         });
-        answer(response, limit)
+        answer(response, limit).map_err(private_error)
     }
 
     /// PUTs `json` to `url`, otherwise like `get_answer`.
     pub fn put_json(&self, url: &str, headers: &[(&str, &str)], json: &[u8], limit: u64) -> Result<Answer, FetchError> {
-        let mut request = self.configure(self.agent.put(url), false);
+        let mut request = self.configure(self.agent.put(url), false).config().max_redirects(0).build();
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        answer(request.header("Content-Type", "application/json").send(json), limit)
+        answer(request.header("Content-Type", "application/json").send(json), limit).map_err(private_error)
     }
 }
 
@@ -872,5 +876,51 @@ pub(crate) mod tests {
         let (base, seen) = spawn(1);
         assert!(client(2000).post_form(&format!("{base}/post"), &[("a", "1")], 100).is_err());
         assert_eq!(seen.load(Ordering::SeqCst), 1, "POST is not retried");
+    }
+}
+
+/// Credential-bearing failures never project URLs, header values or response
+/// text from the transport. Keep actionable categories/statuses.
+fn private_error(error: FetchError) -> FetchError {
+    match error {
+        FetchError::Tls(_) => FetchError::Tls("secure connection failed".into()),
+        FetchError::Insecure(_) => FetchError::Insecure("HTTPS required".into()),
+        FetchError::Unreachable(_) => FetchError::Unreachable("connection failed".into()),
+        FetchError::Other(_) => FetchError::Other("request failed".into()),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::tests::{Reply, Server};
+    use super::*;
+    #[test]
+    fn credential_requests_never_follow_redirects_but_public_downloads_do() {
+        let target = Server::start(vec![("/target", Reply::Ok(b"safe".to_vec()))]);
+        let url = format!("{}/target", target.base);
+        let redirect = Server::answering(move |_| Reply::Redirect(url.clone()));
+        let client = Client::new(Duration::from_secs(1), Duration::from_secs(2), false);
+        let headers = [("x-auth-user", "synthetic-reader"), ("x-auth-key", "synthetic-secret")];
+        assert_eq!(client.get_answer(&redirect.base, &headers, 1024).unwrap().status, 302);
+        assert_eq!(client.put_json(&redirect.base, &headers, br#"{"private":"payload"}"#, 1024).unwrap().status, 302);
+        let _ = client.post_form_headers(
+            &redirect.base,
+            &[("Authorization", "DeepL-Auth-Key synthetic")],
+            &[("text", "private")],
+            1024,
+        );
+        assert!(target.requests.lock().unwrap().is_empty(), "redirect target receives no request or credential");
+        assert_eq!(client.get(&redirect.base, 1024).unwrap(), b"safe");
+        assert_eq!(target.requests.lock().unwrap().len(), 1);
+    }
+    #[test]
+    fn credential_transport_errors_never_project_endpoint_or_secret_text() {
+        let client = Client::new(Duration::from_secs(1), Duration::from_secs(2), true);
+        let error = client
+            .get_answer("http://synthetic-private.invalid/key-canary", &[("x-auth-key", "key-canary")], 100)
+            .unwrap_err();
+        assert!(matches!(error, FetchError::Insecure(_)));
+        assert!(!error.to_string().contains("canary") && !error.to_string().contains("invalid"));
     }
 }
