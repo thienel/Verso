@@ -68,9 +68,11 @@ asleep.
   - the library launcher: `/mnt/us/documents/Verso.sh`
 - **First launch:** a short setup walks you through Welcome, Library folders,
   tap zones, page layout, KOReader import (when KOReader is installed) and
-  gestures. Folders that hold books are found and ticked for you. Every choice
+  Ready. Folders that hold books are found and ticked for you. Every choice
   is saved right away, and you can skip any step. To go through setup again,
-  use **Settings → Help → Run setup again**.
+  use **Settings → System & support → Run setup again**. If completion cannot
+  be saved, setup stays open with **Retry**. Restarting incomplete setup returns
+  to Welcome with saved choices intact; running it again keeps books and reading data.
 - **Uninstall:** if you want to keep your progress, highlights, notes and
   exports, first copy `verso/data/` (`/mnt/us/verso/data/`) somewhere safe.
   Then, over USB, delete `verso`, `extensions/verso`, `documents/Verso.sh` and
@@ -686,7 +688,7 @@ books reopen instantly.
   current font's page and stays open when you choose a font. Tap the exposed
   reading page to return to Text; tap outside Text again to return to reading.
   Expanded font pagination and its keyboard dismiss one level at a time.
-  Text, Format and Page layout are accessed from the Reader; setup retains its text editor.
+  Text, Format and Page layout are accessed from the Reader; setup shares the Bar content and Progress line controls and saves each change immediately.
   - **Text tab:**
     - **Font:** the bundled **Literata** (default), the Kindle's reading fonts,
       font packs from [Downloads](#downloads), and `.ttf` or `.otf` files you

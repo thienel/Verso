@@ -2,7 +2,15 @@
 //! text never requests a live engine preview or becomes a saved reading position.
 use super::*;
 
-pub(super) fn draw_preview(cx: &mut DrawCx, r: Rect, l: &PageLayout, data: &BarData, margin: Option<usize>, rtl: bool) {
+pub(super) fn draw_preview(
+    cx: &mut DrawCx,
+    r: Rect,
+    l: &PageLayout,
+    data: &BarData,
+    margin: Option<usize>,
+    rtl: bool,
+    reading: bool,
+) {
     let t = cx.theme;
     let font = if r.w > r.h { if r.w > t.px(180.) { 7. } else { 6.5 } } else { 6. };
     let line_h = t.px(font + 2.);
@@ -15,37 +23,44 @@ pub(super) fn draw_preview(cx: &mut DrawCx, r: Rect, l: &PageLayout, data: &BarD
     let text = Rect::new(r.x, r.y + t.px(6.) + top_h, r.w, r.h - t.px(12.) - top_h - bottom_h);
     cx.canvas.fill_rect(r, PAPER);
     let side = if margin.is_some() { t.px(20.) } else { (r.w as f32 * 0.11).round() as i32 };
-    for area in [Rect::new(text.x, text.y, side, text.h), Rect::new(text.right() - side, text.y, side, text.h)] {
-        cx.canvas.fill_rect(area, if margin == Some(2) { 0xee } else { 0xf7 });
-    }
-    if matches!(margin, Some(0 | 1)) {
-        let h = t.px(12.);
-        cx.canvas
-            .fill_rect(Rect::new(text.x, if margin == Some(0) { text.y } else { text.bottom() - h }, text.w, h), ROW);
-    }
-    let inset = side + if margin.is_some() { t.px(4.) } else { 0 };
-    let fractions: [&[f32]; 5] = [
-        &[0.86, 1., 1., 1., 0.76],
-        &[0.86, 1., 1., 1., 1., 0.64],
-        &[0.86, 1., 1., 1., 0.7],
-        &[0.86, 1., 1., 1., 1., 0.58],
-        &[0.86, 1., 1., 0.8],
-    ];
-    let mut y = text.y + t.px(6.);
-    for paragraph in fractions {
-        for (i, f) in paragraph.iter().enumerate() {
-            if y + t.px(2.) > text.bottom() {
-                break;
-            }
-            let w = text.w - 2 * inset;
-            let indent = if i == 0 { w / 10 } else { 0 };
-            cx.canvas.fill_rect(
-                Rect::new(text.x + inset + indent, y, ((w - indent) as f32 * f).round() as i32, t.px(2.)),
-                0x55,
-            );
-            y += t.px(6.);
+    if reading {
+        let prose = Rect::new(r.x + t.px(24.), text.y, r.w - t.px(48.), text.h);
+        cx.paragraph("Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.", t.text(TypeRole::Body).family(crate::gfx::Family::Serif).size(t.px_f32(12.)).leading(1.5), prose, HAlign::Left);
+    } else {
+        for area in [Rect::new(text.x, text.y, side, text.h), Rect::new(text.right() - side, text.y, side, text.h)] {
+            cx.canvas.fill_rect(area, if margin == Some(2) { 0xee } else { 0xf7 });
         }
-        y += t.px(4.);
+        if matches!(margin, Some(0 | 1)) {
+            let h = t.px(12.);
+            cx.canvas.fill_rect(
+                Rect::new(text.x, if margin == Some(0) { text.y } else { text.bottom() - h }, text.w, h),
+                ROW,
+            );
+        }
+        let inset = side + if margin.is_some() { t.px(4.) } else { 0 };
+        let fractions: [&[f32]; 5] = [
+            &[0.86, 1., 1., 1., 0.76],
+            &[0.86, 1., 1., 1., 1., 0.64],
+            &[0.86, 1., 1., 1., 0.7],
+            &[0.86, 1., 1., 1., 1., 0.58],
+            &[0.86, 1., 1., 0.8],
+        ];
+        let mut y = text.y + t.px(6.);
+        for paragraph in fractions {
+            for (i, f) in paragraph.iter().enumerate() {
+                if y + t.px(2.) > text.bottom() {
+                    break;
+                }
+                let w = text.w - 2 * inset;
+                let indent = if i == 0 { w / 10 } else { 0 };
+                cx.canvas.fill_rect(
+                    Rect::new(text.x + inset + indent, y, ((w - indent) as f32 * f).round() as i32, t.px(2.)),
+                    0x55,
+                );
+                y += t.px(6.);
+            }
+            y += t.px(4.);
+        }
     }
     for (bar, y) in [(&l.top, r.y + t.px(6.)), (&l.bottom, r.bottom() - t.px(6.) - line_h)] {
         if bar.on {

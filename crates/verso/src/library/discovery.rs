@@ -50,6 +50,8 @@ pub struct Folder {
     pub path: PathBuf,
     /// Supported books below it, at most [`COUNT_CAP`].
     pub books: usize,
+    /// The selected root could be opened by the discovery worker.
+    pub available: bool,
     /// KOReader's home folder.
     pub koreader_home: bool,
     /// Found by the walk rather than listed anyway: it starts ticked on a
@@ -175,7 +177,8 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
     let mut list = |listed: &mut Vec<PathBuf>, path: PathBuf, books: usize, discovered: bool| {
         let koreader_home = home.as_ref() == Some(&path);
         listed.push(path.clone());
-        send(Folder { path, books, koreader_home, discovered });
+        let available = std::fs::read_dir(&path).is_ok();
+        send(Folder { path, books, available, koreader_home, discovered });
     };
     let inside = |listed: &[PathBuf], path: &Path| listed.iter().any(|l| path.starts_with(l));
     for path in &sources.fixed {
@@ -212,6 +215,7 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
 pub struct Discovery {
     folders: Receiver<Folder>,
     loose: Arc<AtomicUsize>,
+    unavailable: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -222,9 +226,15 @@ impl Discovery {
         let flag = cancel.clone();
         let loose = Arc::new(AtomicUsize::new(0));
         let loose_found = loose.clone();
+        let unavailable = Arc::new(AtomicBool::new(false));
+        let unavailable_found = unavailable.clone();
         let thread = std::thread::Builder::new()
             .name("verso-discovery".into())
             .spawn(move || {
+                unavailable_found.store(
+                    sources.fixed.is_empty() && sources.root.as_ref().is_some_and(|p| std::fs::read_dir(p).is_err()),
+                    Ordering::Relaxed,
+                );
                 let started = std::time::Instant::now();
                 let cancelled = || flag.load(Ordering::Relaxed);
                 discover(&sources, &cancelled, |folder| {
@@ -240,12 +250,20 @@ impl Discovery {
             })
             .map_err(|e| log::error!("starting folder discovery: {e}"))
             .ok();
-        Self { folders, loose, cancel, thread }
+        if thread.is_none() {
+            unavailable.store(true, Ordering::Relaxed);
+        }
+        Self { folders, loose, unavailable, cancel, thread }
     }
     /// Books loose in the storage root, once [`finished`](Self::finished).
     pub fn loose(&self) -> usize {
         self.loose.load(Ordering::Relaxed)
     }
+    /// Storage could not be opened, or the discovery worker could not start.
+    pub fn unavailable(&self) -> bool {
+        self.unavailable.load(Ordering::Relaxed)
+    }
+
     /// Folders found since the last call.
     pub fn take(&self) -> Vec<Folder> {
         self.folders.try_iter().collect()

@@ -4,9 +4,8 @@
 //! the layout; the reader applies it when the screen closes, so the book is
 //! laid out at most once per visit.
 //!
-//! First-time setup shows the same editor [embedded](LayoutView::embedded)
-//! in its own page: no top bar, only the bar rows (margins need the real
-//! page; Reader Menu → Layout has them), with [sample values](sample_data).
+//! Settings retains this editor. Setup embeds the shared frozen controls in
+//! `page_layout`; sample values here also serve those previews.
 use super::bars::{self, BarStyle};
 use crate::clock::LocalTime;
 use crate::document::{Alignment, PageMap, PageMapEntry, Position, TocEntry, Typography};
@@ -176,6 +175,7 @@ impl LayoutView {
 
     /// The editor inside `frame` (already clear of the screen's margins),
     /// with no top bar and only the bar rows: setup's Your page.
+    #[cfg(test)]
     pub fn embedded(t: &Theme, screen: Rect, frame: Rect, layout: &PageLayout, typography: &Typography) -> Self {
         Self::build(t, screen, frame, None, layout, typography, false)
     }

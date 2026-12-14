@@ -32,6 +32,8 @@ use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row};
 /// The status line under the rows: up to three lines of small text
 /// ([`no_books_text`] and [`loose_text`] are the longest).
 pub const STATUS_MM: f32 = 12.0;
+pub const SETUP_EMPTY: &str = "No books found. Add books with Wi-Fi transfer.";
+pub const SETUP_LOOSE: &str = "Books outside watched folders: add their folder to include them.";
 
 pub fn no_books_text() -> String {
     format!(
@@ -70,6 +72,7 @@ struct Listed {
     path: PathBuf,
     /// None until counted.
     books: Option<usize>,
+    available: Option<bool>,
     koreader_home: bool,
 }
 
@@ -82,10 +85,12 @@ pub struct FolderChoice {
     folders: Vec<PathBuf>,
     /// Folders found with books get ticked (a first setup).
     auto_tick: bool,
+    retain_failed: bool,
     unsaved: bool,
     discovery: Option<Discovery>,
     /// Books loose in the storage root, as the last walk counted them.
     loose: usize,
+    unavailable: bool,
     /// Where the walk looks besides the chosen folders.
     root: Option<PathBuf>,
     koreader_settings: Option<PathBuf>,
@@ -105,6 +110,7 @@ impl FolderChoice {
         let overridden = Store::library_folders_overridden();
         let mut this = Self {
             folders: chosen_folders(&store),
+            retain_failed: tick_found,
             auto_tick: tick_found && !saved(&store.settings()),
             root: if overridden { None } else { crate::platform::storage::paths().library_folders.first().cloned() },
             koreader_settings: None,
@@ -114,10 +120,15 @@ impl FolderChoice {
             unsaved: false,
             discovery: None,
             loose: 0,
+            unavailable: false,
             list: List::new(Vec::new()),
             area: Rect::default(),
             no_books_room: 0,
-            pager: Pager::new(1),
+            pager: {
+                let mut p = Pager::new(1);
+                p.reference = tick_found;
+                p
+            },
             status: Rect::default(),
         };
         this.discover(t);
@@ -130,13 +141,17 @@ impl FolderChoice {
         self.area = area;
         self.no_books_room = no_books_room;
         self.pager.place(pager, t);
-        self.status = Rect::new(area.x, area.bottom(), area.w, t.mm(STATUS_MM));
+        self.status =
+            Rect::new(area.x, area.bottom(), area.w, if self.retain_failed { t.px(28.) } else { t.mm(STATUS_MM) });
         self.refresh(t);
     }
 
     /// Reads the saved folders and walks again (back from the folder
     /// picker or Wi-Fi transfer, or after a change elsewhere).
     pub fn reload(&mut self, t: &Theme) {
+        if self.unsaved {
+            return;
+        }
         self.folders = chosen_folders(&self.store);
         self.discover(t);
     }
@@ -154,7 +169,10 @@ impl FolderChoice {
         // again if it is found.
         self.rows.retain(|r| !sources.fixed.iter().any(|f| f != &r.path && f.starts_with(&r.path)));
         for path in &sources.fixed {
-            self.merge(Folder { path: path.clone(), books: 0, koreader_home: false, discovered: false }, false);
+            self.merge(
+                Folder { path: path.clone(), books: 0, available: true, koreader_home: false, discovered: false },
+                false,
+            );
         }
         self.discovery = Some(Discovery::start(sources, self.waker.clone()));
         self.refresh(t);
@@ -170,6 +188,7 @@ impl FolderChoice {
         if let Some(row) = self.rows.iter_mut().find(|r| r.path == path) {
             if counted {
                 row.books = Some(folder.books);
+                row.available = Some(folder.available);
                 row.koreader_home |= folder.koreader_home;
             }
         } else if !self.rows.iter().any(|r| path.starts_with(&r.path)) {
@@ -178,7 +197,12 @@ impl FolderChoice {
                 self.rows.retain(|r| !r.path.starts_with(&path) || chosen.contains(&r.path));
             }
             let books = counted.then_some(folder.books);
-            self.rows.push(Listed { path: path.clone(), books, koreader_home: folder.koreader_home });
+            self.rows.push(Listed {
+                path: path.clone(),
+                books,
+                available: counted.then_some(folder.available),
+                koreader_home: folder.koreader_home,
+            });
         } else {
             return;
         }
@@ -217,12 +241,19 @@ impl FolderChoice {
                     n if n >= COUNT_CAP => "1,000+ books".to_owned(),
                     n => format!("{n} books"),
                 });
-                let sub = match (r.koreader_home, count) {
-                    (true, Some(count)) => format!("KOReader’s home folder · {count}"),
-                    (true, None) => "KOReader’s home folder".to_owned(),
-                    (false, count) => count.unwrap_or_default(),
+                let sub = if r.available == Some(false) {
+                    "Folder unavailable · saved choice kept".into()
+                } else {
+                    match (r.koreader_home, count) {
+                        (true, Some(count)) => format!("KOReader’s home folder · {count}"),
+                        (true, None) => "KOReader’s home folder".to_owned(),
+                        (false, count) => count.unwrap_or_default(),
+                    }
                 };
                 let mut row = Row::new(display_folder(&r.path)).sub(sub).toggle(self.ticked(&r.path));
+                if self.retain_failed {
+                    row = row.icon(crate::gfx::Icon::Folder);
+                }
                 row.enabled = editable;
                 row
             })
@@ -231,7 +262,7 @@ impl FolderChoice {
         self.list = List::new(rows);
         self.list.page = page;
         // Room for the status line, and what goes under it, when they show.
-        let mut reserve = if self.status_text().is_some() { t.mm(3.0) + self.status.h } else { 0 };
+        let mut reserve = if self.status_text().is_some() { self.status_gap(t) + self.status.h } else { 0 };
         if self.no_books() {
             reserve += self.no_books_room;
         }
@@ -242,7 +273,14 @@ impl FolderChoice {
 
     /// No books in any listed folder, once the walk is done.
     pub fn no_books(&self) -> bool {
-        self.discovery.is_none() && self.rows.iter().all(|r| r.books.unwrap_or(0) == 0)
+        !self.unavailable
+            && self.discovery.is_none()
+            && self.rows.iter().all(|r| r.available != Some(false) && r.books.unwrap_or(0) == 0)
+    }
+
+    /// Pending Setup folder intent must survive caller return and block rebuilding.
+    pub fn unsaved(&self) -> bool {
+        self.unsaved
     }
 
     /// The walk is running.
@@ -253,11 +291,36 @@ impl FolderChoice {
     /// The line under the rows: what the walk is doing, books it can't
     /// show, or why there is nothing to choose.
     fn status_text(&self) -> Option<String> {
+        if self.retain_failed {
+            if self.discovery.is_some() {
+                return Some("Looking for books…".into());
+            }
+            if self.unavailable {
+                return Some("Discovery folder unavailable. Saved choices and data are kept.".into());
+            }
+            if self.rows.iter().any(|r| r.available == Some(false)) {
+                return Some("A saved folder is unavailable. Choices and reading data are kept.".into());
+            }
+            if self.no_books() {
+                return Some(SETUP_EMPTY.into());
+            }
+            if self.loose > 0 && !self.root.as_ref().is_some_and(|root| self.ticked(root)) {
+                return Some(format!("{} loose books. {SETUP_LOOSE}", self.loose));
+            }
+            return Store::library_folders_overridden().then(|| "Library folders are set by VERSO_BOOKS.".into());
+        }
         let root_chosen = self.root.as_ref().is_some_and(|root| self.ticked(root));
         if Store::library_folders_overridden() {
             Some("Library folders are set by VERSO_BOOKS.".into())
         } else if self.discovery.is_some() {
             Some(format!("Looking for books on this {}…", crate::platform::device_name()))
+        } else if self.unavailable {
+            Some(
+                "Storage unavailable. Saved folders and reading data are kept. Reconnect storage and reopen this step."
+                    .into(),
+            )
+        } else if self.rows.iter().any(|r| r.available == Some(false)) {
+            Some("A saved folder is unavailable. Its selection and reading data are kept. Add an accessible folder or reconnect storage.".into())
         } else if self.loose > 0 && !root_chosen {
             Some(loose_text(self.loose))
         } else if self.no_books() {
@@ -267,10 +330,14 @@ impl FolderChoice {
         }
     }
 
+    fn status_gap(&self, t: &Theme) -> i32 {
+        if self.retain_failed { t.px(6.) } else { t.mm(3.) }
+    }
+
     /// The status line, under the last row on the page.
     pub fn status_rect(&self, t: &Theme) -> Rect {
         let shown = self.list.paging().range(self.list.page).len() as i32;
-        Rect { y: self.area.y + shown * t.row2 + t.mm(3.0), ..self.status }
+        Rect { y: self.area.y + shown * t.row2 + self.status_gap(t), ..self.status }
     }
 
     /// The bottom of what is drawn: the status line, or the last row.
@@ -278,16 +345,22 @@ impl FolderChoice {
         if self.status_text().is_some() { self.status_rect(t).bottom() } else { self.status_rect(t).y - t.mm(3.0) }
     }
 
-    /// Saves the ticked folders if they changed.
-    pub fn save(&mut self, cx: &mut EventCx) {
-        if !std::mem::take(&mut self.unsaved) || Store::library_folders_overridden() {
-            return;
+    /// Saves the ticked folders if they changed. Failed intent stays retryable.
+    pub fn save(&mut self, cx: &mut EventCx) -> bool {
+        if !self.unsaved || Store::library_folders_overridden() {
+            return true;
         }
         if let Err(e) = self.store.save_library_folders(self.folders.clone()) {
             log::error!("saving library folders: {e:#}");
             cx.toast("Couldn't save library folders", None);
-            self.folders = chosen_folders(&self.store);
+            if !self.retain_failed {
+                self.folders = chosen_folders(&self.store);
+                self.unsaved = false;
+            }
+            return false;
         }
+        self.unsaved = false;
+        true
     }
 
     fn toggle(&mut self, i: usize, cx: &mut EventCx) {
@@ -334,6 +407,7 @@ impl FolderChoice {
         let Some(walk) = &self.discovery else { return false };
         let finished = walk.finished();
         let loose = walk.loose();
+        let unavailable = walk.unavailable();
         let found = walk.take();
         let changed = !found.is_empty() || finished;
         for folder in found {
@@ -342,6 +416,7 @@ impl FolderChoice {
         if finished {
             self.discovery = None;
             self.loose = loose;
+            self.unavailable = unavailable;
             self.save(cx);
         }
         if changed {
@@ -395,7 +470,8 @@ impl FolderChoice {
         }
         self.status = self.status_rect(t);
         if let Some(status) = self.status_text() {
-            cx.paragraph(&status, t.small.gray(INK2), self.status, HAlign::Left);
+            let style = if self.retain_failed { t.small.size(t.px_f32(11.)) } else { t.small };
+            cx.paragraph(&status, style.gray(INK2), self.status, HAlign::Left);
         }
     }
 }
@@ -420,6 +496,56 @@ mod tests {
             dark: false,
         };
         f(&mut cx)
+    }
+
+    #[test]
+    fn failed_setup_folder_save_retains_exact_intent_for_retry_and_caller_return() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().join("data"));
+        let first = dir.path().join("First");
+        let second = dir.path().join("Second");
+        std::fs::create_dir_all(&first)?;
+        std::fs::create_dir_all(&second)?;
+        store.save_library_folders(vec![first.clone()])?;
+        let t = Theme::for_dpi(300);
+        let mut choice = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), true);
+        choice.folders = vec![first.clone(), second.clone()];
+        choice.unsaved = true;
+        let blocked = dir.path().join("data/settings.json.tmp");
+        std::fs::create_dir(&blocked)?;
+        assert!(!with_cx(&t, |cx| choice.save(cx)));
+        choice.reload(&t);
+        assert!(choice.unsaved());
+        assert_eq!(choice.folders(), &[first.clone(), second.clone()]);
+        assert_eq!(store.library_folders(), vec![first.clone()]);
+        std::fs::remove_dir(blocked)?;
+        assert!(with_cx(&t, |cx| choice.save(cx)));
+        assert!(!choice.unsaved());
+        assert_eq!(store.library_folders(), vec![first, second]);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_saved_folder_is_unavailable_and_never_removed_or_called_empty() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let missing = dir.path().join("Disconnected");
+        let store = Store::at(dir.path().join("data"));
+        store.save_library_folders(vec![missing.clone()])?;
+        let t = Theme::for_dpi(300);
+        let mut choice = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), true);
+        let started = Instant::now();
+        while choice.busy() {
+            assert!(started.elapsed().as_secs() < 10);
+            with_cx(&t, |cx| {
+                choice.on_background(cx);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!choice.no_books());
+        assert!(choice.status_text().unwrap().contains("unavailable"));
+        assert!(choice.rows.iter().any(|r| r.path == missing && r.available == Some(false)));
+        assert_eq!(store.library_folders(), vec![missing]);
+        Ok(())
     }
 
     fn epubs(dir: &Path, n: usize) -> anyhow::Result<()> {
@@ -622,7 +748,9 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let status = |c: &FolderChoice| c.status_text().unwrap_or_default();
         let c = choice(&store, &t, &root, true);
-        assert!(c.no_books() && status(&c) == no_books_text());
+        assert!(c.no_books() && status(&c) == SETUP_EMPTY);
+        let legacy = choice(&store, &t, &root, false);
+        assert!(legacy.no_books() && status(&legacy) == no_books_text());
         // Markdown files count as books too.
         std::fs::write(root.join("Other/notes.md"), b"# Notes")?;
         let c = choice(&store, &t, &root, true);

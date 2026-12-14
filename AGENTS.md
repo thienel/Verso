@@ -1,3 +1,19 @@
+## I4.10.A Setup & Onboarding — local implementation, owner review pending
+
+I4.9.D and all I4.9 are locally accepted/frozen in separate native `3f6ea8e3` /
+specifications `f645cb4` commits, against D `cbfcb0d3` / `c6fbbfe`.
+I4.10.A reuses Setup/FolderChoice/Store/KOReader and shared native UI, adds the
+approved durable completion Retry gate and retains unavailable-root selections.
+[Behavior, source comparison, evidence, inherited discovery decision and limits](<../Verso Reader Redesign/specs/setup-onboarding.md>).
+Fresh verification: **1,993 workspace pass / zero fail / six ignored**, strict
+Clippy/fmt, desktop/Kindle release and ELF guard pass; **34 final-desktop-binary
+scenarios** and two actual-font PPW5 sheets. The same-source Finished test failed
+in a full run and alone before the passing full rerun; I5 remains open.
+Exactly **166 IDs**; **I4.10.A is not owner-accepted**. Earlier pending D records
+are historical and superseded only as to local acceptance. All I4.10.B/C/D, I5,
+physical gates and nine ARM warnings remain; Sync default Off and NETWORK_UPDATES=false.
+No push, PR, deployment, package or release. Stop for owner review.
+
 ## I4.9.D local owner acceptance and I4.9 milestone freeze — 15 December 2026
 
 The owner accepts I4.9.D at native **`cbfcb0d3`** / specifications and evidence

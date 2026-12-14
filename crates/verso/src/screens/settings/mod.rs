@@ -45,7 +45,7 @@ use crate::ui::theme::Theme;
 
 pub(crate) use display::{select_auto_rotate, select_orientation};
 pub use drawer::DrawerResume;
-pub(super) use layout::{draw_zones, switch_row};
+pub(super) use layout::switch_row;
 use model::{Page, RowId, Section};
 use screen::SettingsPage;
 pub(crate) use wifi::select_automatic_wifi;
@@ -694,3 +694,28 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
 
 #[cfg(test)]
 mod tests;
+
+/// Shared approved tap-zone diagram with Setup's sketch-only feedback.
+pub(super) fn setup_diagram(
+    cx: &mut crate::ui::widget::DrawCx,
+    r: Rect,
+    zones: crate::store::TapZones,
+    bookmark: bool,
+    tried: Option<crate::reader::Zone>,
+) {
+    reading::diagram(cx, r, zones, bookmark);
+    if let Some(zone) = tried {
+        let region = match zone {
+            crate::reader::Zone::Back => zones.back(r, false),
+            crate::reader::Zone::Forward => {
+                let back = zones.back(r, false);
+                if back.x == r.x { r.split_left(back.w).1 } else { r.split_right(back.w).1 }
+            }
+            crate::reader::Zone::Menu => crate::store::TapZones::menu(r),
+            crate::reader::Zone::TopDrawer => crate::store::TapZones::drawer(r),
+            crate::reader::Zone::Bookmark => crate::reader::bookmark_corner(r, r.w * 12 / 100),
+        };
+        cx.canvas.stroke_rounded_rect(region, 0., cx.theme.px_f32(2.), crate::ui::theme::INK);
+        cx.hint(r, crate::platform::RefreshMode::Fast);
+    }
+}
