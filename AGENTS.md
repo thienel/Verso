@@ -1,3 +1,37 @@
+## I4.9.A final combined refinement — final owner review pending
+
+Owner approves baseline `3df13a24` / native handoff `818a2593` / specs `1b17fba`
+subject to A-R01–A-R08. Final application **`961914cf`** implements compact truthful
+pending/Unknown/failure presentation, one bounded unexpected-Off recovery in the
+incumbent Keeper, dependency-specific cleanup guidance, File transfer after three
+radio/service toggles and a separate shared durable Automatic policy section in
+Settings and grouped Drawer. No new scheduler/service/schema/widget candidate or
+entry/exit radio policy. Exactly **166 IDs /14widget candidates** remain.
+
+Fresh final-source: **1,924 workspace passed /zero failed /six existing ignored**;
+strict Clippy/fmt/diff, desktop build and **49 final-binary scenarios PASS**.
+Desktop SHA-256 `a89c6f614083ad72228a481b692b064b3d1190788ed667305f23da19a0332902`.
+Existing I1 tools were recovered: official Rust1.100.1/LLVM23.1.5, Zig0.17.1,
+cargo-zigbuild0.24.1. Final ARM release build and read-only ELF guard **PASS**;
+nine compile warnings remain, no strict ARM lint or physical acceptance claimed.
+The older unavailable-tooling conclusion is superseded. No install/upgrade,
+redundant target, owner-data cleaning, package or deployment.
+
+Two existing sheets separate final-binary runtime from injected native fixtures;
+48 actual-font fit cases,166ID/9capture design, pagination and14candidate integrity
+checks pass. Four independent finding groups are source-resolved (two MUST FIX,
+two SHOULD REFINE); final independent source/hash/receipt/visual seal is complete
+at `961914cf`, with no remaining material in-scope finding. An interim I5 Finished worker
+failure is preserved separately; final passes do not close it or any I5/I6 gate.
+Production Sync consent/account isolation, NETWORK_UPDATES=false and every C/D
+credential/archive/raw-preference protection remain. Full later I4.9/I4.10 stays
+deferred. I4.9.B is unstarted. I4.9.A is **not owner-accepted**. Local commits only;
+no push, deployment or packaging. Stop for final owner review.
+
+[Authoritative refinement/review/evidence](<../Verso Reader Redesign/specs/native-implementation-plan.md#i49a-final-combined-refinement--a-r01a-r08>).
+
+Earlier handoffs below keep their original historical source/binary scope.
+
 ## I4.9.A Connectivity Foundation — local implementation, owner review pending
 
 The existing Keeper and Drawer/service owners now share direct radio intent,

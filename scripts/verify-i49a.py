@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """I4.9.A final-binary scenarios; disposable state, simulated device radios only."""
 from pathlib import Path
-import hashlib, json, shutil, subprocess
+import hashlib, json, shutil, subprocess, socket
 import sim
 OUT=sim.out_dir('verso-i49a',clean=True,root='/private/tmp')
 LIB=sim.books(OUT/'Library','selection.epub')
@@ -14,6 +14,10 @@ def clone(name,changes=None):
  if changes:
   raw=json.loads((p/'settings.json').read_text());raw.update(changes);(p/'settings.json').write_text(json.dumps(raw))
  return p
+def transfer_environment():
+ with socket.socket() as listener:
+  listener.bind(('127.0.0.1',0));port=listener.getsockname()[1]
+ return {'VERSO_TRANSFER_PORT':str(port)}
 def raw(p):return json.loads((p/'settings.json').read_text())
 def tap(r):
  if isinstance(r,dict):r=[r[k]for k in ['x','y','w','h']]
@@ -32,21 +36,28 @@ for wide in [False,True]:
  suffix='-wide'if wide else'';st=clone('settings'+suffix,{'orientation':'landscape'if wide else'portrait'})
  r=run('settings'+suffix,state=st);ov=r['overlay']
  assert ov['wifi_radio']is True and ov['wifi_auto']is True and ov['demands']==0 and ov['active_requests']==0
- assert [x['id']for x in r['rows']]==(['wifi','bluetooth','ssh','wifi_auto']if wide else['wifi','bluetooth','ssh','wifi_auto','transfer'])
+ assert [x['id']for x in r['rows']]==['wifi','bluetooth','ssh','transfer','wifi_auto']
+ assert r['page']==1 and r['pages']==1
  assert all([row(r,id)['rect']['w'],row(r,id)['rect']['h']]==[132,132]for id in ['wifi','bluetooth','ssh'])
  assert all(row(r,id)['note']is None for id in ['wifi','bluetooth','ssh'])
- if wide:
-  transfer_page=run('settings-transfer-page',['--swipe','1200,700,300,700'],st)
-  assert transfer_page['page']==2 and [x['id']for x in transfer_page['rows']]==['transfer']
-  assert transfer_page['overlay']['demands']==0 and transfer_page['overlay']['active_requests']==0
+ assert row(r,'transfer')['label']=='File transfer' and row(r,'transfer')['rect']==row(r,'transfer')['row']
+ assert row(r,'transfer')['rect']['h']==132
+ transfer_env=transfer_environment()
+ destination=run('settings-file-transfer'+suffix,tap(row(r,'transfer')['rect']),clone('transfer-nav'+suffix,{'orientation':'landscape' if wide else 'portrait'}),env=transfer_env)
+ assert destination['screen']=='TransferScreen'
+ returned=run('settings-transfer-return'+suffix,tap(row(r,'transfer')['rect'])+['--settle','--tap','88,77'],clone('settings-transfer-return'+suffix,{'orientation':'landscape' if wide else 'portrait'}),env=transfer_environment())
+ assert returned['screen']=='settings-page' and returned['id']=='wifi'
+ assert returned['overlay']['active_requests']==0 and returned['overlay']['demands']==0
+ policy_open=[]
+ policy_page=r
  toggle=tap(row(r,'wifi')['rect']);off=toggle;on=toggle+toggle;policy_bytes=(st/'settings.json').read_bytes();r=run('direct-on'+suffix,on,st);assert r['overlay']['wifi_radio']is True
  assert raw(st).get('wifi_auto',True)is True and r['overlay']['demands']==0
  r=run('direct-off'+suffix,off,st);assert r['overlay']['wifi_radio']is False
  assert raw(st).get('wifi_auto',True)is True and r['overlay']['wifi_pending']is None
  assert (st/'settings.json').read_bytes()==policy_bytes,'Direct radio actions must not rewrite raw policy/preferences'
- # Automatic policy is a Settings-only preference; direct radio works with it Off.
+ # Both Settings and grouped Connections share saved policy; direct radio remains independent.
  st2=clone('policy'+suffix,{'orientation':'landscape'if wide else'portrait'})
- policy=tap(row(r,'wifi_auto')['rect']);r=run('automatic-off'+suffix,policy,st2)
+ policy=policy_open+tap(row(policy_page,'wifi_auto')['rect']);r=run('automatic-off'+suffix,policy,st2)
  assert raw(st2)['wifi_auto']is False and r['overlay']['wifi_radio']is True and r['overlay']['demands']==0
  r=run('manual-radio-policy-off'+suffix,on,st2)
  assert raw(st2)['wifi_auto']is False and r['overlay']['wifi_radio']is True
@@ -70,6 +81,21 @@ for wide in [False,True]:
  services=group['drawer']['connections'];assert all(x['target'][2:]==[132,132]for x in services)
  assert all(x['confirmed']is (x['service']=='Wi-Fi') and x['pending']is None for x in services)
  assert all(x['detail']==''for x in services)
+ assert group['drawer']['automatic_wifi']['saved'] is True and group['drawer']['automatic_wifi']['enabled']
+ assert group['drawer']['file_transfer']['enabled']
+ destination=run('group-file-transfer'+suffix,child+tap(group['drawer']['file_transfer']['row']),clone('group-transfer-nav'+suffix,{'orientation':'landscape' if wide else 'portrait'}),screen=None,env=transfer_environment())
+ assert destination['screen']=='TransferScreen'
+ returned=run('group-transfer-return'+suffix,child+tap(group['drawer']['file_transfer']['row'])+['--settle','--tap','88,77'],clone('group-transfer-return'+suffix,{'orientation':'landscape' if wide else 'portrait'}),screen=None,env=transfer_environment())
+ assert returned['drawer']['child']=='connections' and returned['drawer']['automatic_wifi']['saved'] is True
+ assert group['drawer']['connections_content_bottom'] <= group['drawer']['connections_handle'][1]
+ policy_target=group['drawer']['automatic_wifi']['target']
+ policy_changed=run('group-automatic-off'+suffix,child+tap(policy_target),st,None)
+ assert policy_changed['drawer']['child']=='connections' and policy_changed['drawer']['wifi_radio'] is True
+ assert policy_changed['drawer']['automatic_wifi']['saved'] is False and raw(st)['wifi_auto'] is False
+ policy_restored=run('group-automatic-restored'+suffix,child+tap(policy_target),st,None)
+ # A fresh replay starts from the saved Off preference; one explicit tap restores On.
+ assert policy_restored['drawer']['child']=='connections' and policy_restored['drawer']['wifi_radio'] is True
+ assert policy_restored['drawer']['automatic_wifi']['saved'] is True and raw(st)['wifi_auto'] is True
  if wide:assert group['drawer']['rect']==[576,0,864,1080]
  wifi=next(x for x in services if x['service']=='Wi-Fi');r=run('group-direct-on'+suffix,child+tap(wifi['target'])+tap(wifi['target']),st,None)
  assert r['drawer']['wifi_radio']is True and r['drawer']['wifi_auto']is True
@@ -98,4 +124,7 @@ changed=run('reader-radio-change',child+tap(wifi['target']),st,None)
 assert changed['presented']['position']==baseline['presented']['position']
 restored=run('reader-restored',child+tap(wifi['target'])+['--tap','20,1300','--tap','20,1300'],st,None)
 assert restored['drawer']is None and restored['presented']['position']==baseline['presented']['position']
+transfer_return=run('reader-transfer-return',child+tap(panel['drawer']['file_transfer']['row'])+['--settle','--tap','88,77'],clone('reader-transfer-return'),screen=None,env=transfer_environment())
+assert transfer_return['screen']=='Reader' and transfer_return['drawer']['child']=='connections'
+assert transfer_return['presented']['position']==baseline['presented']['position']
 print(f"PASS: {len(REPORT['cases'])} final-binary scenarios; {REPORT['binary_sha256']}")
