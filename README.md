@@ -100,8 +100,10 @@ supported-devices list is at [verso-reader.app/install#devices](https://verso-re
 fully verified yet. On any model not marked Tested, Verso shows a one-time
 notice at launch. If you try it on another Kindle, **Settings → Help → Create
 problem report** (or **KUAL → Verso → Create problem report**) writes a
-redacted hardware and log report to `verso/reports/` that helps mark your
-model tested.
+standard diagnostic report to `verso-redesign/reports/` in this fork
+(original Verso: `verso/reports/`). Copy it over USB to attach it to a bug report.
+See [diagnostics](docs/diagnostics.md) for optional reviewed additional context
+and exact access/recovery limits. A report alone is not physical model acceptance.
 
 ## Install and update
 

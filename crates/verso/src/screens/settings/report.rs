@@ -26,7 +26,7 @@ impl ReportSheet {
 
     fn message(&self) -> String {
         format!(
-            "Saved to:\n{}/reports/{}\n\nRetrieve over USB and review locally before sharing. Secure Wi-Fi report export is unavailable.",
+            "Saved to:\n{}/reports/{}\n\nCopy this standard report over USB to attach it to a bug report. Secure Wi-Fi report export is unavailable.",
             verso_update::identity::PREFIX,
             self.filename,
         )

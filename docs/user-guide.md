@@ -1019,8 +1019,9 @@ when you exit to connect over USB, or after 10 minutes without activity.
 - **Sync:** inspect the saved profile and password presence. Edit the profile on
   the device; computer login entry is unavailable over HTTP. No saved key is shown.
 - Settings archives, SSH trust files and raw logs cannot be retrieved through Files,
-  including in Developer mode. New privacy-projected reports are read-only and can
-  be downloaded; older reports remain on-device for local privacy review.
+  including in Developer mode. All report downloads are currently unavailable;
+  use USB for standard reports and optional reviewed additional context. Convenient
+  authenticated report retrieval remains required; see [diagnostics](diagnostics.md).
 
 ---
 
@@ -1306,17 +1307,26 @@ a second.
 
 ### Problem reports
 
-To save a problem report, use **Settings → System & support → Create problem report**, or
-**KUAL → Verso → Create problem report** if Verso can't start. It writes
-`report-<date>-<time>.txt` to `/mnt/us/verso/reports/`. When Verso exits
-unexpectedly, it saves a `crash-*.txt` there too, keeping the newest five.
+Use **Settings → System & support → Create problem report**, the existing Drawer
+Report action, or **KUAL → Verso → Create problem report** if Verso cannot start.
+Redesign writes `report-<date>-<time>.txt` under `/mnt/us/verso-redesign/reports/`;
+unexpected exits also create `crash-*.txt`. Original Verso uses `/mnt/us/verso/reports/`.
+Copy a standard report over USB and attach it through your existing support workflow.
+No additional raw-log/privacy-review step is required for an ordinary standard report.
 
-A new report includes safe session-event categories, the version, update state,
-allowlisted settings and hardware diagnostics. Raw logs and historical report
-bodies are omitted because they may contain former credentials or private data.
-Original local logs and recovery files are retained. Reports created before this
-privacy format stay on the device and cannot be downloaded through Transfer;
-create a new report to share. Read through any report before sharing it publicly.
+Reports retain bounded ordered timestamps, session/performance information, actionable
+storage/network/worker causes, crash/recovery and hardware diagnostics. Arbitrary log
+payloads and private settings stay local. For exceptional cases, the optional
+[USB/offline selected-context procedure](diagnostics.md) preserves unrecognized
+explanations, panic and module/symbol details with local review, exact preview and
+explicit export. It installs nothing and sends nothing automatically. Its path and
+recovery limits matter: current/previous logs can rotate, runtime `/tmp` is not USB
+storage, and missing historical evidence cannot be recreated.
+
+Report generation preserves existing historical reports without automatic pruning;
+frequent crashes/reports can consume space. See the [retention and retrieval
+limits](diagnostics.md#storage-and-retrieval-limits). All Transfer report downloads
+remain gated; USB access does not close the secure authenticated retrieval requirement.
 
 ---
 
