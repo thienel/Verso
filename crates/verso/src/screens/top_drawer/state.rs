@@ -75,6 +75,14 @@ impl TopDrawer {
         drawer
     }
 
+    /// Retain successfully observed session capability when a new current
+    /// reading is missing. Capability never changes the confirmed radio value.
+    pub fn with_bluetooth_capability(mut self, t: &Theme, known: bool) -> Self {
+        self.bluetooth_seen |= known;
+        self.place(t);
+        self
+    }
+
     /// On devices with a motion sensor: auto-rotate's mode.
     pub fn with_auto_rotate(mut self, t: &Theme, auto_rotate: Option<AutoRotate>) -> Self {
         self.auto_rotate = auto_rotate;

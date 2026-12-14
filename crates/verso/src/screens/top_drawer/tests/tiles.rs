@@ -330,3 +330,20 @@ fn connections_file_transfer_and_policy_keep_context_and_guard_unsupported_inten
     d.set_wifi_policy(&t, true, true, true);
     assert_eq!(tap(&mut d, target), None, "conflicting pending preference writes are disabled");
 }
+
+#[test]
+fn reopening_with_known_bluetooth_capability_preserves_unknown_row_and_widget() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    assert!(!d.tile_kinds().contains(&Tile::Bluetooth), "unobserved capability is not invented");
+    d = d.with_bluetooth_capability(&t, true);
+    assert!(d.tile_kinds().contains(&Tile::Bluetooth));
+    assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Unknown);
+    assert_eq!(d.tile_view(Tile::Bluetooth).3, "Unknown");
+    d.open_connections();
+    let row = d.connections.rows.iter().find(|(connection, _, _)| *connection == Connection::Bluetooth).unwrap();
+    assert_eq!(d.net.connection(Connection::Bluetooth).confirmed, None);
+    assert!(!row.2.enabled);
+    let target = row.2.hit_rect().center();
+    assert_eq!(tap(&mut d, target), None);
+    assert_eq!(d.net.bluetooth, None, "capability is not a fabricated reading");
+}

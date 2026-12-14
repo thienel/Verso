@@ -184,6 +184,7 @@ impl App {
                 book,
                 now,
             )
+            .with_bluetooth_capability(&self.theme, services.store.has_bluetooth())
             .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate))
             .with_page_animation(&self.theme, services.store.has_page_animation().then_some(settings.page_animation))
             .with_swap_page_buttons(
