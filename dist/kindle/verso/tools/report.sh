@@ -301,6 +301,10 @@ redact_stream() {
         if(line ~ /launcher: (couldn.t begin installing|switching the update in failed|couldn.t put the update on trial)/) {event="update-install-failed";cause="install-failed"}
         if(line ~ /launcher: going back failed/) {event="rollback";cause="rollback-failed"}
         if(line ~ /launcher: the last session.*has no end/) {event="session-interrupted";cause="interrupted-session"}
+        # The existing launcher captures filtered kernel crash/OOM lines.
+        # Preserve the mechanism, never process names, paths or memory text.
+        if(line ~ /[Oo]ut of memory|[Kk]illed process [0-9]+/) {component="crash";event="kernel-fault";cause="out-of-memory"}
+        else if(line ~ /[Uu]nhandled.*[Aa]lignment|[Aa]lignment (trap|fault)/) {component="crash";event="kernel-fault";cause="alignment-fault"}
         if(match(line,/launcher: the new version hasn.t started after [0-9]+ s; stopping it/)) {
             event="update-start-timeout";cause="timeout";metrics=substr(line,RSTART,RLENGTH);sub(/^.*after /,"",metrics);sub(/ s;.*$/,"s",metrics)
         }
@@ -340,7 +344,7 @@ redact_stream() {
             why=parts[6];sub(/^cause=/,"",why)
             sig=parts[7];sub(/^detail=/,"",sig)
             met=parts[8];sub(/^metrics=/,"",met)
-            if(c ~ /^(legacy|position|store|online|sync|dictionary|library|transfer|platform|reader|update|launcher|crash|mdns)$/ && l ~ /^(unknown|WARN|ERROR|INFO|DEBUG)$/ && e ~ /^(unclassified|position-save|credential-save|read|write|rename|durability-barrier|translation-request|worker-start|worker-failure|worker-timeout|panic|fatal-signal|backtrace-start|rollback|trial|launch-library|session-start|clean-exit|frame-check|first-frame|first-touch|previous-log-boundary|current-log-boundary|module-offset|application-identity|orientation|screen-geometry|session-perf|nested-signal-failure|service-event|service-unavailable|service-start-failed|service-restart|service-stop-failed|service-ready|service-group-failed|service-name-conflict|service-poll-failed|service-receive-failed|service-stop|listener-bind-failed|firewall-marker-write|update-recovery|update-recovery-refused|update-install-failed|session-interrupted|update-start-timeout|session-end|display-timing|touch-refresh)$/ && why ~ /^(unspecified|timeout|permission-denied|disk-full|read-only|not-found|io-error|indeterminate|tls-validation|authentication|authorization|rate-limit|unreachable|unmapped-address|access-violation|process-exit|rollback-failed|cancelled|invalid-response|server-error|quota|insecure-endpoint|frame-intact|frame-overwritten|no-refresh|address-in-use|signal-stop|service-error|interrupted-install|interrupted-rollback|unsafe-plan|install-failed|interrupted-session|BUS_ADRALN|BUS_ADRERR|BUS_OBJERR|ILL_ILLOPC|ILL_ILLOPN|ILL_ILLADR|ILL_PRVOPC|FPE_INTDIV|FPE_FLTDIV|SI_USER|SI_TKILL)$/ && sig ~ /^(none|SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGABRT)$/) {
+            if(c ~ /^(legacy|position|store|online|sync|dictionary|library|transfer|platform|reader|update|launcher|crash|mdns)$/ && l ~ /^(unknown|WARN|ERROR|INFO|DEBUG)$/ && e ~ /^(unclassified|position-save|credential-save|read|write|rename|durability-barrier|translation-request|worker-start|worker-failure|worker-timeout|panic|fatal-signal|kernel-fault|backtrace-start|rollback|trial|launch-library|session-start|clean-exit|frame-check|first-frame|first-touch|previous-log-boundary|current-log-boundary|module-offset|application-identity|orientation|screen-geometry|session-perf|nested-signal-failure|service-event|service-unavailable|service-start-failed|service-restart|service-stop-failed|service-ready|service-group-failed|service-name-conflict|service-poll-failed|service-receive-failed|service-stop|listener-bind-failed|firewall-marker-write|update-recovery|update-recovery-refused|update-install-failed|session-interrupted|update-start-timeout|session-end|display-timing|touch-refresh)$/ && why ~ /^(unspecified|timeout|permission-denied|disk-full|read-only|not-found|io-error|indeterminate|tls-validation|authentication|authorization|rate-limit|unreachable|unmapped-address|access-violation|out-of-memory|alignment-fault|process-exit|rollback-failed|cancelled|invalid-response|server-error|quota|insecure-endpoint|frame-intact|frame-overwritten|no-refresh|address-in-use|signal-stop|service-error|interrupted-install|interrupted-rollback|unsafe-plan|install-failed|interrupted-session|BUS_ADRALN|BUS_ADRERR|BUS_OBJERR|ILL_ILLOPC|ILL_ILLOPN|ILL_ILLADR|ILL_PRVOPC|FPE_INTDIV|FPE_FLTDIV|SI_USER|SI_TKILL)$/ && sig ~ /^(none|SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGABRT)$/) {
                 component=c;severity=l;event=e;cause=why;detail=sig
                 if(c=="mdns" && met ~ /^elapsed:[0-9]+[.][0-9]+s(,errno:[0-9]+|,queries:[0-9]+,askers:[0-9]+)?$/)metrics=met
                 if(e=="session-perf" && met ~ /^first_frame_ms=([0-9.]+|-),page_turns=[0-9]+,turn_median_ms=([0-9.]+|-),turn_p95_ms=([0-9.]+|-),peak_rss_kib=([0-9]+|-),failed_refreshes=[0-9]+,sleeps=[0-9]+$/)metrics=met
@@ -646,7 +650,7 @@ do_report() {
         printf '%s\n' \
             'Verso problem report - format 3' \
             "Created: $(date '+%Y-%m-%d %H:%M:%S %z') (log times are UTC)" \
-            'Review this file before sharing. Raw log and historical report text is omitted; safe diagnostic events and settings are projected.'
+            'Standard diagnostic report. Raw log and historical report text is omitted; safe diagnostic events and settings are projected.'
 
         printf '\n== Sessions (newest last) ==\n'
         session_lines | redact_stream
