@@ -107,6 +107,7 @@ pub enum TileState {
 /// What a touch on the drawer asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawerEvent {
+    Sync,
     Close,
     /// Close the open book and return to Home/Library.
     CloseBook,
@@ -328,6 +329,7 @@ pub struct TopDrawer {
     swap_page_buttons: Option<bool>,
     /// Progress sync isn't Off: the Sync tile shows.
     sync: bool,
+    sync_busy: bool,
     net: NetState,
     clock: Option<String>,
     clock_due: Instant,

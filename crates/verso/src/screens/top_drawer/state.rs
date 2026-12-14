@@ -60,6 +60,7 @@ impl TopDrawer {
             page_animation: None,
             swap_page_buttons: None,
             sync: false,
+            sync_busy: false,
             net,
             clock: None,
             clock_due: now,
@@ -95,6 +96,12 @@ impl TopDrawer {
         self.page_animation = page_animation;
         self.place(t);
         self
+    }
+
+    pub fn set_sync_busy(&mut self, busy: bool) -> bool {
+        let changed = self.sync_busy != busy;
+        self.sync_busy = busy;
+        changed
     }
 
     /// Puts the tile back after a failed save.

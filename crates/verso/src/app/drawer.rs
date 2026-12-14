@@ -196,6 +196,10 @@ impl App {
             .with_legacy_projection(&self.theme, legacy),
         );
         if let Some(drawer) = &mut self.drawer {
+            drawer.set_sync_busy(services.store.sync_started().is_some_and(|sync| {
+                sync.waiting(crate::sync::service::Asker::Settings).is_some()
+                    || sync.waiting(crate::sync::service::Asker::Drawer).is_some()
+            }));
             drawer.set_wifi_policy(
                 &self.theme,
                 settings.wifi_auto,
@@ -251,6 +255,10 @@ impl App {
         }
         let Some(event) = event else { return };
         match event {
+            DrawerEvent::Sync => {
+                self.close_drawer();
+                self.sync_now();
+            }
             DrawerEvent::Close => self.close_drawer(),
             DrawerEvent::CloseBook => {
                 self.close_drawer();
@@ -407,6 +415,29 @@ impl App {
         }
     }
 
+    /// Same Service action/deduplication and admitted authorization as Settings.
+    fn sync_now(&mut self) {
+        use crate::sync::service::{Ask, Asker};
+        let Some(services) = &self.services else { return };
+        let config = services.store.settings().progress_sync;
+        let message = if !config.on {
+            "Progress sync is Off"
+        } else if !config.has_login() {
+            "Set up progress sync in Settings first"
+        } else {
+            let sync = services.store.sync();
+            if !sync.available() {
+                "Progress sync is unavailable"
+            } else {
+                sync.set_waker(services.waker.clone());
+                self.syncing = Some(sync.ask(Asker::Drawer, Ask::SyncNow));
+                "Syncing…"
+            }
+        };
+        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.needs_redraw = true;
+    }
+
     /// The Sync tile's result, as a toast; Settings' answers stay for it. A
     /// pull for the open book goes to the reader (`take_pulls`).
     pub(super) fn finish_sync(&mut self) {
@@ -443,6 +474,13 @@ impl App {
             }
         }
         if let Some(drawer) = &mut self.drawer {
+            if let Some(services) = &self.services {
+                let busy = services.store.sync_started().is_some_and(|sync| {
+                    sync.waiting(crate::sync::service::Asker::Settings).is_some()
+                        || sync.waiting(crate::sync::service::Asker::Drawer).is_some()
+                });
+                self.needs_redraw |= drawer.set_sync_busy(busy);
+            }
             if let Some(services) = &self.services {
                 self.needs_redraw |= drawer.set_wifi_policy(
                     &self.theme,
@@ -1176,7 +1214,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn conditional_sync_is_retained_and_truthfully_deferred() {
+    fn conditional_sync_retains_configuration_and_restores_the_manual_action() {
         use top_drawer::{Tile, TileState};
         let mut d = drawer_app(true, true);
         d.store.update_settings(|s| s.drawer_tiles = vec![Tile::Sync, Tile::Refresh, Tile::Orientation]).unwrap();
@@ -1185,11 +1223,12 @@ pub(super) mod tests {
         d.app.close_drawer();
         d.store.update_settings(|s| s.progress_sync.on = true).unwrap();
         tap(&mut d.app, Point::new(300, 600));
-        assert_eq!(d.app.drawer.as_ref().unwrap().tile_view(Tile::Sync).0, TileState::Unavailable);
+        assert_ne!(d.app.drawer.as_ref().unwrap().tile_view(Tile::Sync).0, TileState::Unavailable);
         let p = tile(&d.app, Tile::Sync);
         tap(&mut d.app, p);
-        assert!(d.app.drawer.is_some());
+        assert!(d.app.drawer.is_none());
         assert!(d.app.syncing.is_none());
+        assert!(d.app.toast.as_ref().unwrap().text.contains("Set up"));
         assert!(d.store.settings().drawer_tiles.contains(&Tile::Sync));
     }
 
@@ -1421,6 +1460,86 @@ pub(super) mod tests {
         assert!(covered.get(), "opening Settings covers the screen underneath");
         assert!(d.app.needs_redraw, "opening Settings schedules a redraw");
         assert_eq!(d.app.stack.len(), 3);
+    }
+    #[test]
+    fn drawer_settings_pending_request_is_shared_and_repeat_taps_are_inert() {
+        use crate::sync::{
+            Direction as SyncDirection,
+            service::{Ask, Asker, tests::setup_with},
+        };
+        let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let blocked = gate.clone();
+        let t = setup_with(
+            Some(SyncDirection::Manual),
+            Box::new(move |_, _, _| {
+                let (lock, wake) = &*blocked;
+                let mut ready = lock.lock().unwrap();
+                while !*ready {
+                    ready = wake.wait(ready).unwrap();
+                }
+                Ok(None)
+            }),
+        );
+        let mut d = drawer_app(true, true);
+        let store = d.store.clone().with_sync(t.service.clone());
+        store
+            .update_settings(|s| {
+                s.progress_sync = t.config.lock().unwrap().clone();
+                s.drawer_tiles = vec![top_drawer::Tile::Sync, top_drawer::Tile::Refresh, top_drawer::Tile::Orientation];
+            })
+            .unwrap();
+        d.app.set_services(Services { store, waker: Waker::new(|| {}), net: d.ops.clone(), wifi: d.ops.keeper() });
+        let settings_id = t.service.ask(Asker::Settings, Ask::SyncNow);
+        d.app.sync_now();
+        assert_eq!(d.app.syncing, Some(settings_id), "one shared request");
+        d.app.open_drawer();
+        assert_eq!(d.app.drawer.as_ref().unwrap().tile_view(top_drawer::Tile::Sync).0, top_drawer::TileState::Pending);
+        let point = tile(&d.app, top_drawer::Tile::Sync);
+        tap(&mut d.app, point);
+        assert!(d.app.drawer.is_some(), "pending tap cannot dispatch");
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        t.service.wait_idle();
+        d.app.finish_sync();
+        assert_eq!(t.service.answer(settings_id), Some(Ok(())), "Drawer consumption keeps Settings result");
+    }
+
+    use crate::sync::{
+        Direction as SyncDirection, SyncError,
+        service::{Ask, Asker, tests::setup_with},
+    };
+    #[test]
+    fn drawer_sync_uses_settings_service_for_manual_automatic_failures_and_cancel() {
+        for direction in [SyncDirection::Manual, SyncDirection::Automatic] {
+            let mut d = drawer_app(true, true);
+            let t = setup_with(Some(direction), Box::new(|_, _, _| Ok(None)));
+            let store = d.store.clone().with_sync(t.service.clone());
+            store.update_settings(|s| s.progress_sync = t.config.lock().unwrap().clone()).unwrap();
+            d.app.set_services(Services { store, waker: Waker::new(|| {}), net: d.ops.clone(), wifi: d.ops.keeper() });
+            d.app.sync_now();
+            t.service.wait_idle();
+            d.app.finish_sync();
+            assert_eq!(d.app.toast.as_ref().unwrap().text, "Synced");
+            t.fake.set_error(Some(SyncError::Unauthorized));
+            d.app.sync_now();
+            t.service.wait_idle();
+            d.app.finish_sync();
+            assert!(d.app.toast.as_ref().unwrap().text.to_lowercase().contains("password"));
+            t.fake.set_error(Some(SyncError::Network("synthetic offline".into())));
+            d.app.sync_now();
+            t.service.wait_idle();
+            d.app.finish_sync();
+            assert!(d.app.toast.as_ref().unwrap().text.contains("synthetic offline"));
+            t.fake.set_error(None);
+            t.service.cancel();
+            d.app.sync_now();
+            t.service.wait_idle();
+            d.app.finish_sync();
+            assert_eq!(d.app.toast.as_ref().unwrap().text, "Synced");
+            assert!(t.service.waiting(Asker::Drawer).is_none());
+            assert!(t.service.waiting(Asker::Settings).is_none());
+            let _ = Ask::SyncNow;
+        }
     }
 }
 
