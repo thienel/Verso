@@ -325,7 +325,7 @@ impl TopDrawer {
         cx.fill(Rect::new(r.x, r.y + t.px(36.), r.w, t.px(1.)), colors.divider);
         for (connection, row, toggle) in &self.connections.rows {
             let view = self.net.connection(*connection);
-            let detail = self.net.connection_panel_detail(*connection);
+            let detail = self.panel_detail(*connection);
             let ink = if view.unavailable { colors.disabled_text } else { INK };
             let icon = Rect::new(row.x, row.y, t.px(18.), t.px(44.));
             cx.icon(connection.icon(), icon, t.px(18.), ink);

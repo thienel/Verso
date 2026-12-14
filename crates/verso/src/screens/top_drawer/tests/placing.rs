@@ -255,57 +255,70 @@ fn combined_connections_measure_actual_fonts_and_keep_complete_independent_targe
         for alternate in [false, true] {
             for bluetooth in [false, true] {
                 for worst in [false, true] {
-                    let screen = if wide { Rect::new(0, 0, 1440, 1080) } else { Rect::new(0, 0, 1080, 1440) };
-                    let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
-                    let mut state = net(Some(true), false);
-                    state.bluetooth = bluetooth.then_some(true);
-                    if worst {
-                        state.wifi_failure =
-                            Some("File transfer cleanup failed. Retry cleanup there; restart Verso if blocked.");
-                        state.bluetooth_pending = bluetooth.then_some(false);
-                        state.ssh.unavailable =
-                            Some("No SSH keys: add one to .adds/verso-redesign/ssh/authorized_keys");
-                    }
-                    let mut d = TopDrawer::new(
-                        &t,
-                        screen,
-                        if wide { Orientation::Landscape } else { Orientation::Portrait },
-                        false,
-                        None,
-                        LightRange::default(),
-                        state,
-                        vec![Tile::Connections],
-                        None,
-                        Instant::now(),
-                    );
-                    d.set_wifi_policy(&t, true, !worst, false);
-                    let mut text = TextRenderer::new();
-                    if alternate {
-                        assert!(
-                            text.set_ui_font(Some((
-                                "Literata",
-                                &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                                    .join("../../assets/fonts/Literata-Regular.ttf")
-                            )))
+                    for endpoint in 0..3 {
+                        let screen = if wide { Rect::new(0, 0, 1440, 1080) } else { Rect::new(0, 0, 1080, 1440) };
+                        let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
+                        let mut state = net(Some(true), false);
+                        state.bluetooth = bluetooth.then_some(true);
+                        if worst {
+                            state.wifi_failure =
+                                Some("File transfer cleanup failed. Retry cleanup there; restart Verso if blocked.");
+                            state.bluetooth_pending = bluetooth.then_some(false);
+                            state.ssh.unavailable =
+                                Some("No SSH keys: add one to .adds/verso-redesign/ssh/authorized_keys");
+                        }
+                        if endpoint != 0 {
+                            state.ssh.running = true;
+                            state.ssh.unavailable = None;
+                            state.ssh.hostname = Some(format!("verso-redesign-{}", "w".repeat(48)));
+                            state.ssh.address = (endpoint == 1).then(|| "192.168.100.200".into());
+                        }
+                        let mut d = TopDrawer::new(
+                            &t,
+                            screen,
+                            if wide { Orientation::Landscape } else { Orientation::Portrait },
+                            false,
+                            None,
+                            LightRange::default(),
+                            state,
+                            vec![Tile::Connections],
+                            None,
+                            Instant::now(),
                         );
+                        d.set_wifi_policy(&t, true, !worst, false);
+                        let mut text = TextRenderer::new();
+                        if alternate {
+                            assert!(
+                                text.set_ui_font(Some((
+                                    "Literata",
+                                    &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                        .join("../../assets/fonts/Literata-Regular.ttf")
+                                )))
+                            );
+                        }
+                        d.place_connections_measured(&t, &mut text);
+                        let mut bottom = t.px(36.);
+                        for (_, row, toggle) in &d.connections.rows {
+                            assert_eq!(row.y, bottom);
+                            assert!(row.h >= t.px(44.));
+                            assert_eq!((toggle.hit_rect().w, toggle.hit_rect().h), (t.px(44.), t.px(44.)));
+                            bottom = row.bottom();
+                        }
+                        assert_eq!(d.connections.transfer.0.y, bottom);
+                        assert_eq!(d.connections.transfer.0.h, t.px(44.));
+                        assert!(d.connections.policy.hit_rect().h >= t.px(44.));
+                        assert!(d.connections.policy_row.y >= d.connections.transfer.0.bottom() + t.px(28.));
+                        if endpoint != 0 {
+                            assert!(
+                                d.net
+                                    .connection(Connection::Ssh)
+                                    .detail
+                                    .contains(&format!("verso-redesign-{}", "w".repeat(48))),
+                                "full actual hostname remains authoritative in Settings"
+                            );
+                        }
+                        records.push(serde_json::json!({"landscape":wide,"font":if alternate {"Literata"}else{"Inter"},"bluetooth":bluetooth,"combined_native_diagnostics":worst,"maximum_native_prefixed_ssh_hostname":endpoint != 0,"known_ip":endpoint == 1,"display_endpoint":d.panel_detail(Connection::Ssh),"content_bottom_logical":d.connections.content_bottom as f32 / 3.,"handle_top_logical":d.connections.handle.y as f32 / 3.,"overflow_logical":(d.connections.content_bottom - d.connections.handle.y).max(0) as f32 / 3.}));
                     }
-                    d.place_connections_measured(&t, &mut text);
-                    let mut bottom = t.px(36.);
-                    for (_, row, toggle) in &d.connections.rows {
-                        assert_eq!(row.y, bottom);
-                        assert!(row.h >= t.px(44.));
-                        assert_eq!((toggle.hit_rect().w, toggle.hit_rect().h), (t.px(44.), t.px(44.)));
-                        bottom = row.bottom();
-                    }
-                    assert_eq!(d.connections.transfer.0.y, bottom);
-                    assert_eq!(d.connections.transfer.0.h, t.px(44.));
-                    assert!(d.connections.policy.hit_rect().h >= t.px(44.));
-                    assert!(d.connections.policy_row.y >= d.connections.transfer.0.bottom() + t.px(28.));
-                    assert!(
-                        d.connections.content_bottom <= d.connections.handle.y,
-                        "approved summaries fit actual selected font without shrinking targets"
-                    );
-                    records.push(serde_json::json!({"landscape":wide,"font":if alternate {"Literata"}else{"Inter"},"bluetooth":bluetooth,"combined_native_diagnostics":worst,"content_bottom_logical":d.connections.content_bottom as f32 / 3.,"handle_top_logical":d.connections.handle.y as f32 / 3.,"overflow_logical":(d.connections.content_bottom - d.connections.handle.y).max(0) as f32 / 3.}));
                 }
             }
         }
@@ -318,4 +331,8 @@ fn combined_connections_measure_actual_fonts_and_keep_complete_independent_targe
         )
         .unwrap();
     }
+    assert!(
+        records.iter().all(|r| r["overflow_logical"].as_f64().unwrap() == 0.),
+        "all approved combined content fits before handle; see adaptive-fit.json"
+    );
 }

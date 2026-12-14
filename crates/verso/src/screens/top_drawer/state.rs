@@ -52,6 +52,7 @@ impl TopDrawer {
                 policy: Toggle::control(false),
                 handle: Rect::default(),
                 content_bottom: 0,
+                ssh_endpoint: None,
             },
             connections_open: false,
             rotation_open: false,
@@ -187,7 +188,7 @@ impl TopDrawer {
             "orientation_arrows":self.rotation.arrows.map(rect),
             "connections":self.connections.rows.iter().map(|(c,r,t)|{
                 let view=self.net.connection(*c);
-                serde_json::json!({"service":c.name(),"row":rect(*r),"target":rect(t.hit_rect()),"confirmed":view.confirmed,"pending":view.pending,"enabled":view.enabled,"detail":view.detail,"display_detail":self.net.connection_panel_detail(*c)})
+                serde_json::json!({"service":c.name(),"row":rect(*r),"target":rect(t.hit_rect()),"confirmed":view.confirmed,"pending":view.pending,"enabled":view.enabled,"detail":view.detail,"display_detail":self.panel_detail(*c)})
             }).collect::<Vec<_>>()})
     }
 
@@ -319,6 +320,41 @@ impl TopDrawer {
     }
 
     pub(super) fn place_connections_measured(&mut self, t: &Theme, text: &mut crate::gfx::TextRenderer) {
+        self.place_connections_endpoint(t, text, None);
+        if (self.connections.content_bottom > self.connections.handle.y
+            || self.connections.panel.bottom() > self.screen.bottom())
+            && self.net.ssh.running
+            && self.net.ssh.hostname.is_some()
+        {
+            // Owner-approved measured adaptation: an actual shorter endpoint,
+            // never a truncated hostname or a fabricated address. Settings
+            // retains the full host. Without an observed IP, say so explicitly.
+            let endpoint = self
+                .net
+                .ssh
+                .address
+                .as_ref()
+                .map(|address| format!("{address}:{}", ssh::PORT))
+                .unwrap_or_else(|| format!("No IP address · :{}", ssh::PORT));
+            self.place_connections_endpoint(t, text, Some(endpoint));
+        }
+    }
+
+    pub(super) fn panel_detail(&self, connection: Connection) -> String {
+        if connection == Connection::Ssh
+            && let Some(endpoint) = &self.connections.ssh_endpoint
+        {
+            return endpoint.clone();
+        }
+        self.net.connection_panel_detail(connection)
+    }
+
+    fn place_connections_endpoint(
+        &mut self,
+        t: &Theme,
+        text: &mut crate::gfx::TextRenderer,
+        ssh_endpoint: Option<String>,
+    ) {
         let v = ReferenceViewport::new(self.screen);
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
@@ -329,7 +365,11 @@ impl TopDrawer {
                 continue;
             }
             let view = self.net.connection(connection);
-            let detail = self.net.connection_panel_detail(connection);
+            let detail = if connection == Connection::Ssh {
+                ssh_endpoint.clone().unwrap_or_else(|| self.net.connection_panel_detail(connection))
+            } else {
+                self.net.connection_panel_detail(connection)
+            };
             let style = t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5);
             let text_width = t.px_f32(width - 32. - 78.);
             let secondary =
@@ -385,6 +425,7 @@ impl TopDrawer {
             policy,
             handle,
             content_bottom,
+            ssh_endpoint,
         };
     }
 
