@@ -1,3 +1,18 @@
+## I4.9.D local owner acceptance and I4.9 milestone freeze — 15 December 2026
+
+The owner accepts I4.9.D at native **`cbfcb0d3`** / specifications and evidence
+**`c6fbbfe`**, against original Verso **`141e247a`**, and freezes all of I4.9
+(A/B/C/D). This is scoped local acceptance, not full live-provider, physical-device
+or release acceptance. This supersedes historical D review-pending statements;
+existing receipts retain their exact verification scope and limitations.
+
+I4.10.A Setup & Onboarding is authorized and is **not owner-accepted**.
+Preserve exactly 166 canonical IDs, accepted I4.9 behavior, production Sync default
+Off, `NETWORK_UPDATES=false`, I4.10.B/C/D, all I5 investigations, nine inherited ARM
+warnings and physical acceptance gates. Roadmap: I4 → I5 → I6.1 PPW5 physical /
+refinement → I6.2 adaptive expansion → I6.3 final device regression → I7.
+No push, PR, deployment, package or release. Stop for I4.10.A owner review.
+
 ## I4.9.D local compatibility checkpoint — owner review pending
 
 I4.9.C is accepted and frozen at native `7966543b` / specifications `13fb789`;
