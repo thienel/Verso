@@ -375,7 +375,11 @@ pub(super) fn editorial(
                     .as_ref()
                     .map_or(0, |note| text.measure(note, note_style, Some(label_w as f32)).1.ceil() as i32);
                 h = t.px(44.).max(label_h + note_h + t.px(12.));
-                p.control = Rect::new(area.w - t.px(44.), (h - t.px(44.)) / 2, t.px(44.), t.px(44.));
+                p.control = if matches!(row.kind, Kind::Link { .. }) {
+                    Rect::new(0, 0, area.w, h)
+                } else {
+                    Rect::new(area.w - t.px(44.), (h - t.px(44.)) / 2, t.px(44.), t.px(44.))
+                };
                 p.label = Rect::new(
                     t.px(26.),
                     if note_h > 0 { t.px(4.) } else { 0 },
