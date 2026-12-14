@@ -1,3 +1,14 @@
+## I4.9.B-R01 diagnostic context — partial restoration, parity blocker open
+
+R01 restores bounded ordered diagnostic records and safe fault-specific fields at
+existing report owners; representative production comparisons pass. Full diagnostic
+parity is not claimed: unrecognized legacy causal details/symbols remain a B
+blocker. Owner decision is needed for a materially new local privacy-review/export
+workflow. Safe Transfer export remains I4.10.B; no
+report body is trusted by header. B is not owner-accepted; all 166 IDs/gates remain.
+[Restored evidence, remaining gaps and concrete alternatives](<../Verso Reader Redesign/specs/diagnostic-report-parity.md>).
+No future batch, push, deployment, packaging or release.
+
 ## Mandatory functional parity amendment — owner review pending
 
 The owner requires preservation of all legitimate original Verso capabilities.
