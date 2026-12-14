@@ -18,10 +18,10 @@ const WIFI_RULE_NAMES: [&str; 5] = ["Never", "10%+", "20%+", "30%+", "Always"];
 
 const CHECK_MANUAL_NOTE: &str = "Only used while Check the server is Automatic.";
 const BOTH_CHECKS_OFF_NOTE: &str = "With both off, checking works as Manual (only Sync now checks).";
-const SEND_EVERY_NOTE: &str = "Sends on a page turn after this time. Closing and sleeping always send.";
+const SEND_EVERY_NOTE: &str =
+    "Sends on a page turn after this time. Closing and sleeping also send while sending is Automatic.";
 const SEND_MANUAL_NOTE: &str = "Only used while Send my position is Automatic.";
-const WIFI_AUTO_NOTE: &str =
-    "When opening, waking or closing a book, at this battery level or while charging. Sync now always turns Wi-Fi on.";
+const WIFI_AUTO_NOTE: &str = "When opening, waking or closing a book, at this battery level or while charging. Sync now bypasses this threshold, subject to radio policy.";
 const WIFI_MANUAL_NOTE: &str = "Only used with Automatic Wi-Fi (Settings → Wi-Fi & transfer).";
 
 /// The Sync options row's value: "Default" when every option has its default,
@@ -87,7 +87,7 @@ impl Page for SyncOptionsPage {
             wake_row = wake_row.note(BOTH_CHECKS_OFF_NOTE);
         }
 
-        let send_row = Row::choice(
+        let send_row = Row::picker(
             "send_every",
             "Send while reading",
             SEND_EVERY_NAMES.to_vec(),
@@ -98,7 +98,7 @@ impl Page for SyncOptionsPage {
         .keywords(&["sync", "send", "interval", "reading", "minutes"]);
 
         let wifi_auto = s.wifi_auto && self.store.wifi().auto_available();
-        let wifi_row = Row::choice(
+        let wifi_row = Row::picker(
             "wifi",
             "Turn Wi-Fi on to sync",
             WIFI_RULE_NAMES.to_vec(),
@@ -108,7 +108,11 @@ impl Page for SyncOptionsPage {
         .note(if wifi_auto { WIFI_AUTO_NOTE } else { WIFI_MANUAL_NOTE })
         .keywords(&["sync", "wireless", "battery"]);
 
-        vec![Section::new(vec![open_row, wake_row]), Section::new(vec![send_row]), Section::new(vec![wifi_row])]
+        vec![
+            Section::labelled("Automatic checking", vec![open_row, wake_row]),
+            Section::labelled("Automatic sending", vec![send_row]),
+            Section::labelled("Automatic Wi-Fi", vec![wifi_row]),
+        ]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {

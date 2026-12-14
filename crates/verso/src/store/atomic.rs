@@ -82,7 +82,7 @@ pub(super) fn freeze(root: PathBuf) {
 }
 
 /// Whether `path` is in a frozen data folder: its save is skipped.
-pub(super) fn frozen(path: &Path) -> bool {
+pub(crate) fn frozen(path: &Path) -> bool {
     let frozen = FROZEN.lock_unpoisoned();
     if frozen.is_empty() || !frozen.iter().any(|root| path.starts_with(root)) {
         return false;
@@ -408,7 +408,7 @@ pub(super) fn protect_existing(path: &Path) -> Result<()> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Fault {
+pub(crate) enum Fault {
     Write,
     Sync,
     Rename,
@@ -418,7 +418,7 @@ pub(super) enum Fault {
 #[cfg(test)]
 thread_local! { static FAULT: std::cell::RefCell<Option<(PathBuf, Fault)>> = const { std::cell::RefCell::new(None) }; }
 #[cfg(test)]
-pub(super) fn inject(path: PathBuf, stage: Fault) {
+pub(crate) fn inject(path: PathBuf, stage: Fault) {
     FAULT.with(|f| *f.borrow_mut() = Some((path, stage)));
 }
 fn fault(_path: &Path, _stage: Fault) -> std::io::Result<()> {

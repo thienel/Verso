@@ -162,3 +162,54 @@ fn invalid_legacy_credential_urls_cannot_reach_transport() {
     assert_eq!(adapter.push(&Key("book".into()), &local("/page", 1)), Err(SyncError::NoLogin));
     assert!(server.requests.lock().unwrap().is_empty());
 }
+
+#[test]
+fn native_presets_ports_prefixes_hostnames_and_ip_forms_reach_the_exact_protocol_paths() {
+    for bind in ["127.0.0.1:0", "[::1]:0"] {
+        for preset in [Preset::BookOrbit, Preset::Other] {
+            let server = Server::answering_at(bind, |request| {
+                if request.path.ends_with("/users/auth") {
+                    json(200, "{}")
+                } else if request.method == "PUT" {
+                    json(200, r#"{"timestamp":77}"#)
+                } else {
+                    json(200, "{}")
+                }
+            });
+            let address = format!("{}/deployment/prefix", server.base);
+            let config = config(preset, &address);
+            let adapter = Kosync::new(&config, "SYNTHETIC");
+            assert_eq!(adapter.check(), Ok(()));
+            assert_eq!(adapter.pull(&Key("abc".into())), Ok(None));
+            assert_eq!(adapter.push(&Key("abc".into()), &local("pdf:2", 4200)), Ok(77));
+            let prefix =
+                if preset == Preset::BookOrbit { "/deployment/prefix/api/v1/koreader" } else { "/deployment/prefix" };
+            assert_eq!(
+                server.paths(),
+                [
+                    format!("{prefix}/users/auth"),
+                    format!("{prefix}/syncs/progress/abc"),
+                    format!("{prefix}/syncs/progress")
+                ]
+            );
+            assert!(
+                server.requests.lock().unwrap().iter().all(|request| request.header("x-auth-user") == Some("reader"))
+            );
+            if bind.starts_with("127") {
+                let localhost = address.replacen("127.0.0.1", "localhost", 1);
+                let mut hostname = config.clone();
+                hostname.address = localhost;
+                assert_eq!(Kosync::new(&hostname, "SYNTHETIC").check(), Ok(()));
+            }
+        }
+    }
+    assert_eq!(base(&config(Preset::Koreader, "http://ignored.invalid/custom")), KOREADER_SERVER);
+    for address in [
+        "http://sync_host.local:8080/root",
+        "https://SYNC.example:443/Root",
+        "http://127.1:8080/root",
+        "http://[::1]:8080/root",
+    ] {
+        assert!(super::super::parse_address(address).is_ok());
+    }
+}

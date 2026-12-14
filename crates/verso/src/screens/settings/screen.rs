@@ -290,6 +290,7 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme, referen
                 _ => List::new(vec![list::Row::new("").chevron()]),
             };
             let shown = &mut link.rows[0];
+            shown.accessory = if row.action { list::Accessory::None } else { list::Accessory::Chevron };
             if row.service_icon.is_some() {
                 // The shared icon-row renderer owns its single visible label.
                 // List retains the full navigation hit and trailing chevron.

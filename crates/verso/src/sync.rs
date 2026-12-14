@@ -45,6 +45,7 @@ impl Remote {
 
 /// A position read here, to send.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Local {
     pub position: Position,
     /// As `BookState::progress` (0–10000).
@@ -57,6 +58,8 @@ pub struct Local {
 /// (`BookState::sync_seen`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub account: String,
     /// The server's timestamp.
     pub timestamp: u64,
     pub device_id: String,
@@ -65,11 +68,16 @@ pub struct Seen {
 }
 impl Seen {
     pub fn of(remote: &Remote) -> Self {
-        Self { timestamp: remote.timestamp, device_id: remote.device_id.clone(), position: remote.position.clone() }
+        Self {
+            account: String::new(),
+            timestamp: remote.timestamp,
+            device_id: remote.device_id.clone(),
+            position: remote.position.clone(),
+        }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SyncError {
     /// 401: wrong username or password. Automatic sync stops until the
     /// login changes.
@@ -77,7 +85,9 @@ pub enum SyncError {
     /// 403.
     Forbidden,
     /// 429, with `Retry-After` in seconds when the server gave one.
-    TooManyRequests { retry_after: Option<u64> },
+    TooManyRequests {
+        retry_after: Option<u64>,
+    },
     /// Any other status the server answered with.
     Status(u16),
     /// No answer: no network, a timeout, a refused connection.
@@ -88,7 +98,10 @@ pub enum SyncError {
     Off,
     /// *Sync now* or *Test connection* without a complete server login.
     NoLogin,
-    /// `sync-state.json` couldn't be read.
+    /// Historical upload needs a separate account-scoped decision.
+    ConsentRequired,
+    ServerNewer,
+    /// Sync state could not be durably acknowledged.
     Storage,
 }
 impl std::fmt::Display for SyncError {
@@ -102,7 +115,9 @@ impl std::fmt::Display for SyncError {
             Self::Unreadable => f.write_str("The server's answer couldn't be read"),
             Self::Off => f.write_str("Progress sync is off"),
             Self::NoLogin => f.write_str("Server login isn't set"),
-            Self::Storage => f.write_str("Couldn't read the saved sync state"),
+            Self::Storage => f.write_str("Sync storage needs recovery before sending"),
+            Self::ServerNewer => f.write_str("Server position protected. Review the available reading position."),
+            Self::ConsentRequired => f.write_str("Review historical progress upload in Progress sync settings"),
         }
     }
 }
@@ -111,6 +126,8 @@ impl std::error::Error for SyncError {}
 /// A sync server, behind one protocol. URLs, headers and how a book is
 /// named stay in the adapter.
 pub trait Server: Send + Sync {
+    /// Revalidated before every protocol hop, including redirects/readback.
+    fn set_guard(&mut self, _guard: std::sync::Arc<dyn Fn() -> bool + Send + Sync>) {}
     /// How this server names a book; cached per file stamp (`state`).
     fn book_key(&self, path: &Path) -> io::Result<Key>;
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError>;
@@ -255,7 +272,7 @@ pub fn parse_address(typed: &str) -> Result<String, &'static str> {
     let normalized = format!("{}://{rest}", scheme.to_ascii_lowercase());
     let uri: ureq::http::Uri = normalized.parse().map_err(|_| "Invalid server address")?;
     let host = uri.host().filter(|h| !h.is_empty()).ok_or("Invalid server address")?;
-    if !host.bytes().all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c)) {
+    if !host.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_:[]".contains(&c)) {
         return Err("Invalid server address");
     }
     let authority = uri.authority().ok_or("Invalid server address")?.as_str();
@@ -440,5 +457,23 @@ impl std::fmt::Debug for Login {
 impl std::fmt::Debug for AccountIdentity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("AccountIdentity { <private> }")
+    }
+}
+
+impl AccountIdentity {
+    /// Opaque namespace, independent of credential replacement; not authorization.
+    pub fn fingerprint(&self) -> String {
+        use md5::{Digest, Md5};
+        let mut hash = Md5::new();
+        for part in [format!("{:?}", self.preset).as_str(), &self.endpoint, &self.account] {
+            hash.update(part.as_bytes());
+            hash.update([0]);
+        }
+        format!("account-v1:{:x}", hash.finalize())
+    }
+}
+impl Config {
+    pub fn account_fingerprint(&self) -> String {
+        self.account_identity().map(|identity| identity.fingerprint()).unwrap_or_default()
     }
 }

@@ -192,7 +192,7 @@ impl Page for SyncServerPage {
     fn sections(&self) -> Vec<Section> {
         let sync = &self.draft;
         let preset = index(&PRESETS, &sync.preset);
-        let mut preset_row = Row::choice("preset", "Server", PRESET_NAMES.to_vec(), Some(preset))
+        let mut preset_row = Row::picker("preset", "Server", PRESET_NAMES.to_vec(), Some(preset))
             .search("Sync server")
             .keywords(&["bookorbit", "koreader", "kosync"]);
         if sync.preset == Preset::Koreader {

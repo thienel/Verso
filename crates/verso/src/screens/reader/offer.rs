@@ -170,12 +170,26 @@ impl Check {
     /// A new position to offer. Taken (true) when it is newer than any this
     /// open had; it then replaces the one waiting or shown, unrecorded.
     pub fn offer(&mut self, source: Source) -> bool {
+        if matches!(self.stage, Stage::Card(_)) {
+            return false;
+        }
         if source.at() <= self.newest {
             return false;
         }
         self.newest = source.at();
         self.stage = Stage::Found(source);
         true
+    }
+    /// Cancels only network-owned offers; local KOReader checking remains.
+    pub fn invalidate_server(&mut self) {
+        let server = match &self.stage {
+            Stage::Found(Source::Server(..)) | Stage::Locating(_, Source::Server(..)) => true,
+            Stage::Card(card) => matches!(card.source, Source::Server(..)),
+            _ => false,
+        };
+        if server {
+            self.stage = Stage::Idle;
+        }
     }
     /// The offer waiting for its page.
     #[cfg(test)]
@@ -354,6 +368,10 @@ impl Card {
     pub fn buttons(&self) -> (Rect, Rect) {
         (self.stay.rect(), self.go.rect())
     }
+    pub(super) fn set_here_label(&mut self, label: String) {
+        self.here_label = label;
+    }
+
     /// A touch that starts on the card belongs to it (true), and a tap on a
     /// button answers it. Touches elsewhere are the reader's.
     pub fn on_gesture(&mut self, g: &Gesture) -> (bool, Option<Answer>) {
@@ -386,7 +404,12 @@ impl Card {
             HAlign::Left,
         );
         c.paragraph(
-            &format!("{} has a more recent reading position for this book.", self.source.device()),
+            &format!(
+                "{} · {}{}",
+                self.source.device(),
+                self.detail,
+                if self.jump.is_none() { " · Approximate position" } else { "" }
+            ),
             t.text(TypeRole::Body).size(t.px_f32(13.)).gray(SECONDARY),
             at(50., 44.),
             HAlign::Left,
@@ -431,7 +454,7 @@ impl Reader {
     /// otherwise it waits for the pill.
     pub(super) fn offer_server(&mut self, remote: Remote, pushed: u64, cx: &mut EventCx) {
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
-        if self.sync.woke || !self.offer.on_opened_page(here) {
+        if self.sync.woke || self.offer.card().is_some() || !self.offer.on_opened_page(here) {
             self.sync_later(remote, pushed);
             self.pill_locate(cx);
             return;
@@ -490,8 +513,11 @@ impl Reader {
                     .and_then(|d| crate::clock::LocalDateTime::at(d.as_secs()));
                 log::info!("{} position offered: p. {} of {}", source.kind(), page + 1, self.pages);
                 let mut card = offer::Card::new(source, page, &label, by_progress, percent, here, now, t, self.screen);
-                card.here_label =
-                    format!("p. {} · {}%", self.target + 1, self.shown.as_ref().map_or(0, |p| p.progress / 100));
+                card.here_label = format!(
+                    "p. {} · {}%",
+                    self.bars.hidden.point_label(self.target),
+                    self.shown.as_ref().map_or(0, |p| p.progress / 100)
+                );
                 self.offer.show(card);
                 cx.redraw();
             }
@@ -514,7 +540,9 @@ impl Reader {
     /// over it.
     pub(super) fn card_visible(&self) -> bool {
         let Some(card) = self.offer.card() else { return false };
-        matches!(self.overlay, Overlay::None)
+        self.recovery.is_none()
+            && !self.covered
+            && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
             && !self.selection.extending
             && self.search_bar.is_none()
@@ -526,6 +554,9 @@ impl Reader {
     /// dealt with.
     pub(super) fn offer_answer(&mut self, answer: offer::Answer, cx: Option<&mut EventCx>) {
         let Some(card) = self.offer.take_card() else { return };
+        if matches!(card.source, offer::Source::Server(..)) && !self.sync_authorized() {
+            return;
+        }
         let offer::Card { source, page, jump, here, .. } = *card;
         self.offer_record(source);
         let Some(cx) = cx else { return };

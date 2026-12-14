@@ -13,7 +13,12 @@ fn remote(timestamp: u64, device_id: &str, position: Option<&str>, percent: Opti
     }
 }
 fn seen(timestamp: u64, position: Option<&str>) -> Seen {
-    Seen { timestamp, device_id: "PHONE".into(), position: position.map(|p| Position(p.into())) }
+    Seen {
+        account: String::new(),
+        timestamp,
+        device_id: "PHONE".into(),
+        position: position.map(|p| Position(p.into())),
+    }
 }
 
 #[test]
@@ -96,11 +101,10 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     );
 
     std::fs::write(&path, r#"{"device_id":"ABC","pending":{"b1":7}}"#)?;
-    let broken = State::load(&path)?;
-    assert!(broken.pending.is_empty() && broken.pushed.is_empty());
-    assert_eq!(broken.device_id.len(), 32);
-    assert_ne!(broken.device_id, state.device_id);
-    assert!(dir.path().join(format!("{}.bad", super::state::FILE)).exists(), "set aside");
+    let original = std::fs::read(&path)?;
+    assert!(State::load(&path).is_err(), "invalid pending blocks transport");
+    assert_eq!(std::fs::read(&path)?, original, "raw records remain in place");
+    std::fs::remove_file(&path)?;
 
     // One that can't be read isn't taken for empty.
     std::fs::create_dir(&path)?;
@@ -109,11 +113,11 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
 }
 
 #[test]
-fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending() -> anyhow::Result<()> {
+fn account_changes_park_the_entire_queue_and_restore_only_its_owner() -> anyhow::Result<()> {
     let mut state = State::default();
     // Changing login on an empty state updates `login` but reports nothing cleared.
-    assert!(!state.for_login("login-a"));
-    assert_eq!(state.login, "login-a");
+    assert!(state.for_login("login-a"));
+    assert_eq!(state.account, "login-a");
     // Same login never clears or reports a change.
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
     state.key("b1", &stamp, || Ok(Key("k1".into())))?;
@@ -128,19 +132,23 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
 
     // Changing login clears pushed, refused, and backfilled, while keeping keys and pending.
     assert!(state.for_login("login-b"));
-    assert_eq!(state.login, "login-b");
+    assert_eq!(state.account, "login-b");
     assert!(state.pushed.is_empty());
     assert!(state.refused.is_empty());
     assert!(!state.backfilled);
     assert_eq!(state.known_key("b1"), Some(Key("k1".into())));
-    assert!(state.pending.contains_key("b1"));
+    assert!(state.pending.is_empty());
+    assert!(state.retained["login-a"].pending.contains_key("b1"));
 
     // Returns true even when only `backfilled` was set.
     state.backfilled = true;
     assert!(state.for_login("login-c"));
     assert!(!state.backfilled);
     // And false when everything login-scoped is empty again.
-    assert!(!state.for_login("login-d"));
+    assert!(state.for_login("login-d"));
+    assert!(state.for_login("login-a"));
+    assert!(state.pending.contains_key("b1") && state.backfilled);
+    assert!(state.pushed.contains_key("b1"));
     Ok(())
 }
 

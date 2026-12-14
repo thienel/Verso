@@ -1,14 +1,7 @@
-//! `<data>/sync-state.json`, owned by the sync thread alone: this device's
-//! id, each book's key by library stamp, the server's timestamp of our last
-//! push per book, the positions still to send, and the server records that
-//! stopped one of our sends (`refused`, answered from memory when an open or
-//! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
-//! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`
-//! and are cleared when it changes ([`State::for_login`]); the keys and
-//! `pending` stay, as they don't depend on the account. Everything here can be
-//! rebuilt, so a missing or broken file loads empty (a broken one set aside
-//! as `.bad`) with a new device id; load it once and keep it. One that can't
-//! be read isn't replaced: the worker reads it again before each job.
+//! Durable state owned exclusively by the sync worker. Keys and device identity
+//! are local; each pending position, refusal, consent and result belongs to one
+//! stable endpoint/account. Account changes park prior queues. Legacy records
+//! remain retained without inferred ownership or consent. Invalid reads gate work.
 use super::{Key, Local, Remote};
 use crate::library::Stamp;
 use serde::{Deserialize, Serialize};
@@ -26,6 +19,8 @@ pub const MAX_REFUSED_BYTES: usize = 2048;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
     /// Sent with every push; a remote record with it is ours.
     pub device_id: String,
     /// By book id.
@@ -34,6 +29,7 @@ pub struct State {
     pub pushed: BTreeMap<String, u64>,
     /// Positions not sent yet, by book id: the newest only.
     pub pending: BTreeMap<String, Local>,
+    pub pending_keys: BTreeMap<String, Key>,
     /// The server's record that stopped our last send, by book id: the
     /// newest per book, at most [`MAX_REFUSED`] books. Loaded entry by
     /// entry: one that doesn't parse (a field added by a later build) is
@@ -47,6 +43,34 @@ pub struct State {
     /// Whether the first *Sync now* for `login` has queued previously opened
     /// syncable books from the library.
     pub backfilled: bool,
+    pub account: String,
+    /// Only an explicit account-scoped decision sets this.
+    pub history_consent: bool,
+    pub last_success: Option<u64>,
+    pub last_result: Option<(u64, Result<(), super::SyncError>)>,
+    pub auth_stopped: bool,
+    pub credential: String,
+    pub retry_at: Option<u64>,
+    pub failures: usize,
+    /// Previous accounts and unassigned legacy records; never reassigned.
+    pub retained: BTreeMap<String, AccountState>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AccountState {
+    pub pending: BTreeMap<String, Local>,
+    pub pending_keys: BTreeMap<String, Key>,
+    pub pushed: BTreeMap<String, u64>,
+    pub refused: BTreeMap<String, Remote>,
+    pub backfilled: bool,
+    pub history_consent: bool,
+    pub last_success: Option<u64>,
+    pub last_result: Option<(u64, Result<(), super::SyncError>)>,
+    pub auth_stopped: bool,
+    pub credential: String,
+    pub retry_at: Option<u64>,
+    pub failures: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,17 +87,19 @@ impl State {
     /// file that can't be read is an error: an empty state would push under
     /// a new device id and save over the queue.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        let mut state: Self = crate::store::read_to_edit(path)?.unwrap_or_default();
+        let mut state: Self = crate::store::read_checked(path)?.unwrap_or_default();
         if state.device_id.is_empty() {
             state.device_id = new_device_id();
         }
         Ok(state)
     }
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(!crate::store::frozen(path), "Sync storage is read-only");
         crate::store::atomic(path, self)
     }
     /// The book's cached key, whatever its stamp: a pending position was
     /// read from the file the key was computed for.
+    #[cfg(test)]
     pub fn known_key(&self, id: &str) -> Option<Key> {
         self.keys.get(id).map(|c| c.key.clone())
     }
@@ -95,21 +121,45 @@ impl State {
             self.refused.remove(&oldest.expect("not empty"));
         }
     }
-    /// Scopes `pushed`, `refused`, and `backfilled` to `login`, clearing them
-    /// when the login changes while keeping `keys` and `pending`. Returns
-    /// `true` when any login-scoped data was cleared; otherwise the new login
-    /// is saved with the next change, so a login change on an empty state
-    /// writes nothing.
-    pub fn for_login(&mut self, login: &str) -> bool {
-        if self.login == login {
+    /// Activates a stable account, parking all prior work without reassignment.
+    /// Legacy login fingerprints cannot establish account ownership or consent.
+    pub fn for_login(&mut self, account: &str) -> bool {
+        if self.account == account {
             return false;
         }
-        self.login = login.to_owned();
-        let cleared = !self.pushed.is_empty() || !self.refused.is_empty() || self.backfilled;
-        self.pushed.clear();
-        self.refused.clear();
-        self.backfilled = false;
-        cleared
+        let previous = AccountState {
+            pending: std::mem::take(&mut self.pending),
+            pending_keys: std::mem::take(&mut self.pending_keys),
+            pushed: std::mem::take(&mut self.pushed),
+            refused: std::mem::take(&mut self.refused),
+            backfilled: std::mem::take(&mut self.backfilled),
+            history_consent: std::mem::take(&mut self.history_consent),
+            last_success: self.last_success.take(),
+            last_result: self.last_result.take(),
+            auth_stopped: std::mem::take(&mut self.auth_stopped),
+            credential: std::mem::take(&mut self.credential),
+            retry_at: self.retry_at.take(),
+            failures: std::mem::take(&mut self.failures),
+        };
+        let old = if self.account.is_empty() { format!("legacy:{}", self.login) } else { self.account.clone() };
+        if previous != AccountState::default() {
+            self.retained.insert(old, previous);
+        }
+        let next = self.retained.remove(account).unwrap_or_default();
+        self.pending = next.pending;
+        self.pending_keys = next.pending_keys;
+        self.pushed = next.pushed;
+        self.refused = next.refused;
+        self.backfilled = next.backfilled;
+        self.history_consent = next.history_consent;
+        self.last_success = next.last_success;
+        self.last_result = next.last_result;
+        self.auth_stopped = next.auth_stopped;
+        self.credential = next.credential;
+        self.retry_at = next.retry_at;
+        self.failures = next.failures;
+        self.account = account.to_owned();
+        true
     }
     /// The book's key, computed when the file's stamp isn't the cached
     /// one's (a changed file gets a new key). `compute` is

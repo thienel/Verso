@@ -20,6 +20,7 @@ pub(super) struct Pill {
     pub remote: Remote,
     /// Its page in layout `generation`.
     pub page: usize,
+    pub progress: u32,
     pub generation: u64,
     /// Where the tap jumps: the position, or None when it was found by its
     /// percentage (the page then).
@@ -74,7 +75,11 @@ impl Reader {
             Some(page) if Some(page) != here => {
                 log::info!("server position waiting in the pill: p. {} of {}", page + 1, self.pages);
                 let jump = found.and(remote.position.clone());
-                self.sync.pill = Some(Pill { remote, page, generation: request.generation, jump, over: None });
+                let progress = found
+                    .map(|(_, progress)| progress)
+                    .unwrap_or_else(|| (remote.percent.unwrap_or(0.0).clamp(0.0, 1.0) * 10_000.0).round() as u32);
+                self.sync.pill =
+                    Some(Pill { remote, page, progress, generation: request.generation, jump, over: None });
                 cx.redraw();
             }
             _ => {
@@ -91,7 +96,7 @@ impl Reader {
         if let Some(pill) = &self.sync.pill {
             if pill.generation != page.generation {
                 self.sync.pill = None;
-            } else if pill.over.is_some_and(|over| over != here) || pill.over.is_none() && pill.page == here.1 {
+            } else if pill.page == here.1 {
                 // Turned on, or reached its page another way.
                 let Some(pill) = self.sync.pill.take() else { return };
                 self.record_sync_seen(&pill.remote);
@@ -102,21 +107,23 @@ impl Reader {
     /// The pill shows over a bare page in its layout, other than its own.
     pub(super) fn pill_visible(&self) -> bool {
         let Some(pill) = &self.sync.pill else { return false };
-        matches!(self.overlay, Overlay::None)
+        self.sync_authorized()
+            && self.recovery.is_none()
+            && !self.covered
+            && matches!(self.overlay, Overlay::None)
             && !self.selection.extending
             && self.selection.selected.is_none()
             && self.search_bar.is_none()
             && !self.layout.busy()
             && pill.generation == self.cache.generation
             && !self.card_visible()
-            && self.shown.as_ref().is_some_and(|p| {
-                let here = (p.generation, p.number);
-                p.generation == pill.generation && p.number != pill.page && pill.over.is_none_or(|o| o == here)
-            })
+            && self.shown.as_ref().is_some_and(|p| p.generation == pill.generation && p.number != pill.page)
     }
     pub(super) fn pill_label(&self) -> String {
-        let Some(pill) = &self.sync.pill else { return String::new() };
-        format!("{}: p. {} · Go there", crate::gfx::isolate_bidi(offer::device_name(&pill.remote)), pill.page + 1)
+        if self.sync.pill.is_none() {
+            return String::new();
+        }
+        if self.sync.cached { "Previously received · offline".into() } else { "Reading position available".into() }
     }
     /// Draws the pill above `bottom`, and remembers the page under it.
     pub(super) fn draw_pill(&mut self, cx: &mut DrawCx, bottom: i32) {
@@ -148,11 +155,38 @@ impl Reader {
                 if self.pending_turn {
                     self.commit_turn(cx);
                 }
-                self.record_sync_seen(&pill.remote);
-                match pill.jump {
-                    Some(position) => self.jump_away(Some(pill.page), position, cx),
-                    None => self.jump_away_to_page(pill.page, cx),
+                if !self.sync_authorized() {
+                    return true;
                 }
+                let Some(here) = self.last_presented.as_ref().map(|p| (p.generation, p.number)) else {
+                    return true;
+                };
+                let label = self.bars.hidden.point_label(pill.page);
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .and_then(|d| crate::clock::LocalDateTime::at(d.as_secs()));
+                let mut card = offer::Card::new(
+                    offer::Source::Server(pill.remote, 0),
+                    pill.page,
+                    &label,
+                    pill.jump.is_none(),
+                    pill.progress / 100,
+                    here,
+                    now,
+                    cx.theme,
+                    self.screen,
+                );
+                card.jump = pill.jump;
+                card.set_here_label(format!(
+                    "p. {} · {}%",
+                    self.bars.hidden.point_label(here.1),
+                    self.last_presented.as_ref().map_or(0, |p| p.progress / 100)
+                ));
+                if self.sync.cached {
+                    card.detail = format!("Previously received · offline · {}", card.detail);
+                }
+                self.offer.show(card);
                 cx.redraw();
             }
         }

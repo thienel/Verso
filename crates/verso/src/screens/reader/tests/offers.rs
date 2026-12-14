@@ -45,6 +45,15 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
         r.receive(Reply::Page(test_page(1, 0)), cx);
     });
     r.navigation_presented();
+    r.settings.progress_sync = crate::sync::Config {
+        on: true,
+        preset: crate::sync::Preset::Other,
+        address: "https://synthetic.invalid".into(),
+        username: "reader".into(),
+        key: "synthetic".into(),
+        ..crate::sync::Config::default()
+    };
+    r.start_sync(std::path::Path::new("synthetic.epub"), &BookState::default());
     (r, commands)
 }
 
@@ -67,6 +76,12 @@ fn remote(position: Option<&str>, percent: f64) -> crate::sync::Remote {
         device_id: "PHONE".into(),
         timestamp: KOREADER_AT + 60,
     }
+}
+
+fn seen_for(r: &Reader, remote: &crate::sync::Remote) -> crate::sync::Seen {
+    let mut seen = crate::sync::Seen::of(remote);
+    seen.account = r.settings.progress_sync.account_fingerprint();
+    seen
 }
 
 fn sync_seen(r: &mut Reader) -> Option<crate::sync::Seen> {
@@ -192,7 +207,7 @@ fn positions_without_a_card_are_recorded() {
             test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 200)) }, cx));
         }
         assert!(r.offer.card().is_none() && !r.busy(), "{name}");
-        assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)), "{name}");
+        assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)), "{name}");
         remove_store(name);
     }
     // Exactly where Verso opened: recorded without asking the book thread.
@@ -345,7 +360,7 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
     let (stay, _) = r.offer.card().unwrap().buttons();
     tap_at(&mut r, &theme, stay.center());
     assert!(r.offer.card().is_none());
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)));
     remove_store("server-card");
     // After a page turn, or a wake, the pill offers it, unrecorded.
     for (name, woke) in [("server-turned", false), ("server-woke", true)] {
@@ -363,7 +378,7 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
         assert_eq!(position.0, "/s", "{name}");
         test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
         assert!(r.pill_visible(), "{name}");
-        assert_eq!(r.pill_label(), "Phone: p. 10 · Go there", "{name}");
+        assert_eq!(r.pill_label(), "Reading position available", "{name}");
         assert_eq!(sync_seen(&mut r), None, "{name}");
         remove_store(name);
     }
@@ -387,13 +402,18 @@ fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rece
 }
 
 #[test]
-fn the_pills_jump_and_its_dismissal_record_sync_seen() {
+fn passive_position_entry_requires_a_decision_and_survives_page_turns() {
     use crate::geom::Point;
     let theme = Theme::for_dpi(150);
     // A tap jumps there, with the way back.
     let (mut r, commands, phone) = reader_with_pill("pill-go", &theme);
     let at = r.sync.rect.center();
     tap_at(&mut r, &theme, at);
+    assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })), "passive entry never jumps");
+    assert_eq!(sync_seen(&mut r), None, "opening a decision is not acceptance");
+    assert!(!r.reading_bare(), "covering decision suspends eligibility");
+    let (_, go) = r.offer.card().expect("entry opens decision").buttons();
+    tap_at(&mut r, &theme, go.center());
     let (position, jump) = commands
         .try_iter()
         .find_map(|c| match c {
@@ -405,15 +425,15 @@ fn the_pills_jump_and_its_dismissal_record_sync_seen() {
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
     assert!(r.sync.pill.is_none() && r.back.is_some());
     assert_eq!(r.back_label(), "p. 2");
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)));
     remove_store("pill-go");
     // The next page turn dismisses it.
-    let (mut r, _commands, phone) = reader_with_pill("pill-turn", &theme);
+    let (mut r, _commands, _phone) = reader_with_pill("pill-turn", &theme);
     r.cache.insert(test_page(1, 2), (1, 0));
     tap_at(&mut r, &theme, Point::new(590, 400));
     assert_eq!(r.shown.as_ref().unwrap().number, 2, "the page still turns");
-    assert!(r.sync.pill.is_none() && r.sync.pulled.is_none());
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert!(r.sync.pill.is_some() && r.sync.pulled.is_some());
+    assert_eq!(sync_seen(&mut r), None, "page turn is not a decline or upload consent");
     remove_store("pill-turn");
 }
 
@@ -442,7 +462,7 @@ fn with_both_sources_the_newer_one_is_offered() {
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((5, 2500)) }, cx));
     let older = crate::sync::Remote { timestamp: KOREADER_AT - 60, ..remote(Some("/s"), 0.45) };
     test_cx(&theme, |cx| r.offer_server(older, 0, cx));
-    assert!(locate_sent(&commands).is_none());
+    assert!(r.sync.pulled.is_some(), "late server candidate waits passively without replacing decision");
     assert!(r.offer.card().unwrap().title.starts_with("KOReader:"));
     test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
     assert_eq!((koreader_seen(&mut r).is_some(), sync_seen(&mut r)), (true, None), "the server's isn't recorded");
@@ -463,6 +483,6 @@ fn a_percentage_only_remote_locates_by_progress() {
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })));
     assert_eq!(r.target, 12);
     assert!(r.back.is_some());
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)));
     remove_store("server-percent");
 }
