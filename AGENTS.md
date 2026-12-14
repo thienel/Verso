@@ -1,3 +1,22 @@
+## Mandatory functional parity amendment — owner review pending
+
+The owner requires preservation of all legitimate original Verso capabilities.
+Security gates are temporary: each must have a feature owner and explicit
+restoration/security/usability acceptance. Permanent removal or material workflow
+regression requires explicit owner approval; unresolved unapproved regressions
+block release. The B security seal is not functional parity acceptance.
+
+[Binding cross-cutting contract](<../Verso Reader Redesign/specs/implementation.md#mandatory-functional-parity-and-release-contract>)
+and [verified original/current gap and restoration ledger](<../Verso Reader Redesign/specs/functional-parity.md>).
+Mandatory owners: **C** complete Sync/consent/isolation/durability; **D** online
+functionality/compatibility verification; **I4.10.B** convenient secure computer
+credential/account entry, SSH provisioning, legitimate Transfer/diagnostic retrieval;
+**B follow-up** diagnostic usefulness. **I5 Functional Parity Audit** independently
+compares the complete implementation; known feature gaps cannot be postponed to I5.
+Do not reopen insecure HTTP submission or private-key/raw-settings exposure.
+No removal is approved. All 166 IDs, existing investigations/gates and owner data
+remain. Documentation only; no future batch, push, deployment, package or release.
+
 ## I4.9.B Credentials & Provider Security — owner review pending
 
 I4.9.B implements shared Store credential/profile transactions, safe presentation,
