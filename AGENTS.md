@@ -1,3 +1,34 @@
+## I4.9.C-R01 — production Sync restored, owner review pending
+
+The owner-approved exact-origin redirect trust policy, atomic grant/revoke and
+credential invalidation are implemented through existing owners. Shipping Sync
+uses the real guarded adapter and saved opt-in settings; default remains Off.
+S01–S08 now include neutral time-provenance decisions, durable presented Go,
+Retry/Return, passive/rotation preservation, current-vs-history consent,
+account-scoped pending recovery and truthful partial/rejected outcomes.
+
+[Current execution/security/parity record and final receipts](<../Verso Reader Redesign/specs/progress-sync.md>)
+supersede earlier gated-C statements below, which are historical. C is **not
+owner-accepted**. Exactly **166 canonical IDs**, `NETWORK_UPDATES=false`, I4.9.D,
+I4.10.B, lifecycle/L07, I4.11, all I5/I6 investigations/physical gates and nine
+inherited ARM warning investigations remain. No D, push, PR, deployment,
+packaging or release. Stop for owner review.
+
+Final verification: **1,975 workspace pass / zero fail / six ignored**; final
+Reader **25/0**, durability **12/0**, protocol **16/0**, redirect trust **5/0**;
+strict Clippy/fmt/diff, desktop, Kindle release and read-only ELF guard pass.
+**103 final-binary scenarios**, **166 unique IDs** and independent local review
+PASS. Final retained-Off guard/test-render delta from the full-workspace manifest
+is explicitly scoped in the [verification receipt](<../Verso Reader Redesign/artifacts/i49cr01/verification.json>).
+Nine inherited ARM warnings remain open. Desktop SHA-256
+`1ce5974a742d5b3def7d3506b421dc809e5bc963b681cc1efe0cebb8ff0d2e3b`.
+
+
+Implementation **`c9371016`**. Binary build base remains `c9a01563`; final source
+and validation scope are pinned in the sibling R01 manifest. No rebuild was made
+merely to change embedded Git metadata. Generic HTTP/URI changes are isolated for
+selective review, with adapter API updates in the same compiling R01 commit.
+
 ## I4.9.C Progress Sync — gated local checkpoint, owner review required
 
 B/R02 scoped local acceptance is separately recorded at native `93f65e4d` and
