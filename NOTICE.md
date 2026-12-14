@@ -48,12 +48,14 @@ time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 | Font | Where | License |
 | --- | --- | --- |
 | Inter (the interface; Regular, Medium, SemiBold) | `assets/fonts/Inter-*`, `Inter-LICENSE.txt`, `Inter-Medium-SOURCE.txt` | SIL Open Font License 1.1 |
+| Literata Medium (scoped interface heading) | `assets/ui-fonts/Literata-Medium.ttf`, provenance in `assets/ui-fonts/README.md`, `assets/fonts/Literata-LICENSE.txt` | SIL Open Font License 1.1 |
 | Literata (books) | `assets/fonts/Literata-*`, `Literata-LICENSE.txt` | SIL Open Font License 1.1 |
 | URW base 14 fonts (built into MuPDF for PDFs that don't embed theirs) | `third_party/mupdf/resources/fonts/urw/` (`OFL.txt`) | SIL Open Font License 1.1 |
 | Noto Sans (a subset, for phonetic letters and marks) | `assets/fonts/NotoSans-IPA.ttf`, `NotoSans-LICENSE.txt` | SIL Open Font License 1.1 |
 | Charis (serif font pack, a download) | `assets/font-packs/serif/Charis-*` | SIL Open Font License 1.1 |
 | Source Serif 4 (serif font pack, a download) | `assets/font-packs/serif/SourceSerif4-*` | SIL Open Font License 1.1 |
 | EB Garamond (serif font pack, a download) | `assets/font-packs/serif/EBGaramond-*` | SIL Open Font License 1.1 |
+| Libron (font pack) | `assets/font-packs/serif/Libron-*`, `Libron-LICENSE.txt` | SIL Open Font License 1.1 |
 | Atkinson Hyperlegible (sans-serif font pack, a download) | `assets/font-packs/sans/AtkinsonHyperlegible-*` | SIL Open Font License 1.1 |
 | Noto Serif (scripts font pack, a download) | `assets/font-packs/scripts/NotoSerif*`, `NotoSerif-LICENSE.txt` | SIL Open Font License 1.1 |
 | Padauk (scripts font pack, a download) | `assets/font-packs/scripts/Padauk-*`, `Padauk-LICENSE.txt` | SIL Open Font License 1.1 |
