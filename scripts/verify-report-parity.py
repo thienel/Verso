@@ -3,7 +3,7 @@
 import hashlib,json,os,subprocess,tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT.parent/'Verso Reader Redesign/artifacts/i49br01'
+OUT=Path(os.environ.get('VERSO_REPORT_PARITY_OUT', ROOT.parent/'Verso Reader Redesign/artifacts/i49br01'))
 OUT.mkdir(parents=True,exist_ok=True)
 old=subprocess.check_output(['git','show','141e247a:dist/kindle/verso/tools/report.sh'],cwd=ROOT,text=True)
 # BSD awk cannot accept multiline -v values on this host. Pass exactly the
