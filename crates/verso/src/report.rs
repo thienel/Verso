@@ -790,7 +790,7 @@ mod diagnostic_parity {
             .unwrap();
         std::fs::write(
             app.join("verso-redesign.log"),
-            format!("{header}{log}{secrets}\nfatal signal: SIGSEGV (11) code=1 (SEGV_MAPERR)\n  #0 verso+0x1234\n"),
+            format!("{header}{log}{secrets}\nvrd-mdns [    1.1s] can't open the mDNS socket: Permission denied (os error 13)\nvrd-mdns [    1.2s] stopping: error; 3 queries for our name from 2 address(es)\n2026-12-14T10:01:00Z launcher: finishing an interrupted rollback\n2026-12-14T10:01:01Z launcher: the new version hasn't started after 12 s; stopping it\nfatal signal: SIGSEGV (11) code=1 (SEGV_MAPERR)\n  #0 verso+0x1234\n"),
         )
         .unwrap();
         let collector = root.join("collector.sh");
@@ -825,6 +825,10 @@ mod diagnostic_parity {
                 "0.4.0",
                 "69ab4917",
                 "static_musl",
+                "metrics=elapsed:1.1s,errno:13",
+                "event=service-stop cause=service-error detail=none metrics=elapsed:1.2s,queries:3,askers:2",
+                "event=update-recovery cause=interrupted-rollback",
+                "event=update-start-timeout cause=timeout detail=none metrics=12s",
             ] {
                 assert!(report.contains(positive), "lost {positive}");
             }
