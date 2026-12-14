@@ -146,7 +146,7 @@ impl Flow {
             Stage::Importing(phase, done, total) => {
                 let what = match phase {
                     ImportPhase::Progress => "progress",
-                    ImportPhase::Highlights => "highlights",
+                    ImportPhase::Highlights => "annotations",
                 };
                 (format!("Importing {what}… {done} of {total}"), "")
             }
@@ -311,13 +311,13 @@ pub(crate) fn draw_text(cx: &mut DrawCx, text: &str, note: &str, b: Rect) {
 }
 
 /// What a finished import says: "Imported KOReader progress for 3 books
-/// and highlights for 2".
+/// and annotations for 2".
 fn imported_text(i: &Imported) -> String {
     match (i.written, i.highlights_written) {
         (0, 0) => "Nothing imported from KOReader".into(),
         (p, 0) => format!("Imported KOReader progress for {}", counted(p, "book")),
-        (0, h) => format!("Imported KOReader highlights for {}", counted(h, "book")),
-        (p, h) => format!("Imported KOReader progress for {} and highlights for {h}", counted(p, "book")),
+        (0, h) => format!("Imported KOReader annotations for {}", counted(h, "book")),
+        (p, h) => format!("Imported KOReader progress for {} and annotations for {h}", counted(p, "book")),
     }
 }
 
@@ -328,7 +328,7 @@ fn failed_text(i: &Imported) -> String {
         parts.push(format!("{} of {}' progress", i.written, counted(i.total, "book")));
     }
     if i.highlights_total > 0 {
-        parts.push(format!("{} of {}' highlights", i.highlights_written, counted(i.highlights_total, "book")));
+        parts.push(format!("{} of {}' annotations", i.highlights_written, counted(i.highlights_total, "book")));
     }
     format!("Imported {}", parts.join(" and "))
 }
@@ -341,8 +341,8 @@ fn preview_text(p: &Preview) -> (String, &'static str) {
         // aren't "nothing found" either: the import is offered.
         if p.unreadable == 0 && p.highlight_books == 0 && p.restyle_books == 0 {
             return (
-                "No KOReader progress or highlights found.".into(),
-                "KOReader keeps each book's progress and highlights in a .sdr folder beside the book.",
+                "No KOReader progress, highlights, notes or bookmarks found.".into(),
+                "KOReader keeps each book's reading data in a .sdr folder beside the book.",
             );
         }
     } else {
@@ -371,7 +371,7 @@ fn preview_text(p: &Preview) -> (String, &'static str) {
             .filter(|&(n, _)| n > 0)
             .map(|(n, noun)| counted(n, noun))
             .collect();
-        lines.push(format!("{} with new highlights: {}", counted(p.highlight_books, "book"), kinds.join(", ")));
+        lines.push(format!("{} with new annotations: {}", counted(p.highlight_books, "book"), kinds.join(", ")));
     }
     if p.unreadable > 0 {
         let names: Vec<_> =
@@ -452,17 +452,17 @@ mod tests {
         assert!(text.starts_with("KOReader progress found for 148 books:\n    118 not started in Verso\n"), "{text}");
         assert!(text.contains("    23 marked finished, 4 did not finish\n"), "{text}");
         assert!(text.contains("A long book title 2.epub and 2 more"), "{text}");
-        assert!(text.contains("37 books with new highlights: 412 highlights, 58 notes, 20 bookmarks"), "{text}");
+        assert!(text.contains("37 books with new annotations: 412 highlights, 58 notes, 20 bookmarks"), "{text}");
         assert!(note.contains("one way"));
         full.changes = 0;
         assert!(preview_text(&full).1.contains("one way"), "highlights alone import");
         full.highlight_books = 0;
         assert!(preview_text(&full).1.starts_with("Nothing to import"));
-        assert_eq!(preview_text(&Preview::default()).0, "No KOReader progress or highlights found.");
+        assert_eq!(preview_text(&Preview::default()).0, "No KOReader progress, highlights, notes or bookmarks found.");
         let restyles = Preview { restyle_books: 1, ..Default::default() };
         assert_eq!(preview_text(&restyles), (String::new(), "Imported one way; KOReader's files aren't changed."));
         let only = Preview { highlight_books: 1, notes: 1, ..Default::default() };
-        assert_eq!(preview_text(&only).0, "1 book with new highlights: 1 note");
+        assert_eq!(preview_text(&only).0, "1 book with new annotations: 1 note");
     }
 
     #[test]
@@ -484,9 +484,9 @@ mod tests {
         assert_eq!(flow.apply(Event::Importing(ImportPhase::Progress, 12, 26)), None);
         assert_eq!(flow.text(), ("Importing progress… 12 of 26".into(), ""));
         assert_eq!(flow.apply(Event::Importing(ImportPhase::Highlights, 0, 22)), None);
-        assert_eq!(flow.text(), ("Importing highlights… 0 of 22".into(), ""));
+        assert_eq!(flow.text(), ("Importing annotations… 0 of 22".into(), ""));
         assert_eq!(flow.apply(Event::Importing(ImportPhase::Highlights, 22, 22)), None);
-        assert_eq!(flow.text(), ("Importing highlights… 22 of 22".into(), ""));
+        assert_eq!(flow.text(), ("Importing annotations… 22 of 22".into(), ""));
 
         let done = flow.apply(Event::Imported(Imported {
             written: 26,
@@ -496,14 +496,14 @@ mod tests {
             error: None,
         }));
         assert!(!flow.importing());
-        assert_eq!(done.as_deref(), Some("Imported KOReader progress for 26 books and highlights for 22"));
+        assert_eq!(done.as_deref(), Some("Imported KOReader progress for 26 books and annotations for 22"));
 
         // Highlights-only preview starts directly in the highlights phase.
         let mut hl_scan = Scan::default();
         hl_scan.preview = Preview { highlight_books: 4, highlights: 9, ..Default::default() };
         let mut hl_flow = Flow { store, waker: Waker::new(|| {}), stage: Stage::Preview(Box::new(hl_scan)), job: None };
         hl_flow.import();
-        assert_eq!(hl_flow.text(), ("Importing highlights… 0 of 4".into(), ""));
+        assert_eq!(hl_flow.text(), ("Importing annotations… 0 of 4".into(), ""));
         hl_flow.job = None;
     }
 }

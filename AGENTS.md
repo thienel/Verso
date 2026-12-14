@@ -1,3 +1,20 @@
+## I4.10.A-R01 — focused refinement, owner review pending
+
+Ready guidance follows the accepted production top/bottom-center tap contract.
+Completion failure uses full-surface 18.4 Recovery with explicit Back / Retry;
+the durable save barrier remains. KOReader retains its approved two-column
+landscape composition with measured column widths and truthful annotation wording.
+[Focused changes, before/after evidence, storage differences and limits](<../Verso Reader Redesign/specs/setup-onboarding.md#i410ar01--focused-refinement-owner-review-pending>).
+Fresh R01: 22 focused tests and 11 final-binary scenarios pass; Clippy/fmt,
+desktop/Kindle and ELF pass. A workspace evidence is reused, not rerun.
+Storage compatibility / proposed safe access policy belong to **I5.2.A**, using
+synthetic fixtures; full original discovery parity remains a release requirement.
+**I4.F — Reusable Feedback System Audit** is scheduled after A acceptance and
+before I4.10.B; all native feedback call sites / patterns 18.1–18.6, not started.
+Exactly **166 IDs**; A is **not owner-accepted**. NETWORK_UPDATES=false, all I5
+(including Finished readiness and moving.rs:1061 AlreadyExists), security/physical
+gates and nine ARM warnings remain. No I4.10.B, push, deployment, package or release.
+
 ## I4.10.A Setup & Onboarding — local implementation, owner review pending
 
 I4.9.D and all I4.9 are locally accepted/frozen in separate native `3f6ea8e3` /
