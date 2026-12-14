@@ -29,6 +29,7 @@ pub(super) fn same_protected(a: &Settings, b: &Settings) -> bool {
     a.deepl_api_key == b.deepl_api_key
         && a.translate_provider == b.translate_provider
         && a.progress_sync.login() == b.progress_sync.login()
+        && a.progress_sync.redirect_origins == b.progress_sync.redirect_origins
 }
 fn clock(store: &Store) -> Arc<AtomicU64> {
     GENERATIONS.lock_unpoisoned().entry(store.root().to_owned()).or_default().clone()
@@ -44,6 +45,12 @@ pub struct Authorization {
     generation: u64,
     allowed: bool,
 }
+impl PartialEq for Authorization {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.clock, &other.clock) && self.generation == other.generation && self.allowed == other.allowed
+    }
+}
+impl Eq for Authorization {}
 impl Authorization {
     pub fn current(&self) -> bool {
         self.allowed && self.clock.load(Ordering::Acquire) == self.generation
@@ -100,6 +107,22 @@ impl Store {
             authorization: Some(self.credential_authorization()),
         }
     }
+    pub(crate) fn cancel_sync_requests(&self) {
+        let _guard = self.settings_write.lock_unpoisoned();
+        invalidate(self);
+    }
+    pub(crate) fn fence_sync_navigation(&self, expected: &Authorization, account: &str) -> Option<Authorization> {
+        let _guard = self.settings_write.lock_unpoisoned();
+        if !expected.current() || self.settings().progress_sync.account_fingerprint() != account {
+            return None;
+        }
+        invalidate(self);
+        Some(self.credential_authorization())
+    }
+    pub fn sync_authorized_snapshot(&self) -> (Config, Authorization, u64) {
+        let _guard = self.settings_write.lock_unpoisoned();
+        (self.settings().progress_sync, self.credential_authorization(), self.settings_saves())
+    }
     pub fn credential_authorization(&self) -> Authorization {
         let clock = clock(self);
         let generation = clock.load(Ordering::Acquire);
@@ -137,8 +160,12 @@ impl Store {
         let username = edit.username.trim().to_owned();
         ensure!(address.len() <= 512, "The address is too long");
         ensure!(username.len() <= 256 && !username.chars().any(char::is_control), "Invalid username");
-        let mut forced: Vec<&[&str]> =
-            vec![&["progress_sync", "preset"], &["progress_sync", "address"], &["progress_sync", "username"]];
+        let mut forced: Vec<&[&str]> = vec![
+            &["progress_sync", "preset"],
+            &["progress_sync", "address"],
+            &["progress_sync", "username"],
+            &["progress_sync", "redirect_origins"],
+        ];
         if !matches!(edit.password, KeyChange::Keep) {
             forced.push(&["progress_sync", "key"]);
         }
@@ -148,6 +175,8 @@ impl Store {
             next.address = address;
             next.username = username;
             let new = next.account_identity()?;
+            let reset_trust =
+                !matches!(edit.password, KeyChange::Keep) || after.progress_sync.account_identity()? != new;
             match edit.password {
                 KeyChange::Keep => ensure!(
                     after.progress_sync.account_identity()? == new,
@@ -159,11 +188,51 @@ impl Store {
                     next.key = password_key(&password);
                 }
             }
+            if reset_trust {
+                next.redirect_origins.clear();
+            }
             // Storage only: no service, transport, consent, backfill or queue mutation.
             after.progress_sync = next;
             Ok(())
         })
     }
+    /// Existing profile transaction owns trust too. Confirmation must retain its
+    /// displayed revision, account and opaque generation through durable Save.
+    pub fn save_sync_redirect_trust(
+        &self,
+        revision: u64,
+        authorization: &Authorization,
+        account: &str,
+        origin: Option<&str>,
+    ) -> Result<u64> {
+        let origin = origin
+            .map(|origin| -> Result<String> {
+                let normalized = crate::net::credential_origin(origin)?;
+                ensure!(origin == normalized, "Trust requires an exact destination origin");
+                Ok(normalized)
+            })
+            .transpose()?;
+        self.credential_transaction(revision, &[&["progress_sync", "redirect_origins"]], |settings| {
+            ensure!(
+                authorization.current() && settings.progress_sync.account_fingerprint() == account,
+                "Profile changed. Review the destination again."
+            );
+            ensure!(settings.progress_sync.has_login(), "Save a complete profile first");
+            if let Some(origin) = origin {
+                if !settings.progress_sync.redirect_origins.contains(&origin) {
+                    ensure!(
+                        settings.progress_sync.redirect_origins.len() < 16,
+                        "Revoke saved redirect trust before adding more destinations"
+                    );
+                    settings.progress_sync.redirect_origins.push(origin);
+                }
+            } else {
+                settings.progress_sync.redirect_origins.clear();
+            }
+            Ok(())
+        })
+    }
+
     fn credential_transaction(
         &self,
         revision: u64,
@@ -181,6 +250,16 @@ impl Store {
             ensure!(raw.get("deepl_api_key").is_none_or(|v| v.is_null() || v.is_string()), "Stored key needs recovery");
             if let Some(sync) = raw.get("progress_sync") {
                 ensure!(sync.is_object(), "Stored profile needs recovery");
+                ensure!(
+                    sync.get("redirect_origins").is_none_or(|v| v.as_array().is_some_and(|items| items.iter().all(
+                        |v| {
+                            v.as_str().is_some_and(|origin| {
+                                crate::net::credential_origin(origin).ok().as_deref() == Some(origin)
+                            })
+                        }
+                    ))),
+                    "Stored redirect trust needs recovery"
+                );
                 for field in ["address", "username", "key"] {
                     ensure!(sync.get(field).is_none_or(serde_json::Value::is_string), "Stored profile needs recovery");
                 }
@@ -199,6 +278,7 @@ impl Store {
         let (config, revision) = self.sync_profile();
         let address_needs_recovery = parse_address(&config.address).is_err();
         SyncProfileState {
+            redirect_origins: config.redirect_origins.clone(),
             address_needs_recovery,
             on: config.on,
             preset: config.preset,
@@ -450,6 +530,7 @@ impl Eq for TranslationAccess {}
 /// Address/account are explicit editable identity metadata, never authentication
 /// proof. The reusable derived key is absent from this presentation projection.
 pub struct SyncProfileState {
+    pub redirect_origins: Vec<String>,
     pub on: bool,
     pub preset: Preset,
     pub address: String,

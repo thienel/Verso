@@ -53,8 +53,40 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
         key: "synthetic".into(),
         ..crate::sync::Config::default()
     };
+    r.store.update_settings(|s| s.progress_sync = r.settings.progress_sync.clone()).unwrap();
+    let injected =
+        crate::sync::service::tests::setup_with(Some(crate::sync::Direction::Manual), Box::new(|_, _, _| Ok(None)));
+    r.store = r.store.clone().with_sync(injected.service.clone());
     r.start_sync(std::path::Path::new("synthetic.epub"), &BookState::default());
     (r, commands)
+}
+
+/// Optional artifact from the actual Reader draw/decision owners. The page worker
+/// remains the deterministic recording stub used by these failure regressions.
+#[cfg(feature = "desktop")]
+fn capture_decision(r: &mut Reader, theme: &Theme, name: &str) {
+    let Some(root) = std::env::var_os("VERSO_I49CR01_EVIDENCE") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    std::fs::create_dir_all(&root).unwrap();
+    for alternate in [false, true] {
+        let mut canvas = crate::gfx::Canvas::new(600, 800);
+        let mut text = crate::gfx::TextRenderer::new();
+        let mut icons = crate::gfx::IconRenderer::default();
+        if alternate {
+            text.set_ui_font(Some((
+                "Literata",
+                std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/Literata-Regular.ttf")),
+            )));
+        }
+        let mut hints = Vec::new();
+        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, theme, &mut hints));
+        let path = root.join(format!("{name}-{}.png", if alternate { "literata" } else { "inter" }));
+        crate::gfx::save_gray_png(&path, 600, 800, canvas.gray_data()).unwrap();
+        let state = serde_json::json!({"scope":"Actual production Reader/draw/decision and position FIFO; deterministic recording-stub page worker and injected failure reply, not a shipping-binary failure injection.","visible":r.card_visible(),"state":r.capture_state()});
+        std::fs::write(path.with_extension("json"), serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    }
 }
 
 fn locate_sent(commands: &std::sync::mpsc::Receiver<Command>) -> Option<(LocateRequest, Position)> {
@@ -70,6 +102,8 @@ const KOREADER_AT: u64 = 1_763_800_000;
 /// The server's record from a phone, a minute newer than KOReader's.
 fn remote(position: Option<&str>, percent: f64) -> crate::sync::Remote {
     crate::sync::Remote {
+        cached: false,
+        time: crate::sync::RemoteTime::Unknown,
         position: position.map(|p| Position(p.into())),
         percent: Some(percent),
         device: "Phone".into(),
@@ -105,7 +139,7 @@ fn koreader_card_offers_a_newer_position_and_stay_here_records_it() {
     assert!(r.busy() && r.offer.card().is_none());
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     let card = r.offer.card().expect("the card is up");
-    assert_eq!(card.title, "KOReader: p. 10 · 45%");
+    assert_eq!(card.title, "p. 10 · 45%");
     assert!(card.detail.ends_with("ahead of this page"), "{}", card.detail);
     assert!(!r.busy());
     assert!(r.card_visible());
@@ -144,6 +178,8 @@ fn koreader_card_go_there_jumps_with_the_way_back() {
     assert_eq!(position.0, "/k");
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
     assert_eq!(r.shown.as_ref().unwrap().number, 9);
+    assert_eq!(koreader_seen(&mut r), None, "render is not presentation");
+    r.after_present();
     assert!(r.back.is_some());
     assert_eq!(r.back_label(), "p. 1");
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
@@ -200,14 +236,20 @@ fn positions_without_a_card_are_recorded() {
     assert!(r.offer.card().is_none() && !r.busy());
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
     remove_store("koreader-same-page");
-    for (name, phone) in [("server-same-page", remote(Some("/s"), 0.02)), ("server-same-percent", remote(None, 0.01))] {
+    for (name, phone) in
+        [("server-same-page", remote(Some("page-0"), 0.02)), ("server-same-percent", remote(None, 0.0))]
+    {
         let (mut r, commands) = opened_reader(name, &theme, false);
         test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
         if let Some((request, _)) = locate_sent(&commands) {
             test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 200)) }, cx));
         }
         assert!(r.offer.card().is_none() && !r.busy(), "{name}");
-        assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)), "{name}");
+        assert_eq!(
+            sync_seen(&mut r),
+            None,
+            "equivalent page suppresses navigation without authorizing an unrelated anchor overwrite: {name}"
+        );
         remove_store(name);
     }
     // Exactly where Verso opened: recorded without asking the book thread.
@@ -223,7 +265,7 @@ fn positions_without_a_card_are_recorded() {
     test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
     let (request, _) = locate_sent(&commands).unwrap();
     r.changed();
-    assert!(!r.offer.busy());
+    assert!(r.offer.busy(), "candidate retained for the next layout");
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     assert!(r.offer.card().is_none());
     assert_eq!(koreader_seen(&mut r), None);
@@ -354,13 +396,13 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
     let (request, position) = locate_sent(&commands).expect("the book thread is asked for the page");
     assert_eq!(position.0, "/s");
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
-    assert_eq!(r.offer.card().expect("the card is up").title, "Phone: p. 10 · 45%");
+    assert_eq!(r.offer.card().expect("the card is up").title, "p. 10 · 45%");
     assert!(r.card_visible());
     draw_reader(&mut r, &theme);
     let (stay, _) = r.offer.card().unwrap().buttons();
     tap_at(&mut r, &theme, stay.center());
     assert!(r.offer.card().is_none());
-    assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)));
+    assert_eq!(sync_seen(&mut r), None, "decline is session-only and grants no overwrite authorization");
     remove_store("server-card");
     // After a page turn, or a wake, the pill offers it, unrecorded.
     for (name, woke) in [("server-turned", false), ("server-woke", true)] {
@@ -423,6 +465,8 @@ fn passive_position_entry_requires_a_decision_and_survives_page_turns() {
         .expect("the pill jumps");
     assert_eq!(position.0, "/s");
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
+    assert_eq!(sync_seen(&mut r), None, "Go is not committed before presentation");
+    r.after_present();
     assert!(r.sync.pill.is_none() && r.back.is_some());
     assert_eq!(r.back_label(), "p. 2");
     assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)));
@@ -438,35 +482,33 @@ fn passive_position_entry_requires_a_decision_and_survives_page_turns() {
 }
 
 #[test]
-fn with_both_sources_the_newer_one_is_offered() {
+fn incomparable_sources_keep_the_current_decision_and_late_data_passive() {
     let theme = Theme::for_dpi(150);
-    let koreader = || Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k"))));
-    // KOReader's, then the server's newer one: the server's card.
-    let (mut r, commands) = koreader_reader("both-server-newer", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(koreader(), cx));
-    let (stale, _) = locate_sent(&commands).unwrap();
-    test_cx(&theme, |cx| r.offer_server(remote(Some("/s"), 0.45), 0, cx));
-    let (request, position) = locate_sent(&commands).unwrap();
-    assert_eq!(position.0, "/s");
-    test_cx(&theme, |cx| r.receive(Reply::Located { request: stale, found: Some((5, 2500)) }, cx));
-    assert!(r.offer.card().is_none(), "KOReader's lookup is dropped");
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
-    assert_eq!(r.offer.card().unwrap().title, "Phone: p. 10 · 45%");
-    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
-    assert_eq!((koreader_seen(&mut r), sync_seen(&mut r).is_some()), (None, true), "KOReader's isn't recorded");
-    remove_store("both-server-newer");
-    // KOReader's card, then an older one from the server: dropped.
-    let (mut r, commands) = koreader_reader("both-server-older", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(koreader(), cx));
-    let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((5, 2500)) }, cx));
-    let older = crate::sync::Remote { timestamp: KOREADER_AT - 60, ..remote(Some("/s"), 0.45) };
-    test_cx(&theme, |cx| r.offer_server(older, 0, cx));
-    assert!(r.sync.pulled.is_some(), "late server candidate waits passively without replacing decision");
-    assert!(r.offer.card().unwrap().title.starts_with("KOReader:"));
-    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
-    assert_eq!((koreader_seen(&mut r).is_some(), sync_seen(&mut r)), (true, None), "the server's isn't recorded");
-    remove_store("both-server-older");
+    for timestamp in [0, KOREADER_AT - 60, KOREADER_AT, KOREADER_AT + 60, u64::MAX] {
+        let name = format!("incomparable-{timestamp}");
+        let (mut r, commands) = koreader_reader(&name, &theme);
+        test_cx(&theme, |cx| {
+            r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+        });
+        let (request, position) = locate_sent(&commands).unwrap();
+        assert_eq!(position.0, "/k");
+        let phone = crate::sync::Remote { timestamp, ..remote(Some("/s"), 0.45) };
+        test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
+        let (passive, position) = locate_sent(&commands).expect("independent passive lookup");
+        assert_ne!(passive, request);
+        assert_eq!(position.0, "/s");
+        assert!(
+            matches!(r.offer.waiting(), Some(offer::Source::Koreader(_))),
+            "late data cannot replace active local lookup"
+        );
+        assert_eq!(r.sync.pulled.as_ref().map(|(r, _)| r), Some(&phone));
+        test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((5, 2500)) }, cx));
+        assert_eq!(r.offer.card().unwrap().title, "p. 6 · 25%");
+        test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
+        assert!(koreader_seen(&mut r).is_some());
+        assert_eq!(sync_seen(&mut r), None, "decline grants no network overwrite authorization");
+        remove_store(&name);
+    }
 }
 
 #[test]
@@ -477,12 +519,251 @@ fn a_percentage_only_remote_locates_by_progress() {
     test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
     assert!(locate_sent(&commands).is_none(), "nothing to look up");
     let card = r.offer.card().expect("the card is up");
-    assert_eq!((card.title.as_str(), card.page), ("Phone: p. 13 · 62%", 12));
+    assert_eq!((card.title.as_str(), card.page), ("p. 13 · 62%", 12));
     // Go there turns to that page, with the way back.
     test_cx(&theme, |cx| r.offer_answer(offer::Answer::Go, Some(cx)));
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })));
     assert_eq!(r.target, 12);
     assert!(r.back.is_some());
+    assert_eq!(sync_seen(&mut r), None, "target render has not arrived");
+    test_cx(&theme, |cx| r.receive(Reply::Page(test_page(1, 12)), cx));
+    assert_eq!(sync_seen(&mut r), None, "render is not presentation");
+    r.after_present();
+    r.persistence.flush().unwrap();
+    r.offer_presented();
     assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)));
     remove_store("server-percent");
+}
+
+#[test]
+fn failed_go_retry_and_return_commit_only_matching_presented_and_saved_pages() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = opened_reader("server-go-retry", &theme, false);
+    let phone = remote(Some("/s"), 0.92);
+    test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    assert_eq!(r.offer.card().unwrap().title, "p. 10 · 45%", "located percentage overrides remote report");
+    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Go, Some(cx)));
+    let jump = r.jump;
+    assert_eq!(sync_seen(&mut r), None);
+    test_cx(&theme, |cx| {
+        r.receive(Reply::JumpFailed { generation: 1, jump, message: "synthetic failed presentation".into() }, cx)
+    });
+    assert_eq!(r.last_presented.as_ref().unwrap().number, 0);
+    assert_eq!(r.back.as_ref().unwrap().page, 0);
+    assert!(r.offer.card().unwrap().failed);
+    #[cfg(feature = "desktop")]
+    capture_decision(&mut r, &theme, "B-failed-go-retry");
+    assert_eq!(r.offer.card().unwrap().title, "p. 10 · 45%");
+    assert_eq!(sync_seen(&mut r), None);
+    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Go, Some(cx)));
+    let jump = r.jump;
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
+    assert_eq!(sync_seen(&mut r), None);
+    // Required position failure prevents an exact record from becoming upload authority.
+    let tmp = r.store.root().join("books/book.json.tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    r.after_present();
+    assert!(r.persistence.flush().is_err());
+    r.offer_presented();
+    assert!(r.store.book("book").sync_seen.is_none());
+    assert!(r.back.is_some());
+    std::fs::remove_dir(tmp).unwrap();
+    r.flush_position().unwrap();
+    r.offer_presented();
+    r.persistence.flush().unwrap();
+    r.offer_presented();
+    assert_eq!(sync_seen(&mut r), Some(seen_for(&r, &phone)));
+    // Return's original anchor remains after a failed return and clears after presentation only.
+    test_cx(&theme, |cx| r.go_back(cx));
+    let jump = r.jump;
+    test_cx(&theme, |cx| {
+        r.receive(Reply::JumpFailed { generation: 1, jump, message: "synthetic failed Return".into() }, cx)
+    });
+    assert_eq!(r.last_presented.as_ref().unwrap().number, 9);
+    assert_eq!(r.back.as_ref().unwrap().page, 0);
+    test_cx(&theme, |cx| r.go_back(cx));
+    let jump = r.jump;
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 0) }, cx));
+    assert!(r.back.is_some());
+    r.after_present();
+    assert!(r.back.is_none());
+    drop(r);
+    remove_store("server-go-retry");
+}
+
+#[test]
+fn decline_rotation_and_stale_account_never_authorize_remote_overwrite() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = opened_reader("server-rotate-decline", &theme, false);
+    let phone = remote(Some("/s"), 0.45);
+    test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    let resume = r.sync_offer_resume();
+    r.offer = offer::Check::new(&BookState::default(), false);
+    r.restore_sync_offer(resume.as_ref());
+    r.cache.reset(2);
+    r.shown = Some(test_page(2, 0));
+    r.offer.shown(2, 0);
+    test_cx(&theme, |cx| r.offer_locate(cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((12, 6000)) }, cx));
+    assert_eq!(r.offer.card().unwrap().title, "p. 13 · 60%");
+    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
+    r.sync_on_wake();
+    test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
+    assert!(r.offer.card().is_none() && r.sync.pulled.is_none());
+    assert_eq!(sync_seen(&mut r), None);
+    // A different candidate can be selected, but profile change invalidates the in-flight Go.
+    let changed = remote(Some("/changed"), 0.7);
+    r.sync.woke = false;
+    test_cx(&theme, |cx| r.offer_server(changed, 0, cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((14, 7000)) }, cx));
+    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Go, Some(cx)));
+    let jump = r.jump;
+    r.store.update_settings(|s| s.progress_sync.username = "other account".into()).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(2, 14) }, cx));
+    r.after_present();
+    assert_eq!(r.last_presented.as_ref().unwrap().number, 0);
+    assert_eq!(sync_seen(&mut r), None);
+    drop(r);
+    remove_store("server-rotate-decline");
+}
+
+#[test]
+fn retained_local_recovery_uses_reader_decision_and_return_without_sync_authorization() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = opened_reader("retained-reader", &theme, false);
+    r.store.update_settings(|s| s.progress_sync.on = false).unwrap();
+    let config = r.store.settings().progress_sync;
+    r.sync_config_changed(&config);
+    let local = crate::sync::Local { position: Position("/retained-anchor".into()), progress: 6500, at: 100 };
+    r.offer.recover_at(Some((1, 0)));
+    r.offer.offer(offer::Source::Retained(local));
+    test_cx(&theme, |cx| r.offer_locate(cx));
+    let (request, anchor) = locate_sent(&commands).unwrap();
+    assert_eq!(anchor.0, "/retained-anchor");
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    assert_eq!(r.last_presented.as_ref().unwrap().number, 0, "selection never navigates");
+    assert!(r.card_visible());
+    #[cfg(feature = "desktop")]
+    capture_decision(&mut r, &theme, "C-retained-local-off");
+    r.store.update_settings(|s| s.progress_sync.on = true).unwrap();
+    assert!(!r.card_visible(), "local recovery cannot surface an unusable decision while Sync is On");
+    #[cfg(feature = "desktop")]
+    capture_decision(&mut r, &theme, "C-retained-local-on-hidden");
+    r.store.update_settings(|s| s.progress_sync.on = false).unwrap();
+    assert!(r.card_visible());
+    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Go, Some(cx)));
+    let jump = r.jump;
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
+    assert_eq!(r.store.book("book").position, Position::default(), "render not saved");
+    r.after_present();
+    r.persistence.flush().unwrap();
+    assert_eq!(r.store.book("book").position.0, "page-9");
+    assert!(r.store.book("book").sync_seen.is_none());
+    assert!(!r.store.settings().progress_sync.on && !r.sync_authorized());
+    assert_eq!(r.back.as_ref().unwrap().page, 0);
+    drop(r);
+    remove_store("retained-reader");
+}
+
+#[test]
+fn same_screen_distinct_anchor_keeps_a_reachable_decision_and_local_time_is_bound_to_its_anchor() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = opened_reader("same-screen-decision", &theme, false);
+    let phone = remote(Some("/different-anchor-on-same-screen"), 0.01);
+    test_cx(&theme, |cx| r.offer_server(phone, 0, cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 200)) }, cx));
+    assert!(r.offer.card().is_some(), "different anchor is not equivalent merely because raster matches");
+    assert_eq!(r.sync_offer_capture()["card"]["local_time"], "Verso · Current position");
+    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
+    let source = remote(Some("/late"), 0.5);
+    r.sync_on_wake();
+    test_cx(&theme, |cx| r.offer_server(source.clone(), 0, cx));
+    let resume = r.sync_offer_resume();
+    r.offer = offer::Check::default();
+    r.sync.pulled = None;
+    r.restore_sync_offer(resume.as_ref());
+    assert!(r.offer.card().is_none() && r.offer.waiting().is_none());
+    assert_eq!(r.sync.pulled.as_ref().map(|(s, _)| s), Some(&source));
+    // Keep an active local decision, independent passive data, and deferred local candidate.
+    r.offer.offer(offer::Source::Koreader(koreader_progress("/first")));
+    r.offer.offer(offer::Source::Koreader(koreader_progress("/deferred")));
+    let resume = r.sync_offer_resume();
+    r.offer = offer::Check::default();
+    r.sync.pulled = None;
+    r.restore_sync_offer(resume.as_ref());
+    assert!(matches!(r.offer.waiting(),Some(offer::Source::Koreader(p)) if p.position.0=="/first"));
+    assert_eq!(r.sync_offer_resume(), resume, "active, passive and deferred owners survive together");
+    assert_eq!(r.sync.pulled.as_ref().map(|(s, _)| s), Some(&source));
+    drop(r);
+    remove_store("same-screen-decision");
+}
+
+#[test]
+fn wake_candidate_on_the_same_screen_still_opens_a_decision_for_a_different_anchor() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = opened_reader("passive-same-screen", &theme, false);
+    r.sync_on_wake();
+    test_cx(&theme, |cx| r.offer_server(remote(Some("/same-screen-other-anchor"), 0.01), 0, cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 100)) }, cx));
+    assert!(r.pill_visible() && r.offer.card().is_none());
+    test_cx(&theme, |cx| r.pill_shown(cx));
+    assert!(r.pill_visible());
+    draw_reader(&mut r, &theme);
+    let at = r.sync.rect.center();
+    tap_at(&mut r, &theme, at);
+    assert!(r.offer.card().is_some());
+    assert_eq!(sync_seen(&mut r), None);
+    drop(r);
+    remove_store("passive-same-screen");
+}
+
+#[test]
+fn an_earlier_save_acknowledgement_cannot_authorize_a_different_remote_candidate() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = opened_reader("bound-acceptance", &theme, false);
+    let first = remote(Some("/first"), 0.2);
+    assert!(!r.record_sync_seen(&first));
+    r.persistence.flush().unwrap();
+    let second = remote(Some("/second"), 0.4);
+    let tmp = r.store.root().join("books/book.json.tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    assert!(!r.record_sync_seen(&second), "the completed first barrier cannot acknowledge second");
+    r.persistence.flush().unwrap();
+    assert!(!r.record_sync_seen(&second), "second durable write failed");
+    assert_eq!(r.store.book("book").sync_seen, Some(seen_for(&r, &first)));
+    std::fs::remove_dir(tmp).unwrap();
+    drop(r);
+    remove_store("bound-acceptance");
+}
+
+#[test]
+fn rotation_does_not_restore_a_decision_already_committed_by_the_position_fifo() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = opened_reader("accepted-rotation", &theme, false);
+    let phone = remote(Some("/accepted-anchor"), 0.45);
+    test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(&theme, |cx| r.offer_answer(offer::Answer::Go, Some(cx)));
+    let jump = r.jump;
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
+    r.after_present();
+    r.persistence.flush().unwrap();
+    // Relayout may snapshot before the Reader consumes its successful async ack.
+    let resume = r.sync_offer_resume();
+    assert!(resume.is_some());
+    r.offer = offer::Check::default();
+    r.restore_sync_offer(resume.as_ref());
+    assert!(r.offer.waiting().is_none() && r.offer.card().is_none());
+    assert_eq!(r.store.book("book").sync_seen, Some(seen_for(&r, &phone)));
+    drop(r);
+    remove_store("accepted-rotation");
 }

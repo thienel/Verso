@@ -333,6 +333,7 @@ pub(super) fn editorial(
         for row in &section.rows {
             let mut p = Placed::default();
             let mut h = match row.kind {
+                Kind::Link { sub: Some(_), .. } => t.px(64.),
                 Kind::Custom => custom(row.id, area.w, text),
                 Kind::Note => row.note.as_ref().map_or(0, |n| measure_note(t, text, n, area.w)) + t.px(8.),
                 _ => t.px(44.),
@@ -395,6 +396,9 @@ pub(super) fn editorial(
                     p.note.y = 0;
                     p.control.y = note_h + t.px(12.);
                 }
+            }
+            if row.end_aligned {
+                p.control.x = area.w - p.control.w;
             }
             p.rect = Rect::new(0, 0, area.w, h);
             measured.push((si, p));

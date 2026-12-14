@@ -195,7 +195,7 @@ impl ReaderMenu {
             nav: Navigation::default(),
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "desktop"))]
     pub fn navigation_rects(&self) -> [Rect; 3] {
         self.test_navigation_rects()
     }
@@ -237,7 +237,7 @@ impl ReaderMenu {
     #[cfg(feature = "desktop")]
     pub fn capture_header(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"search":self.capabilities[0].then(||rect(self.search.rect())),"bookmark":rect(self.bookmark.rect()),"title":rect(self.heading),"scale":self.theme.px_f32(1.)})
+        serde_json::json!({"search":self.capabilities[0].then(||rect(self.search.rect())),"bookmark":rect(self.bookmark.rect()),"title":rect(self.heading),"scale":self.theme.px_f32(1.),"navigation":self.navigation_rects().map(rect)})
     }
     #[cfg(feature = "desktop")]
     pub fn capture_actions(&self) -> Vec<&'static str> {

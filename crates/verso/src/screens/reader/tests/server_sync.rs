@@ -90,6 +90,8 @@ fn sync_now_sends_the_page_on_screen_unless_another_device_read_further() {
     test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
     assert!(matches!(reader.offer.waiting(), Some(super::offer::Source::Server(r, _)) if r.device_id == "PHONE"));
     t.record("KINDLE", 500);
+    sync_now(Err(crate::sync::SyncError::ServerNewer));
+    t.fake.clear_records();
     sync_now(Ok(()));
     present(&mut reader, 1);
     sync_now(Ok(()));
@@ -262,7 +264,6 @@ fn close_on_same_page_flushes_after_an_offline_reading_push() {
 #[test]
 fn previews_and_unpresented_renders_never_replace_the_sync_position() {
     let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
-    t.record("KINDLE", 500);
     let mut r = sync_reader(&t, 1);
     let sync_now = || {
         let id = t.service.ask(crate::sync::service::Asker::Drawer, crate::sync::service::Ask::SyncNow);
@@ -286,4 +287,43 @@ fn previews_and_unpresented_renders_never_replace_the_sync_position() {
     assert_eq!(sync_now(), "PUT a.epub page-2");
     assert!(r.queue_sync(Trigger::Close));
     t.service.wait_idle();
+}
+
+#[test]
+fn saved_redirect_grant_and_revocation_refresh_open_reader_ownership_without_replaying_old_work() {
+    let t = setup_with(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)));
+    let mut r = sync_reader(&t, 1);
+    r.book_path = Some(t.book.path.clone());
+    let settings = r.settings.clone();
+    r.store.update_settings(|s| *s = settings).unwrap();
+    r.start_sync(&t.book.path, &BookState::default());
+    present(&mut r, 0);
+    t.service.wait_idle();
+    let original = r.store.credential_authorization();
+    let (config, auth, revision) = r.store.sync_authorized_snapshot();
+    r.store
+        .save_sync_redirect_trust(revision, &auth, &config.account_fingerprint(), Some("https://redirect.example"))
+        .unwrap();
+    assert!(!original.current());
+    *t.config.lock().unwrap() = r.store.settings().progress_sync.clone();
+    r.sync_settings(&r.store.settings());
+    assert!(r.sync_authorized());
+    present(&mut r, 1);
+    assert!(r.queue_sync(Trigger::Close));
+    t.service.wait_idle();
+    assert!(t.fake.requests().iter().any(|s| s == "PUT a.epub page-1"));
+    let (config, auth, revision) = r.store.sync_authorized_snapshot();
+    r.store.save_sync_redirect_trust(revision, &auth, &config.account_fingerprint(), None).unwrap();
+    *t.config.lock().unwrap() = r.store.settings().progress_sync.clone();
+    r.sync_settings(&r.store.settings());
+    assert!(r.sync_authorized());
+    // Cancel fences old work, but an explicit new action on the same page still
+    // includes the open book under the same saved profile.
+    r.store.cancel_sync_requests();
+    assert!(!r.sync_authorized());
+    let count = t.fake.requests().len();
+    let id = t.service.ask(crate::sync::service::Asker::Drawer, crate::sync::service::Ask::SyncNow);
+    t.service.wait_idle();
+    assert_eq!(t.service.answer(id), Some(Ok(())));
+    assert!(t.fake.requests()[count..].iter().any(|s| s == "GET a.epub"));
 }

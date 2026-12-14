@@ -81,6 +81,10 @@ impl Reader {
             Reply::Jumped { jump, page }
                 if page.generation == self.cache.generation && jump == self.jump && jump != 0 =>
             {
+                if !self.offer_jump_valid(jump) {
+                    cx.redraw();
+                    return;
+                }
                 self.search_jump_arrived(jump, (page.generation, page.number, page.part));
                 if let Some((_, origin)) = self.annotation_jump.take().filter(|(id, _)| *id == jump) {
                     self.back = origin;
@@ -90,6 +94,7 @@ impl Reader {
                 }
                 self.jump = 0;
                 self.jump_destination = None;
+                self.offer_jump_arrived(jump, &page);
                 self.target = page.number;
                 self.target_part = page.part;
                 // Even an already-shown destination confirms a matching Return frame.
@@ -131,6 +136,7 @@ impl Reader {
                 self.return_destination = None;
                 self.turn_pending = false;
                 self.target_shown();
+                self.offer_navigation_failed(cx);
                 self.report_error(format!("Couldn’t {action}: {message}"), cx);
                 cx.redraw();
             }
@@ -357,6 +363,7 @@ impl Reader {
                     }
                     self.returning = false;
                     self.return_destination = None;
+                    self.offer_navigation_failed(cx);
                     self.report_error(message, cx);
                     cx.redraw();
                 }
@@ -385,6 +392,7 @@ impl Reader {
                 if self.shown.is_none() {
                     cx.refresh(self.screen, RefreshMode::Ui);
                 }
+                self.offer_navigation_failed(cx);
                 self.report_error(message, cx);
             }
             _ => {}

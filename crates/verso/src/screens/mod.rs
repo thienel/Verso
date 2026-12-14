@@ -104,6 +104,7 @@ pub struct RelayoutState {
     /// Presentation only: rebuild the headerless Reader Menu after rotation/font change.
     pub reader_menu: bool,
     pub reader_navigation: Option<reader_menu::Resume>,
+    pub reader_sync_offer: Option<reader::SyncOfferResume>,
     pub reader_text: Option<text_sheet::ReaderResume>,
     /// Open-book snapshot: rotation is not a new book open for next-book preferences.
     pub reader_advanced_typography: Option<(crate::document::TextShaping, bool)>,

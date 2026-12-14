@@ -43,6 +43,8 @@ fn fixture() -> (tempfile::TempDir, Worker, Arc<Fake>, Arc<Mutex<Config>>, Book)
         wifi_generation: None,
         lease: None,
         uncertain: false,
+        storage_failed: false,
+        manual: false,
         active_account: None,
         dispatched: lock(&config).clone(),
         server: None,
@@ -151,6 +153,7 @@ fn endpoint_account_key_changes_keep_queues_and_history_bound_to_their_owner() {
 #[test]
 fn stale_put_ack_is_not_attributed_to_new_account_and_old_pending_survives() {
     let (_dir, mut worker, fake, config, book) = fixture();
+    dispatch(&mut worker, &config, Job::History { id: 0 });
     let settings = config.clone();
     *lock(&fake.after_request) = Some(Box::new(move |request| {
         if request.starts_with("PUT") {
@@ -188,6 +191,8 @@ fn protected_only_sync_restores_protected_status_after_restart() {
     lock(&fake.records).insert(
         "a.epub".into(),
         Remote {
+            cached: false,
+            time: crate::sync::RemoteTime::Unknown,
             position: Some(Position("/remote".into())),
             percent: Some(0.7),
             device: "Phone".into(),
@@ -291,4 +296,90 @@ fn testing_another_account_or_replacement_key_never_borrows_old_auth_stop() {
         assert!(!worker.state.auth_stopped && worker.stopped.is_none(), "old key cannot stop replacement");
         assert!(!worker.state.history_consent);
     }
+}
+
+#[test]
+fn declined_history_keeps_old_records_private_but_opted_in_current_reading_can_sync() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    let historical = local();
+    worker.state.pending.insert("historical".into(), historical);
+    worker.state.pending_keys.insert("historical".into(), Key("history.epub".into()));
+    // Activate first, then simulate a retained same-account historical queue.
+    worker.activate(&lock(&config));
+    worker.state.pending.insert("historical".into(), local());
+    worker.state.pending_keys.insert("historical".into(), Key("history.epub".into()));
+    let presented = Local { position: Position("/new-reading".into()), progress: 4567, at: 200 };
+    dispatch(
+        &mut worker,
+        &config,
+        Job::Push { book: book.clone(), local: presented, trigger: Trigger::Close, battery: None },
+    );
+    assert_eq!(fake.requests(), ["GET a.epub", "PUT a.epub /new-reading"]);
+    assert!(!worker.state.history_consent && worker.state.pending.contains_key("historical"));
+    assert!(State::load(&worker.path).unwrap().pending.contains_key("historical"));
+    // No-work manual sync neither fabricates consent nor needs one.
+    let (_dir, mut worker, fake, config, _) = fixture();
+    worker.hooks.opened_books = Box::new(|| Some(Vec::new()));
+    dispatch(&mut worker, &config, Job::SyncNow { id: 77, open: None, page: None });
+    assert_eq!(result(&worker), Ok(()));
+    assert!(!worker.state.history_consent);
+    assert_eq!(fake.requests(), ["check"], "no-work explicit sync verifies connection without uploading");
+}
+
+#[test]
+fn declining_history_does_not_block_manual_current_reading_and_open_book_check() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    lock(&config).send = Direction::Manual;
+    lock(&config).check = Direction::Manual;
+    let path = book.path.clone();
+    worker.hooks.opened_books =
+        Box::new(move || Some(vec![OpenedBook { id: "old-history".into(), path: path.clone(), local: local() }]));
+    dispatch(
+        &mut worker,
+        &config,
+        Job::SyncNow {
+            id: 1,
+            open: Some((book.clone(), 1)),
+            page: Some(Local { position: Position("/current-explicit".into()), progress: 4500, at: 10 }),
+        },
+    );
+    assert_eq!(result(&worker), Err(SyncError::ConsentRequired));
+    assert_eq!(fake.requests(), ["GET a.epub", "PUT a.epub /current-explicit", "GET a.epub"]);
+    assert!(!worker.state.history_consent && !worker.state.backfilled);
+    assert!(!worker.state.pending.contains_key("old-history") && worker.state.pending.is_empty());
+}
+
+#[test]
+fn a_queued_presented_event_survives_sleep_epoch_and_account_cancellation_without_a_socket() {
+    let (_dir, mut worker, fake, config, book) = fixture();
+    let keeper = Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(true), false));
+    worker.hooks.wifi = Some(keeper.clone());
+    worker.wifi_generation = Some(keeper.generation());
+    worker.dispatched = lock(&config).clone();
+    let account = worker.dispatched.account_fingerprint();
+    keeper.sleep();
+    worker.job(Job::Push { book: book.clone(), local: local(), trigger: Trigger::Sleep, battery: None });
+    assert!(fake.requests().is_empty());
+    let saved = State::load(&worker.path).unwrap();
+    assert_eq!(saved.account, account);
+    assert_eq!(saved.pending.get("a"), Some(&local()));
+    let manual = Local { position: Position("/manual-presented".into()), progress: 5500, at: 15 };
+    worker.job(Job::SyncNow { id: 98, open: Some((book.clone(), 1)), page: Some(manual.clone()) });
+    assert_eq!(State::load(&worker.path).unwrap().pending.get("a"), Some(&manual));
+    assert!(fake.requests().is_empty());
+    assert!(result(&worker).is_err(), "cancelled manual completion cannot claim success");
+    // Another queued old-account reading event remains its own even if the
+    // saved account changes before worker admission.
+    lock(&config).username = "other".into();
+    let later = Local { position: Position("/later-presented".into()), progress: 6000, at: 20 };
+    worker.job(Job::Push { book, local: later.clone(), trigger: Trigger::Close, battery: None });
+    assert!(fake.requests().is_empty());
+    assert_eq!(State::load(&worker.path).unwrap().pending.get("a"), Some(&later));
+    worker.wifi_generation = Some(keeper.generation());
+    dispatch(&mut worker, &config, Job::Check { id: 99 });
+    let saved = State::load(&worker.path).unwrap();
+    assert_ne!(saved.account, account);
+    assert!(saved.pending.is_empty());
+    assert_eq!(saved.retained[&account].pending.get("a"), Some(&later));
+    assert!(fake.requests().is_empty());
 }

@@ -2,8 +2,8 @@
 //! *Progress sync*). The core is protocol-free: a [`Server`] names books
 //! and moves positions, and the pure rules here decide when a remote
 //! position is offered ([`offer`]) and when ours may overwrite it
-//! ([`may_push`]). Both compare only server timestamps, so the Kindle's
-//! clock can be wrong. `sync-state.json` (`state`) keeps this device's id,
+//! ([`may_push`]). Exact acknowledged versions authorize replacement; timestamps
+//! from incomparable sources never select a winner. `sync-state.json` (`state`) keeps this device's id,
 //! the cached book keys and what is still to send; the last remote position
 //! offered for a book is `BookState::sync_seen`. `service` is the
 //! `verso-sync` thread that applies them. `kosync` is the one adapter: the
@@ -23,9 +23,23 @@ mod tests;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key(pub String);
 
+/// Kosync timestamps are not uniformly reading-event clocks. Never order
+/// local, sidecar, receipt/cache and reported server times as one clock domain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteTime {
+    ServerReceived,
+    Mixed,
+    #[default]
+    Unknown,
+}
+
 /// A server's record of a book.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Remote {
+    #[serde(skip)]
+    pub cached: bool,
+    #[serde(default)]
+    pub time: RemoteTime,
     /// An XPointer, or `pdf:<page>` for paged formats.
     pub position: Option<Position>,
     /// 0–1.
@@ -56,10 +70,12 @@ pub struct Local {
 
 /// The last remote position offered or answered for a book
 /// (`BookState::sync_seen`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Seen {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Box<Remote>>,
     /// The server's timestamp.
     pub timestamp: u64,
     pub device_id: String,
@@ -70,6 +86,7 @@ impl Seen {
     pub fn of(remote: &Remote) -> Self {
         Self {
             account: String::new(),
+            record: Some(Box::new(remote.clone())),
             timestamp: remote.timestamp,
             device_id: remote.device_id.clone(),
             position: remote.position.clone(),
@@ -101,6 +118,11 @@ pub enum SyncError {
     /// Historical upload needs a separate account-scoped decision.
     ConsentRequired,
     ServerNewer,
+    Partial {
+        uploaded: usize,
+        rejected: usize,
+    },
+    RedirectTrustRequired(String),
     /// Sync state could not be durably acknowledged.
     Storage,
 }
@@ -115,6 +137,12 @@ impl std::fmt::Display for SyncError {
             Self::Unreadable => f.write_str("The server's answer couldn't be read"),
             Self::Off => f.write_str("Progress sync is off"),
             Self::NoLogin => f.write_str("Server login isn't set"),
+            Self::RedirectTrustRequired(origin) => {
+                write!(f, "Trust required for {origin}. Review Progress sync settings.")
+            }
+            Self::Partial { uploaded, rejected } => {
+                write!(f, "{uploaded} uploaded; {rejected} rejected by the server. Sync is incomplete.")
+            }
             Self::Storage => f.write_str("Sync storage needs recovery before sending"),
             Self::ServerNewer => f.write_str("Server position protected. Review the available reading position."),
             Self::ConsentRequired => f.write_str("Review historical progress upload in Progress sync settings"),
@@ -160,23 +188,15 @@ pub fn offer(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64, here
     // 4. On another page.
     match page {
         Some(page) if page != here => Offer::Show,
-        _ => Offer::Record,
+        Some(_) => Offer::Record,
+        None => Offer::Show,
     }
 }
 
 /// Rules 1–3 of [`offer`], which need no page: a remote worth locating.
 pub fn fresh(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64) -> bool {
-    // 1. Somewhere to go, from another device.
-    if remote.is_empty() || remote.device_id == ours {
-        return false;
-    }
-    // 2. Newer than what was offered and what we sent.
-    let seen_at = seen.map_or(0, |s| s.timestamp);
-    if remote.timestamp <= seen_at.max(pushed) {
-        return false;
-    }
-    // 3. Moved since it was offered. A percentage alone can't say.
-    !(remote.position.is_some() && seen.and_then(|s| s.position.as_ref()) == remote.position.as_ref())
+    let _ = (ours, pushed); // legacy watermark arguments are not ordering proof
+    !remote.is_empty() && !seen.and_then(|s| s.record.as_deref()).is_some_and(|r| same_record(remote, r))
 }
 
 /// Formats a position syncs for: EPUB's XPointers, and the page of a PDF
@@ -191,10 +211,11 @@ pub fn syncable(path: &Path) -> bool {
 /// another device read further since, and the next open offers its
 /// position instead.
 pub fn may_push(remote: Option<&Remote>, ours: &str, seen: Option<&Seen>, pushed: u64) -> bool {
+    let _ = (ours, pushed);
     match remote {
         None => true,
-        Some(r) if r.is_empty() || r.device_id == ours => true,
-        Some(r) => r.timestamp <= seen.map_or(0, |s| s.timestamp).max(pushed),
+        Some(r) if r.is_empty() => true,
+        Some(r) => seen.and_then(|s| s.record.as_deref()).is_some_and(|observed| same_record(r, observed)),
     }
 }
 
@@ -306,6 +327,7 @@ pub struct Config {
     pub username: String,
     /// The MD5 of the password, in hex.
     pub key: String,
+    pub redirect_origins: Vec<String>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -321,6 +343,7 @@ impl Default for Config {
             address: String::new(),
             username: String::new(),
             key: String::new(),
+            redirect_origins: Vec::new(),
         }
     }
 }
@@ -396,6 +419,7 @@ impl<'de> Deserialize<'de> for Config {
             address: field(&v, "address").unwrap_or(d.address),
             username: field(&v, "username").unwrap_or(d.username),
             key: field(&v, "key").unwrap_or(d.key),
+            redirect_origins: field(&v, "redirect_origins").unwrap_or_default(),
         })
     }
 }
@@ -475,5 +499,19 @@ impl AccountIdentity {
 impl Config {
     pub fn account_fingerprint(&self) -> String {
         self.account_identity().map(|identity| identity.fingerprint()).unwrap_or_default()
+    }
+}
+
+/// Exact acknowledged version, including location. An equal clock or device name
+/// alone is never authorization to replace another reading position.
+pub fn same_record(a: &Remote, b: &Remote) -> bool {
+    a.position == b.position && a.percent == b.percent && a.device_id == b.device_id && a.timestamp == b.timestamp
+}
+impl Remote {
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let value = serde_json::to_vec(&(&self.position, self.percent, &self.device_id, self.timestamp))
+            .expect("finite protocol progress");
+        format!("{:x}", Sha256::digest(value))
     }
 }

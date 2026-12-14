@@ -5,6 +5,8 @@ use md5::{Digest, Md5};
 
 fn remote(timestamp: u64, device_id: &str, position: Option<&str>, percent: Option<f64>) -> Remote {
     Remote {
+        cached: false,
+        time: crate::sync::RemoteTime::Unknown,
         position: position.map(|p| Position(p.into())),
         percent,
         device: "Phone".into(),
@@ -14,6 +16,7 @@ fn remote(timestamp: u64, device_id: &str, position: Option<&str>, percent: Opti
 }
 fn seen(timestamp: u64, position: Option<&str>) -> Seen {
     Seen {
+        record: None,
         account: String::new(),
         timestamp,
         device_id: "PHONE".into(),
@@ -163,7 +166,7 @@ fn refused_keeps_the_newest_and_follows_the_login() {
     assert_eq!(state.refused.len(), state::MAX_REFUSED);
     assert!(!state.refused.contains_key("b0"), "the oldest went");
     state.refuse("b1", remote(50, "PHONE", Some("/b"), None), "me");
-    assert_eq!(state.refused["b1"].timestamp, 101, "an older record doesn't replace a newer one");
+    assert_eq!(state.refused["b1"].timestamp, 50, "latest received version may have an older reported clock");
     state.refuse("b1", remote(900, "PHONE", Some("/b"), None), "me");
     assert_eq!(state.refused["b1"].timestamp, 900);
     state.refuse("b2", remote(1, "PHONE", None, Some(0.1)), "you");
@@ -174,48 +177,38 @@ fn refused_keeps_the_newest_and_follows_the_login() {
 }
 
 #[test]
-fn offer_follows_koreaders_rules() {
-    use Offer::{Nothing, Record, Show};
-    fn at(p: &str) -> Option<&str> {
-        Some(p)
+fn offers_and_uploads_require_location_or_exact_version_proof_not_clock_order() {
+    for timestamp in [0, 1, 100, 9_999_999_999] {
+        for progress in [0.05, 0.95] {
+            let candidate = remote(timestamp, "PHONE", Some("/backwards-or-reread"), Some(progress));
+            for watermark in [0, timestamp, timestamp.saturating_add(100)] {
+                assert_eq!(offer(&candidate, "PHONE", None, watermark, 3, Some(9)), Offer::Show);
+                assert!(
+                    !may_push(Some(&candidate), "PHONE", None, watermark),
+                    "even same device/equal clock needs version proof"
+                );
+                assert_eq!(
+                    offer(&candidate, "KINDLE", None, watermark, 3, None),
+                    Offer::Show,
+                    "missing projection is not equivalence"
+                );
+                assert_eq!(offer(&candidate, "KINDLE", None, watermark, 3, Some(3)), Offer::Record);
+            }
+            let acknowledged = Seen::of(&candidate);
+            assert_eq!(offer(&candidate, "KINDLE", Some(&acknowledged), 0, 3, Some(9)), Offer::Nothing);
+            assert!(may_push(Some(&candidate), "KINDLE", Some(&acknowledged), 0));
+            let changed = Remote { position: Some(Position("/different".into())), ..candidate.clone() };
+            assert!(
+                !may_push(Some(&changed), "KINDLE", Some(&acknowledged), 0),
+                "equal timestamp different location protected"
+            );
+            assert_eq!(offer(&changed, "KINDLE", Some(&acknowledged), 0, 3, Some(9)), Offer::Show);
+        }
     }
-    let cases = [
-        ("new, elsewhere", remote(100, "PHONE", at("/a"), Some(0.5)), None, 0, Some(9), Show),
-        // 1. Somewhere to go, from another device.
-        ("ours", remote(100, "KINDLE", at("/a"), None), None, 0, Some(9), Nothing),
-        ("empty", remote(100, "PHONE", None, None), None, 0, Some(9), Nothing),
-        // 2. Newer than what was offered and what was pushed.
-        ("offered before", remote(100, "PHONE", at("/a"), None), Some(seen(100, at("/z"))), 0, Some(9), Nothing),
-        ("older than our push", remote(100, "PHONE", at("/a"), None), None, 100, Some(9), Nothing),
-        ("newer than both", remote(101, "PHONE", at("/a"), None), Some(seen(100, at("/z"))), 100, Some(9), Show),
-        // 3. Moved since it was offered; a percentage alone can't say.
-        ("same position", remote(200, "PHONE", at("/a"), None), Some(seen(100, at("/a"))), 0, Some(9), Nothing),
-        ("percentage only", remote(200, "PHONE", None, Some(0.6)), Some(seen(100, None)), 0, Some(9), Show),
-        // 4. On another page, else recorded without asking.
-        ("same page", remote(100, "PHONE", at("/a"), None), None, 0, Some(3), Record),
-        ("not in the book", remote(100, "PHONE", at("/a"), None), None, 0, None, Record),
-        ("ours, same page", remote(100, "KINDLE", at("/a"), None), None, 0, Some(3), Nothing),
-    ];
-    for (name, remote, seen, pushed, page, want) in cases {
-        assert_eq!(offer(&remote, "KINDLE", seen.as_ref(), pushed, 3, page), want, "{name}");
-    }
-}
-
-#[test]
-fn push_never_overwrites_a_newer_position_from_another_device() {
-    let at = Some("/a");
-    let cases = [
-        ("nothing there", None, None, 0, true),
-        ("an empty record", Some(remote(500, "PHONE", None, None)), None, 0, true),
-        ("ours, however new", Some(remote(500, "KINDLE", at, None)), None, 0, true),
-        ("newer, from the phone", Some(remote(500, "PHONE", at, None)), Some(seen(400, at)), 450, false),
-        ("as old as our push", Some(remote(450, "PHONE", at, None)), None, 450, true),
-        ("seen (Stay here)", Some(remote(500, "PHONE", at, None)), Some(seen(500, at)), 450, true),
-        ("percentage only, newer", Some(remote(500, "PHONE", None, Some(0.4))), None, 0, false),
-    ];
-    for (name, remote, seen, pushed, want) in cases {
-        assert_eq!(may_push(remote.as_ref(), "KINDLE", seen.as_ref(), pushed), want, "{name}");
-    }
+    assert!(may_push(None, "KINDLE", None, 0));
+    let empty = remote(0, "PHONE", None, None);
+    assert!(may_push(Some(&empty), "KINDLE", None, 0));
+    assert_eq!(offer(&empty, "KINDLE", None, 0, 3, Some(9)), Offer::Nothing);
 }
 
 #[test]
@@ -228,7 +221,9 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
         (config.on, config.check, config.check_on_open, config.send_every, config.wifi, config.username.as_str()),
         (true, Direction::Manual, false, 15, WifiRule::Battery30, "me")
     );
-    assert_eq!(serde_json::to_value(&config)?, serde_json::from_str::<serde_json::Value>(full)?);
+    let mut expected = serde_json::from_str::<serde_json::Value>(full)?;
+    expected["redirect_origins"] = serde_json::json!([]);
+    assert_eq!(serde_json::to_value(&config)?, expected);
     // A newer build's value resets only itself, as does an interval not
     // offered; anything but an object is the default. The old `mode` is
     // ignored: sync reads as Off.

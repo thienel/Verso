@@ -57,6 +57,7 @@ pub(super) struct Row {
     pub(super) variants: Vec<String>,
     pub(super) enabled: bool,
     pub(super) compact: bool,
+    pub(super) end_aligned: bool,
     /// Shared Connections row geometry, optional for other Settings owners.
     pub(super) service_icon: Option<Icon>,
     pub(super) action: bool,
@@ -106,6 +107,7 @@ impl Row {
             variants: Vec::new(),
             enabled: true,
             compact: false,
+            end_aligned: false,
             service_icon: None,
             action: false,
             value_override: None,
@@ -142,6 +144,10 @@ impl Row {
         self
     }
 
+    pub(super) fn trailing(mut self) -> Self {
+        self.end_aligned = true;
+        self
+    }
     pub(super) fn compact(mut self) -> Self {
         self.compact = true;
         self

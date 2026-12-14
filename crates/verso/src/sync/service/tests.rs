@@ -20,6 +20,9 @@ pub(crate) struct Fake {
     after_request: Mutex<Option<Box<AfterRequest>>>,
 }
 impl Fake {
+    pub(crate) fn clear_records(&self) {
+        lock(&self.records).clear();
+    }
     pub(crate) fn requests(&self) -> Vec<String> {
         lock(&self.requests).clone()
     }
@@ -51,6 +54,8 @@ impl Server for Handle {
             *clock
         };
         let remote = Remote {
+            cached: false,
+            time: crate::sync::RemoteTime::Unknown,
             position: Some(local.position.clone()),
             percent: Some(f64::from(local.progress) / 10_000.0),
             device: "Verso".into(),
@@ -159,6 +164,8 @@ impl Setup {
     }
     fn record_for(&self, key: &str, device_id: &str, timestamp: u64) {
         let remote = Remote {
+            cached: false,
+            time: crate::sync::RemoteTime::Unknown,
             position: Some(Position("/body/p[9]".into())),
             percent: Some(0.9),
             device: "Phone".into(),
@@ -185,7 +192,7 @@ fn a_newer_remote_from_another_device_blocks_the_push() {
     t.record("PHONE", 500);
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests(), ["GET a.epub"], "read, and not overwritten");
-    assert!(t.state().pending.is_empty(), "dropped from pending: the next open offers the phone's position");
+    assert!(t.state().pending.contains_key("a"), "both conflicting positions survive");
 }
 
 /// A state file that can't be read is read again before each job; until
@@ -205,27 +212,42 @@ fn an_unreadable_state_file_is_read_again_and_never_saved_over() {
     assert!(path.is_dir(), "not saved over");
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(t.data.join("saved"), &path).unwrap();
+    let consent = t.service.ask(Asker::Settings, Ask::History);
+    t.service.wait_idle();
+    assert_eq!(t.service.answer(consent), Some(Ok(())));
     t.push("/body/p[2]");
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[2]"]);
     assert_eq!(lock(&t.fake.records)["a.epub"].device_id, "KINDLE", "the saved device id");
 }
 
 #[test]
-fn our_own_record_is_overwritten_and_a_pull_carries_the_generation() {
+fn own_device_label_is_not_authorization_but_an_exact_accepted_record_is() {
     let t = setup(Some(Direction::Automatic));
     t.record("KINDLE", 500);
     t.push("/body/p[1]");
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub"]);
+    assert!(t.state().pending.contains_key("a"));
+    let remote = lock(&t.fake.records)["a.epub"].clone();
+    let book = Book {
+        seen: Some(Seen { account: lock(&t.config).account_fingerprint(), ..Seen::of(&remote) }),
+        ..t.book.clone()
+    };
+    t.service.send(Job::Push {
+        book,
+        local: Local { position: Position("/body/p[2]".into()), progress: 5000, at: 2 },
+        trigger: Trigger::Close,
+        battery: None,
+    });
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests(), ["GET a.epub", "GET a.epub", "PUT a.epub /body/p[2]"]);
     let state = t.state();
-    assert!(state.pending.is_empty());
-    assert_eq!(state.pushed.get("a"), Some(&1000), "the server's timestamp is kept");
+    assert!(state.pending.is_empty() && state.acknowledged.contains_key("a"));
     t.service.send(Job::Pull { book: t.book.clone(), generation: 7, trigger: Trigger::Open, battery: None });
     t.service.wait_idle();
-    let [Reply::Pulled { generation: 7, id, remote: Some(remote), pushed: 1000, .. }] = &t.service.take_replies()[..]
-    else {
-        panic!("one pull reply for generation 7");
-    };
-    assert_eq!((id.as_str(), remote.device_id.as_str()), ("a", "KINDLE"));
+    assert!(
+        matches!(&t.service.take_pulls()[..], [Reply::Pulled { generation: 7, remote: None, .. }]),
+        "exact acknowledged record is not redundantly offered"
+    );
 }
 
 /// Each direction works on its own: checking asks at open and wake, sending
@@ -355,9 +377,7 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     let seen = Book {
         seen: Some(Seen {
             account: lock(&t.config).account_fingerprint(),
-            timestamp: 600,
-            device_id: "PHONE".into(),
-            position: None,
+            ..Seen::of(t.state().refused.get("a").unwrap())
         }),
         ..t.book.clone()
     };
@@ -738,15 +758,15 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     );
     let state = t.state();
     assert!(state.backfilled);
-    assert!(state.pending.is_empty());
+    assert_eq!(state.pending.keys().map(String::as_str).collect::<Vec<_>>(), ["d"]);
     assert!(state.pushed.contains_key("a") && state.pushed.contains_key("b") && state.pushed.contains_key("c"));
     assert!(!state.pushed.contains_key("d"));
     assert_eq!(state.refused.get("d").map(|r| r.timestamp), Some(500));
 
     // A second Sync now for the same login does not re-queue pushed or refused books.
     let after_first = t.fake.requests().len();
-    assert_eq!(t.sync_now(), Ok(()));
-    assert_eq!(&t.fake.requests()[after_first..], ["check"], "no-work completion still requires acknowledgement");
+    assert_eq!(t.sync_now(), Err(SyncError::ServerNewer));
+    assert_eq!(&t.fake.requests()[after_first..], ["GET d.pdf"], "only the retained conflict is checked");
 }
 
 /// Offline Sync now does not run backfill or mark `backfilled`; an empty
@@ -994,7 +1014,12 @@ fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all
         errs.insert("a.epub".into(), SyncError::Status(404));
         errs.insert("b.epub".into(), SyncError::Status(422));
     }
-    assert_eq!(t.sync_now(), Ok(()), "c succeeded, so flush succeeds");
+    assert_eq!(
+        t.sync_now(),
+        Err(SyncError::Partial { uploaded: 1, rejected: 2 }),
+        "partial completion is distinct from success"
+    );
+    assert!(matches!(t.state().last_result, Some((_, Err(SyncError::Partial { uploaded: 1, rejected: 2 })))));
     let state = t.state();
     assert!(state.pending.is_empty(), "rejected books dropped from pending");
     assert!(!state.pushed.contains_key("a") && !state.pushed.contains_key("b"));
@@ -1007,7 +1032,10 @@ fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all
     assert_eq!(t.fake.requests()[before_auto..], ["GET a.epub", "PUT a.epub /body/p[4]"]);
 
     // When every book in a flush gets 404/422: BookOrbit succeeds, Other surfaces the error.
-    for (preset, want) in [(Preset::BookOrbit, Ok(())), (Preset::Other, Err(SyncError::Status(404)))] {
+    for (preset, want) in [
+        (Preset::BookOrbit, Err(SyncError::Partial { uploaded: 0, rejected: 1 })),
+        (Preset::Other, Err(SyncError::Status(404))),
+    ] {
         let t = setup(Some(Direction::Manual));
         lock(&t.config).preset = preset;
         let id = t.service.ask(Asker::Settings, Ask::History);
@@ -1021,24 +1049,13 @@ fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all
 }
 
 #[test]
-fn production_transport_gate_preserves_imported_preferences_and_rejects_every_trigger() {
+fn production_owner_preserves_default_off_without_network_or_backfill() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::store::Store::at(root.path().join("data"));
-    store
-        .update_settings(|settings| {
-            settings.progress_sync = Config {
-                on: true,
-                address: "https://synthetic.invalid".into(),
-                username: "synthetic-reader".into(),
-                key: "synthetic-key".into(),
-                ..Config::default()
-            }
-        })
-        .unwrap();
     let original = store.settings().progress_sync;
-    let wifi = Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(false), true));
+    let wifi = Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(false), false));
     let service = Service::new(store.clone(), wifi.clone());
-    assert!(!service.available());
+    assert!(service.available());
     for trigger in [
         Trigger::Open,
         Trigger::Wake,
@@ -1047,17 +1064,16 @@ fn production_transport_gate_preserves_imported_preferences_and_rejects_every_tr
         Trigger::Reading,
         Trigger::Joined,
         Trigger::Retry,
-        Trigger::SyncNow,
     ] {
-        assert!(!service.send(Job::Flush { trigger, battery: None }));
+        assert!(service.send(Job::Flush { trigger, battery: None }));
     }
-    for ask in [Ask::SyncNow, Ask::Check] {
-        let id = service.ask(Asker::Settings, ask);
-        assert_eq!(service.answer(id), Some(Err(SyncError::Network(UNAVAILABLE_REASON.into()))));
-    }
+    let sync = service.ask(Asker::Settings, Ask::SyncNow);
+    let test = service.ask(Asker::Settings, Ask::Check);
     service.wait_idle();
+    assert_eq!(service.answer(sync), Some(Err(SyncError::Off)));
+    assert_eq!(service.answer(test), Some(Err(SyncError::NoLogin)));
     assert_eq!(store.settings().progress_sync, original);
-    assert!(!State::path(&store.root()).exists(), "no pending/backfill record may be rewritten");
+    assert!(!State::path(&store.root()).exists());
     assert!(!wifi.held());
 }
 
@@ -1126,3 +1142,18 @@ fn buffered_and_queued_sync_actions_keep_their_original_profile() {
 }
 
 mod durability;
+
+mod redirect_trust;
+
+#[test]
+fn exact_anchor_equivalence_is_independent_of_missing_or_rounded_percentage() {
+    for percent in [None, Some(0.1), Some(0.10001)] {
+        let t = setup(Some(Direction::Automatic));
+        t.record("PHONE", 500);
+        lock(&t.fake.records).get_mut("a.epub").unwrap().position = Some(Position("/same-anchor".into()));
+        lock(&t.fake.records).get_mut("a.epub").unwrap().percent = percent;
+        t.push("/same-anchor");
+        assert!(t.state().pending.is_empty() && t.state().refused.is_empty());
+        assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /same-anchor"]);
+    }
+}

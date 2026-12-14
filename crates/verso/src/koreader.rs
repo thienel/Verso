@@ -282,15 +282,15 @@ pub enum OnOpen {
     Nothing,
     /// A new position, but exactly where Verso is: record it, don't ask.
     Record,
-    /// Rules 2 and 3 hold: offer it if it falls on another page (rule 4,
-    /// which needs the laid-out book). On the same page, record it.
+    /// A distinct unacknowledged anchor: let Reader locate it and present the
+    /// decision without inferring reading order from filesystem time.
     Offer,
 }
 pub fn on_open(state: &BookState, progress: &Progress) -> OnOpen {
     // Rule 3: KOReader rewrites the sidecar when a book is only opened and
     // closed, so a newer file doesn't always hold a new position.
     let dealt_with = state.koreader_seen.as_ref().is_some_and(|s| s.position == progress.position);
-    if !newer(state, progress.modified) || dealt_with {
+    if dealt_with {
         OnOpen::Nothing
     } else if progress.position == state.position {
         OnOpen::Record
@@ -299,14 +299,11 @@ pub fn on_open(state: &BookState, progress: &Progress) -> OnOpen {
     }
 }
 
-/// The check on open (§4), on the reader's I/O thread: a `stat`, and the
-/// position fields only when the file is newer (rule 2). None when there is
-/// nothing to offer or record, including books without a sidecar.
+/// Per-open bounded sidecar read on the Reader I/O thread. File modification
+/// time and Verso save time are incomparable; a distinct unacknowledged anchor
+/// reaches the decision independently of clock order. Bulk import keeps its
+/// separate existing classification rules.
 pub fn check(path: &Path, state: &BookState, cancelled: &dyn Fn() -> bool) -> Result<Option<(OnOpen, Progress)>> {
-    let Some(modified) = modified(path)? else { return Ok(None) };
-    if !newer(state, modified) {
-        return Ok(None);
-    }
     let Some(progress) = read(path, cancelled)? else { return Ok(None) };
     Ok(match on_open(state, &progress) {
         OnOpen::Nothing => None,
@@ -584,9 +581,13 @@ mod tests {
         assert_eq!(on_open(&BookState::default(), &progress("/k", 100)), OnOpen::Offer);
         // Newer in KOReader, elsewhere: offered.
         assert_eq!(on_open(&state("/v", 50), &progress("/k", 100)), OnOpen::Offer);
-        // Newer in Verso: nothing.
-        assert_eq!(on_open(&state("/v", 150), &progress("/k", 100)), OnOpen::Nothing);
-        assert_eq!(on_open(&state("/v", 100), &progress("/k", 100)), OnOpen::Nothing, "the same second isn't newer");
+        // A newer Verso save clock cannot reject a distinct sidecar anchor.
+        assert_eq!(on_open(&state("/v", 150), &progress("/k", 100)), OnOpen::Offer);
+        assert_eq!(
+            on_open(&state("/v", 100), &progress("/k", 100)),
+            OnOpen::Offer,
+            "equal clocks cannot select Verso as winner"
+        );
         // Exactly where Verso is: recorded without asking.
         assert_eq!(on_open(&state("/k", 50), &progress("/k", 100)), OnOpen::Record);
         // Already dealt with, and KOReader rewrote the file without moving.
@@ -599,11 +600,11 @@ mod tests {
         // Seen later than the sidecar (e.g. imported, then Verso's clock moved on).
         seen.koreader_seen = Some(Seen { modified: 400, position: Position("/old".into()) });
         assert!(!newer(&seen, 300));
-        assert_eq!(on_open(&seen, &progress("/k2", 300)), OnOpen::Nothing);
+        assert_eq!(on_open(&seen, &progress("/k2", 300)), OnOpen::Offer);
     }
 
     #[test]
-    fn the_check_on_open_reads_only_newer_sidecars() -> Result<()> {
+    fn the_check_on_open_offers_distinct_anchors_regardless_of_metadata_clock() -> Result<()> {
         let dir = temp("check");
         let path = metadata_path(&dir.join("Book.epub")).unwrap();
         let never = || false;
@@ -612,13 +613,24 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, "return { last_xpointer = '/k', percent_finished = 0.25 }")?;
         let modified = modified(&path)?.unwrap();
+        for saved_at in [modified, modified + 1000, u64::MAX] {
+            let saved = state("/v", saved_at);
+            assert_eq!(check(&path, &saved, &never)?.map(|(f, _)| f), Some(OnOpen::Offer));
+        }
+        for stamp in [0, 100] {
+            let file = std::fs::OpenOptions::new().write(true).open(&path)?;
+            file.set_times(
+                std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(stamp)),
+            )?;
+            assert_eq!(check(&path, &state("/v", 100), &never)?.map(|(f, _)| f), Some(OnOpen::Offer));
+        }
         // Never opened in Verso: offered.
         let (found, p) = check(&path, &BookState::default(), &never)?.unwrap();
         assert_eq!((found, p.position.0.as_str(), p.progress()), (OnOpen::Offer, "/k", 2500));
-        // Verso saved since: not even read (an unreadable file isn't an error).
+        // A later/equal save clock does not skip parsing or hide an unreadable sidecar.
         std::fs::write(&path, "return { last_xpointer = os.exit() }")?;
         let modified_now = super::modified(&path)?.unwrap();
-        assert_eq!(check(&path, &state("/v", modified_now), &never)?, None);
+        assert!(check(&path, &state("/v", modified_now), &never).is_err());
         assert!(check(&path, &state("/v", modified_now.min(modified) - 1), &never).is_err());
         // Exactly where Verso is: recorded; already dealt with: nothing.
         std::fs::write(&path, "return { last_xpointer = '/v' }")?;

@@ -74,6 +74,8 @@ pub struct Client {
 pub enum FetchError {
     /// The connection or the whole request took longer than allowed.
     Timeout,
+    /// Validated exact destination origin; contains no path, query or credentials.
+    RedirectTrustRequired(String),
     /// The name didn't resolve, or nothing answered: usually no internet.
     Unreachable(String),
     /// The secure connection failed: a bad certificate, or the device's
@@ -92,6 +94,7 @@ pub enum FetchError {
 impl fmt::Display for FetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            FetchError::RedirectTrustRequired(origin) => write!(f, "Redirect trust required: {origin}"),
             FetchError::Timeout => write!(f, "timed out"),
             FetchError::Unreachable(e) => write!(f, "unreachable: {e}"),
             FetchError::Tls(e) => write!(f, "TLS: {e}"),
@@ -297,15 +300,16 @@ impl Client {
     /// GETs `url` with extra request headers and returns the answer
     /// whatever its status. Bodies longer than `limit` are refused.
     pub fn get_answer(&self, url: &str, headers: &[(&str, &str)], limit: u64) -> Result<Answer, FetchError> {
-        self.credential_answer(url, headers, None, limit, &|| true)
+        self.credential_answer(url, headers, None, limit, &|| true, &|_| false)
     }
 
     /// PUT with the original redirect method semantics. Credential destinations
     /// are checked at every hop, before constructing the next request.
     pub fn put_json(&self, url: &str, headers: &[(&str, &str)], json: &[u8], limit: u64) -> Result<Answer, FetchError> {
-        self.credential_answer(url, headers, Some(json), limit, &|| true)
+        self.credential_answer(url, headers, Some(json), limit, &|| true, &|_| false)
     }
 
+    #[cfg(test)]
     pub fn get_answer_guarded(
         &self,
         url: &str,
@@ -313,17 +317,28 @@ impl Client {
         limit: u64,
         authorized: &dyn Fn() -> bool,
     ) -> Result<Answer, FetchError> {
-        self.credential_answer(url, headers, None, limit, authorized)
+        self.credential_answer(url, headers, None, limit, authorized, &|_| false)
     }
-    pub fn put_json_guarded(
+    pub fn get_answer_trusted(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        limit: u64,
+        authorized: &dyn Fn() -> bool,
+        trusted: &dyn Fn(&str) -> bool,
+    ) -> Result<Answer, FetchError> {
+        self.credential_answer(url, headers, None, limit, authorized, trusted)
+    }
+    pub fn put_json_trusted(
         &self,
         url: &str,
         headers: &[(&str, &str)],
         json: &[u8],
         limit: u64,
         authorized: &dyn Fn() -> bool,
+        trusted: &dyn Fn(&str) -> bool,
     ) -> Result<Answer, FetchError> {
-        self.credential_answer(url, headers, Some(json), limit, authorized)
+        self.credential_answer(url, headers, Some(json), limit, authorized, trusted)
     }
 
     fn credential_answer(
@@ -333,6 +348,7 @@ impl Client {
         mut json: Option<&[u8]>,
         limit: u64,
         authorized: &dyn Fn() -> bool,
+        trusted: &dyn Fn(&str) -> bool,
     ) -> Result<Answer, FetchError> {
         let started = std::time::Instant::now();
         let mut current = url.to_owned();
@@ -388,7 +404,7 @@ impl Client {
                 .get("location")
                 .and_then(|h| h.to_str().ok())
                 .ok_or_else(|| FetchError::Other("invalid redirect".into()))?;
-            let next = credential_redirect(&current, location)?;
+            let next = authorized_redirect(&current, location, trusted)?;
             // Drain only within the same bounded response policy; no unbounded
             // redirect body and no credential-bearing error text is projected.
             let _ = response.body_mut().with_config().limit(limit).read_to_vec();
@@ -1013,7 +1029,7 @@ mod credential_tests {
 /// Resolve ordinary HTTP Location forms without decoding path bytes. Same-origin
 /// compatibility is restored. Cross-origin authenticated routing stays explicitly
 /// gated for owner review; this is not an approved permanent product restriction.
-fn credential_redirect(base: &str, location: &str) -> Result<String, FetchError> {
+fn resolve_credential_redirect(base: &str, location: &str) -> Result<String, FetchError> {
     let invalid = || FetchError::Other("invalid credential redirect".into());
     let location = location.split('#').next().unwrap_or("");
     if location.chars().any(|c| c.is_control() || c.is_whitespace()) || location.contains('\\') {
@@ -1045,7 +1061,7 @@ fn credential_redirect(base: &str, location: &str) -> Result<String, FetchError>
         let port = uri.port_u16().unwrap_or(if scheme == "https" { 443 } else { 80 });
         Some((scheme, uri.host()?.to_ascii_lowercase(), port))
     };
-    if origin(&original).is_none() || origin(&original) != origin(&target) {
+    if origin(&original).is_none() || origin(&target).is_none() {
         return Err(FetchError::Other("Cross-origin credential redirect needs a trusted destination decision".into()));
     }
     let mut parts = Vec::new();
@@ -1073,10 +1089,47 @@ fn credential_redirect(base: &str, location: &str) -> Result<String, FetchError>
         query
     );
     let checked: ureq::http::Uri = resolved.parse().map_err(|_| invalid())?;
-    if origin(&checked) != origin(&original) {
+    if origin(&checked) != origin(&target) {
         return Err(invalid());
     }
     Ok(resolved)
+}
+
+/// Canonical exact HTTP origin. Paths and userinfo cannot widen a grant.
+pub fn credential_origin(url: &str) -> Result<String, FetchError> {
+    let invalid = || FetchError::Other("invalid redirect origin".into());
+    let uri: ureq::http::Uri = url.parse().map_err(|_| invalid())?;
+    let scheme = uri.scheme_str().ok_or_else(invalid)?.to_ascii_lowercase();
+    if !matches!(scheme.as_str(), "http" | "https") || uri.authority().ok_or_else(invalid)?.as_str().contains('@') {
+        return Err(invalid());
+    }
+    let host = uri.host().filter(|s| !s.is_empty()).ok_or_else(invalid)?.to_ascii_lowercase();
+    let authority = uri.authority().ok_or_else(invalid)?.as_str();
+    let raw_host = uri.host().ok_or_else(invalid)?;
+    let tail = authority.strip_prefix(raw_host).ok_or_else(invalid)?;
+    if !tail.is_empty() && (!tail.starts_with(':') || tail[1..].parse::<u16>().ok().is_none_or(|p| p == 0)) {
+        return Err(invalid());
+    }
+    let port = uri.port_u16().unwrap_or(if scheme == "https" { 443 } else { 80 });
+    if port == 0 {
+        return Err(invalid());
+    }
+    Ok(format!(
+        "{scheme}://{host}{}",
+        if matches!((scheme.as_str(), port), ("http", 80) | ("https", 443)) {
+            String::new()
+        } else {
+            format!(":{port}")
+        }
+    ))
+}
+#[cfg(test)]
+fn credential_redirect(base: &str, location: &str) -> Result<String, FetchError> {
+    let next = resolve_credential_redirect(base, location)?;
+    if credential_origin(base)? != credential_origin(&next)? {
+        return Err(FetchError::RedirectTrustRequired(credential_origin(&next)?));
+    }
+    Ok(next)
 }
 
 #[cfg(test)]
@@ -1239,4 +1292,22 @@ mod sync_redirect_compatibility {
         reset.join().unwrap();
         assert_eq!(attempts.get(), 3, "initial admission, first attempt, cancelled retry");
     }
+}
+
+/// The actual per-hop credential policy, shared by the transport and fixtures.
+pub(crate) fn authorized_redirect(
+    base: &str,
+    location: &str,
+    trusted: &dyn Fn(&str) -> bool,
+) -> Result<String, FetchError> {
+    let next = resolve_credential_redirect(base, location)?;
+    let from = credential_origin(base)?;
+    let destination = credential_origin(&next)?;
+    if from.starts_with("https://") && destination.starts_with("http://") {
+        return Err(FetchError::Insecure("downgrade refused".into()));
+    }
+    if from != destination && !trusted(&destination) {
+        return Err(FetchError::RedirectTrustRequired(destination));
+    }
+    Ok(next)
 }

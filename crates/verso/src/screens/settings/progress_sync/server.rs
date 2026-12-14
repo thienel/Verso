@@ -12,12 +12,12 @@ use crate::sync::{Preset, parse_address};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{ButtonKind, TextField};
+use crate::ui::widgets::ButtonKind;
 
 use super::super::input_panel::{InputPanel, PanelEvent};
 use super::super::model::{Page, Row, RowEvent, RowId, Section};
 use super::super::{Env, PageId};
-use super::{PRESET_NAMES, PRESETS, UNAVAILABLE_REASON, index, preset_name};
+use super::{PRESET_NAMES, PRESETS, index, preset_name};
 use crate::store::credentials::{KeyChange, SyncProfileEdit};
 use std::sync::mpsc::{self, Receiver};
 
@@ -38,12 +38,6 @@ pub(in crate::screens::settings) fn server_summary(s: &Settings) -> String {
     }
 }
 
-/// `rect` split in two side by side, with a gap.
-pub(super) fn halves(rect: Rect, t: &Theme) -> (Rect, Rect) {
-    let w = (rect.w - t.mm(3.0)) / 2;
-    (Rect::new(rect.x, rect.y, w, rect.h), Rect::new(rect.right() - w, rect.y, w, rect.h))
-}
-
 /// A login field the panel is typing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Field {
@@ -57,50 +51,18 @@ pub(in crate::screens::settings) struct SyncServerPage {
     draft: crate::store::credentials::SyncProfileState,
     revision: u64,
     password: Option<String>,
+    remove_password: bool,
     pending: Option<Receiver<Result<u64, String>>>,
     screen: Rect,
     /// The field being typed, with its panel open (built only then).
     pub(super) editing: Option<(Field, InputPanel)>,
-    /// The login row: each field opens its panel.
-    username_field: TextField,
-    password_field: TextField,
 }
 
 impl SyncServerPage {
     pub(in crate::screens::settings) fn new(screen: Rect, env: Env) -> Self {
         let draft = env.store.sync_profile_state();
         let revision = draft.revision;
-        Self {
-            env,
-            draft,
-            revision,
-            password: None,
-            pending: None,
-            screen,
-            editing: None,
-            username_field: TextField::new("Username"),
-            password_field: TextField::new("Password"),
-        }
-    }
-
-    /// The login fields side by side: the saved username, and dots for a
-    /// saved password (only its MD5 is kept, so there is nothing to show).
-    fn show_login(&mut self, rect: Rect, t: &Theme) {
-        let sync = &self.draft;
-        let (left, right) = halves(rect, t);
-        if self.username_field.value() != sync.username {
-            self.username_field.edit(&TextInput::Clear);
-            self.username_field.edit(&TextInput::Insert(sync.username.clone()));
-        }
-        self.password_field.placeholder = if self.password.is_some() {
-            "Entered"
-        } else if !sync.has_password {
-            "Password"
-        } else {
-            "Saved"
-        };
-        self.username_field.place(left);
-        self.password_field.place(right);
+        Self { env, draft, revision, password: None, remove_password: false, pending: None, screen, editing: None }
     }
 
     /// Opens `field`'s panel with its saved value; the password's starts empty.
@@ -142,7 +104,10 @@ impl SyncServerPage {
                 self.draft.username = username;
             }
             Field::Password if typed.is_empty() => return cx.toast("Enter a password", None),
-            Field::Password => self.password = Some(typed),
+            Field::Password => {
+                self.password = Some(typed);
+                self.remove_password = false;
+            }
         }
         self.close();
     }
@@ -155,7 +120,11 @@ impl SyncServerPage {
             preset: self.draft.preset,
             address: self.draft.address.clone(),
             username: self.draft.username.clone(),
-            password: self.password.clone().map_or(KeyChange::Keep, KeyChange::Replace),
+            password: if self.remove_password {
+                KeyChange::Remove
+            } else {
+                self.password.clone().map_or(KeyChange::Keep, KeyChange::Replace)
+            },
         };
         let store = self.env.store.clone();
         let revision = self.revision;
@@ -203,7 +172,7 @@ impl Page for SyncServerPage {
             let unset = |value: &str| if value.is_empty() { "Not set".to_owned() } else { value.to_owned() };
             rows.push(
                 Row::link("address", "Address")
-                    .value(unset(&sync.address))
+                    .sub(unset(&sync.address))
                     .search("Sync server address")
                     .keywords(&["server", "url"]),
             );
@@ -214,48 +183,50 @@ impl Page for SyncServerPage {
         if sync.address_needs_recovery {
             rows.push(Row::text("recovery", "Saved address needs recovery. Enter the server and a new password; the original profile is kept until Save."));
         }
-        rows.push(Row::custom("login", "Username and password").keywords(&["login", "account", "user name"]));
-        rows.push(
-            Row::button(
-                "save_profile",
-                if self.pending.is_some() { "Saving profile…" } else { "Save" },
-                ButtonKind::Primary,
-            )
-            .enabled(self.pending.is_none()),
+        let account = Section::labelled(
+            "Account",
+            vec![
+                Row::link("username", "Username").value(if sync.username.is_empty() {
+                    "Not set"
+                } else {
+                    &sync.username
+                }),
+                Row::link("password", "Password").value(if self.password.is_some() || sync.has_password {
+                    "••••••••"
+                } else {
+                    "Not set"
+                }),
+            ],
         );
-        rows.push(Row::text("profile_note", "Save stores the complete profile without testing or syncing. A changed server or account requires a new password."));
-        rows.push(Row::text("transport_note", UNAVAILABLE_REASON));
-        // Two sections, so the login and Save start the second column
-        // on a screen held sideways.
-        let login = rows.split_off(rows.len() - 4);
-        vec![Section::new(rows), Section::new(login)]
-    }
-
-    fn custom_height(&self, id: RowId, _w: i32, t: &Theme, _text: &mut crate::gfx::TextRenderer) -> i32 {
-        if id == "login" { t.target } else { t.button_h }
-    }
-
-    fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
-        if id == "login" {
-            self.show_login(rect, cx.theme);
-            self.username_field.draw(cx);
-            self.password_field.draw(cx);
+        let actions = vec![
+            Row::button("save_profile", if self.pending.is_some() { "Saving…" } else { "Save" }, ButtonKind::Primary)
+                .enabled(self.pending.is_none())
+                .compact()
+                .trailing(),
+            Row::text(
+                "profile_note",
+                "Save your changes before testing from Progress sync. Saved means stored, not verified.",
+            ),
+        ];
+        let mut recovery = Vec::new();
+        if !sync.redirect_origins.is_empty() {
+            recovery.push(Row::button("revoke_redirects", "Forget trusted redirects", ButtonKind::Secondary)
+                .note("Revokes every saved destination for this profile. Credential replacement or removal also revokes trust."));
+            recovery.push(Row::text(
+                "trusted_origins",
+                format!("{} exact destinations trusted", sync.redirect_origins.len()),
+            ));
         }
-    }
-
-    fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
-        if self.pending.is_some() {
-            return Action::None;
+        if sync.has_password {
+            recovery.push(Row::button("remove_password", "Remove saved password", ButtonKind::Secondary).note(
+                "Requires Save. Removing the credential also revokes redirect trust; pending progress is retained.",
+            ));
         }
-        if id == "login" {
-            self.show_login(rect, cx.theme);
-            if self.username_field.on_gesture(g) {
-                self.edit(Field::Username, cx.theme);
-            } else if self.password_field.on_gesture(g) {
-                self.edit(Field::Password, cx.theme);
-            }
+        let mut sections = vec![Section::new(rows), account, Section::new(actions)];
+        if !recovery.is_empty() {
+            sections.push(Section::new(recovery));
         }
-        Action::None
+        sections
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
@@ -268,6 +239,29 @@ impl Page for SyncServerPage {
             }
             ("save_profile", RowEvent::Tap) => self.save_profile(cx),
             ("address", RowEvent::Tap) => self.edit(Field::Address, cx.theme),
+            ("username", RowEvent::Tap) => self.edit(Field::Username, cx.theme),
+            ("password", RowEvent::Tap) => self.edit(Field::Password, cx.theme),
+            ("remove_password", RowEvent::Tap) => {
+                self.remove_password = true;
+                self.password = None;
+                self.draft.has_password = false;
+                cx.toast("Password removal is staged. Save to confirm, or leave to cancel.", None);
+                cx.redraw();
+            }
+            ("revoke_redirects", RowEvent::Tap) => {
+                let (config, auth, revision) = self.env.store.sync_authorized_snapshot();
+                let store = self.env.store.clone();
+                let waker = self.env.waker.clone();
+                let (tx, rx) = mpsc::channel();
+                self.pending = Some(rx);
+                std::thread::spawn(move || {
+                    let result = store
+                        .save_sync_redirect_trust(revision, &auth, &config.account_fingerprint(), None)
+                        .map_err(|e| e.to_string());
+                    let _ = tx.send(result);
+                    waker.wake();
+                });
+            }
             _ => {}
         }
         Action::None
@@ -320,6 +314,7 @@ impl Page for SyncServerPage {
                     self.draft = self.env.store.sync_profile_state();
                     self.revision = self.draft.revision;
                     self.password = None;
+                    self.remove_password = false;
                     cx.toast("Profile saved. Stored, not verified.", None);
                 }
                 Ok(_) => cx.toast("Profile changed again. Reopen the editor before saving.", None),
