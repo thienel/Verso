@@ -139,7 +139,7 @@ impl TranslatePage {
                 } else if message.contains("Settings changed") {
                     "Settings changed. Reopen the key editor and try again.".to_owned()
                 } else {
-                    "Couldn't save translation settings. Check storage and try again.".to_owned()
+                    "Save failed. Check storage and retry.".to_owned()
                 }
             });
             let _ = tx.send(answer);
