@@ -17,7 +17,7 @@ detail or module/symbol that the standard projection cannot represent.
 Connect the Kindle using its existing USB-storage workflow. The computer's mounted
 Kindle volume corresponds to `/mnt/us` on the device. Mount names vary: use the
 volume actually shown by your computer, not an assumed name. MTP-only devices may
-not expose a POSIX pathname (see the existing [USB guide](user-guide.md#installing-and-updating)).
+not expose a POSIX pathname (see the existing [USB guide](user-guide.md#1-install-launch-and-uninstall)).
 For those, use the existing computer file-transfer workflow to copy only the chosen
 source file directly into a confirmed private local folder, never a shared/web/cloud
 folder, then select/review the excerpt there. That private source copy is not the

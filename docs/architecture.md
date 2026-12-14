@@ -494,6 +494,8 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   POSIX settings/archive files (FAT modes are not confidentiality). Post-rename
   errors quarantine all Settings writes until restart. Transfer HTTP cannot accept
   new provider/Sync credentials; GET never returns keys/suffixes. Format-3 reports
-  project safe settings/events, omitting raw logs; Files denies legacy report
-  downloads, raw settings/logs and the SSH subtree even in Developer mode.
+  project safe settings/events, omitting raw logs; Files denies all report
+  downloads, raw settings/logs and the SSH subtree even in Developer mode. Standard
+  reports need no additional review step. Optional [local context review](diagnostics.md)
+  uses existing files/tooling without changing logger/report interfaces or adding a service.
 - **Never edit `third_party/`:** patch library code at build time instead.
