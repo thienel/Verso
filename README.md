@@ -7,6 +7,11 @@ Use copied books in `verso-redesign/books`. Reader sessions must be serialized:
 the fork refuses active stock Verso, but stock cannot recognize the fork.
 Device deployment is gated pending explicit owner authorization. The upstream
 project description and attribution below remain the reference for this codebase.
+The following features, screenshots, device-test status, installation, downloads
+and update instructions describe **upstream Verso**, not acceptance or a release
+of this redesign branch. This branch is development work, has no approved
+production/device acceptance or fork update channel, and is not an official
+upstream release. Build instructions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 A fast, modern e-reader for jailbroken Kindles, written in Rust. It reads
 EPUB, FB2, PDF, CBZ/CBT comics, Markdown and plain text.

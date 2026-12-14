@@ -13,6 +13,37 @@ explicit owner authorization; no push, release, package or deployment is authori
 Design Explorer remains local. I4.9.B/I4.10, production Sync consent/account gates,
 `NETWORK_UPDATES=false`, every I5 investigation and every I6 gate remain open.
 
+## P0 remote publication preparation — 14 December 2026
+
+I4.9.A owner acceptance is separately committed at `87e8a5f2`. P0 precedes
+I4.9.B and prepares only `refs/heads/redesign` for the public owner fork
+`thienel/Verso`; origin is `https://github.com/thienel/Verso.git`, with no configured
+upstream remote. Observed remote master is `141e247a`; redesign is absent.
+No current GitHub Actions workflow matches a plain redesign branch push.
+Release/tag/manual/scheduled distribution workflows retain upstream destinations
+and require separate review before any distribution authorization. README now
+scopes upstream device/release claims; NOTICE names the scoped Literata UI face.
+
+The local P0 report in the design workspace retains full-history audit scope,
+dependency/remote evidence and nine ARM warning classifications. Development-only
+capture/foundation dead-code warnings and inherited helpers are deferred to I5;
+compile success does not prove strict ARM lint or hardware acceptance.
+First native publication requires separate explicit owner authorization. No push,
+tag, release, package, deployment, workflow change or production-code change is
+performed by P0. The Design Explorer remains local.
+
+I4.11 A–E (adaptive audit, responsive foundation, independent Library density,
+content/metadata resilience, regression) is planned after I4.10 and before I5.
+Font-size implementation is conditional on audit feasibility and owner approval;
+no percentages, slider or Large Print Mode are approved. Preserve Default and
+166 IDs. For remaining I4.9/I4.10 prefer shared typography tokens and measured
+content-dependent layout; do not reopen accepted batches solely for this rule.
+Preserve every I5/I6 investigation/gate, production Sync consent/account isolation,
+credential/archive/backup protections and `NETWORK_UPDATES=false`, including the
+latest Finished worker timeout, grayscale, position waker, Library rebuild,
+post-rename fsync, legacy Drawer, real providers/services and long-running
+SSH/Transfer recovery. I4.9.B remains unstarted. Stop for owner publication approval.
+
 ## I4.9.A final combined refinement — final owner review pending
 
 Owner approves baseline `3df13a24` / native handoff `818a2593` / specs `1b17fba`
