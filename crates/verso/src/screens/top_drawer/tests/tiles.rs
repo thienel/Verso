@@ -66,14 +66,18 @@ fn supported_non_network_actions_keep_values_and_restore_failed_preferences() {
 }
 
 #[test]
-fn deferred_service_widgets_do_not_dispatch_existing_incompatible_lifecycles() {
+fn deferred_transfer_and_restored_sync_keep_independent_action_guards() {
     let (t, mut d) = drawer(net(Some(true), false));
     d.chosen = vec![Tile::Wifi, Tile::Transfer, Tile::Sync];
     d = d.with_sync(&t, true);
-    for tile in [Tile::Transfer, Tile::Sync] {
-        assert_eq!(d.tile_view(tile).0, TileState::Unavailable);
-        assert_eq!(tap_tile(&mut d, tile), None);
-    }
+    assert_eq!(d.tile_view(Tile::Transfer).0, TileState::Unavailable);
+    assert_eq!(tap_tile(&mut d, Tile::Transfer), None);
+    assert_eq!(tap_tile(&mut d, Tile::Sync), Some(DrawerEvent::Sync));
+    d.set_sync_busy(true);
+    assert_eq!(d.tile_view(Tile::Sync).0, TileState::Pending);
+    assert_eq!(tap_tile(&mut d, Tile::Sync), None);
+    d.set_sync_busy(false);
+    assert_eq!(tap_tile(&mut d, Tile::Sync), Some(DrawerEvent::Sync));
     assert_eq!(d.tile_view(Tile::Wifi).0, TileState::On);
     assert!(d.tile_view(Tile::Wifi).3.is_empty());
     assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(false)));

@@ -23,6 +23,9 @@ impl Fake {
     pub(crate) fn set_record(&self, key: &str, remote: Remote) {
         lock(&self.records).insert(key.into(), remote);
     }
+    pub(crate) fn set_error(&self, error: Option<SyncError>) {
+        *lock(&self.error) = error;
+    }
     pub(crate) fn clear_records(&self) {
         lock(&self.records).clear();
     }

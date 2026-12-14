@@ -146,7 +146,7 @@ impl TopDrawer {
                 self.swap_page_buttons = Some(on);
                 Some(DrawerEvent::SwapPageButtons(on))
             }
-            Tile::Sync => None,
+            Tile::Sync => (!self.sync_busy).then_some(DrawerEvent::Sync),
         }
     }
     /// Escape and outside gestures restore exactly one contextual level.

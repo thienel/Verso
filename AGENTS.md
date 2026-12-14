@@ -1,3 +1,49 @@
+## Final Drawer Sync parity and I4.9.D scope amendment
+
+Source comparison at original141e247a / R02abfc64fe confirms an obsolete
+production integration gate, not a fixture capability state: the restored
+Service was available, but Drawer draw hardcoded Unavailable, input discarded
+Sync, and App's request entry had been removed. Original Drawer dispatched
+`Ask::SyncNow`; approved S01/S02/S05 and accepted I4.8.C R03 retain that action.
+
+Restore the incumbent Drawer event → App → `Service::ask(Asker::Drawer,
+Ask::SyncNow)`. Settings uses the same request admission, authorization,
+deduplication, pending/consent and network owner. The shared R02 conflict sheet
+handles eligible current-book conflicts. No automatic overwrite, credential,
+history or account bypass is added. Off hides Sync while preserving its saved
+slot/order; On exposes the action. Incomplete login provides Setup guidance
+without a request. Manual and Automatic both allow explicit Sync now; running
+requests show pending and suppress repeat taps. Authentication/network/cancelled
+results come from the Service; new explicit demand remains usable. No default,
+capacity, ordering, geometry or canonical inventory changes; exactly166IDs.
+
+### Focused verification receipt
+
+Drawer tests **82/0**, affected Sync/Reader tests **102/0** (filters may overlap);
+strict workspace Clippy/fmt, desktop and Kindle release build, read-only ELF guard
+pass. No broad workspace test rerun. Actual shipping binary fixtures exercise
+Drawer Sync → existing R02 Cancel/Send, changed remote rejection, upload failure
+and retained pending after restart. Compact native Drawer screenshot and exact
+commands/source/binary hashes live in `artifacts/drawer-sync/verification.json`.
+R01/R02 unchanged security/consent/isolation/protocol evidence is reused; nine
+ARM warnings and all prior intermittent I5 investigations remain open.
+
+### I4.9.D — Online Services Compatibility Verification
+
+This is the owner's current D scope, superseding earlier broader D wording.
+Reuse original Verso provider integrations and protocol behavior wherever
+possible; retain accepted A/B/C improvements. No provider architecture rewrite,
+provider-specific feature or service optimization without demonstrated need.
+Correct only confirmed integration regressions or material correctness/security
+issues. Use available authorized test environments. Do not require purchased API
+keys or new provider accounts. Record unverified live-provider compatibility
+truthfully. This amendment authorizes no D implementation.
+
+Preserve NETWORK_UPDATES=false, PPW5-first I6.1→I6.2→I6.3 roadmap, all assigned
+I4.10/I5/I6 gates and nine ARM warning investigations. Prior R02 Unavailable
+receipts remain historical facts for their exact baseline. C is not
+owner-accepted. No push, PR, deployment, package or release.
+
 ## I4.9.C-R02 — explicit local-position resolution, owner review pending
 
 The owner approves a narrowly scoped manual conflict confirmation. Stay remains

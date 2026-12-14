@@ -95,7 +95,12 @@ impl TopDrawer {
             ),
             Tile::Refresh => (off, tile.icon(), "Refresh", "".into()),
             Tile::Transfer => (TileState::Unavailable, tile.icon(), "Transfer", "Unavailable".into()),
-            Tile::Sync => (TileState::Unavailable, tile.icon(), "Sync", "Unavailable".into()),
+            Tile::Sync => (
+                if self.sync_busy { TileState::Pending } else { off },
+                tile.icon(),
+                "Sync",
+                if self.sync_busy { "Syncing…" } else { "Sync now" }.into(),
+            ),
             Tile::Sleep => (off, tile.icon(), "Sleep", "".into()),
             Tile::Exit => (off, tile.icon(), "Exit", format!("To {}", crate::platform::device_name()).into()),
             Tile::Report => (off, tile.icon(), "Report", "".into()),
