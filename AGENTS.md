@@ -1,3 +1,29 @@
+## I4.9.C Progress Sync — gated local checkpoint, owner review required
+
+B/R02 scoped local acceptance is separately recorded at native `93f65e4d` and
+specifications `c90b7a6`. C now implements account-partitioned durable pending and
+consent, generation-bound dispatch/Reader offers, saved-profile Test while Off,
+truthful protected aggregate status and bounded same-origin original redirect
+compatibility through existing owners. Production Sync remains gated: **C is
+incomplete and not owner-accepted**. This is not complete functional parity.
+
+The [C execution record](<../Verso Reader Redesign/specs/progress-sync.md>) maps all S01–S08 requirements,
+original `141e247a` capabilities, actual deterministic evidence and exact blockers.
+Cross-origin original `x-auth-*` forwarding is reproduced with synthetic fixtures;
+trusted redirect alternatives require owner decision. S06 clock comparability,
+full offer/presentation/rotation behavior and the remaining consent/recovery/UI
+proof matrix remain C acceptance blockers, not accepted functionality losses.
+General protocol commit **`5d18f7e1`**, application **`1f6be5cb`**:
+**1,958 workspace pass / zero fail / six ignored**; strict workspace Clippy/fmt,
+desktop and Kindle release build/read-only ELF guard pass. **26 final-binary UI
+cases** and **166 unique IDs** pass. Nine inherited ARM warnings and earlier
+intermittent failures remain open; this is not physical or provider acceptance.
+Desktop SHA-256 `e27b69aecde05a907bd97d628549f896d77527555ef2c34e2aeb6d37e141611f`.
+
+Exactly **166 IDs**; `NETWORK_UPDATES=false`, I4.9.D, I4.10.B, L07, I4.11, all I5/I6
+and nine ARM warning investigations remain. No D, publication, push, upstream PR,
+deployment, packaging or release. Stop for owner review of the gated checkpoint.
+
 ## I4.9.B local owner acceptance and C authorization — 14 December 2026
 
 The owner explicitly accepts I4.9.B locally, including the R02 hybrid diagnostic
