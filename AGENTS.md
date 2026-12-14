@@ -1,3 +1,24 @@
+## I4.F Phase 1 — audit complete, owner review pending
+
+Separate I4.10.A/R01 local acceptance commits are native **`62d57ccf`** /
+specifications **`aa8640c`**, accepting `8c233e62` / evidence `667c861`.
+The [authoritative feedback audit](<../Verso Reader Redesign/specs/feedback-audit.md>)
+compares original `141e247a` with current native source: **292 counted records**,
+47 MIGRATED, 139 LEGACY, 29 INCORRECT, 17 MISSING, 43 INTENTIONAL EXCEPTION,
+13 NOT REACHABLE and four UNVERIFIED. Source-scoped inventories retain individual
+triggers, owners, original/current references, consequences and verification.
+
+Only audit documentation changes. Setup's full-surface18.4 is permitted;
+tighter content/action grouping remains a proposal, preserving Back/Retry and
+the accepted durable barrier. No production/canonical changes, builds, tests,
+new captures, device/KOReader input access or future implementation occurred.
+Exactly166 IDs, accepted I4.9/A, `NETWORK_UPDATES=false`, fork isolation, I5.2.A
+storage discovery parity, I4.10.B/C/D blockers, all I5 investigations, nine ARM
+warnings and PPW5-first physical gates remain. UI font-size customization and
+adaptive implementation remain outside scope. **I4.F is not accepted.** Stop
+for owner review before implementation. No B start, push, PR, deployment,
+packaging or release.
+
 ## I4.10.A local owner acceptance — 15 December 2026
 
 The owner explicitly accepts I4.10.A, including R01, at native **`8c233e62`**
