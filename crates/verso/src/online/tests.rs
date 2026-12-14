@@ -93,7 +93,7 @@ fn translate(text: &str, source: Option<&str>, target: &str) -> Request {
         source: source.map(Into::into),
         target: target.into(),
         provider: translate::Provider::Google,
-        api_key: None,
+        api_key: Default::default(),
     }
 }
 
@@ -103,7 +103,7 @@ fn deepl_request(text: &str, source: Option<&str>, target: &str, api_key: Option
         source: source.map(Into::into),
         target: target.into(),
         provider: translate::Provider::DeepL,
-        api_key: api_key.map(Into::into),
+        api_key: crate::store::credentials::TranslationAccess::synthetic(api_key),
     }
 }
 
@@ -559,4 +559,47 @@ fn existing_connection_lookup_has_a_quiescence_lease_without_radio_activation() 
     wait_until("socket lease released", || keeper.wait_quiescent(operation, Duration::ZERO));
     keeper.abort_shutdown(operation, "Synthetic stop failure");
     assert!(!keeper.auto());
+}
+
+#[test]
+fn protected_queued_and_inflight_translations_are_invalidated_by_key_replacement() {
+    use crate::store::{Store, credentials::KeyChange};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    store.save_translation(0, Some(translate::Provider::DeepL), KeyChange::Replace("synthetic-old:fx".into())).unwrap();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let blocking = gate.clone();
+    let mut b = bench(move |_| {
+        let (lock, ready) = &*blocking;
+        let released = lock.lock().unwrap();
+        let result = ready.wait_timeout_while(released, Duration::from_secs(5), |released| !*released).unwrap();
+        assert!(*result.0, "fixture released");
+        body(json!({"translations":[{"text":"synthetic answer","detected_source_language":"FR"}]}))
+    });
+    b.service = b.service.protected_for_test(store.clone());
+    let workers: Vec<_> = (0..4).map(|_| b.worker()).collect();
+    for worker in &workers {
+        worker.request(deepl_request("fox", None, "en", Some("synthetic-old:fx")));
+    }
+    wait_until("three in-flight sockets", || b.hits() == 3);
+    store.save_translation(store.settings_saves(), None, KeyChange::Replace("synthetic-new:fx".into())).unwrap();
+    {
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+    }
+    for worker in &workers {
+        assert!(matches!(receive(worker).result, Err(Error::Cancelled | Error::Obsolete)));
+    }
+    b.settle();
+    assert_eq!(b.hits(), 3, "queued old credential never reaches a socket");
+    let _ = b.ask(deepl_request("fox", None, "en", Some("synthetic-new:fx"))).unwrap();
+    assert_eq!(b.hits(), 4);
+    let worker = b.worker();
+    worker.request(deepl_request("fox", None, "en", Some("synthetic-new:fx")));
+    wait_until("buffered reply", || b.service.threads() == 0);
+    store.save_translation(store.settings_saves(), None, KeyChange::Remove).unwrap();
+    assert_eq!(receive(&worker).result, Err(Error::Cancelled), "buffered old result is rejected at consumption");
+    let hits = b.hits();
+    assert!(b.ask(deepl_request("fox", None, "en", Some("synthetic-new:fx"))).is_err());
+    assert_eq!(b.hits(), hits, "stale UI snapshot cannot obtain a removed credential");
 }

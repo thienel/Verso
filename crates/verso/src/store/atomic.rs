@@ -12,7 +12,8 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(s) => Some(s),
             Err(e) => {
-                log::warn!("ignoring invalid {}: {e}", path.display());
+                let _ = e;
+                log::warn!("ignoring an invalid record at {}", path.display());
                 None
             }
         },
@@ -66,7 +67,7 @@ pub(crate) fn read_checked<T: serde::de::DeserializeOwned>(path: &Path) -> Resul
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
     };
-    serde_json::from_slice(&bytes).map(Some).with_context(|| format!("reading {}", path.display()))
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| anyhow::anyhow!("invalid stored record"))
 }
 pub(crate) fn atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_bytes(path, &serde_json::to_vec(value)?)
@@ -148,21 +149,25 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = tmp_path(path);
-    let mut f = match std::fs::File::create(&tmp) {
+    let mut f = match create_record(&tmp) {
         // Removed since it was last written to.
         Err(e) if known.is_some() && e.kind() == std::io::ErrorKind::NotFound => {
             known = None;
             std::fs::create_dir_all(parent)?;
-            std::fs::File::create(&tmp)?
+            create_record(&tmp)?
         }
         f => f?,
     };
-    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+    if let Err(e) = fault(path, Fault::Write)
+        .and_then(|()| f.write_all(bytes))
+        .and_then(|()| fault(path, Fault::Sync))
+        .and_then(|()| f.sync_all())
+    {
         drop(f);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    if let Err(e) = fault(path, Fault::Rename).and_then(|()| std::fs::rename(&tmp, path)) {
         drop(f);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
@@ -171,9 +176,11 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     // target directory entry and only marks it dirty; syncing the parent
     // directory does not flush that inode's size or start cluster. Syncing the
     // renamed file itself writes them into the target entry before power can cut.
-    f.sync_all()?;
+    fault(path, Fault::PostRename).and_then(|()| f.sync_all()).map_err(|_| IndeterminateWrite)?;
     drop(f);
-    sync_dir(parent, known)
+    fault(path, Fault::DirectorySync)
+        .and_then(|()| sync_dir(parent, known).map_err(std::io::Error::other))
+        .map_err(|_| IndeterminateWrite.into())
 }
 
 /// Writes `files` (unique `(filename, bytes)` pairs inside `dir`) with one data
@@ -234,7 +241,7 @@ pub(super) fn atomic_batch_with_progress(
     for (i, (name, bytes)) in files.iter().enumerate() {
         let path = dir.join(name);
         let tmp = tmp_path(&path);
-        let mut f = match std::fs::File::create(&tmp) {
+        let mut f = match create_record(&tmp) {
             Err(e) if !dir_created && e.kind() == std::io::ErrorKind::NotFound => {
                 known = None;
                 dir_created = true;
@@ -303,4 +310,122 @@ pub(super) fn atomic_batch_with_progress(
         }
     }
     (written, rename_error)
+}
+
+/// The target may already contain the complete new record. Read-back is not a
+/// durability acknowledgement; the Settings owner quarantines its session.
+#[derive(Debug)]
+pub(crate) struct IndeterminateWrite;
+impl std::fmt::Display for IndeterminateWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Storage outcome is indeterminate; restart before editing again")
+    }
+}
+impl std::error::Error for IndeterminateWrite {}
+
+fn create_record(path: &Path) -> std::io::Result<std::fs::File> {
+    let private = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.starts_with("settings.json") || s.starts_with("settings.drawer-v1.original.json"));
+    if !private {
+        return std::fs::File::create(path);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    if let Some(parent) = path.parent() {
+        protect_directory(parent)?;
+    }
+    let file = options.open(path)?;
+    protect_file(&file)?;
+    Ok(file)
+}
+
+/// Enforce private modes on POSIX storage. FAT/exFAT and Kindle FUSE may lack
+/// per-file permissions: modes there are a best effort, never confidentiality.
+pub(super) fn protect_file(file: &std::fs::File) -> std::io::Result<()> {
+    protect_mode(file, 0o600)
+}
+pub(super) fn protect_directory(path: &Path) -> std::io::Result<()> {
+    if path.is_dir() { protect_mode(&std::fs::File::open(path)?, 0o700) } else { Ok(()) }
+}
+fn protect_mode(file: &std::fs::File, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Remove unintended access without granting bits the owner explicitly
+        // removed (a read-only record/directory must remain read-only).
+        let current = file.metadata()?.permissions().mode() & 0o777;
+        let mode = current & mode;
+        let chmod = if current == mode { Ok(()) } else { file.set_permissions(std::fs::Permissions::from_mode(mode)) };
+        let mut mount_modes = false;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
+            // SAFETY: fstatfs initializes this value on success; fd stays open.
+            if unsafe { libc::fstatfs(file.as_raw_fd(), fs.as_mut_ptr()) } == 0 {
+                let kind = unsafe { fs.assume_init() }.f_type as u64;
+                mount_modes = matches!(kind, 0x4d44 | 0x2011bab0 | 0x65735546);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
+            // SAFETY: fstatfs initializes this value on success; fd stays open.
+            if unsafe { libc::fstatfs(file.as_raw_fd(), fs.as_mut_ptr()) } == 0 {
+                let fs = unsafe { fs.assume_init() };
+                let name = unsafe { std::ffi::CStr::from_ptr(fs.f_fstypename.as_ptr()) };
+                mount_modes = matches!(name.to_bytes(), b"msdos" | b"exfat");
+            }
+        }
+        if !mount_modes {
+            chmod?;
+            if file.metadata()?.permissions().mode() & 0o077 != 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "private record permissions unavailable",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn protect_existing(path: &Path) -> Result<()> {
+    anyhow::ensure!(verso_update::identity::writable(path), "redirected private record");
+    match std::fs::File::open(path) {
+        Ok(file) => protect_file(&file).map_err(Into::into),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fault {
+    Write,
+    Sync,
+    Rename,
+    PostRename,
+    DirectorySync,
+}
+#[cfg(test)]
+thread_local! { static FAULT: std::cell::RefCell<Option<(PathBuf, Fault)>> = const { std::cell::RefCell::new(None) }; }
+#[cfg(test)]
+pub(super) fn inject(path: PathBuf, stage: Fault) {
+    FAULT.with(|f| *f.borrow_mut() = Some((path, stage)));
+}
+fn fault(_path: &Path, _stage: Fault) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAULT.with(|f| f.borrow().as_ref().is_some_and(|(path, stage)| path == _path && *stage == _stage)) {
+        FAULT.with(|f| *f.borrow_mut() = None);
+        return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+    }
+    Ok(())
 }

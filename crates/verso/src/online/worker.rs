@@ -28,7 +28,13 @@ pub enum Request {
     /// The article with a hit's title.
     Article { edition: Edition, title: String },
     /// `source`: None to detect it.
-    Translate { text: String, source: Option<String>, target: String, provider: Provider, api_key: Option<String> },
+    Translate {
+        text: String,
+        source: Option<String>,
+        target: String,
+        provider: Provider,
+        api_key: crate::store::credentials::TranslationAccess,
+    },
 }
 
 impl fmt::Debug for Request {
@@ -50,7 +56,7 @@ impl fmt::Debug for Request {
                 .field("source", source)
                 .field("target", target)
                 .field("provider", provider)
-                .field("api_key", &api_key.as_ref().map(|_| "<redacted>"))
+                .field("api_key", &api_key.has_key())
                 .finish(),
         }
     }
@@ -86,7 +92,7 @@ impl Endpoints {
         let or = |name: &str, default: &str| {
             std::env::var(name).ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| default.to_owned())
         };
-        let deepl = std::env::var("VERSO_DEEPL_URL").ok().filter(|u| !u.trim().is_empty());
+        let deepl = None; // Credential destinations are fixed; local tests inject Endpoints directly.
         Self {
             wikipedia: or("VERSO_WIKIPEDIA_URL", "https://{lang}.wikipedia.org/w/api.php"),
             translate: or("VERSO_TRANSLATE_URL", "https://translate.googleapis.com/translate_a/single"),
@@ -120,6 +126,7 @@ pub struct Service {
     wifi: Option<Arc<Keeper>>,
     wifi_wait: Duration,
     queue: Mutex<Queue>,
+    credentials: Option<crate::store::Store>,
 }
 
 #[derive(Default)]
@@ -134,6 +141,7 @@ struct Job {
     mailbox: Arc<Mailbox>,
     /// Captured at submission, before this job can wait behind another socket.
     network: Option<(Arc<Keeper>, u64)>,
+    authorization: Option<crate::store::credentials::Authorization>,
 }
 
 struct Mailbox {
@@ -145,7 +153,7 @@ struct Mailbox {
 #[derive(Default)]
 struct Inbox {
     latest: u64,
-    reply: Option<(Reply, Option<u64>)>,
+    reply: Option<(Reply, Option<u64>, Option<crate::store::credentials::Authorization>)>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -154,7 +162,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Job {
     fn is_current(&self) -> bool {
-        lock(&self.mailbox.inner).latest == self.id && !self.network_cancelled()
+        lock(&self.mailbox.inner).latest == self.id
+            && !self.network_cancelled()
+            && self.authorization.as_ref().is_none_or(|a| a.current())
     }
 
     fn network_cancelled(&self) -> bool {
@@ -167,23 +177,30 @@ impl Job {
             if inbox.latest != self.id {
                 return;
             }
-            let result = if self.network_cancelled() { Err(Error::Cancelled) } else { result };
-            inbox.reply =
-                Some((Reply { id: self.id, result }, self.network.as_ref().map(|(_, generation)| *generation)));
+            let result = if self.network_cancelled() || self.authorization.as_ref().is_some_and(|a| !a.current()) {
+                Err(Error::Cancelled)
+            } else {
+                result
+            };
+            inbox.reply = Some((
+                Reply { id: self.id, result },
+                self.network.as_ref().map(|(_, generation)| *generation),
+                self.authorization.clone(),
+            ));
         }
         self.mailbox.waker.wake();
     }
 }
 
 impl Service {
-    pub fn new(wifi: Arc<Keeper>) -> Arc<Self> {
+    pub fn new(wifi: Arc<Keeper>, store: crate::store::Store) -> Arc<Self> {
         let service = Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, Box::new(wifi::link));
-        Arc::new(Self { wifi: Some(wifi), ..service })
+        Arc::new(Self { wifi: Some(wifi), credentials: Some(store), ..service })
     }
 
     fn with(endpoints: Endpoints, connect: Duration, total: Duration, link: Box<ReadLink>) -> Self {
         let wifi_wait = wifi::CONNECT_WAIT;
-        Self { endpoints, connect, total, link, wifi: None, wifi_wait, queue: Mutex::default() }
+        Self { endpoints, connect, total, link, wifi: None, wifi_wait, queue: Mutex::default(), credentials: None }
     }
 
     /// The keeper, in Automatic mode.
@@ -326,9 +343,9 @@ impl Service {
             }
             Request::Article { edition, title } => self.wikipedia(*edition, |w| w.article(title)).map(Answer::Article),
             Request::Translate { text, source, target, provider, api_key } => {
-                match translate::effective_provider(*provider, api_key.as_deref(), source.as_deref(), target) {
+                match translate::effective_provider(*provider, api_key.key(), source.as_deref(), target) {
                     Provider::DeepL => {
-                        let key = api_key.as_deref().unwrap_or("").trim();
+                        let key = api_key.key().unwrap_or("").trim();
                         let url = self.endpoints.deepl_url(key);
                         let client = self.client(&url, &net::user_agent());
                         let translator = DeepL { client: &client, url: &url, api_key: key };
@@ -380,13 +397,23 @@ impl Worker {
     pub fn request(&self, request: Request) -> u64 {
         let id = self.advance();
         let network = self.service.wifi.as_ref().map(|keeper| (keeper.clone(), keeper.generation()));
-        self.service.submit(Job { id, request, mailbox: self.mailbox.clone(), network });
+        let authorization = match (&self.service.credentials, &request) {
+            (Some(store), Request::Translate { provider, api_key, .. }) => {
+                Some(store.translation_authorization(*provider, api_key))
+            }
+            (_, Request::Translate { api_key, .. }) => api_key.authorization(),
+            _ => None,
+        };
+        self.service.submit(Job { id, request, mailbox: self.mailbox.clone(), network, authorization });
         id
     }
 
     /// The newest request's reply, once.
     pub fn receive(&self) -> Option<Reply> {
-        let (mut reply, generation) = lock(&self.mailbox.inner).reply.take()?;
+        let (mut reply, generation, authorization) = lock(&self.mailbox.inner).reply.take()?;
+        if authorization.is_some_and(|a| !a.current()) {
+            reply.result = Err(Error::Cancelled);
+        }
         if generation
             .zip(self.service.wifi.as_ref())
             .is_some_and(|(generation, keeper)| generation != keeper.generation())
@@ -447,5 +474,13 @@ impl Service {
 
     pub(crate) fn threads(&self) -> usize {
         lock(&self.queue).threads
+    }
+}
+
+#[cfg(test)]
+impl Service {
+    pub(crate) fn protected_for_test(self: Arc<Self>, store: crate::store::Store) -> Arc<Self> {
+        let service = Arc::into_inner(self).expect("isolated test service");
+        Arc::new(Self { credentials: Some(store), ..service })
     }
 }

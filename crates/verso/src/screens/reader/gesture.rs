@@ -258,11 +258,19 @@ impl Reader {
                         return Action::None;
                     }
                     if let LookupEvent::Provider(provider) = event {
-                        if let Err(error) =
-                            self.store.update_settings(|settings| settings.translate_provider = provider)
-                        {
+                        if let Err(error) = self.store.save_translation(
+                            self.store.settings_saves(),
+                            Some(provider),
+                            crate::store::credentials::KeyChange::Keep,
+                        ) {
                             log::error!("saving the translation service: {error:#}");
                             cx.toast("Couldn’t save the translation service", None);
+                        }
+                        // The picker is transient. Reconcile both successful and
+                        // failed persistence with the authoritative opaque snapshot.
+                        let saved = self.store.settings();
+                        if let Overlay::Lookup(lookup) = &mut self.overlay {
+                            lookup.settings_changed(&saved, self.store.translation_access(), cx.theme);
                         }
                         return Action::None;
                     }

@@ -163,7 +163,7 @@ fn the_service_switches_on_the_card_once_a_deepl_key_is_saved() {
     for (screen, key) in [(Rect::new(0, 0, 1272, 1696), None), (Rect::new(0, 0, 1696, 1272), Some("k:fx"))] {
         let mut lookup = translate_card("renard", &server, &link, Some("en"), &t, screen);
         lookup.tabs.set_languages(Languages {
-            deepl_api_key: key.map(Into::into),
+            deepl_api_key: crate::store::credentials::TranslationAccess::synthetic(key),
             ..Languages::for_test(Some("fr"), Some("en"))
         });
         answered(&mut lookup, &t, screen);

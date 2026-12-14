@@ -206,7 +206,8 @@ pub(crate) struct OpenedBook {
 /// What the service asks of the rest of Verso; tests replace it.
 pub(crate) struct Hooks {
     /// `Settings::progress_sync` now.
-    pub config: Box<dyn Fn() -> Config + Send>,
+    pub config: Arc<dyn Fn() -> Config + Send + Sync>,
+    pub credentials: Option<crate::store::Store>,
     /// The server for a configuration and this device's id.
     pub server: Box<MakeServer>,
     pub reach: Box<Reach>,
@@ -218,8 +219,14 @@ pub(crate) struct Hooks {
     pub opened_books: Box<dyn Fn() -> Option<Vec<OpenedBook>> + Send>,
 }
 
+struct Dispatch {
+    job: Job,
+    config: Config,
+    authorization: Option<crate::store::credentials::Authorization>,
+}
+
 enum Message {
-    Job(Job),
+    Job(Box<Dispatch>),
     /// Answers once every job before it has run.
     #[cfg(test)]
     Ping(mpsc::Sender<()>),
@@ -227,7 +234,7 @@ enum Message {
 
 #[derive(Default)]
 struct Shared {
-    replies: VecDeque<Reply>,
+    replies: VecDeque<ScopedReply>,
     /// Questions sent and not answered yet.
     asked: Vec<(u64, Asker, Ask)>,
     next_id: u64,
@@ -243,6 +250,8 @@ struct Shared {
 
 /// The handle in `Store`. Dropping it ends the thread after its job.
 pub struct Service {
+    config: Arc<dyn Fn() -> Config + Send + Sync>,
+    credentials: Option<crate::store::Store>,
     available: bool,
     jobs: Mutex<Option<mpsc::Sender<Message>>>,
     shared: Arc<Mutex<Shared>>,
@@ -260,8 +269,9 @@ impl Service {
         let books = store.clone();
         let library = store.clone();
         let hooks = Hooks {
-            config: Box::new(move || {
-                let mut config = store.settings().progress_sync;
+            credentials: Some(store.clone()),
+            config: Arc::new(move || {
+                let mut config = store.sync_profile().0;
                 // Preserve persisted values; the legacy worker must never dispatch
                 // production requests or backfill historical positions in this batch.
                 config.on = false;
@@ -285,6 +295,8 @@ impl Service {
     }
 
     pub(crate) fn with(path: PathBuf, hooks: Hooks) -> Self {
+        let config = hooks.config.clone();
+        let credentials = hooks.credentials.clone();
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, rx) = mpsc::channel();
         let thread_shared = shared.clone();
@@ -295,6 +307,8 @@ impl Service {
                 loaded: state.is_some(),
                 state: state.unwrap_or_default(),
                 hooks,
+                authorization: None,
+                dispatched: Config::default(),
                 server: None,
                 deadline: None,
                 backoff: Backoff::default(),
@@ -310,7 +324,7 @@ impl Service {
                 None
             }
         };
-        Self { available: true, jobs: Mutex::new(jobs), shared }
+        Self { available: true, jobs: Mutex::new(jobs), shared, config, credentials }
     }
 
     /// Whether this owner may dispatch network work. Production remains gated.
@@ -320,7 +334,15 @@ impl Service {
 
     /// Sends `job`; false when capability-gated or the thread isn't running.
     pub fn send(&self, job: Job) -> bool {
-        self.available && lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(job)).is_ok())
+        self.available
+            && lock(&self.jobs).as_ref().is_some_and(|tx| {
+                tx.send(Message::Job(Box::new(Dispatch {
+                    job,
+                    config: (self.config)(),
+                    authorization: self.credentials.as_ref().map(|s| s.credential_authorization()),
+                })))
+                .is_ok()
+            })
     }
 
     /// Called when a reply is ready to take.
@@ -332,9 +354,9 @@ impl Service {
     pub fn take_pulls(&self) -> Vec<Reply> {
         let mut shared = lock(&self.shared);
         let (taken, rest) =
-            std::mem::take(&mut shared.replies).into_iter().partition(|r| matches!(r, Reply::Pulled { .. }));
+            std::mem::take(&mut shared.replies).into_iter().partition(|r| matches!(r.reply, Reply::Pulled { .. }));
         shared.replies = rest;
-        taken.into()
+        taken.into_iter().filter(|r| r.current(&(self.config)())).map(|r| r.reply).collect()
     }
 
     /// Sends *Sync now* (with the reader's open book and its unsent page) or *Test connection*
@@ -360,7 +382,14 @@ impl Service {
             let error = SyncError::Network(
                 if self.available { "progress sync didn't start" } else { UNAVAILABLE_REASON }.into(),
             );
-            answer(&self.shared, Reply::Answered { id, result: Err(error) });
+            answer(
+                &self.shared,
+                ScopedReply {
+                    reply: Reply::Answered { id, result: Err(error) },
+                    config: (self.config)(),
+                    authorization: self.credentials.as_ref().map(|s| s.credential_authorization()),
+                },
+            );
         }
         id
     }
@@ -376,10 +405,20 @@ impl Service {
     /// dropped unanswered (too many waiting) answers that it was lost.
     pub fn answer(&self, id: u64) -> Option<Result<(), SyncError>> {
         let mut shared = lock(&self.shared);
-        let found =
-            shared.replies.iter().position(|r| matches!(r, Reply::Answered { id: answered, .. } if *answered == id));
+        let found = shared
+            .replies
+            .iter()
+            .position(|r| matches!(&r.reply, Reply::Answered { id: answered, .. } if *answered == id));
         match found.and_then(|i| shared.replies.remove(i)) {
-            Some(Reply::Answered { result, .. }) => Some(result),
+            Some(scoped) => {
+                if !scoped.current(&(self.config)()) {
+                    Some(Err(SyncError::Network("Profile changed; request cancelled".into())))
+                } else if let Reply::Answered { result, .. } = scoped.reply {
+                    Some(result)
+                } else {
+                    None
+                }
+            }
             _ if shared.asked.iter().any(|(asked, ..)| *asked == id) => None,
             _ => Some(Err(SyncError::Network("the answer was lost".into()))),
         }
@@ -410,7 +449,7 @@ impl Service {
 
     #[cfg(test)]
     pub fn take_replies(&self) -> Vec<Reply> {
-        lock(&self.shared).replies.drain(..).collect()
+        lock(&self.shared).replies.drain(..).filter(|r| r.current(&(self.config)())).map(|r| r.reply).collect()
     }
 
     pub fn status(&self) -> Status {
@@ -519,13 +558,13 @@ fn unix_now() -> u64 {
 }
 
 /// Queues `reply` (dropping the oldest past [`MAX_REPLIES`]) and wakes the UI.
-fn answer(shared: &Mutex<Shared>, reply: Reply) {
+fn answer(shared: &Mutex<Shared>, scoped: ScopedReply) {
     let waker = {
         let mut shared = lock(shared);
-        if let Reply::Answered { id, .. } = &reply {
+        if let Reply::Answered { id, .. } = &scoped.reply {
             shared.asked.retain(|(asked, ..)| asked != id);
         }
-        shared.replies.push_back(reply);
+        shared.replies.push_back(scoped);
         if shared.replies.len() > MAX_REPLIES {
             shared.replies.pop_front();
         }
@@ -588,6 +627,8 @@ struct Worker {
     /// couldn't be read), jobs wait and nothing is saved.
     loaded: bool,
     hooks: Hooks,
+    authorization: Option<crate::store::credentials::Authorization>,
+    dispatched: Config,
     /// Built for this login and request timeout.
     server: Option<(Login, Option<Duration>, Box<dyn Server>)>,
     /// Sleep's send: requests stop at this moment.
@@ -608,7 +649,11 @@ impl Worker {
                     Ok(message) => message,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         self.backoff.until = None;
-                        Message::Job(Job::Flush { trigger: Trigger::Retry, battery: None })
+                        Message::Job(Box::new(Dispatch {
+                            job: Job::Flush { trigger: Trigger::Retry, battery: None },
+                            config: (self.hooks.config)(),
+                            authorization: self.hooks.credentials.as_ref().map(|s| s.credential_authorization()),
+                        }))
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 },
@@ -618,7 +663,11 @@ impl Worker {
                 },
             };
             match message {
-                Message::Job(job) => self.job(job),
+                Message::Job(dispatch) => {
+                    self.dispatched = dispatch.config;
+                    self.authorization = dispatch.authorization;
+                    self.job(dispatch.job);
+                }
                 #[cfg(test)]
                 Message::Ping(done) => {
                     let _ = done.send(());
@@ -628,7 +677,16 @@ impl Worker {
     }
 
     fn job(&mut self, job: Job) {
-        let config = (self.hooks.config)();
+        let config = self.dispatched.clone();
+        if !self.profile_current(&config) {
+            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+                self.reply(Reply::Answered {
+                    id,
+                    result: Err(SyncError::Network("Profile changed; request cancelled".into())),
+                });
+            }
+            return;
+        }
         if !config.on {
             // Settings and the Top Drawer wait for these.
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
@@ -730,8 +788,15 @@ impl Worker {
             Job::Check { id } => {
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
-                    Ok(_hold) => self.server(&config).check(),
+                    Ok(_hold) => self.check_profile(&config).and_then(|()| self.server(&config).check()),
                 };
+                if !self.profile_current(&config) {
+                    self.reply(Reply::Answered {
+                        id,
+                        result: Err(SyncError::Network("Profile changed; request cancelled".into())),
+                    });
+                    return;
+                }
                 // The answer says whether this login works: a 401 stops
                 // automatic sync as any request's would, and a success lifts
                 // the stop and the back-off (the server is reachable again).
@@ -768,6 +833,20 @@ impl Worker {
     /// Sending is Automatic, and no 401 for this login.
     fn sends(&self, config: &Config) -> bool {
         config.sends_automatically() && self.stopped.as_ref() != Some(&config.login())
+    }
+
+    fn profile_current(&self, config: &Config) -> bool {
+        let current = (self.hooks.config)();
+        current.on == config.on
+            && current.login() == config.login()
+            && self.authorization.as_ref().is_none_or(|a| a.current())
+    }
+    fn check_profile(&self, config: &Config) -> Result<(), SyncError> {
+        if self.profile_current(config) {
+            Ok(())
+        } else {
+            Err(SyncError::Network("Profile changed; request cancelled".into()))
+        }
     }
 
     /// The server for this login. During sleep's send, its requests give up
@@ -962,8 +1041,10 @@ impl Worker {
         let Some(local) = self.state.pending.get(id).cloned() else { return Ok(SendOutcome::Done) };
         let device_id = self.state.device_id.clone();
         let pushed = self.state.pushed.get(id).copied().unwrap_or(0);
+        self.check_profile(config)?;
         self.in_time()?;
         let remote = self.server(config).pull(key)?;
+        self.check_profile(config)?;
         let outcome = match remote {
             Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
                 log::info!("sync: book {id} was read further on another device; not sending");
@@ -971,6 +1052,7 @@ impl Worker {
                 SendOutcome::Done
             }
             _ => {
+                self.check_profile(config)?;
                 self.in_time()?;
                 match self.server(config).push(key, &local) {
                     Ok(timestamp) => {
@@ -995,7 +1077,9 @@ impl Worker {
     /// with no reply, when the book can't be named.
     fn pull(&mut self, config: &Config, book: &Book, generation: u64) -> Result<bool, SyncError> {
         let Some(key) = self.key(config, book) else { return Ok(false) };
-        let result = self.in_time().and_then(|()| self.server(config).pull(&key));
+        let result =
+            self.check_profile(config).and_then(|()| self.in_time()).and_then(|()| self.server(config).pull(&key));
+        self.check_profile(config)?;
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
         // The server is authoritative: what it has now, even nothing,
@@ -1030,6 +1114,9 @@ impl Worker {
 
     /// Notes how a request ended: back-off, the 401 stop, and Settings' status.
     fn outcome(&mut self, config: &Config, result: Result<(), SyncError>) {
+        if !self.profile_current(config) {
+            return;
+        }
         let now = Instant::now();
         match &result {
             Ok(()) => {
@@ -1061,7 +1148,10 @@ impl Worker {
     }
 
     fn reply(&self, reply: Reply) {
-        answer(&self.shared, reply);
+        answer(
+            &self.shared,
+            ScopedReply { reply, config: self.dispatched.clone(), authorization: self.authorization.clone() },
+        );
     }
 
     fn save(&self) {
@@ -1076,3 +1166,16 @@ impl Worker {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+struct ScopedReply {
+    reply: Reply,
+    config: Config,
+    authorization: Option<crate::store::credentials::Authorization>,
+}
+impl ScopedReply {
+    fn current(&self, config: &Config) -> bool {
+        self.config.on == config.on
+            && self.config.login() == config.login()
+            && self.authorization.as_ref().is_none_or(|a| a.current())
+    }
+}

@@ -70,6 +70,8 @@ const COUNT_LIMIT: u64 = 100_000;
 pub enum Class {
     /// Raw credentials and immutable recovery originals never cross HTTP.
     Confidential,
+    /// Generated privacy-projected reports; immutable through Transfer.
+    Report,
     /// Read and write.
     User,
     /// `verso/data/*.json`, `books`, `annotations`, `stats`: read only; developer
@@ -93,9 +95,10 @@ impl Class {
             // Writable in the same cases as App, but a write needs Restart
             // to apply, so a link between the two counts as live data.
             Class::LiveData => 2,
-            Class::System => 3,
-            Class::Cache => 4,
-            Class::Confidential => 5,
+            Class::System => 4,
+            Class::Cache => 5,
+            Class::Confidential => 6,
+            Class::Report => 3,
         }
     }
 
@@ -105,7 +108,7 @@ impl Class {
 
     pub fn visible(self, developer: bool) -> bool {
         match self {
-            Class::User | Class::LiveData | Class::App => true,
+            Class::User | Class::LiveData | Class::App | Class::Report => true,
             Class::System => developer,
             Class::Cache | Class::Confidential => false,
         }
@@ -115,7 +118,7 @@ impl Class {
         match self {
             Class::User => true,
             Class::LiveData | Class::App => developer,
-            Class::System | Class::Cache | Class::Confidential => false,
+            Class::System | Class::Cache | Class::Confidential | Class::Report => false,
         }
     }
 }
@@ -224,6 +227,12 @@ pub fn classify(layout: Layout, rel: &[String]) -> Class {
 /// The class of a path in Verso's folder, given from that folder on
 /// (`verso/data/settings.json`).
 fn classify_verso(rel: &[String]) -> Class {
+    if under(rel, &["verso-redesign", "ssh"]) || (rel.len() >= 2 && rel[1].starts_with("verso-redesign.log")) {
+        return Class::Confidential;
+    }
+    if under(rel, &["verso-redesign", "reports"]) {
+        return Class::Report;
+    }
     if PINNED.iter().any(|p| under(rel, p)) {
         return Class::User;
     }
@@ -809,7 +818,29 @@ impl Files {
         }
         match open_regular(&target.canon) {
             // The length of the file that was opened, even if it was replaced since.
-            Ok(Some((file, len))) => Response::file(file, len, target.name()),
+            Ok(Some((mut file, len))) => {
+                if target.class == Class::Report {
+                    use std::io::{Read, Seek};
+                    let name = target.name();
+                    let mut prefix = [0; 40];
+                    let count = file.read(&mut prefix).unwrap_or(0);
+                    let prefix = &prefix[..count];
+                    if !(name.ends_with(".txt")
+                        && (name.starts_with("report-") || name.starts_with("crash-"))
+                        && (prefix.starts_with(b"Verso crash report - format 3\n")
+                            || prefix.starts_with(b"Verso problem report - format 3\n")))
+                    {
+                        return err(
+                            403,
+                            "This older report needs a local privacy review. Create a new report for Transfer.",
+                        );
+                    }
+                    if file.rewind().is_err() {
+                        return err(500, "Couldn't read the report.");
+                    }
+                }
+                Response::file(file, len, target.name())
+            }
             Ok(None) => err(400, "Only regular files can be downloaded."),
             Err(e) => {
                 log::warn!("web app: opening {} for download: {e}", target.path.display());

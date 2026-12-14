@@ -46,6 +46,7 @@ pub fn is_plain_http(url: &str) -> bool {
 /// A kosync server and the login for it.
 pub struct Kosync {
     base: String,
+    valid_endpoint: bool,
     client: Client,
     username: String,
     /// The password's MD5.
@@ -64,6 +65,8 @@ impl Kosync {
         let base = base(config);
         let client = Client::new(CONNECT.min(total), total, !is_plain_http(&base));
         Self {
+            valid_endpoint: config.preset == Preset::Koreader
+                || super::parse_address(&config.address).is_ok_and(|address| !address.is_empty()),
             base,
             client,
             username: config.username.clone(),
@@ -77,6 +80,9 @@ impl Kosync {
     }
 
     fn get(&self, path: &str) -> Result<Answer, SyncError> {
+        if !self.valid_endpoint {
+            return Err(SyncError::NoLogin);
+        }
         let url = format!("{}{path}", self.base);
         self.client.get_answer(&url, &self.headers(), MAX_REPLY).map_err(fetch_error)
     }
@@ -98,6 +104,9 @@ impl Server for Kosync {
     }
 
     fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError> {
+        if !self.valid_endpoint {
+            return Err(SyncError::NoLogin);
+        }
         let body = serde_json::json!({
             "document": key.0,
             "progress": progress(&local.position),

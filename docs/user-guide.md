@@ -960,8 +960,7 @@ no demand. After Manual Off cancels a request, Retry starts a fresh request.
   dictionaries take any length.
 - **Translate** uses Google Translate, for up to 4,000 characters. It can use
   **DeepL** instead if you add a DeepL Free or Pro API key in **Settings →
-  Dictionaries & translation → Translation provider & key**, or paste one in the **Translate**
-  tab of Wi-Fi transfer. Keys ending in `:fx` use DeepL Free. When DeepL
+  Dictionaries & translation → Translation provider & key**. Keys ending in `:fx` use DeepL Free. When DeepL
   doesn't support a language, or the key is empty, Verso uses Google instead,
   and the line under the translation says why. The **Provider** selector beside
   **From** and **To** switches the saved provider and translates again. The language
@@ -977,7 +976,9 @@ Add or Replace opens a blank, obscured draft with Save and Cancel. Cancel,
 dismissal and sleep clear the draft. Remove asks for confirmation and keeps the
 selected provider. Saved means stored; saving does not contact DeepL to verify
 the key. Keys remain in the existing local settings storage; review the device
-and Transfer access before sharing it.
+and Transfer access before sharing it. POSIX storage uses private file permissions where
+supported; FAT storage does not provide the same protection. This is plaintext storage.
+If a save outcome is unknown, restart before editing credentials again.
 
 ---
 
@@ -1012,12 +1013,14 @@ when you exit to connect over USB, or after 10 minutes without activity.
   hidden. Verso's own app and live data, and common jailbreak tools (KUAL,
   MRInstaller, usbnet and others), are read-only unless developer mode is on.
   Deleting a library folder or a KOReader folder asks you to confirm twice.
-- **Translate:** pick the translation service, and paste or remove a DeepL key.
-  The page isn't encrypted, so only do this on a network you trust.
-- **Sync:** paste the address, username and password of your progress sync
-  server. Verso keeps only a hash of the password, and the page never shows it
-  again. Turn sync on and choose the server on the Kindle, in **Settings →
-  Reading → Progress sync**. The same network warning applies.
+- **Translate:** choose the service or remove a saved DeepL key. Enter new keys
+  on the device. Computer key entry is unavailable because Transfer uses
+  unencrypted HTTP; pairing does not protect content from network observers.
+- **Sync:** inspect the saved profile and password presence. Edit the profile on
+  the device; computer login entry is unavailable over HTTP. No saved key is shown.
+- Settings archives, SSH trust files and raw logs cannot be retrieved through Files,
+  including in Developer mode. New privacy-projected reports are read-only and can
+  be downloaded; older reports remain on-device for local privacy review.
 
 ---
 
@@ -1058,6 +1061,9 @@ Progress-sync transport is unavailable in this development build pending consent
 account isolation and credential hardening. Saved configuration and local pending
 records are retained. An imported On preference does not start uploads, retries,
 Test connection or Sync now. Reading and local position saves continue normally.
+The Server page keeps edits as a draft until Save stores the whole profile.
+A changed server or account requires a new password; Cancel or leaving the page
+keeps the saved profile. Saving neither tests the login nor starts synchronization.
 The complete sync lifecycle remains a later milestone.
 
 ## 10. Updates, downloads and rollback
@@ -1305,13 +1311,12 @@ To save a problem report, use **Settings → System & support → Create problem
 `report-<date>-<time>.txt` to `/mnt/us/verso/reports/`. When Verso exits
 unexpectedly, it saves a `crash-*.txt` there too, keeping the newest five.
 
-A report includes a summary of recent sessions, the version, the update state,
-settings that don't identify you, up to 1,000 lines of log and hardware
-diagnostics. Book paths, library folders, API keys and the device's name are
-left out or replaced with `<book N>` or `<redacted>`. Local network (LAN) IP
-addresses are kept. Dictionary names, the names of connected remotes, and
-names inside a faulty book (such as chapter files and fonts) may remain, so
-read through the text file before sharing it publicly.
+A new report includes safe session-event categories, the version, update state,
+allowlisted settings and hardware diagnostics. Raw logs and historical report
+bodies are omitted because they may contain former credentials or private data.
+Original local logs and recovery files are retained. Reports created before this
+privacy format stay on the device and cannot be downloaded through Transfer;
+create a new report to share. Read through any report before sharing it publicly.
 
 ---
 

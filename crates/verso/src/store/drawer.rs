@@ -19,7 +19,24 @@ static INDETERMINATE: std::sync::Mutex<std::collections::BTreeMap<std::path::Pat
 
 pub(super) fn preserve_original(path: &Path) -> Result<()> {
     anyhow::ensure!(verso_update::identity::writable(path), "unsafe original preferences path");
+    if let Some(parent) = path.parent() {
+        super::atomic::protect_directory(parent)?;
+        // Application-owned backups and interrupted temps share the same
+        // plaintext privacy boundary; never remove or rewrite their contents.
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries {
+                let entry = entry?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if (name.starts_with("settings.json") || name.starts_with(ORIGINAL)) && entry.file_type()?.is_file() {
+                    super::atomic::protect_existing(&entry.path())?;
+                }
+            }
+        }
+    }
+    super::atomic::protect_existing(path)?;
     let archive = path.with_file_name(ORIGINAL);
+    super::atomic::protect_existing(&archive)?;
     anyhow::ensure!(verso_update::identity::writable(&archive), "unsafe original preferences archive");
     if archive.try_exists()? {
         anyhow::ensure!(std::fs::metadata(&archive)?.is_file(), "original preferences archive is not a file");

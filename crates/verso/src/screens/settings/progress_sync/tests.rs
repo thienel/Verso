@@ -2,7 +2,7 @@
 //! Off, the password saves only as its MD5, switching servers keeps the
 //! login, and Test connection and Sync now answer on their pages, Sync now
 //! checking the book the reader has open.
-use super::server::{Field, halves};
+use super::server::halves;
 use super::*;
 use crate::platform::TextInput;
 use crate::screens::Screen;
@@ -56,36 +56,47 @@ fn type_and_save(page: &mut SettingsPage<SyncServerPage>, t: &Theme, screen: Rec
     })
 }
 
+fn save_profile(page: &mut SettingsPage<SyncServerPage>, t: &Theme, screen: Rect) -> Option<String> {
+    with_cx(t, screen, &mut false, |cx| {
+        page.page.on_row("save_profile", RowEvent::Tap, cx);
+    });
+    settle(page, t, screen)
+}
 #[test]
-fn saving_a_password_stores_only_its_md5() {
+fn profile_drafts_are_obscured_cancelable_and_saved_as_one_transaction() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let (t, screen, mut page) = server_page(&store);
-    assert_eq!(PageId::SyncServer.summary(&store), "BookOrbit · login not set");
-
     let password = halves(page.control("login"), &t).1;
     tap(&mut page, &t, screen, password);
-    assert!(page.page.has_overlay() && !page.can_auto_turn(), "typed text would be lost");
-    let typing = page.page.editing.as_ref().map(|(field, panel)| (*field, panel.field.value()));
-    assert_eq!(typing, Some((Field::Password, "")), "the password is never shown again");
-    type_and_save(&mut page, &t, screen, "hunter2");
-    assert!(!page.page.has_overlay());
-    assert_eq!(store.settings().progress_sync.key, "2ab96390c7dbe3439de74d0c9b0b1767");
-    let saved = std::fs::read_to_string(dir.path().join("data/settings.json")).unwrap();
-    assert!(!saved.contains("hunter2"), "{saved}");
-
-    // An address needs its scheme; a plain HTTP one shows the warning.
+    assert_eq!(page.page.editing.as_ref().unwrap().1.field.value(), "");
+    type_and_save(&mut page, &t, screen, "synthetic-password");
+    assert!(store.settings().progress_sync.key.is_empty(), "field editing is only a draft");
     draw(&mut page, &t, screen);
-    assert!(!page.row_ids().contains(&"http_warning"));
     let address = page.control("address");
     tap(&mut page, &t, screen, address);
-    let toast = type_and_save(&mut page, &t, screen, "sync.example.lan");
-    assert_eq!(toast.as_deref(), Some("Start the address with https:// or http://"));
-    assert!(page.page.has_overlay(), "kept for fixing");
+    assert_eq!(
+        type_and_save(&mut page, &t, screen, "sync.example.lan").as_deref(),
+        Some("Start the address with https:// or http://")
+    );
+    assert!(page.page.has_overlay());
     type_and_save(&mut page, &t, screen, " http://sync.example.lan:3000 ");
+    assert!(store.settings().progress_sync.address.is_empty());
+    assert_eq!(save_profile(&mut page, &t, screen).as_deref(), Some("Profile saved. Stored, not verified."));
     assert_eq!(store.settings().progress_sync.address, "http://sync.example.lan:3000");
+    assert_eq!(store.settings().progress_sync.key, crate::sync::password_key("synthetic-password"));
+    assert!(!std::fs::read_to_string(store.root().join("settings.json")).unwrap().contains("synthetic-password"));
+    assert!(store.sync_started().is_none());
     draw(&mut page, &t, screen);
     assert!(page.row_ids().contains(&"http_warning"));
+    let password = halves(page.control("login"), &t).1;
+    tap(&mut page, &t, screen, password);
+    with_cx(&t, screen, &mut false, |cx| {
+        page.on_text_input(&TextInput::Insert("discard".into()), cx);
+    });
+    assert_eq!(page.page.editing.as_ref().unwrap().1.field.state().value, "");
+    page.page.on_sleep();
+    assert!(!page.page.has_overlay());
 }
 
 /// Each direction saves on its own, and turning sync Off hides every other
@@ -129,7 +140,7 @@ fn off_hides_the_other_rows_and_keeps_the_directions() {
 }
 
 #[test]
-fn switching_presets_keeps_the_login() {
+fn changed_preset_without_new_password_preserves_the_committed_profile() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let login = Config {
@@ -137,21 +148,18 @@ fn switching_presets_keeps_the_login() {
         preset: Preset::BookOrbit,
         address: "https://books.example".into(),
         username: "reader".into(),
-        key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        key: "synthetic-key".into(),
         ..Config::default()
     };
     store.update_settings(|s| s.progress_sync = login.clone()).unwrap();
     let (t, screen, mut page) = server_page(&store);
-    assert_eq!(PageId::SyncServer.summary(&store), "BookOrbit");
     let presets = page.control("preset").columns(3, 0);
     tap(&mut page, &t, screen, presets[1]);
-    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Koreader, ..login.clone() });
+    assert_eq!(store.settings().progress_sync, login);
+    assert!(save_profile(&mut page, &t, screen).unwrap().contains("new password"));
+    assert_eq!(store.settings().progress_sync, login);
     draw(&mut page, &t, screen);
-    assert!(!page.row_ids().contains(&"address"), "KOReader's server has its own address");
-    tap(&mut page, &t, screen, presets[2]);
-    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Other, ..login });
-    draw(&mut page, &t, screen);
-    assert!(page.row_ids().contains(&"address"));
+    assert!(!page.row_ids().contains(&"address"));
 }
 
 #[test]
@@ -173,16 +181,11 @@ fn test_connection_and_sync_now_answer_on_the_page() {
                 }
         })
         .unwrap();
-    let (t, screen, mut server) = server_page(&store);
-    assert!(!server.page.test.enabled, "no address yet");
     store.update_settings(|s| s.progress_sync.address = "https://sync.example".into()).unwrap();
-    draw(&mut server, &t, screen);
-    assert!(server.page.test.enabled);
-    let test = server.page.test.rect();
-    tap(&mut server, &t, screen, test);
-    assert_eq!(settle(&mut server, &t, screen).as_deref(), Some("Connected"));
+    let request = sync.service.ask(Asker::Settings, Ask::Check);
+    sync.service.wait_idle();
+    assert_eq!(sync.service.answer(request), Some(Ok(())));
     assert_eq!(sync.fake.requests(), ["check"]);
-    assert_eq!(note(&server, "test").as_deref(), Some("Connected: the address and login work."));
 
     // The reader's open book is checked too.
     sync.service.set_open(sync.book.clone(), 3);
@@ -365,9 +368,9 @@ fn production_sync_actions_are_truthfully_gated_without_creating_a_service() {
     let (_, _, page) = page(&store);
     let (_, _, server) = server_page(&store);
     assert!(!page.page.sync_now.enabled);
-    assert!(!server.page.test.enabled);
+    assert!(!server.row_ids().contains(&"test"));
     assert_eq!(note(&page, "actions").as_deref(), Some(UNAVAILABLE_REASON));
-    assert_eq!(note(&server, "test").as_deref(), Some(UNAVAILABLE_REASON));
+    assert!(server.row_ids().contains(&"transport_note"));
     assert!(store.sync_started().is_none(), "Settings presentation cannot create demand or worker");
     assert_eq!(store.settings().progress_sync, original);
 }

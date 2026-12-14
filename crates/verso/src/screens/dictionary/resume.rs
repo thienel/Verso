@@ -108,9 +108,14 @@ impl Lookup {
     }
     /// Settings shares the native translation preference owner. Only a changed
     /// translation configuration invalidates its result; dictionary state stays.
-    pub fn settings_changed(&mut self, settings: &crate::store::Settings, base: &Theme) {
+    pub fn settings_changed(
+        &mut self,
+        settings: &crate::store::Settings,
+        credentials: crate::store::credentials::TranslationAccess,
+        base: &Theme,
+    ) {
         self.pagination_swipe = settings.pagination_swipe;
-        if self.tabs.saved_provider(settings.translate_provider, settings.deepl_api_key.clone()) {
+        if self.tabs.saved_provider(credentials.provider(), credentials) {
             for visit in &mut self.history {
                 visit.online.forget_translation();
             }

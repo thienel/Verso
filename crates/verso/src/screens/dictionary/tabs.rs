@@ -49,9 +49,9 @@ pub struct Languages {
     pub target: Option<&'static str>,
     /// The book's language, if it can be translated.
     pub written: Option<&'static str>,
-    /// Translation backend and optional DeepL API key (from Settings).
+    /// Translation backend and opaque, revocable Store credential access.
     pub provider: Provider,
-    pub deepl_api_key: Option<String>,
+    pub deepl_api_key: crate::store::credentials::TranslationAccess,
 }
 
 /// One request and what came of it.
@@ -314,7 +314,11 @@ impl Tabs {
 
     /// Apply authoritative Settings credentials without changing this visit's
     /// source/target or starting a request. Old replies no longer own the slot.
-    pub(super) fn saved_provider(&mut self, provider: Provider, key: Option<String>) -> bool {
+    pub(super) fn saved_provider(
+        &mut self,
+        provider: Provider,
+        key: crate::store::credentials::TranslationAccess,
+    ) -> bool {
         if self.languages.provider == provider && self.languages.deepl_api_key == key {
             return false;
         }
@@ -421,7 +425,7 @@ impl Languages {
             target,
             written,
             provider: Provider::Google,
-            deepl_api_key: None,
+            deepl_api_key: Default::default(),
         }
     }
 }

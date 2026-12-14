@@ -1,3 +1,22 @@
+## I4.9.B Credentials & Provider Security — owner review pending
+
+I4.9.B implements shared Store credential/profile transactions, safe presentation,
+opaque generation-bound translation access, explicit atomic Server Save, redirect
+and endpoint guards, private POSIX settings/archive modes, indeterminate-write
+quarantine, SSH/raw-log Files protection and format-3 report projections.
+Computer credential entry remains gated because Transfer uses unencrypted HTTP;
+provider/removal remain authenticated and revision checked. Production Sync stays
+gated; no history or pending records are sent/reassigned/discarded by Save.
+Exactly **166 canonical IDs** remain. **B is not owner-accepted; C is not begun.**
+
+[Actual inventory, guarantees, limitations, verification and independent review](<../Verso Reader Redesign/specs/native-implementation-plan.md#i49b--credentials--provider-security>).
+All I5/I6 investigations/gates remain, including the position-waker recurrence,
+Finished worker timeout/latest recurrence, grayscale, Library rebuild, post-rename
+fsync, legacy Drawer, backups/archives and real/long-running services.
+`NETWORK_UPDATES=false`, consent/account and trust/signature gates remain.
+I4.11 stays planned after I4.10; no new geometry/font/density work or canonical IDs.
+No push, deployment, packaging or release. Stop for owner review.
+
 ## I4.9.A local owner acceptance — 14 December 2026
 
 The owner's P0 request explicitly accepts I4.9.A at application **`961914cf`**,

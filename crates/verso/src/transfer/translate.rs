@@ -1,7 +1,6 @@
-//! The Translate tab API: read and update the translation provider and DeepL
-//! API key over Wi-Fi so readers can paste a 39-character key from a phone or
-//! computer instead of typing it on e-ink. The stored key is never written to
-//! logs. Responses disclose presence and tier only, never a key or suffix.
+//! Presence/tier-only Translate API and authenticated revision-checked provider
+//! changes/removal. New credential entry is gated because this listener is HTTP;
+//! the on-device editor owns replacement. Stored keys and suffixes never return.
 
 use std::sync::Arc;
 
@@ -10,8 +9,8 @@ use serde_json::{Value, json};
 use super::Activity;
 use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json};
-use crate::online::translate::{deepl_tier, parse_deepl_key};
-use crate::store::{Settings, Store, TranslateProvider};
+use crate::store::credentials::KeyChange;
+use crate::store::{Store, TranslateProvider};
 
 const MAX_BODY: usize = 1024;
 
@@ -27,7 +26,7 @@ impl Translate {
 
     /// `GET /api/translate`
     pub fn get(&self) -> Response {
-        Response::json(200, &self.state(&self.store.settings()))
+        Response::json(200, &self.state())
     }
 
     /// `PUT /api/translate`
@@ -45,60 +44,33 @@ impl Translate {
         struct Update {
             provider: Option<TranslateProvider>,
             api_key: Option<String>,
+            revision: Option<u64>,
         }
         let update: Update = match read_json(body, MAX_BODY, "Invalid JSON body.") {
             Ok(update) => update,
             Err(response) => return response,
         };
-        let parsed_key = match update.api_key {
-            Some(raw_key) => match parse_deepl_key(&raw_key) {
-                Ok(parsed) => Some(parsed),
-                Err(msg) => return err(400, msg),
-            },
-            None => None,
+        // This listener is HTTP. Pairing and CSRF checks authenticate callers,
+        // but cannot protect a newly entered credential on the network.
+        if update.api_key.as_ref().is_some_and(|key| !key.is_empty()) {
+            return err(403, "Computer key entry is unavailable over unencrypted HTTP. Enter the key on the device.");
+        }
+        let Some(revision) = update.revision else {
+            return err(409, "Reload translation settings before saving.");
         };
-        let mut activity_label = None;
-        let mut updated = None;
-        if let Err(e) = self.store.update_settings(|settings| {
-            if let Some(parsed) = parsed_key {
-                activity_label = Some(if parsed.is_some() {
-                    "DeepL API key saved".to_owned()
-                } else {
-                    "DeepL API key removed".to_owned()
-                });
-                settings.deepl_api_key = parsed;
-            }
-            if let Some(provider) = update.provider {
-                if activity_label.is_none() && settings.translate_provider != provider {
-                    activity_label = Some(format!("Translate: {}", provider.service_name()));
-                }
-                settings.translate_provider = provider;
-            }
-            updated = Some(settings.clone());
-        }) {
-            log::error!("web app: saving translation settings: {e:#}");
-            return err(500, "Couldn't save translation settings.");
+        let key = if update.api_key.is_some() { KeyChange::Remove } else { KeyChange::Keep };
+        if self.store.save_translation(revision, update.provider, key).is_err() {
+            return err(409, "Couldn't save. Reload settings; restart if the storage outcome is unknown.");
         }
-        let settings = updated.unwrap();
-        log::info!(
-            "web app: updated translation settings (provider={:?}, key_set={})",
-            settings.translate_provider,
-            settings.deepl_api_key.is_some()
-        );
-        if let Some(label) = activity_label {
-            self.activity.push(Activity::Setting { label });
-        }
-        Response::json(200, &self.state(&settings))
+        self.activity.push(Activity::Setting { label: "Translation settings saved".into() });
+        Response::json(200, &self.state())
     }
 
-    fn state(&self, settings: &Settings) -> Value {
-        let key_tier = settings.deepl_api_key.as_deref().map(|k| deepl_tier(k).as_str());
-        json!({
-            "provider": settings.translate_provider,
-            "has_key": settings.deepl_api_key.is_some(),
-            "key_tier": key_tier,
-            "restart": self.store.live_data_edited(),
-        })
+    fn state(&self) -> Value {
+        let state = self.store.translation_state();
+        json!({ "provider": state.provider, "has_key": state.tier.is_some(),
+            "key_tier": state.tier.map(|tier| tier.as_str()), "revision": state.revision,
+            "credential_entry_available": false, "restart": self.store.live_data_edited() })
     }
 }
 
@@ -129,7 +101,7 @@ pub(super) mod tests {
 
     /// A web app with the Translate and Sync tabs, signed in.
     pub(crate) struct Env {
-        dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
         pub store: Store,
         server: Server,
         cookie: String,
@@ -158,7 +130,7 @@ pub(super) mod tests {
                 },
             ));
             let server = Server::start("127.0.0.1:0".parse().unwrap(), api, Timeouts::default()).unwrap();
-            let mut env = Self { dir, store, server, cookie: String::new(), activity };
+            let mut env = Self { _dir: dir, store, server, cookie: String::new(), activity };
             let (status, head, _) = env
                 .raw("POST /api/login HTTP/1.1\r\nHost: verso.local\r\nX-Verso-Request: 1\r\n", r#"{"code":"4827"}"#);
             assert_eq!(status, 200);
@@ -178,10 +150,6 @@ pub(super) mod tests {
             (h[9..12].parse().unwrap(), h.to_owned(), b.to_owned())
         }
 
-        pub fn dir(&self) -> &std::path::Path {
-            self.dir.path()
-        }
-
         pub fn get(&self, path: &str) -> (u16, Value) {
             let head = format!("GET {path} HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\n", self.cookie);
             let (code, _, body) = self.raw(&head, "");
@@ -199,44 +167,46 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn saves_validates_clears_and_returns_only_presence_and_tier() {
+    fn http_credentials_are_gated_and_presence_mutations_are_authenticated_and_revision_checked() {
         let env = Env::new();
-        let (code, body) = env.get("/api/translate");
-        assert_eq!(code, 200);
-        assert_eq!(body, json!({"provider": "google", "has_key": false, "key_tier": null, "restart": false}));
-
-        // Save a Free key (with whitespace trimmed) and switch to DeepL.
-        let key = "12345678-1234-1234-1234-1234567890ab:fx";
-        let (code, body) = env.put("/api/translate", json!({"provider": "deepl", "api_key": format!("  {key}\n")}));
-        assert_eq!(code, 200);
-        assert_eq!(body, json!({"provider": "deepl", "has_key": true, "key_tier": "free", "restart": false}));
-        assert!(!body.to_string().contains("12345678"), "GET/PUT must never echo the raw key");
-        assert_eq!(env.store.settings().deepl_api_key.as_deref(), Some(key));
-        assert_eq!(env.store.settings().translate_provider, TranslateProvider::DeepL);
-
-        // GET reports tier only; even short keys and suffixes stay private.
-        let (code, body) = env.put("/api/translate", json!({"api_key": "pro-key-12345678"}));
-        assert_eq!(code, 200);
-        assert_eq!(body["key_tier"], "pro");
-        let (code, body) = env.get("/api/translate");
-        assert_eq!(code, 200);
-        assert!(body.get("key_hint").is_none());
-        assert!(!body.to_string().contains("5678"));
-        assert!(!body.to_string().contains("pro-key"));
-        assert!(env.put("/api/translate", json!({"api_key": "short:fx"})).1.get("key_hint").is_none());
-
-        // Rejects control chars / whitespace inside a key.
-        assert_eq!(env.put("/api/translate", json!({"api_key": "bad key\r\nX: 1"})).0, 400);
-
-        // Clearing with empty string removes the key cleanly.
-        let (code, body) = env.put("/api/translate", json!({"api_key": ""}));
-        assert_eq!(code, 200);
+        let (status, body) = env.get("/api/translate");
+        assert_eq!(status, 200);
+        assert_eq!(body["credential_entry_available"], false);
         assert_eq!(body["has_key"], false);
-        assert_eq!(env.store.settings().deepl_api_key, None);
+        for key in ["a", "synthetic:fx", "quoted\"key", "秘密", " spaced key "] {
+            let (status, body) = env.put("/api/translate", json!({"api_key":key,"revision":0}));
+            assert_eq!(status, 403);
+            assert!(body.get("api_key").is_none());
+            assert!(env.store.settings().deepl_api_key.is_none());
+        }
+        env.store
+            .save_translation(0, Some(TranslateProvider::DeepL), KeyChange::Replace("synthetic-old:fx".into()))
+            .unwrap();
+        let before = env.get("/api/translate").1;
+        assert_eq!(before["key_tier"], "free");
+        assert!(before.get("key_hint").is_none());
+        assert!(!before.to_string().contains("synthetic-old"));
+        let stale = before["revision"].as_u64().unwrap();
+        env.store.save_translation(stale, None, KeyChange::Replace("s".into())).unwrap();
+        assert_eq!(env.put("/api/translate", json!({"api_key":"","revision":stale})).0, 409);
+        let current = env.store.settings_saves();
+        let (status, _, _) = env.raw(
+            "PUT /api/translate HTTP/1.1\r\nHost: verso.local\r\nX-Verso-Request: 1\r\n",
+            &json!({"api_key":"","revision":current}).to_string(),
+        );
+        assert_eq!(status, 401);
+        let head = format!("PUT /api/translate HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\n", env.cookie);
+        assert_eq!(env.raw(&head, &json!({"api_key":"","revision":current}).to_string()).0, 403);
+        assert_eq!(env.store.settings().deepl_api_key.as_deref(), Some("s"));
+        let (status, body) = env.put("/api/translate", json!({"provider":"google","revision":current}));
+        assert_eq!(status, 200);
+        assert_eq!(body["has_key"], true, "provider switch keeps the stored key");
+        let (status, body) = env.put("/api/translate", json!({"api_key":"","revision":body["revision"]}));
+        assert_eq!(status, 200);
+        assert_eq!(body["has_key"], false);
+        assert_eq!(env.store.settings().translate_provider, TranslateProvider::Google);
         assert!(!env.activity.0.lock().unwrap().is_empty());
-
-        // Live-data edits lock writes with 409.
         env.store.note_live_data_edit();
-        assert_eq!(env.put("/api/translate", json!({"provider": "google"})).0, 409);
+        assert_eq!(env.put("/api/translate", json!({"provider":"deepl","revision":body["revision"]})).0, 409);
     }
 }

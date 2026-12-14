@@ -236,3 +236,24 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
     assert_eq!(read(r#""on""#)?, Config::default());
     Ok(())
 }
+
+#[test]
+fn endpoint_validation_preserves_native_schemes_and_rejects_credential_urls_and_bad_authorities() {
+    for address in ["https://host.test/root", "HTTP://host.test:3000/root/", "https://[::1]:443/root", ""] {
+        assert!(parse_address(address).is_ok(), "{address}");
+    }
+    for address in [
+        "https://",
+        "https://user:secret@host.test",
+        "https://host.test?token=secret",
+        "https://host.test/#secret",
+        "ftp://host.test",
+        "https://host.test:bad",
+        "https://host.test:99999",
+        "https://host.test:0",
+        "https://a b",
+        "https://host.test\\path",
+    ] {
+        assert!(parse_address(address).is_err(), "invalid endpoint accepted");
+    }
+}

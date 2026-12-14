@@ -77,6 +77,14 @@ impl Reader {
         if old.send_every != config.send_every {
             self.sync.next_push = None;
         }
+        if old.login() != config.login() {
+            if self.sync.book.is_some() {
+                self.store.sync().closed(self.bars.opened);
+            }
+            self.sync = State::default();
+            // No new demand, record reassignment or history consent on identity/key edits.
+            return;
+        }
         let was = old.on;
         if !was && config.on {
             // Not open yet: `annotations` starts sync with these settings.
