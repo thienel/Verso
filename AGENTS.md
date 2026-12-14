@@ -1,3 +1,20 @@
+## I4.9.B local owner acceptance and C authorization — 14 December 2026
+
+The owner explicitly accepts I4.9.B locally, including the R02 hybrid diagnostic
+workflow, at general improvements `9a457af2`, application `1a901ea1`, native handoff
+`d9bc5d7a` and specifications/evidence `430ca10`. This supersedes earlier B review-
+pending statements only. It is scoped local acceptance, not complete functional
+parity, real-provider, physical-device or release acceptance. Historical receipts
+retain their exact scope. Exactly **166 canonical IDs** remain.
+
+I4.9.C Progress Sync is authorized and **not owner-accepted**. Preserve all release
+blockers: production Sync until consent/isolation/durability/cancellation/protocol
+proof, `NETWORK_UPDATES=false`, I4.9.D real-provider acceptance, I4.10.B secure
+computer entry/SSH provisioning/Transfer/report retrieval/housekeeping, I4.10
+lifecycle/L07 Home crash notice, I4.11, every I5/I6 investigation and physical gate,
+and nine existing ARM warning investigations. No D, push, upstream PR, deployment,
+packaging or release is authorized. Stop for C owner review.
+
 ## I4.9.B-R02 hybrid diagnostics — final owner review pending
 
 The owner approves safe standard reports plus optional local USB/offline review of
