@@ -514,7 +514,10 @@ mod tests {
         }
         assert!(names("underline").contains(&"Highlight defaults"));
         let wifi = names("wifi");
-        assert!(wifi.contains(&"Automatic Wi-Fi") && wifi.contains(&"Wi-Fi transfer"));
+        assert!(wifi.contains(&"Automatic Wi-Fi") && wifi.contains(&"File transfer"));
+        for alias in ["Wi-Fi transfer", "wifi transfer", "upload", "browser"] {
+            assert!(names(alias).contains(&"File transfer"), "preserved Transfer search alias: {alias}");
+        }
         for q in ["Wi-Fi", "wí fi", "WIFI"] {
             assert_eq!(names(q), wifi);
         }

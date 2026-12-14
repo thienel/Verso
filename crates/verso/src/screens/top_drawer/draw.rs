@@ -60,14 +60,20 @@ impl TopDrawer {
             } else {
                 TileState::Off
             };
-            let detail = if view.pending.is_none() && view.confirmed.is_none() {
-                "Unknown".into()
-            } else if connection == Connection::Bluetooth && view.pending == Some(false) {
-                "Turning off…".into()
-            } else {
-                // Keep an actual endpoint/reason; the native text owner bounds it.
-                view.detail.into()
-            };
+            // Compact widgets carry status, while Connections/Settings retain
+            // the complete actionable diagnostic and actual endpoint.
+            let detail = match (connection, view.pending) {
+                (Connection::Ssh, Some(true)) => "Starting…",
+                (Connection::Ssh, Some(false)) => "Stopping…",
+                (_, Some(true)) => "Turning on…",
+                (_, Some(false)) => "Turning off…",
+                _ if view.unavailable => "Unavailable",
+                _ if view.confirmed.is_none() => "Unknown",
+                (Connection::Wifi, _) if self.net.wifi_failure.is_some() => "Failed",
+                (Connection::Ssh, _) if self.net.ssh.running && !view.detail.is_empty() => ":2222",
+                _ => "",
+            }
+            .into();
             return (state, connection.icon(), connection.name(), detail);
         }
         let off = TileState::Off;
@@ -113,6 +119,10 @@ impl TopDrawer {
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme.with_reference(ReferenceViewport::new(self.screen));
+        if self.connections_open && self.connections_measured_font != Some(cx.text.ui_font_changes()) {
+            self.place_connections_measured(&t, cx.text);
+            self.connections_measured_font = Some(cx.text.ui_font_changes());
+        }
         let mut hints = Vec::new();
         let mut scoped = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
         scoped.battery = cx.battery;
@@ -315,6 +325,7 @@ impl TopDrawer {
         cx.fill(Rect::new(r.x, r.y + t.px(36.), r.w, t.px(1.)), colors.divider);
         for (connection, row, toggle) in &self.connections.rows {
             let view = self.net.connection(*connection);
+            let detail = self.net.connection_panel_detail(*connection);
             let ink = if view.unavailable { colors.disabled_text } else { INK };
             let icon = Rect::new(row.x, row.y, t.px(18.), t.px(44.));
             cx.icon(connection.icon(), icon, t.px(18.), ink);
@@ -322,12 +333,12 @@ impl TopDrawer {
                 row.x + t.px(26.),
                 row.y,
                 row.w - t.px(78.),
-                if view.detail.is_empty() { row.h } else { t.px(28.) },
+                if detail.is_empty() { row.h } else { t.px(28.) },
             );
             cx.line(connection.name(), t.text(TypeRole::Label).size(t.px_f32(13.)).gray(ink), label, HAlign::Left);
-            if !view.detail.is_empty() {
+            if !detail.is_empty() {
                 cx.paragraph(
-                    &view.detail,
+                    &detail,
                     t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5).gray(colors.secondary),
                     Rect::new(label.x, label.bottom() - t.px(1.), label.w, row.bottom() - label.bottom() + t.px(1.)),
                     HAlign::Left,
@@ -336,6 +347,39 @@ impl TopDrawer {
             toggle.draw_with_availability(cx, toggle.enabled && view.pending.is_none(), colors.disabled_border);
             cx.fill(Rect::new(row.x, row.bottom() - t.px(1.), row.w, t.px(1.)), colors.divider);
         }
+        let row = self.connections.transfer.0;
+        let ink = if self.transfer_available() { INK } else { colors.disabled_text };
+        cx.icon(Icon::Transfer, Rect::new(row.x, row.y, t.px(18.), row.h), t.px(18.), ink);
+        cx.line(
+            "File transfer",
+            t.text(TypeRole::Label).size(t.px_f32(13.)).gray(ink),
+            Rect::new(row.x + t.px(26.), row.y, row.w - t.px(78.), row.h),
+            HAlign::Left,
+        );
+        cx.icon(Icon::ChevronRight, Rect::new(row.right() - t.px(44.), row.y, t.px(44.), row.h), t.px(13.), ink);
+        cx.fill(Rect::new(row.x, row.bottom() - t.px(1.), row.w, t.px(1.)), colors.divider);
+        cx.line(
+            "Wi-Fi policy",
+            t.text(TypeRole::Label).size(t.px_f32(12.)).weight(Weight::SemiBold),
+            self.connections.policy_heading,
+            HAlign::Left,
+        );
+        let row = self.connections.policy_row;
+        let note =
+            if !self.policy.available { "Unavailable with this launcher · saved preference retained." } else { "" };
+        let label = Rect::new(row.x, row.y, row.w - t.px(52.), if note.is_empty() { row.h } else { t.px(28.) });
+        cx.line("Automatic Wi-Fi", t.text(TypeRole::Label).size(t.px_f32(13.)), label, HAlign::Left);
+        if !note.is_empty() {
+            cx.paragraph(
+                note,
+                t.text(TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5).gray(colors.secondary),
+                Rect::new(label.x, label.bottom() - t.px(1.), label.w, row.bottom() - label.bottom() + t.px(1.)),
+                HAlign::Left,
+            );
+        }
+        self.connections.policy.draw_with_availability(cx, self.connections.policy.enabled, colors.disabled_border);
+        let handle = self.connections.handle;
+        cx.canvas.fill_rounded_rect(handle, handle.h as f32 / 2., colors.disabled_border);
     }
 
     fn draw_tile(&self, cx: &mut DrawCx, i: usize) {
@@ -346,21 +390,11 @@ impl TopDrawer {
         let (state, icon, title, sub) = self.tile_view(*tile);
         let pressed =
             press.is_down() && !matches!(state, TileState::Pending | TileState::Unavailable | TileState::Unknown);
-        let confirmed_pending = match tile {
-            Tile::Wifi => self.net.wifi == Some(true),
-            Tile::Bluetooth => self.net.bluetooth == Some(true),
-            Tile::Ssh => self.net.ssh.running,
-            _ => false,
-        };
-        let inverted = (state == TileState::On || (state == TileState::Pending && confirmed_pending)) != pressed;
+        let inverted = (state == TileState::On) != pressed;
         let (fill, ink, secondary, border) = if state == TileState::Unavailable {
             (colors.row, colors.disabled_text, colors.disabled_text, colors.disabled_border)
         } else if state == TileState::Pending {
-            if inverted {
-                (INK_FILL, PAPER, PAPER, colors.disabled_border)
-            } else {
-                (PAPER, colors.secondary, colors.secondary, colors.disabled_border)
-            }
+            (colors.row, colors.secondary, colors.secondary, colors.disabled_border)
         } else if state == TileState::Unknown {
             (PAPER, colors.secondary, colors.secondary, colors.secondary)
         } else if inverted {
@@ -369,7 +403,7 @@ impl TopDrawer {
             (PAPER, INK, colors.secondary, colors.outline)
         };
         cx.canvas.fill_rounded_rect(rect, t.px_f32(3.), fill);
-        if state == TileState::Unknown {
+        if matches!(state, TileState::Unknown | TileState::Pending) {
             cx.canvas.stroke_dashed_rounded_rect(
                 rect,
                 t.px_f32(3.),

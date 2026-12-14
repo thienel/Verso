@@ -128,6 +128,8 @@ pub struct Snapshot {
     pub failure: Option<&'static str>,
     pub bluetooth_restoring: bool,
     pub bluetooth_revision: u64,
+    /// Some(true): one recovery attempt/join; Some(false): cleanup acknowledgement.
+    pub recovery: Option<bool>,
 }
 
 /// Why a wait for Wi-Fi ended without it.
@@ -143,10 +145,40 @@ pub enum Wait {
 /// A reading: whether Wi-Fi is on, and its link.
 type Reading = (Option<bool>, Option<Link>);
 
+/// Notices are consumed by the incumbent network worker; Keeper never owns
+/// that worker or runs service cleanup on its serialized radio thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryNotice {
+    Revalidate { incident: u64, epoch: u64, operation: u64 },
+    Cleanup { operation: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecoveryPhase {
+    Attempt,
+    Joining,
+    Watching,
+    Exhausted,
+}
+
+struct Recovery {
+    id: u64,
+    epoch: u64,
+    operation: u64,
+    phase: RecoveryPhase,
+    deadline: Instant,
+}
+
 /// The keeper's decisions, without threads or a clock of its own: every
 /// call gets the time.
 pub(super) struct Core {
     auto: bool,
+    initial_activations: BTreeSet<u64>,
+    recovery: Option<Recovery>,
+    recovery_notice: Option<RecoveryNotice>,
+    recovery_suppression: bool,
+    observed_on: bool,
+    policy_revision: u64,
     /// The `epoch` each hold was taken in.
     holds: BTreeMap<u64, u64>,
     next_hold: u64,
@@ -159,6 +191,7 @@ pub(super) struct Core {
     /// Manual Off fences all new demand until dependency and radio readback finish.
     shutdown: Option<u64>,
     shutdown_ready: bool,
+    cleanup_only: bool,
     next_operation: u64,
     operation: u64,
     failure: Option<&'static str>,
@@ -211,6 +244,12 @@ impl Core {
     pub(super) fn new(auto: bool) -> Self {
         Self {
             auto,
+            initial_activations: BTreeSet::new(),
+            recovery: None,
+            recovery_notice: None,
+            recovery_suppression: false,
+            observed_on: false,
+            policy_revision: 0,
             holds: BTreeMap::new(),
             next_hold: 0,
             operations: BTreeMap::new(),
@@ -219,6 +258,7 @@ impl Core {
             restore_operation: BTreeMap::new(),
             shutdown: None,
             shutdown_ready: false,
+            cleanup_only: false,
             next_operation: 0,
             operation: 0,
             failure: None,
@@ -276,7 +316,9 @@ impl Core {
         if !self.auto
             && !self.blocked
             && self.wifi == Some(false)
-            && self.explicit_restore.iter().any(|(id, restore)| *restore == Some(true) && self.current(*id))
+            && self.explicit_restore.iter().any(|(id, restore)| {
+                *restore == Some(true) && self.current(*id) && self.initial_activations.contains(id)
+            })
         {
             return Some(true);
         }
@@ -285,7 +327,15 @@ impl Core {
                 .holds
                 .iter()
                 .any(|(id, epoch)| *epoch == self.epoch && self.activating.get(id).copied().unwrap_or(true));
-            return (activating && self.wifi == Some(false) && !self.blocked).then_some(true);
+            let initial = self
+                .initial_activations
+                .iter()
+                .any(|id| self.current(*id) && self.activating.get(id).copied().unwrap_or(true));
+            let recovery = self.recovery.as_ref().is_some_and(|r| {
+                r.phase == RecoveryPhase::Attempt && r.epoch == self.epoch && r.operation == self.operation
+            });
+            return (activating && (initial || recovery) && self.wifi == Some(false) && !self.blocked && !self.slept)
+                .then_some(true);
         }
         (self.auto
             && self.off_at.is_some_and(|at| now >= at)
@@ -300,6 +350,12 @@ impl Core {
     /// isn't known (before the first reading, or after one failed): the off
     /// waits for a reading.
     pub(super) fn tidy(&mut self, now: Instant) {
+        self.advance_recovery(now);
+        // A healthy instant or overlapping hold never replenishes allowance.
+        // Only total demand release and real socket quiescence end the incident.
+        if self.holds.is_empty() && self.operations.is_empty() && self.shutdown.is_none() {
+            self.recovery = None;
+        }
         if self.off_at.is_some_and(|at| now >= at) && self.wifi == Some(false) {
             self.off_at = None;
         }
@@ -308,16 +364,34 @@ impl Core {
     /// Starts the switch `target` gave. True when a failure is the reader's to see.
     pub(super) fn begin(&mut self, on: bool) -> bool {
         self.switching = Some(on);
+        if on {
+            self.initial_activations.clear();
+        } else {
+            self.observed_on = false;
+        }
+        if on
+            && let Some(recovery) = &mut self.recovery
+            && recovery.phase == RecoveryPhase::Attempt
+        {
+            recovery.phase = RecoveryPhase::Joining; // allowance consumed before dispatch
+        }
         self.off_at = None;
         self.request.take().is_some()
     }
 
     pub(super) fn finish(&mut self, on: bool, result: &Result<()>, reading: Reading, asked: bool, now: Instant) {
         self.switching = None;
-        self.apply(reading, now);
+        self.apply_actual(reading, now, false);
+        if let Some(on) = self.wifi {
+            self.observed_on = on;
+        }
         let confirmed = self.wifi == Some(on);
         if result.is_err() || !confirmed {
-            let error = if on { "Couldn't confirm Wi-Fi on" } else { "Couldn't confirm Wi-Fi off" };
+            let error = if on {
+                "Couldn't confirm Wi-Fi on"
+            } else {
+                "Wi-Fi Off not confirmed. Check radio state, then retry."
+            };
             self.failure = Some(error);
             self.blocked = true;
             self.failed += 1;
@@ -330,6 +404,17 @@ impl Core {
             }
             self.blocked = false;
         }
+        if on
+            && self.recovery.as_ref().is_some_and(|r| {
+                r.phase == RecoveryPhase::Joining && r.epoch == self.epoch && r.operation == self.operation
+            })
+        {
+            if result.is_err() || !confirmed {
+                self.fail_recovery("Wi-Fi recovery failed. Check Wi-Fi, then start services again.");
+            } else {
+                self.advance_recovery(now);
+            }
+        }
         if !on && self.shutdown_ready {
             self.shutdown = None;
             self.shutdown_ready = false;
@@ -338,12 +423,16 @@ impl Core {
         // retried after a fresh grace; stopped dependencies are never restarted.
         if !asked && !on && !confirmed && self.auto {
             self.off_at = Some(now + GRACE);
-        } else if on && self.auto && !self.held() && self.request.is_none() {
+        } else if on && self.auto && !self.held() && self.request.is_none() && self.shutdown.is_none() {
             self.off_at = Some(if self.slept { now } else { now + GRACE });
         }
     }
 
-    pub(super) fn apply(&mut self, (wifi, link): Reading, now: Instant) {
+    pub(super) fn apply(&mut self, reading: Reading, now: Instant) {
+        self.apply_actual(reading, now, true);
+    }
+
+    fn apply_actual(&mut self, (wifi, link): Reading, now: Instant, current: bool) {
         let was = self.connected();
         let radio_was_on = self.wifi == Some(true);
         (self.wifi, self.link) = (wifi, link);
@@ -372,6 +461,123 @@ impl Core {
         self.joined |= !was && self.connected() && self.wanted();
         self.read_once = true;
         self.last_read = Some(now);
+        if wifi == Some(true) {
+            self.initial_activations.clear();
+        }
+        let interrupted = current && self.observed_on && wifi == Some(false);
+        if current && let Some(on) = wifi {
+            self.observed_on = on;
+        }
+        if current && interrupted && self.recovery.is_none() && self.recovery_eligible() {
+            self.next_operation += 1;
+            self.operation = self.next_operation;
+            self.recovery = Some(Recovery {
+                id: self.operation,
+                epoch: self.epoch,
+                operation: self.operation,
+                phase: RecoveryPhase::Attempt,
+                deadline: now + CONNECT_WAIT,
+            });
+            self.initial_activations.clear();
+            self.blocked = false;
+        }
+        if current {
+            self.advance_recovery(now);
+        }
+    }
+
+    fn recovery_eligible(&self) -> bool {
+        self.auto
+            && !self.slept
+            && !self.quit
+            && self.shutdown.is_none()
+            && self.request.is_none()
+            && self.switching.is_none()
+            && !self.shutdown_failure_fence
+            && self
+                .holds
+                .iter()
+                .any(|(id, epoch)| *epoch == self.epoch && self.activating.get(id).copied().unwrap_or(true))
+    }
+
+    fn advance_recovery(&mut self, now: Instant) {
+        let Some(recovery) = &self.recovery else {
+            return;
+        };
+        if recovery.epoch != self.epoch
+            || recovery.operation != self.operation
+            || !self.auto
+            || self.slept
+            || self.quit
+            || self.shutdown.is_some()
+        {
+            return;
+        }
+        let phase = recovery.phase;
+        if matches!(phase, RecoveryPhase::Attempt | RecoveryPhase::Joining) && now >= recovery.deadline {
+            self.fail_recovery("Wi-Fi did not join. Check Wi-Fi, then start services again.");
+        } else if phase == RecoveryPhase::Joining && self.switching.is_none() && self.connected() {
+            let recovery = self.recovery.as_mut().unwrap();
+            recovery.phase = RecoveryPhase::Watching;
+            self.recovery_notice = Some(RecoveryNotice::Revalidate {
+                incident: recovery.id,
+                epoch: recovery.epoch,
+                operation: recovery.operation,
+            });
+        } else if matches!(phase, RecoveryPhase::Joining | RecoveryPhase::Watching)
+            && self.switching.is_none()
+            && self.wifi == Some(false)
+        {
+            self.fail_recovery("Wi-Fi lost again. Check Wi-Fi, then start services again.");
+        }
+    }
+
+    fn fail_recovery(&mut self, reason: &'static str) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.phase = RecoveryPhase::Exhausted;
+        }
+        self.cancel_recovery();
+        self.next_operation += 1;
+        self.operation = self.next_operation;
+        self.shutdown = Some(self.operation); // cleanup-only admission barrier
+        self.cleanup_only = true;
+        self.shutdown_ready = false;
+        self.epoch += 1; // obsolete sockets/queues cannot dispatch while cleanup is queued
+        self.request = None;
+        self.off_at = None;
+        self.blocked = true;
+        self.joined = false;
+        self.initial_activations.clear();
+        self.failure = Some(reason);
+        self.recovery_suppression = true;
+        self.recovery_notice = Some(RecoveryNotice::Cleanup { operation: self.operation });
+        self.errors.push(reason);
+    }
+
+    fn prepare_quit(&mut self) {
+        if self.recovering() {
+            self.cancel_recovery();
+            self.epoch += 1;
+            self.initial_activations.clear();
+            self.request = None;
+            self.blocked = true;
+        }
+        self.quit = true;
+    }
+
+    fn cancel_recovery(&mut self) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.phase = RecoveryPhase::Exhausted;
+        }
+        self.recovery_notice = None;
+    }
+
+    fn recovering(&self) -> bool {
+        self.recovery.as_ref().is_some_and(|r| {
+            matches!(r.phase, RecoveryPhase::Attempt | RecoveryPhase::Joining)
+                && r.epoch == self.epoch
+                && r.operation == self.operation
+        })
     }
 
     pub(super) fn hold(&mut self) -> u64 {
@@ -382,6 +588,9 @@ impl Core {
         }
         self.holds.insert(self.next_hold, if self.shutdown.is_none() && !self.slept { self.epoch } else { u64::MAX });
         self.activating.insert(self.next_hold, true);
+        if self.wifi != Some(true) && !self.recovering() {
+            self.initial_activations.insert(self.next_hold);
+        }
         self.blocked = false;
         self.off_at = None;
         self.next_hold
@@ -408,6 +617,7 @@ impl Core {
     pub(super) fn release(&mut self, id: u64, now: Instant) -> bool {
         let current = self.current(id);
         self.holds.remove(&id);
+        self.initial_activations.remove(&id);
         self.activating.remove(&id);
         self.operations.remove(&id);
         let restore_current = self.restore_operation.remove(&id) == Some(self.operation);
@@ -437,6 +647,7 @@ impl Core {
             if self.shutdown.is_some() {
                 return;
             }
+            self.cancel_recovery();
             self.next_operation += 1;
             self.operation = self.next_operation;
             if !self.shutdown_failure_fence {
@@ -463,10 +674,12 @@ impl Core {
         if self.shutdown.is_some() || self.bluetooth_active || self.restoring {
             return None;
         }
+        self.cancel_recovery();
         self.next_operation += 1;
         self.operation = self.next_operation;
         self.shutdown = Some(self.operation);
         self.shutdown_ready = false;
+        self.cleanup_only = false;
         self.restore_debt = false;
         self.epoch += 1;
         self.slept = false;
@@ -502,7 +715,27 @@ impl Core {
         self.errors.push(reason);
     }
 
+    fn complete_recovery_cleanup(&mut self, id: u64, failure: Option<&'static str>) {
+        if self.shutdown != Some(id) || !self.cleanup_only {
+            return;
+        }
+        self.cleanup_only = false;
+        self.shutdown = None;
+        self.shutdown_ready = false;
+        self.request = None;
+        self.off_at = None;
+        self.shutdown_failure_fence = failure.is_some();
+        if let Some(reason) = failure {
+            self.failure = Some(reason);
+            self.errors.push(reason);
+        }
+        self.refresh = true;
+    }
+
     pub(super) fn sleep(&mut self, now: Instant) {
+        self.cancel_recovery();
+        self.observed_on = false;
+        self.initial_activations.clear();
         self.epoch += 1;
         self.slept = true;
         self.request = None;
@@ -532,6 +765,17 @@ impl Core {
         if auto == self.auto {
             return;
         }
+        if !auto {
+            self.cancel_recovery();
+        }
+        self.policy_revision += 1;
+        if auto && self.recovery.is_none() {
+            // Preserve the incumbent explicit policy-transition behavior. An
+            // exhausted incident is never replenished by toggling policy.
+            self.initial_activations.extend(self.holds.iter().filter_map(|(id, epoch)| {
+                (*epoch == self.epoch && self.activating.get(id).copied().unwrap_or(true)).then_some(*id)
+            }));
+        }
         self.auto = auto;
         self.forget_launch_state = !auto;
         self.off_at = (auto && !self.held() && self.shutdown.is_none()).then_some(now + GRACE);
@@ -547,7 +791,13 @@ impl Core {
         let state = self.wifi.map(shown);
         Status {
             state,
-            pending: self.shutdown.map(|_| false).or(self.switching).or(self.request).or_else(|| self.target(now)),
+            pending: self
+                .shutdown
+                .map(|_| false)
+                .or(self.switching)
+                .or(self.request)
+                .or_else(|| self.recovering().then_some(true))
+                .or_else(|| self.target(now)),
             auto: self.auto,
             reading: !self.read_once,
         }
@@ -583,7 +833,8 @@ impl Core {
                 && !self.restoring
                 && (self.slept || (!self.shutdown_failure_fence && self.operations.is_empty()))
         });
-        [off, poll].into_iter().flatten().min()
+        let recovery = self.recovery.as_ref().filter(|_| self.recovering()).map(|r| r.deadline);
+        [off, poll, recovery].into_iter().flatten().min()
     }
 
     pub(super) fn worker_failed(&mut self) {
@@ -743,16 +994,50 @@ impl Keeper {
             failure: core.failure,
             bluetooth_restoring: core.restoring,
             bluetooth_revision: core.bluetooth_revision,
+            recovery: if core.recovering() {
+                Some(true)
+            } else if core.shutdown.is_some() && core.cleanup_only {
+                Some(false)
+            } else {
+                None
+            },
         }
     }
 
     /// Wake is the only boundary allowed to renew service demand invalidated
     /// by sleep. Manual Off does not set this flag; probes cannot renew it.
     pub fn resume(&self) {
+        self.capture_recovery_suppression();
         let was_asleep = self.change(|core, _| core.resume());
         if was_asleep {
             self.kept.lock_unpoisoned().clear();
         }
+    }
+
+    fn capture_recovery_suppression(&self) {
+        let kept = self.kept.lock_unpoisoned();
+        if std::mem::take(&mut self.shared.lock().recovery_suppression) {
+            self.suppressed_services.lock_unpoisoned().extend(kept.keys().copied());
+        }
+    }
+
+    pub fn take_recovery_notice(&self) -> Option<RecoveryNotice> {
+        self.capture_recovery_suppression();
+        self.shared.lock().recovery_notice.take()
+    }
+
+    pub fn recovery_current(&self, incident: u64, epoch: u64, operation: u64) -> bool {
+        let core = self.shared.lock();
+        core.epoch == epoch
+            && core.operation == operation
+            && core.connected()
+            && core.recovery.as_ref().is_some_and(|r| r.id == incident && r.phase == RecoveryPhase::Watching)
+    }
+
+    /// Recovery cleanup never switches an already enabled radio off. It only
+    /// releases the admission barrier after actual service/request acknowledgements.
+    pub fn finish_recovery_cleanup(&self, id: u64, failure: Option<&'static str>) {
+        self.change(|core, _| core.complete_recovery_cleanup(id, failure));
     }
 
     /// Last successful radio reading, independent of policy or requested state.
@@ -1026,7 +1311,7 @@ impl Keeper {
     /// Lets a switch that's running or due finish, then stops the thread.
     /// Waits for a Bluetooth restore to ask for Bluetooth, not for it to be back.
     pub fn shutdown(&self) {
-        self.shared.lock().quit = true;
+        self.shared.lock().prepare_quit();
         self.shared.changed.notify_all();
         if let Some(thread) = self.thread.lock_unpoisoned().take() {
             let _ = thread.join();
@@ -1156,7 +1441,14 @@ fn run(shared: Arc<Shared>) {
     let mut core = shared.lock();
     loop {
         let now = Instant::now();
+        let before_recovery = (core.epoch, core.recovery_notice);
         core.tidy(now);
+        if (core.epoch, core.recovery_notice) != before_recovery {
+            drop(core);
+            shared.wake();
+            core = shared.lock();
+            continue;
+        }
         if std::mem::take(&mut core.forget_launch_state) {
             drop(core);
             forget_launch_state(&shared);
@@ -1167,12 +1459,18 @@ fn run(shared: Arc<Shared>) {
             return;
         }
         if !core.quit && (std::mem::take(&mut core.refresh) || core.poll_due(now)) {
+            let token = (core.epoch, core.operation, core.policy_revision);
             drop(core);
             let reading = read(&*shared.radio);
             core = shared.lock();
             let before = core.status(now);
-            core.apply(reading, Instant::now());
-            let changed = core.status(now) != before;
+            let current = token == (core.epoch, core.operation, core.policy_revision);
+            if current {
+                core.apply(reading, Instant::now());
+            } else {
+                core.apply_actual(reading, Instant::now(), false);
+            }
+            let changed = core.status(now) != before || core.recovery_notice.is_some();
             drop(core);
             if changed {
                 shared.wake();
@@ -1285,3 +1583,6 @@ fn restore(shared: &Shared) {
         });
     }
 }
+
+#[cfg(test)]
+mod recovery_tests;

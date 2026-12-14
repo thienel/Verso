@@ -133,6 +133,7 @@ pub struct App {
     /// Existing drawer session to resume when its Settings root closes.
     /// The stack depth survives rotation; geometry is rebuilt by open_drawer.
     settings_drawer_caller_depth: Option<usize>,
+    connections_drawer_caller_depth: Option<usize>,
     drawer_manual_rotation: bool,
     drawer_rotation_before: Option<(Orientation, AutoRotate)>,
     drawer_restore_rotation: bool,
@@ -197,6 +198,7 @@ impl App {
             services: None,
             drawer: None,
             settings_drawer_caller_depth: None,
+            connections_drawer_caller_depth: None,
             drawer_manual_rotation: false,
             drawer_rotation_before: None,
             drawer_restore_rotation: false,
@@ -1327,6 +1329,13 @@ impl App {
                         self.settings_drawer_caller_depth = None;
                         self.open_drawer();
                     }
+                    if self.connections_drawer_caller_depth == Some(self.stack.len()) {
+                        self.connections_drawer_caller_depth = None;
+                        self.open_drawer();
+                        if let Some(drawer) = &mut self.drawer {
+                            drawer.open_connections();
+                        }
+                    }
                     self.on_background();
                 }
             }
@@ -1357,6 +1366,7 @@ impl App {
             }
             Action::OpenTopDrawer => self.open_drawer(),
             Action::OpenSettings(page) => self.open_settings(page),
+            Action::OpenTransfer => self.open_transfer(false),
         }
         self.finish_dark_wait_if_ready();
     }

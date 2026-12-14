@@ -120,6 +120,8 @@ pub enum DrawerEvent {
     Bluetooth(bool),
     /// Start or stop the SSH server.
     Ssh(bool),
+    AutomaticWifi(bool),
+    Transfer,
     /// Switch dark mode on or off.
     DarkMode(bool),
     /// Switch the page turn animation on or off.
@@ -177,6 +179,19 @@ struct RotationPanel {
 struct ConnectionsPanel {
     panel: Rect,
     rows: Vec<(Connection, Rect, Toggle)>,
+    transfer: (Rect, Press),
+    policy_heading: Rect,
+    policy_row: Rect,
+    policy: Toggle,
+    handle: Rect,
+    content_bottom: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WifiPolicy {
+    saved: bool,
+    available: bool,
+    saving: bool,
 }
 
 /// The parts of one slider row.
@@ -197,11 +212,12 @@ pub struct NetState {
     pub probing: bool,
     /// Turning Wi-Fi on (true) or off.
     pub wifi_pending: Option<bool>,
-    /// Automatic Wi-Fi mode, and whether the reader's manual hold is on in it.
+    /// Effective Automatic Wi-Fi policy, separate from Store's saved preference.
     pub wifi_auto: bool,
     pub wifi_operation: u64,
     pub wifi_failure: Option<&'static str>,
     pub wifi_joined: Option<bool>,
+    pub wifi_recovery: Option<bool>,
     pub bluetooth_reversible: bool,
     pub bluetooth_restoring: bool,
     /// Whether Bluetooth is on. None until a reading succeeds, so for good on
@@ -234,8 +250,9 @@ pub trait NetOps: Send + Sync {
 pub struct DeviceNet;
 
 enum Job {
+    Recovery(wifi::RecoveryNotice),
     Probe,
-    /// Turns Wi-Fi off by hand with Automatic mode off, stopping SSH first.
+    /// Direct Off: stop and acknowledge dependencies before actual radio Off.
     WifiOff {
         id: u64,
     },
@@ -252,6 +269,7 @@ struct Shared {
     errors: Vec<&'static str>,
     bluetooth_revision: u64,
     verify_restore: bool,
+    saving_policy: bool,
 }
 
 struct WorkerThread {
@@ -275,6 +293,8 @@ pub struct DrawerWorker {
 
 /// The open drawer. Created when it opens and dropped when it closes.
 pub struct TopDrawer {
+    policy: WifiPolicy,
+    connections_measured_font: Option<u32>,
     screen: Rect,
     orientation: Orientation,
     dark: bool,

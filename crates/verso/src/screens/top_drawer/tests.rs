@@ -31,6 +31,7 @@ fn net(wifi: Option<bool>, running: bool) -> NetState {
         wifi_operation: 0,
         wifi_failure: None,
         wifi_joined: None,
+        wifi_recovery: None,
         bluetooth_reversible: true,
         bluetooth_restoring: false,
         bluetooth: None,
