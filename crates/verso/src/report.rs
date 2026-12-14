@@ -748,11 +748,41 @@ mod diagnostic_parity {
                 "event=rollback cause=rollback-failed",
                 "metrics=errno:5",
             ),
+            (
+                "verso::main",
+                "frame check 2.0 s after the wake frame: framebuffer OVERWRITTEN in 3 of 40 rows, panel rows 100 to 200",
+                "event=frame-check cause=frame-overwritten",
+                "metrics=frame_check_2.0_s_after_the_wake_frame,overwritten=3_of_40_rows,_panel_rows_100_to_200",
+            ),
+            (
+                "verso::main",
+                "first touch 1.2 s after the wake frame",
+                "event=display-timing",
+                "metrics=first_touch_1.2_s_after_the_wake_frame",
+            ),
+            (
+                "verso::platform::mdns",
+                "mDNS: couldn't start the responder: No space left (os error 28)",
+                "event=service-start-failed cause=disk-full",
+                "metrics=errno:28",
+            ),
+            (
+                "verso::transfer",
+                "Wi-Fi transfer: port 8080 is in use",
+                "event=listener-bind-failed cause=address-in-use",
+                "component=transfer",
+            ),
+            (
+                "verso::platform::wifi",
+                "starting the Wi-Fi thread: Permission denied (os error 13)",
+                "event=worker-failure cause=permission-denied",
+                "component=platform",
+            ),
         ];
         let log = fixtures
             .iter()
             .enumerate()
-            .map(|(i, (target, msg, _, _))| format!("[2026-12-14T10:00:0{i}.123Z ERROR {target}] {msg}\n"))
+            .map(|(i, (target, msg, _, _))| format!("[2026-12-14T10:00:{i:02}.123Z ERROR {target}] {msg}\n"))
             .collect::<String>();
         let secrets = "former-canary 当前秘密 escaped-canary https://user:password-canary@private.invalid Authorization: secret-header SSH-PRIVATE-MATERIAL Personal-Book-Title";
         let header = "=== Verso session ===\nversion: 0.4.0 (69ab4917, static musl)\norientation: Portrait\nscreen: pw5 1236x1648 @ 300 dpi\n=== end session ===\n";
