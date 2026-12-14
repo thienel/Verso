@@ -290,13 +290,42 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme, referen
                 _ => List::new(vec![list::Row::new("").chevron()]),
             };
             let shown = &mut link.rows[0];
-            shown.label.clone_from(&row.label);
+            if row.service_icon.is_some() {
+                // The shared icon-row renderer owns its single visible label.
+                // List retains the full navigation hit and trailing chevron.
+                shown.label.clear();
+            } else {
+                shown.label.clone_from(&row.label);
+            }
             (shown.value, shown.sub, shown.enabled) = (value.clone(), sub.clone(), row.enabled);
             link.place(placed.control, placed.control.h, 0);
             Widget::Link(link)
         }
         (Kind::Note | Kind::Custom, _) => return None,
     })
+}
+
+/// Icon navigation and switch rows share typography. A navigation List owns
+/// background/chevron first, so pressed ink cannot obscure its one label.
+fn draw_service_label(row: &Row, placed: &Placed, cx: &mut DrawCx, pressed: bool) {
+    let Some(icon) = row.service_icon else {
+        return;
+    };
+    let t = cx.theme;
+    let ink = if pressed {
+        crate::ui::theme::PAPER
+    } else if row.enabled {
+        INK
+    } else {
+        crate::ui::theme::DISABLED_TEXT
+    };
+    cx.icon(icon, Rect::new(placed.rect.x, placed.rect.y, t.px(18.), t.px(44.)), t.px(18.), ink);
+    cx.paragraph(
+        &row.label,
+        t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.)).gray(ink),
+        placed.label,
+        HAlign::Left,
+    );
 }
 
 impl<P: Page> Screen for SettingsPage<P> {
@@ -410,15 +439,8 @@ impl<P: Page> Screen for SettingsPage<P> {
             if !laid.visible.contains(&i) {
                 continue;
             }
-            if let Some(icon) = row.service_icon {
-                let ink = if row.enabled { INK } else { crate::ui::theme::DISABLED_TEXT };
-                cx.icon(icon, Rect::new(placed.rect.x, placed.rect.y, t.px(18.), t.px(44.)), t.px(18.), ink);
-                cx.paragraph(
-                    &row.label,
-                    t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.)).gray(ink),
-                    placed.label,
-                    HAlign::Left,
-                );
+            if row.service_icon.is_some() && !matches!(row.kind, Kind::Link { .. }) {
+                draw_service_label(row, placed, cx, false);
             }
             match row.kind {
                 Kind::Switch { .. } if row.service_icon.is_some() => {}
@@ -460,6 +482,10 @@ impl<P: Page> Screen for SettingsPage<P> {
                 Some(Widget::Link(link)) if self.header.is_some() => link.draw_with_rule(cx, crate::ui::theme::RULE),
                 Some(Widget::Link(link)) => link.draw(cx),
                 None => {}
+            }
+            if row.service_icon.is_some() && matches!(row.kind, Kind::Link { .. }) {
+                let pressed = matches!(self.widgets.get(row.id), Some(Widget::Link(link)) if link.is_pressed(0));
+                draw_service_label(row, placed, cx, pressed);
             }
             if let Some(note) = &row.note
                 && placed.note.h > 0
@@ -695,6 +721,60 @@ pub(super) mod tests {
             (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default());
         s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
         canvas
+    }
+
+    #[test]
+    fn service_navigation_has_one_label_and_a_complete_full_row_target() {
+        struct Connections;
+        impl Page for Connections {
+            fn id(&self) -> PageId {
+                PageId::Wifi
+            }
+            fn sections(&self) -> Vec<Section> {
+                vec![Section::labelled(
+                    "Radios & services",
+                    vec![Row::link("transfer", "File transfer").service_icon(crate::gfx::Icon::Transfer)],
+                )]
+            }
+            fn on_row(&mut self, _: RowId, _: RowEvent, _: &mut EventCx) -> Action {
+                Action::None
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        for screen in [Rect::new(0, 0, 1080, 1440), Rect::new(0, 0, 1440, 1080)] {
+            let t = Theme::for_dpi(300);
+            let mut page = SettingsPage::new(&t, screen, store.clone(), Connections);
+            draw(&mut page, &t, screen);
+            let (_, placed) = page.placed.iter().find(|(id, _)| *id == "transfer").unwrap();
+            assert_eq!(placed.control, placed.rect);
+            assert_eq!(placed.control.h, 132);
+            let Widget::Link(link) = page.widgets.get("transfer").unwrap() else {
+                panic!("navigation is not a toggle")
+            };
+            assert!(link.rows[0].label.is_empty(), "icon-row renderer is the only visible label owner");
+            let (control, label) = (placed.control, placed.label);
+            with_cx(&t, screen, &mut false, |cx| {
+                page.on_gesture(Gesture::Down(control.center()), cx);
+            });
+            let pressed = draw(&mut page, &t, screen);
+            let light_pixels = |area: Rect| {
+                (area.y..area.bottom())
+                    .flat_map(|y| (area.x..area.right()).map(move |x| (y * screen.w + x) as usize))
+                    .filter(|index| pressed.gray_data()[*index] > 240)
+                    .count()
+            };
+            assert!(light_pixels(label) > 20, "one readable light label survives the pressed background");
+            assert!(light_pixels(Rect::new(control.x, control.y, 54, 132)) > 5, "pressed service icon remains visible");
+            with_cx(&t, screen, &mut false, |cx| {
+                page.on_gesture(Gesture::Cancel(control.center()), cx);
+            });
+            let released = draw(&mut page, &t, screen);
+            assert_eq!(
+                released.gray_data()[((control.y + 3) * screen.w + control.x + 3) as usize],
+                crate::ui::theme::PAPER
+            );
+        }
     }
 
     /// Runs `f` with an event context; the toast it left.
