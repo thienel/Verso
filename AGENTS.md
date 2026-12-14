@@ -1,3 +1,20 @@
+## I4.9.D local compatibility checkpoint — owner review pending
+
+I4.9.C is accepted and frozen at native `7966543b` / specifications `13fb789`;
+separate local acceptance commits are native **`1958c34e`** / specs **`d91d0ad`**.
+This supersedes historical C pending status only; no live/device/release acceptance.
+D found no confirmed integration regression and changes no production code.
+[Provider matrix, source comparison, fresh/reused evidence and live limitations](<../Verso Reader Redesign/specs/online-services-compatibility.md>).
+Fresh online 31/0, dictionary 35/0, translation Settings 3/0 and Sync Settings 9/0
+have overlapping filters. Host Wikipedia/Google probes succeeded; KOReader timed
+out; authenticated DeepL/KOReader/BookOrbit/custom environments remain unverified.
+Exactly 166 IDs, accepted A/B/C, Sync default Off/Drawer, NETWORK_UPDATES=false,
+all I4.10/I5/physical gates and nine ARM warnings remain. Roadmap remains
+I4 → I5 → I6.1 PPW5 physical/refinement → I6.2 adaptive expansion → I6.3 final
+regression → I7; system/UI font customization stays outside this release.
+D is **not owner-accepted**. No I4.10 implementation, push, PR, deployment,
+package or release. Stop for owner review.
+
 ## I4.9.C local owner acceptance — 15 December 2026
 
 The owner accepts and freezes I4.9.C at native **`7966543b`** and
