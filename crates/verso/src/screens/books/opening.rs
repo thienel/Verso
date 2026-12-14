@@ -106,6 +106,7 @@ impl Books {
                 reader.open_menu(t);
             }
             reader.restore_navigation(state.reader_navigation.as_ref());
+            reader.restore_sync_offer(state.reader_sync_offer.as_ref());
             self.reader = Some(reader);
             self.reader_path = Some(path);
             self.fill_reader_next_book();
@@ -141,6 +142,7 @@ impl Books {
                         reader.open_menu(t);
                     }
                     reader.restore_navigation(state.reader_navigation.as_ref());
+                    reader.restore_sync_offer(state.reader_sync_offer.as_ref());
                 }
             }
             None => log::warn!("book {id} to reopen is gone"),

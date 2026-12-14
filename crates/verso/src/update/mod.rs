@@ -230,7 +230,9 @@ impl CheckError {
             }
             CheckError::Fetch(FetchError::TooLarge(_)) => "The update server sent an unexpectedly large file.",
             CheckError::Fetch(FetchError::Insecure(_)) => "The update address isn’t secure (HTTPS).",
-            CheckError::Fetch(FetchError::Other(_)) => "Couldn’t download the release information.",
+            CheckError::Fetch(FetchError::RedirectTrustRequired(_)) | CheckError::Fetch(FetchError::Other(_)) => {
+                "Couldn’t download the release information."
+            }
             CheckError::Release(R::NoKeys) => "This build has no release keys, so it can’t check.",
             CheckError::Release(R::UnsupportedFormat(_)) | CheckError::Refused(Refusal::NeedsNewerApp { .. }) => {
                 "This release needs a newer Verso. Install it by hand."

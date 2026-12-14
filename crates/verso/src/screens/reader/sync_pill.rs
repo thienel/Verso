@@ -1,15 +1,8 @@
-//! The pill for a server position the card couldn't offer: one that
-//! arrived after the reader turned from the page the book opened at, or
-//! after a wake (`server_sync::State::pulled`). Once the book thread finds
-//! its page in the current layout, "Phone: p. 214 · Go there" shows over the
-//! bottom margin like the back pill (above it when both show), drawn over
-//! the page on screen so `FrameDiff` gives it, and its removal, a `Ui`
-//! update. Its state lives in `server_sync::State`. A tap jumps there with the way back; the next page shown after it
-//! was drawn dismisses it. Both record `sync_seen` through the position
-//! writer. A relayout finds the page again; a position on the page shown is
-//! recorded silently, like the card's. The reader's side: `pill_locate`,
-//! `pill_located`, `pill_shown`, `pill_visible`, `pill_label`,
-//! `draw_pill`, `pill_gesture`.
+//! Passive entry for a late/wake server position. It opens the same decision
+//! without jumping. Exact anchor/fraction equivalence suppresses redundant work;
+//! a different anchor on the same raster keeps a reachable decision. Source
+//! provenance stays on the candidate through reflow/rotation. No decline grants
+//! upload authority and no speculative render is persisted.
 use super::*;
 use crate::document::thread::LocateRequest;
 use crate::sync::Remote;
@@ -72,7 +65,7 @@ impl Reader {
             Some(offer::page_by_progress(percent, self.pages).0)
         });
         match page {
-            Some(page) if Some(page) != here => {
+            Some(page) if Some(page) != here || !self.remote_equivalent(&remote) => {
                 log::info!("server position waiting in the pill: p. {} of {}", page + 1, self.pages);
                 let jump = found.and(remote.position.clone());
                 let progress = found
@@ -82,9 +75,22 @@ impl Reader {
                     Some(Pill { remote, page, progress, generation: request.generation, jump, over: None });
                 cx.redraw();
             }
-            _ => {
+            Some(_) => {
                 self.sync.pill = None;
-                self.record_sync_seen(&remote);
+                self.offer.decline_server(&remote);
+                self.sync.pulled = None;
+            }
+            None => {
+                let jump = remote.position.clone();
+                self.sync.pill = Some(Pill {
+                    remote,
+                    page: usize::MAX,
+                    progress: 0,
+                    generation: request.generation,
+                    jump,
+                    over: None,
+                });
+                cx.redraw();
             }
         }
     }
@@ -96,10 +102,11 @@ impl Reader {
         if let Some(pill) = &self.sync.pill {
             if pill.generation != page.generation {
                 self.sync.pill = None;
-            } else if pill.page == here.1 {
+            } else if pill.page == here.1 && self.remote_equivalent(&pill.remote) {
                 // Turned on, or reached its page another way.
                 let Some(pill) = self.sync.pill.take() else { return };
-                self.record_sync_seen(&pill.remote);
+                self.offer.decline_server(&pill.remote);
+                self.sync.pulled = None;
             }
         }
         self.pill_locate(cx);
@@ -117,13 +124,20 @@ impl Reader {
             && !self.layout.busy()
             && pill.generation == self.cache.generation
             && !self.card_visible()
-            && self.shown.as_ref().is_some_and(|p| p.generation == pill.generation && p.number != pill.page)
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|p| p.generation == pill.generation && !self.remote_equivalent(&pill.remote))
     }
     pub(super) fn pill_label(&self) -> String {
         if self.sync.pill.is_none() {
             return String::new();
         }
-        if self.sync.cached { "Previously received · offline".into() } else { "Reading position available".into() }
+        if self.sync.pill.as_ref().is_some_and(|p| p.remote.cached) {
+            "Previously received".into()
+        } else {
+            "Reading position available".into()
+        }
     }
     /// Draws the pill above `bottom`, and remembers the page under it.
     pub(super) fn draw_pill(&mut self, cx: &mut DrawCx, bottom: i32) {
@@ -161,7 +175,8 @@ impl Reader {
                 let Some(here) = self.last_presented.as_ref().map(|p| (p.generation, p.number)) else {
                     return true;
                 };
-                let label = self.bars.hidden.point_label(pill.page);
+                let label =
+                    if pill.page < self.pages { self.bars.hidden.point_label(pill.page) } else { "Unavailable".into() };
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .ok()
@@ -183,9 +198,10 @@ impl Reader {
                     self.bars.hidden.point_label(here.1),
                     self.last_presented.as_ref().map_or(0, |p| p.progress / 100)
                 ));
-                if self.sync.cached {
-                    card.detail = format!("Previously received · offline · {}", card.detail);
+                if matches!(&card.source,offer::Source::Server(r,_) if r.cached) {
+                    card.detail = format!("Previously received · {}", card.detail);
                 }
+                self.configure_offer_card(&mut card);
                 self.offer.show(card);
                 cx.redraw();
             }

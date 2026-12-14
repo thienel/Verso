@@ -1058,14 +1058,39 @@ imported, or bring back items you removed in Verso.
 
 ## 9. Syncing your reading position
 
-Progress-sync transport is unavailable in this development build pending consent,
-account isolation and credential hardening. Saved configuration and local pending
-records are retained. An imported On preference does not start uploads, retries,
-Test connection or Sync now. Reading and local position saves continue normally.
-The Server page keeps edits as a draft until Save stores the whole profile.
-A changed server or account requires a new password; Cancel or leaving the page
-keeps the saved profile. Saving neither tests the login nor starts synchronization.
-The complete sync lifecycle remains a later milestone.
+Progress sync is Off by default. Open Settings → Reading → Progress sync, then
+Server. Choose BookOrbit, KOReader or a custom server and save the profile.
+Username and password edits stay in the draft until Save. A changed server or
+account requires a new password. Saving stores the profile without testing it
+or enabling Sync. Test connection also works while Off and uploads no progress.
+
+Turn Sync On to use the saved profile. Previously opened books require a separate
+historical-upload decision for the displayed account. Cancel keeps their positions
+local; new reading can still sync while On. Checking and sending can independently
+be Automatic or Manual. Sync now sends pending positions and checks the open book.
+Off cancels requests and keeps unsent progress. Already completed uploads remain
+on the server.
+
+A redirect to another origin pauses before sending credentials there. Trust permits
+future credential transmission to that exact origin for the saved account. Every
+new host or port needs a separate decision. Cancel keeps it untrusted. Server →
+Forget trusted redirects revokes saved destinations. Replacing or removing the
+password also revokes them. Explicit HTTP servers display an unencrypted-connection
+warning; Sync never silently downgrades an HTTPS connection.
+
+A different remote position opens a decision or waits behind Reading position
+available. The time labels say what each source reports; they do not prove reading
+order. Stay here leaves both positions unchanged. Go there saves the new position
+only after presenting it. A failed presentation offers Retry and keeps the original
+place. Return is in the Reading Menu and keeps its origin through failed returns.
+
+Work retained for an earlier account resumes only with that exact server/account.
+Review retained data reads local queue information without connecting. Legacy data
+with unknown ownership stays unassigned. To recover a position locally, turn Sync
+Off, open its book, then choose Review retained data and Review retained positions
+for the open book in Progress sync. Return to the Reader to choose Go there or Stay
+here. The original queue remains intact; recovery neither enables Sync nor uploads
+or reassigns it. Historical sync separately uses current saved local positions.
 
 ## 10. Updates, downloads and rollback
 

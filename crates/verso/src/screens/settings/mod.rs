@@ -419,6 +419,9 @@ impl PageId {
                 | Self::TextFiles
                 | Self::ProgressImport
                 | Self::Translate
+                | Self::ProgressSync
+                | Self::SyncServer
+                | Self::ProgressSyncOptions
                 | Self::Updates
         )
     }

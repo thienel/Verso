@@ -124,6 +124,7 @@ impl Screen for Books {
         state.reader_view = self.reader.as_ref().is_some_and(Reader::view_open);
         state.reader_finished = self.reader.as_ref().is_some_and(Reader::finished_open);
         state.reader_navigation = self.reader.as_ref().and_then(Reader::navigation_resume);
+        state.reader_sync_offer = self.reader.as_ref().and_then(Reader::sync_offer_resume);
         state.reader_menu = self.reader.as_ref().is_some_and(Reader::menu_open);
         state.next_book = self.reader.as_ref().and_then(Reader::cached_next_book).cloned();
         state.library_open = self.is_in_library();

@@ -5,7 +5,7 @@
 use super::{Key, Local, Remote};
 use crate::library::Stamp;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -27,9 +27,12 @@ pub struct State {
     keys: BTreeMap<String, CachedKey>,
     /// The server's timestamp of our last push, by book id.
     pub pushed: BTreeMap<String, u64>,
+    pub acknowledged: BTreeMap<String, Remote>,
     /// Positions not sent yet, by book id: the newest only.
     pub pending: BTreeMap<String, Local>,
     pub pending_keys: BTreeMap<String, Key>,
+    /// Positions explicitly queued by the active Reader, separate from historical data.
+    pub reading_pending: BTreeSet<String>,
     /// The server's record that stopped our last send, by book id: the
     /// newest per book, at most [`MAX_REFUSED`] books. Loaded entry by
     /// entry: one that doesn't parse (a field added by a later build) is
@@ -61,7 +64,10 @@ pub struct State {
 pub struct AccountState {
     pub pending: BTreeMap<String, Local>,
     pub pending_keys: BTreeMap<String, Key>,
+    /// Positions explicitly queued by the active Reader, separate from historical data.
+    pub reading_pending: BTreeSet<String>,
     pub pushed: BTreeMap<String, u64>,
+    pub acknowledged: BTreeMap<String, Remote>,
     pub refused: BTreeMap<String, Remote>,
     pub backfilled: bool,
     pub history_consent: bool,
@@ -112,7 +118,7 @@ impl State {
             log::info!("sync: book {id}: the server's record is too large to remember");
             return;
         }
-        if self.refused.get(id).is_some_and(|r| r.timestamp >= remote.timestamp) {
+        if self.refused.get(id).is_some_and(|r| super::same_record(r, &remote)) {
             return;
         }
         self.refused.insert(id.to_owned(), remote);
@@ -130,7 +136,9 @@ impl State {
         let previous = AccountState {
             pending: std::mem::take(&mut self.pending),
             pending_keys: std::mem::take(&mut self.pending_keys),
+            reading_pending: std::mem::take(&mut self.reading_pending),
             pushed: std::mem::take(&mut self.pushed),
+            acknowledged: std::mem::take(&mut self.acknowledged),
             refused: std::mem::take(&mut self.refused),
             backfilled: std::mem::take(&mut self.backfilled),
             history_consent: std::mem::take(&mut self.history_consent),
@@ -148,7 +156,9 @@ impl State {
         let next = self.retained.remove(account).unwrap_or_default();
         self.pending = next.pending;
         self.pending_keys = next.pending_keys;
+        self.reading_pending = next.reading_pending;
         self.pushed = next.pushed;
+        self.acknowledged = next.acknowledged;
         self.refused = next.refused;
         self.backfilled = next.backfilled;
         self.history_consent = next.history_consent;

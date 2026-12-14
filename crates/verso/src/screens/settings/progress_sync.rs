@@ -16,15 +16,19 @@ use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
 use crate::sync::service::{Ask, Asker, Status, UNAVAILABLE_REASON};
 use crate::sync::{Config, Direction, Preset};
+use crate::ui::gesture::Gesture;
 #[cfg(test)]
 use crate::ui::theme::Theme;
+use crate::ui::widget::DrawCx;
 use crate::ui::widgets::ButtonKind;
+use std::sync::mpsc;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, relabel_due, save};
 
 mod options;
 mod server;
+mod trust;
 pub(super) use options::{SyncOptionsPage, options_summary};
 pub(super) use server::{SyncServerPage, server_summary};
 
@@ -39,7 +43,7 @@ const OFF_NOTE: &str = "Pick up where you left off on a phone, a web reader or a
 
 /// Capability inspection never creates a service or network demand.
 fn transport_available(store: &Store) -> bool {
-    store.sync_started().is_some_and(|service| service.available())
+    store.sync_started().is_none_or(|service| service.available())
 }
 
 fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
@@ -150,6 +154,8 @@ pub(super) struct ProgressSyncPage {
     testing: Asking,
     feedback: Option<(crate::store::credentials::Authorization, String)>,
     history: Option<(Config, crate::store::credentials::Authorization)>,
+    trust: Option<trust::TrustSheet>,
+    trusting: Option<mpsc::Receiver<Result<u64, String>>>,
     /// When the request whose "… ago" the rows last showed was made.
     shown_at: Cell<Option<u64>>,
     /// When that "… ago" next changes. Stored, not worked out from now in
@@ -166,6 +172,8 @@ impl ProgressSyncPage {
             testing: Asking::new(&env, Ask::Check),
             feedback: None,
             history: None,
+            trust: None,
+            trusting: None,
             shown_at: Cell::new(None),
             relabel_at: Cell::new(None),
         }
@@ -184,6 +192,7 @@ impl ProgressSyncPage {
             && self.asking.id.is_none()
             && self.testing.id.is_none()
             && self.history.is_none()
+            && self.trusting.is_none()
     }
 }
 
@@ -273,6 +282,39 @@ impl Page for ProgressSyncPage {
         } else {
             vec![Section::new(vec![sync_row.note(OFF_NOTE)]), Section::new(vec![server, options, test])]
         };
+        if self.asking.id.is_some() || self.testing.id.is_some() {
+            sections.push(Section::new(vec![
+                Row::button("cancel_sync", "Cancel request", ButtonKind::Secondary)
+                    .note("Completed uploads remain completed; unsent positions are retained."),
+            ]));
+        }
+        sections.push(Section::new(vec![
+            Row::link("inspect_retained", "Review retained data")
+                .note("Read local queue information without connecting to a server."),
+        ]));
+        if let Some(service) = self.env.store.sync_started() {
+            let mut q = service.queue_summary();
+            if q.account != sync.account_fingerprint() {
+                q.retained_accounts += q.pending;
+                q.pending = 0;
+            }
+            if q.legacy_records > 0 && !sync.on && self.env.open_book.is_some() {
+                sections.push(Section::new(vec![Row::link("recover_local","Review retained positions for the open book").note("Ownership is unknown. Opens a local Reader decision with Sync Off; no queue is deleted, reassigned or uploaded. Return to the Reader after choosing this action.")]));
+            }
+            if q.pending > 0 && !q.durable {
+                sections.push(Section::new(vec![Row::text(
+                    "queue_unsaved",
+                    "Pending progress is not checkpointed. Sending waits for a successful Sync storage save.",
+                )]));
+            }
+            if q.pending > 0 || q.retained_accounts > 0 || q.legacy_records > 0 {
+                sections.push(Section::labelled("Pending and recovery",vec![
+                    Row::text("queue",format!("Pending: {} · Retained for other accounts: {} · Legacy: {}",q.pending,q.retained_accounts,q.legacy_records)),
+                    Row::text("queue_recovery","Choose the exact previous server and account to resume its retained queue. Legacy ownership is unknown. Turn Sync Off, open the affected book, then choose Review retained data and review its positions locally. Original anchors remain unchanged; USB/offline review of sync-state.json is also available."),
+                    Row::text("fresh_history","An explicitly approved historical sync reads current saved local positions. It does not recover, reassign or delete the retained legacy records."),
+                ]));
+            }
+        }
         if let Some((profile, _)) = &self.history {
             sections.push(Section::labelled("Historical progress", vec![
                 Row::text("history_scope", "Upload the saved reading positions of previously opened eligible books to this account? Cancel keeps all local data and pending work. Completed uploads cannot be rolled back."),
@@ -280,6 +322,12 @@ impl Page for ProgressSyncPage {
                 Row::text("history_endpoint", format!("Destination: {}", crate::sync::kosync::base(profile))),
                 Row::button("history_accept", "Upload historical progress", ButtonKind::Primary),
                 Row::button("history_cancel", "Cancel", ButtonKind::Secondary),
+            ]));
+        }
+        if self.env.store.sync_started().and_then(|s| s.redirect_challenge()).is_some() {
+            sections.push(Section::new(vec![
+                Row::link("redirect", "Review redirect destination")
+                    .note("No Sync credentials have been sent to the untrusted destination."),
             ]));
         }
         sections
@@ -291,6 +339,11 @@ impl Page for ProgressSyncPage {
             // Off keeps the directions for turning sync on again.
             ("sync", RowEvent::Switch(on)) => {
                 save(store, cx, "progress sync", |s| s.progress_sync.on = on);
+                if on && store.settings().progress_sync.on && store.settings().progress_sync.has_login() {
+                    let (config, auth, _) = store.sync_authorized_snapshot();
+                    self.history = Some((config, auth));
+                    cx.redraw();
+                }
             }
             ("check", RowEvent::Choose(i)) => {
                 save(store, cx, "progress sync", |s| s.progress_sync.check = DIRECTIONS[i]);
@@ -299,7 +352,44 @@ impl Page for ProgressSyncPage {
                 save(store, cx, "progress sync", |s| s.progress_sync.send = DIRECTIONS[i]);
             }
             ("actions", RowEvent::Tap) if self.can_sync() => self.asking.ask(&self.env, cx),
+            ("inspect_retained", RowEvent::Tap) => {
+                store.sync().set_waker(self.env.waker.clone());
+                store.sync().send(crate::sync::service::Job::InspectRetained);
+                cx.toast("Reading retained queue information", None);
+                cx.redraw();
+            }
+            ("recover_local", RowEvent::Tap) if !store.settings().progress_sync.on => {
+                if let Some(id) = &self.env.open_book {
+                    let count = store.sync().request_legacy_recovery(id);
+                    cx.toast(
+                        if count > 0 {
+                            "Return to the Reader to review retained local positions"
+                        } else {
+                            "No retained position for this book"
+                        },
+                        None,
+                    );
+                }
+            }
             ("test", RowEvent::Tap) => self.testing.ask(&self.env, cx),
+            ("redirect", RowEvent::Tap) => {
+                if let Some(challenge) = store.sync().redirect_challenge() {
+                    match trust::TrustSheet::new(challenge, cx.theme, cx.screen, store) {
+                        Ok(sheet) => self.trust = Some(sheet),
+                        Err(error) => cx.toast(error, None),
+                    }
+                }
+                cx.redraw();
+            }
+            ("cancel_sync", RowEvent::Tap) => {
+                store.sync().cancel();
+                self.asking.id = None;
+                self.testing.id = None;
+                self.history = None;
+                self.trust = None;
+                cx.toast("Request cancelled. Pending work retained.", None);
+                cx.redraw();
+            }
             ("history_cancel", RowEvent::Tap) => {
                 self.history = None;
                 cx.redraw();
@@ -307,6 +397,7 @@ impl Page for ProgressSyncPage {
             ("history_accept", RowEvent::Tap) => {
                 if let Some((profile, authorization)) = self.history.take() {
                     self.asking.kind = Ask::History;
+                    store.sync().set_waker(self.env.waker.clone());
                     self.asking.id = Some(store.sync().approve_history(profile, Some(authorization)));
                     cx.redraw();
                 }
@@ -322,11 +413,50 @@ impl Page for ProgressSyncPage {
 
     /// Takes the answer to the sync sent, and no one else's.
     fn on_background(&mut self, cx: &mut EventCx) {
+        if let Some(rx) = &self.trusting {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.trusting = None;
+                    self.env.store.sync().cancel_redirect();
+                    match result {
+                        Ok(revision) => {
+                            cx.toast(
+                                if revision == self.env.store.settings_saves() {
+                                    "Redirect trust saved. Test connection or retry Sync now."
+                                } else {
+                                    "Trust was saved before the profile changed. Review the current profile."
+                                },
+                                None,
+                            );
+                        }
+                        Err(error) => cx.toast(error, None),
+                    }
+                    cx.redraw();
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(_) => {
+                    self.trusting = None;
+                    cx.toast("Trust writer stopped before acknowledgement", None);
+                }
+            }
+        }
+        if self.trust.as_ref().is_some_and(|sheet| !sheet.challenge.current(&self.env.store)) {
+            self.trust = None;
+            cx.redraw();
+        }
         if let Some(result) = self.testing.answer(&self.env) {
-            let message = match result {
+            let message = match &result {
                 Ok(()) => "Connection verified. No progress uploaded.".into(),
                 Err(e) => e.to_string(),
             };
+            if matches!(result, Err(crate::sync::SyncError::RedirectTrustRequired(_)))
+                && let Some(challenge) = self.env.store.sync().redirect_challenge()
+            {
+                match trust::TrustSheet::new(challenge, cx.theme, cx.screen, &self.env.store) {
+                    Ok(sheet) => self.trust = Some(sheet),
+                    Err(error) => cx.toast(error, None),
+                }
+            }
             self.feedback = Some((self.testing.authorization.clone(), message.clone()));
             cx.toast(message, None);
             cx.redraw();
@@ -343,7 +473,8 @@ impl Page for ProgressSyncPage {
             return;
         }
         if result == Err(crate::sync::SyncError::ConsentRequired) {
-            self.history = Some((self.env.store.sync_profile().0, self.env.store.credential_authorization()));
+            let (config, auth, _) = self.env.store.sync_authorized_snapshot();
+            self.history = Some((config, auth));
             cx.redraw();
             return;
         }
@@ -354,8 +485,51 @@ impl Page for ProgressSyncPage {
         cx.redraw();
     }
 
+    fn has_overlay(&self) -> bool {
+        self.trust.is_some()
+    }
+    fn draw_overlay(&mut self, cx: &mut DrawCx) {
+        if let Some(sheet) = &self.trust {
+            sheet.draw(cx);
+        }
+    }
+    fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
+        let decision = self.trust.as_mut().and_then(|sheet| sheet.gesture(g));
+        if let Some(accept) = decision {
+            let sheet = self.trust.take().unwrap();
+            if accept {
+                let store = self.env.store.clone();
+                let waker = self.env.waker.clone();
+                let (tx, rx) = mpsc::channel();
+                self.trusting = Some(rx);
+                std::thread::spawn(move || {
+                    let c = sheet.challenge;
+                    let result = store
+                        .save_sync_redirect_trust(
+                            c.revision,
+                            &c.authorization,
+                            &c.config.account_fingerprint(),
+                            Some(&c.origin),
+                        )
+                        .map_err(|e| e.to_string());
+                    let _ = tx.send(result);
+                    waker.wake();
+                });
+            } else {
+                self.env.store.sync().cancel_redirect();
+            }
+            cx.redraw();
+        }
+        Action::None
+    }
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        self.trust.as_ref().map(|s| s.capture()).unwrap_or(serde_json::Value::Null)
+    }
+
     fn on_sleep(&mut self) {
         self.history = None;
+        self.trust = None;
     }
 
     /// "Synced 5 min ago" moves on with the clock.

@@ -81,7 +81,7 @@ impl Navigation {
     }
 }
 impl ReaderMenu {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "desktop"))]
     pub(super) fn test_navigation_rects(&self) -> [Rect; 3] {
         [self.nav.number_hit, self.nav.return_hit, self.nav.clear_hit]
     }

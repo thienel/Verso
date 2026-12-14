@@ -2,7 +2,6 @@
 //! Off, the password saves only as its MD5, switching servers keeps the
 //! login, and Test connection and Sync now answer on their pages, Sync now
 //! checking the book the reader has open.
-use super::server::halves;
 use super::*;
 use crate::platform::TextInput;
 use crate::screens::Screen;
@@ -76,7 +75,7 @@ fn profile_drafts_are_obscured_cancelable_and_saved_as_one_transaction() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let (t, screen, mut page) = server_page(&store);
-    let password = halves(page.control("login"), &t).1;
+    let password = page.control("password");
     tap(&mut page, &t, screen, password);
     assert_eq!(page.page.editing.as_ref().unwrap().1.field.value(), "");
     type_and_save(&mut page, &t, screen, "synthetic-password");
@@ -98,7 +97,7 @@ fn profile_drafts_are_obscured_cancelable_and_saved_as_one_transaction() {
     assert!(store.sync_started().is_none());
     draw(&mut page, &t, screen);
     assert!(page.row_ids().contains(&"http_warning"));
-    let password = halves(page.control("login"), &t).1;
+    let password = page.control("password");
     tap(&mut page, &t, screen, password);
     with_cx(&t, screen, &mut false, |cx| {
         page.on_text_input(&TextInput::Insert("discard".into()), cx);
@@ -115,7 +114,11 @@ fn off_keeps_server_options_test_and_saved_directions() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let (t, screen, mut page) = page(&store);
-    assert_eq!(page.row_ids(), ["sync", "server", "options", "test"], "Off retains configuration and Test");
+    assert_eq!(
+        page.row_ids(),
+        ["sync", "server", "options", "test", "inspect_retained"],
+        "Off retains configuration and Test"
+    );
     let on = page.control("sync");
     tap(&mut page, &t, screen, on);
     draw(&mut page, &t, screen);
@@ -137,7 +140,7 @@ fn off_keeps_server_options_test_and_saved_directions() {
     let off = page.control("sync");
     tap(&mut page, &t, screen, off);
     draw(&mut page, &t, screen);
-    assert_eq!(page.row_ids(), ["sync", "server", "options", "test"]);
+    assert_eq!(page.row_ids(), ["sync", "server", "options", "test", "inspect_retained"]);
     assert_eq!(PageId::ProgressSync.summary(&store), "Off");
     tap(&mut page, &t, screen, on);
     let sync = store.settings().progress_sync;
@@ -352,7 +355,7 @@ fn sync_options_disabled_states_and_search() {
 }
 
 #[test]
-fn production_sync_actions_are_truthfully_gated_without_creating_a_service() {
+fn production_sync_actions_are_available_without_creating_a_service() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::at(root.path().join("data"));
     store
@@ -369,10 +372,31 @@ fn production_sync_actions_are_truthfully_gated_without_creating_a_service() {
     let original = store.settings().progress_sync;
     let (_, _, page) = page(&store);
     let (_, _, server) = server_page(&store);
-    assert!(!enabled(&page, "actions"));
+    assert!(enabled(&page, "actions"));
     assert!(!server.row_ids().contains(&"test"));
-    assert_eq!(note(&page, "actions").as_deref(), Some(UNAVAILABLE_REASON));
-    assert!(server.row_ids().contains(&"transport_note"));
+    assert!(note(&page, "actions").as_deref().is_some_and(|text| text.contains("Sends positions")));
+    assert!(server.row_ids().contains(&"username") && server.row_ids().contains(&"password"));
     assert!(store.sync_started().is_none(), "Settings presentation cannot create demand or worker");
     assert_eq!(store.settings().progress_sync, original);
+}
+
+#[test]
+fn asynchronous_trust_completion_never_tests_a_fresh_or_changed_profile() {
+    for changed in [false, true] {
+        let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
+        let store = Store::at(sync.data.clone()).with_sync(sync.service.clone());
+        store.update_settings(|s| s.progress_sync = sync.config.lock().unwrap().clone()).unwrap();
+        let (t, screen, mut page) = page(&store);
+        let revision = store.settings_saves();
+        let (done, result) = std::sync::mpsc::channel();
+        page.page.trusting = Some(result);
+        done.send(Ok(revision)).unwrap();
+        if changed {
+            store.update_settings(|s| s.progress_sync.username = "another account".into()).unwrap();
+        }
+        with_cx(&t, screen, &mut false, |cx| page.on_background(cx));
+        sync.service.wait_idle();
+        assert!(sync.fake.requests().is_empty(), "Trust completion is not fresh Test authorization");
+        assert!(page.page.testing.id.is_none());
+    }
 }

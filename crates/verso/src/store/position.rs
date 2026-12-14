@@ -64,7 +64,7 @@ enum Command {
     Seen(crate::koreader::Seen),
     /// The server position offered or answered (progress sync), in order
     /// with positions for the same reason.
-    SyncSeen(crate::sync::Seen),
+    SyncAccepted(crate::sync::Seen, mpsc::Sender<Result<()>>),
     /// Reading statistics: snapshots of sittings, in order with positions
     /// so both update the same `BookState`.
     Stats(Vec<Sitting>),
@@ -525,10 +525,11 @@ impl Writer {
                                 log::warn!("saving the KOReader position seen: {e:#}");
                             }
                         }
-                        Command::SyncSeen(seen) => {
-                            if let Err(e) = backend.sync_seen(&seen) {
-                                log::warn!("saving the server position seen: {e:#}");
-                            }
+                        Command::SyncAccepted(seen, done) => {
+                            let result = retry(&mut backend, &mut failed, &mut failed_status)
+                                .and_then(|()| backend.sync_seen(&seen));
+                            let _ = done.send(result);
+                            waker.wake();
                         }
                         Command::Stats(sittings) => write_stats(&mut backend, &mut failed_stats, sittings),
                         Command::Title(title) => backend.title(title),
@@ -613,9 +614,12 @@ impl Writer {
     pub fn save_seen(&self, seen: crate::koreader::Seen) {
         let _ = self.tx.send(Command::Seen(seen));
     }
-    /// Queues the server position dealt with; nothing waits for it.
-    pub fn save_sync_seen(&self, seen: crate::sync::Seen) {
-        let _ = self.tx.send(Command::SyncSeen(seen));
+    /// A navigation decision becomes upload authorization only after preceding
+    /// presented positions and this exact record have been durably saved.
+    pub fn accept_sync(&self, seen: crate::sync::Seen) -> Result<mpsc::Receiver<Result<()>>> {
+        let (done, result) = mpsc::channel();
+        self.tx.send(Command::SyncAccepted(seen, done)).context("position worker stopped")?;
+        Ok(result)
     }
     /// Queues a PDF's view; nothing waits for it.
     pub fn save_pdf_view(&self, view: PdfView) {
@@ -980,9 +984,14 @@ mod tests {
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
         let seen = crate::koreader::Seen { modified: 7, position: Position("/k".into()) };
         writer.save_seen(seen.clone());
-        let sync_seen =
-            crate::sync::Seen { account: String::new(), timestamp: 9, device_id: "PHONE".into(), position: None };
-        writer.save_sync_seen(sync_seen.clone());
+        let sync_seen = crate::sync::Seen {
+            record: None,
+            account: String::new(),
+            timestamp: 9,
+            device_id: "PHONE".into(),
+            position: None,
+        };
+        writer.accept_sync(sync_seen.clone())?.recv()??;
         let view = PdfView { view: crate::document::pdf::View::Columns, crop: false, ..PdfView::default() };
         writer.save_pdf_view(view.clone());
         writer.save(presented(2))?;

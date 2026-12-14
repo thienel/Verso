@@ -61,6 +61,8 @@ fn a_pull_reads_the_record_or_nothing() {
     let k = kosync(&server);
     let pull = |key: &str| k.pull(&Key(key.into()));
     let full = Remote {
+        cached: false,
+        time: crate::sync::RemoteTime::Unknown,
         position: Some(Position("/body/p[9]".into())),
         percent: Some(0.62),
         device: "Phone".into(),
@@ -69,7 +71,15 @@ fn a_pull_reads_the_record_or_nothing() {
     };
     assert_eq!(pull("full"), Ok(Some(full)));
     // A percentage alone, and the device's kind when it has no name.
-    let kind = Remote { position: None, percent: Some(0.5), device: "web".into(), device_id: "W".into(), timestamp: 9 };
+    let kind = Remote {
+        cached: false,
+        time: crate::sync::RemoteTime::Unknown,
+        position: None,
+        percent: Some(0.5),
+        device: "web".into(),
+        device_id: "W".into(),
+        timestamp: 9,
+    };
     assert_eq!(pull("kind"), Ok(Some(kind)));
     assert_eq!(pull("empty"), Ok(None));
     assert_eq!(pull("missing"), Ok(None));

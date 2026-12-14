@@ -28,8 +28,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub(super) struct State {
-    authorization: Option<crate::store::credentials::Authorization>,
+    pub(super) authorization: Option<crate::store::credentials::Authorization>,
     pub cached: bool,
+    accepting: Option<Acceptance>,
     cancellation_generation: Option<u64>,
     /// The open book, when sync isn't Off and its format syncs.
     book: Option<Book>,
@@ -37,7 +38,7 @@ pub(super) struct State {
     pull_due: Option<Trigger>,
     /// The position queued last, or the one the book opened at: an
     /// unchanged page isn't sent again.
-    sent: Option<Position>,
+    pub(super) sent: Option<Position>,
     /// The page last handed to the service for *Sync now*.
     handed: Option<Position>,
     /// When the next push while reading may go.
@@ -57,7 +58,31 @@ pub(super) struct State {
     pub touch: bool,
 }
 
+struct Acceptance {
+    seen: Seen,
+    frame: (u64, usize, usize, Position),
+    result: std::sync::mpsc::Receiver<anyhow::Result<()>>,
+}
+
 impl Reader {
+    pub(super) fn remote_equivalent(&self, remote: &Remote) -> bool {
+        self.last_presented.as_ref().is_some_and(|p| {
+            remote.position.as_ref() == Some(&p.position)
+                || remote.position.is_none() && remote.percent == Some(f64::from(p.progress) / 10_000.)
+        })
+    }
+    pub(super) fn fence_sync_navigation(&mut self) -> bool {
+        let Some(old) = self.sync.authorization.as_ref() else { return false };
+        let Some(fresh) = self.store.fence_sync_navigation(old, &self.settings.progress_sync.account_fingerprint())
+        else {
+            return false;
+        };
+        self.sync.authorization = Some(fresh);
+        true
+    }
+    fn send_reading_job(&self, job: Job) -> bool {
+        self.store.sync().send_for_reader(job, &self.settings.progress_sync, self.sync.authorization.as_ref())
+    }
     pub(super) fn sync_authorized(&self) -> bool {
         self.settings.progress_sync.on
             && self.sync.book.is_some()
@@ -76,11 +101,12 @@ impl Reader {
             seen: saved.sync_seen.clone().filter(|seen| seen.account == config.account_fingerprint()),
         };
         let sync = self.store.sync();
-        sync.set_open(book.clone(), self.bars.opened);
+        let authorization = Some(self.store.credential_authorization());
+        sync.set_open_for_reader(book.clone(), self.bars.opened, config, authorization.as_ref());
         self.sync = State {
             book: Some(book),
             pull_due: Some(Trigger::Open),
-            authorization: Some(self.store.credential_authorization()),
+            authorization,
             cancellation_generation: sync.cancellation_generation(),
             ..State::default()
         };
@@ -96,7 +122,7 @@ impl Reader {
         if old.send_every != config.send_every {
             self.sync.next_push = None;
         }
-        if old.login() != config.login() {
+        if old.login() != config.login() || old.redirect_origins != config.redirect_origins {
             self.offer.invalidate_server();
             if self.sync.book.is_some() {
                 self.store.sync().closed(self.bars.opened);
@@ -108,6 +134,7 @@ impl Reader {
             {
                 let saved = self.store.book(&self.id);
                 self.start_sync(&path, &saved);
+                self.sync.sent = self.last_presented.as_ref().map(|p| p.position.clone());
                 self.sync.pull_due = None;
             }
             return;
@@ -118,6 +145,7 @@ impl Reader {
             let Some(path) = self.book_path.clone() else { return };
             let saved = self.store.book(&self.id);
             self.start_sync(&path, &saved);
+            self.sync.sent = self.last_presented.as_ref().map(|p| p.position.clone());
         } else if was && !config.on {
             self.offer.invalidate_server();
             if self.sync.book.is_some() {
@@ -129,11 +157,34 @@ impl Reader {
 
     /// A frame reached the screen: the due pull, and a push while reading.
     pub(super) fn sync_presented(&mut self, now: Instant) {
+        // A newly presented reading event may establish fresh ownership after
+        // cancellation, without renewing any earlier request or remote decision.
+        if self.sync.authorization.as_ref().is_some_and(|a| !a.current())
+            && self
+                .last_presented
+                .as_ref()
+                .is_some_and(|p| self.sync.handed.as_ref().is_some_and(|old| old != &p.position))
+        {
+            let (current, authorization, _) = self.store.sync_authorized_snapshot();
+            if authorization.current()
+                && current.on
+                && current.login() == self.settings.progress_sync.login()
+                && current.redirect_origins == self.settings.progress_sync.redirect_origins
+                && let Some(path) = self.book_path.clone()
+            {
+                let sent = self.sync.sent.clone();
+                self.offer.invalidate_server();
+                let saved = self.store.book(&self.id);
+                self.start_sync(&path, &saved);
+                self.sync.sent = sent;
+                self.sync.pull_due = None;
+            }
+        }
         let (Some(book), Some(page)) = (&self.sync.book, &self.last_presented) else { return };
         let battery = self.bars.battery;
         if let Some(trigger) = self.sync.pull_due.take() {
             let job = Job::Pull { book: book.clone(), generation: self.bars.opened, trigger, battery };
-            self.store.sync().send(job);
+            self.send_reading_job(job);
         }
         // The page the book opened at isn't sent back.
         self.sync.sent.get_or_insert_with(|| page.position.clone());
@@ -158,7 +209,7 @@ impl Reader {
     /// service *Sync now* no longer checks it.
     pub(super) fn sync_closed(&mut self) {
         if !self.queue_sync(Trigger::Close) && self.sync.book.is_some() {
-            self.store.sync().send(Job::Flush { trigger: Trigger::Close, battery: self.bars.battery });
+            self.send_reading_job(Job::Flush { trigger: Trigger::Close, battery: self.bars.battery });
         }
         if self.sync.book.is_some() {
             self.store.sync().closed(self.bars.opened);
@@ -173,7 +224,7 @@ impl Reader {
             return false;
         }
         let job = Job::Push { book: book.clone(), local: local(page), trigger, battery: self.bars.battery };
-        if self.store.sync().send(job) {
+        if self.send_reading_job(job) {
             self.sync.sent = Some(page.position.clone());
             true
         } else {
@@ -197,6 +248,14 @@ impl Reader {
     /// Takes the pull replies: a new position for this open is offered,
     /// the rest (an earlier open's, one already dealt with) dropped.
     pub(super) fn receive_sync(&mut self, cx: &mut EventCx) {
+        if !self.store.settings().progress_sync.on
+            && let Some(local) = self.store.sync_started().and_then(|s| s.take_legacy_recovery(&self.id))
+        {
+            self.offer.recover_at(self.last_presented.as_ref().map(|p| (p.generation, p.number)));
+            self.offer.offer(super::offer::Source::Retained(local));
+            self.offer_locate(cx);
+            cx.redraw();
+        }
         if !self.sync_authorized() {
             self.offer.invalidate_server();
             self.sync.pulled = None;
@@ -206,7 +265,7 @@ impl Reader {
         if self.sync.book.is_none() || !self.settings.progress_sync.on {
             return;
         }
-        for reply in self.store.sync().take_pulls() {
+        for (reply, authorization, epoch) in self.store.sync().take_reader_pulls() {
             let Some(book) = &self.sync.book else { return };
             let Reply::Pulled { generation, id, remote, pushed, ours, cached, account } = reply else { continue };
             if generation != self.bars.opened
@@ -218,11 +277,20 @@ impl Reader {
             }
             // take_pulls revalidates dispatch/profile/radio generation. Only this
             // admitted new reply can renew Reader ownership after cancellation.
-            self.sync.authorization = Some(self.store.credential_authorization());
-            self.sync.cancellation_generation = self.store.sync().cancellation_generation();
+            if let Some(authorization) = authorization {
+                if !authorization.current() {
+                    continue;
+                }
+                self.sync.authorization = Some(authorization);
+            }
+            self.sync.cancellation_generation = epoch;
+            if !self.sync_authorized() {
+                continue;
+            }
             match remote {
-                Some(remote) if crate::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
+                Some(mut remote) if crate::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
                     log::info!("sync: the server has a newer position from another device");
+                    remote.cached = cached;
                     self.sync.cached = cached;
                     self.offer_server(remote, pushed, cx);
                 }
@@ -234,7 +302,7 @@ impl Reader {
     /// A new position the card can't offer waits for the pill, unless a
     /// newer one already does.
     pub(super) fn sync_later(&mut self, remote: Remote, pushed: u64) {
-        if self.sync.pulled.as_ref().is_none_or(|(r, _)| r.timestamp < remote.timestamp) {
+        if self.sync.pulled.as_ref().is_none_or(|(r, _)| !crate::sync::same_record(r, &remote)) {
             self.sync.pulled = Some((remote, pushed));
         }
     }
@@ -242,15 +310,52 @@ impl Reader {
     /// The server's position was offered and dealt with: later pulls and
     /// pushes for this open see it, and the next open reads it from
     /// `books/<id>.json`.
-    pub(super) fn record_sync_seen(&mut self, remote: &Remote) {
+    pub(super) fn record_sync_seen(&mut self, remote: &Remote) -> bool {
         let mut seen = Seen::of(remote);
         seen.account = self.settings.progress_sync.account_fingerprint();
+        let Some(page) = self.last_presented.as_ref() else {
+            return false;
+        };
+        let frame = (page.generation, page.number, page.part, page.position.clone());
+        if self.sync.accepting.as_ref().is_some_and(|a| a.seen != seen || a.frame != frame) {
+            self.sync.accepting = None;
+        }
+        if self.sync.accepting.is_none() {
+            if self.save_error.is_some() {
+                return false;
+            }
+            self.save();
+            match self.persistence.accept_sync(seen.clone()) {
+                Ok(result) => self.sync.accepting = Some(Acceptance { seen: seen.clone(), frame, result }),
+                Err(error) => {
+                    self.save_error = Some(format!("{error:#}"));
+                    self.worker.waker().wake();
+                }
+            }
+            return false;
+        }
+        let result = match self.sync.accepting.as_ref().unwrap().result.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err(anyhow::anyhow!("Position worker stopped before saving sync decision")),
+        };
+        self.sync.accepting = None;
+        if let Err(error) = result {
+            self.save_error = Some(format!("{error:#}"));
+            self.worker.waker().wake();
+            return false;
+        }
         if let Some(book) = &mut self.sync.book {
             book.seen = Some(seen.clone());
-            self.store.sync().set_open(book.clone(), self.bars.opened);
+            self.store.sync().set_open_for_reader(
+                book.clone(),
+                self.bars.opened,
+                &self.settings.progress_sync,
+                self.sync.authorization.as_ref(),
+            );
         }
-        self.sync.pulled.take_if(|(r, _)| r.timestamp <= seen.timestamp);
-        self.persistence.save_sync_seen(seen);
+        self.sync.pulled.take_if(|(r, _)| crate::sync::same_record(r, remote));
+        true
     }
 }
 

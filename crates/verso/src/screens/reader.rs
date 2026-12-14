@@ -789,3 +789,5 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
 
 #[cfg(test)]
 mod tests;
+
+pub use offer::Resume as SyncOfferResume;

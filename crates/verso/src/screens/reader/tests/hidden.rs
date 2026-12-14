@@ -472,7 +472,7 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
         status_day: None,
     };
     test_cx(&t, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, progress))), cx));
-    assert_eq!(r.offer.card().expect("the card is up").title, "KOReader: p. 3 · 75%");
+    assert_eq!(r.offer.card().expect("the card is up").title, "p. 3 · 75%");
     drop(r);
     remove_store(name);
 }

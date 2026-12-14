@@ -46,6 +46,8 @@ pub fn is_plain_http(url: &str) -> bool {
 /// A kosync server and the login for it.
 pub struct Kosync {
     base: String,
+    trusted: Vec<String>,
+    time: super::RemoteTime,
     guard: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     valid_endpoint: bool,
     client: Client,
@@ -70,6 +72,12 @@ impl Kosync {
                 || super::parse_address(&config.address).is_ok_and(|address| !address.is_empty()),
             base,
             guard: None,
+            trusted: config.redirect_origins.clone(),
+            time: match config.preset {
+                Preset::Koreader => super::RemoteTime::ServerReceived,
+                Preset::BookOrbit => super::RemoteTime::Mixed,
+                Preset::Other => super::RemoteTime::Unknown,
+            },
             client,
             username: config.username.clone(),
             key: config.key.clone(),
@@ -87,8 +95,15 @@ impl Kosync {
         }
         let url = format!("{}{path}", self.base);
         match &self.guard {
-            Some(guard) => self.client.get_answer_guarded(&url, &self.headers(), MAX_REPLY, guard.as_ref()),
-            None => self.client.get_answer(&url, &self.headers(), MAX_REPLY),
+            Some(guard) => {
+                self.client.get_answer_trusted(&url, &self.headers(), MAX_REPLY, guard.as_ref(), &|origin| {
+                    self.trusted.iter().any(|saved| saved == origin)
+                })
+            }
+            None if self.trusted.is_empty() => self.client.get_answer(&url, &self.headers(), MAX_REPLY),
+            None => self.client.get_answer_trusted(&url, &self.headers(), MAX_REPLY, &|| true, &|origin| {
+                self.trusted.iter().any(|saved| saved == origin)
+            }),
         }
         .map_err(fetch_error)
     }
@@ -106,7 +121,12 @@ impl Server for Kosync {
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError> {
         let answer = self.get(&format!("/syncs/progress/{}", key.0))?;
         match answer.status {
-            200 => remote(&answer.body),
+            200 => remote(&answer.body).map(|record| {
+                record.map(|mut r| {
+                    r.time = self.time;
+                    r
+                })
+            }),
             404 => Ok(None),
             _ => Err(status_error(&answer)),
         }
@@ -126,10 +146,20 @@ impl Server for Kosync {
         let url = format!("{}/syncs/progress", self.base);
         let body = body.to_string();
         let answer = match &self.guard {
-            Some(guard) => {
-                self.client.put_json_guarded(&url, &self.headers(), body.as_bytes(), MAX_REPLY, guard.as_ref())
+            Some(guard) => self.client.put_json_trusted(
+                &url,
+                &self.headers(),
+                body.as_bytes(),
+                MAX_REPLY,
+                guard.as_ref(),
+                &|origin| self.trusted.iter().any(|saved| saved == origin),
+            ),
+            None if self.trusted.is_empty() => self.client.put_json(&url, &self.headers(), body.as_bytes(), MAX_REPLY),
+            None => {
+                self.client.put_json_trusted(&url, &self.headers(), body.as_bytes(), MAX_REPLY, &|| true, &|origin| {
+                    self.trusted.iter().any(|saved| saved == origin)
+                })
             }
-            None => self.client.put_json(&url, &self.headers(), body.as_bytes(), MAX_REPLY),
         }
         .map_err(fetch_error)?;
         if !matches!(answer.status, 200 | 202) {
@@ -193,8 +223,10 @@ fn remote(body: &[u8]) -> Result<Option<Remote>, SyncError> {
     if position.is_none() && percent.is_none() {
         return Ok(None);
     }
-    let timestamp = record.get("timestamp").and_then(Value::as_u64).ok_or(SyncError::Unreadable)?;
+    let timestamp = record.get("timestamp").and_then(Value::as_u64).unwrap_or(0);
     Ok(Some(Remote {
+        cached: false,
+        time: super::RemoteTime::Unknown,
         position,
         percent,
         device: text("device_name").or_else(|| text("device")).unwrap_or_default().to_owned(),
@@ -217,6 +249,7 @@ fn status_error(answer: &Answer) -> SyncError {
 /// too large to be a record.
 fn fetch_error(e: FetchError) -> SyncError {
     match e {
+        FetchError::RedirectTrustRequired(origin) => SyncError::RedirectTrustRequired(origin),
         FetchError::TooLarge(_) => SyncError::Unreadable,
         FetchError::Status(code) => SyncError::Status(code),
         e => SyncError::Network(e.to_string()),

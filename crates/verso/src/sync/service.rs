@@ -4,12 +4,12 @@
 //!
 //! - A push is queued in `pending` first (the newest position per book), then
 //!   sent when a request may go out. Every send reads the server's record
-//!   first and drops the push when [`may_push`] says another device read
-//!   further since; the next open offers that position instead.
+//!   first and retains the push when its exact version has not been accepted;
+//!   the next open offers that position without guessing reading order.
 //! - Pending positions go out with the open book first, then newest first.
 //!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
-//!   have) drops only that book; the rest still go, nothing backs off, and
-//!   only `Preset::Other` reports it when every book was rejected.
+//!   have) skips only that book; the rest still go without backoff. Rejected
+//!   and partial aggregates are distinct from complete success.
 //! - A login's first *Sync now* that reaches the server backfills: it queues
 //!   every opened syncable book from `library.json` and `books/<id>.json`
 //!   (`Hooks::opened_books`, read once) that isn't pending or pushed yet,
@@ -17,9 +17,8 @@
 //! - The record that stopped a send is remembered (`refused`) and offered
 //!   when an open or wake doesn't reach the server (checking off, offline,
 //!   back-off, battery, the 401 stop, a book it can't name), without the
-//!   network. It is dropped once seen or older than our last push, when our
-//!   push for the book goes through, when a check gets any other record or
-//!   none, and with the login.
+//!   network. Only exact acknowledged versions are suppressed; timestamps
+//!   alone do not authorize replacement. Account changes park prior work.
 //! - *Sync now* first queues the open book's page on screen, which the
 //!   reader hands over (`Service::set_page`) whenever a new one reaches the
 //!   screen, moved since the open or not: the user asked to send it. Its
@@ -51,9 +50,9 @@
 //!   answered whatever the settings (Off answers an error). At most [`MAX_REPLIES`]
 //!   wait to be taken: older ones nobody took are dropped.
 //!
-//! Production transport is gated until atomic profile, historical-upload consent
-//! and account isolation are implemented. Raw preferences and local records are
-//! retained; injected owners remain available for deterministic legacy regression.
+//! Production uses these same consent, profile, radio and durable-state owners.
+//! Defaults remain Off. Account changes park prior queues; unassigned legacy
+//! records can be reviewed locally with Sync Off without transferring ownership.
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
@@ -80,8 +79,7 @@ const MAX_REPLIES: usize = 8;
 const SAVE_BATCH: usize = 10;
 
 /// No legacy transport may bypass the approved consent/account-isolation gates.
-pub const UNAVAILABLE_REASON: &str =
-    "Progress sync is unavailable pending redirect compatibility and Reader verification.";
+pub const UNAVAILABLE_REASON: &str = "Progress sync worker is unavailable. Restart Verso to retry.";
 
 /// Why a job runs. [`Reach`] decides from it whether a request may go out
 /// and whether it may hold Wi-Fi on for it.
@@ -116,25 +114,47 @@ pub struct Book {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
+    InspectRetained,
     /// Asks for the open book's record (checking Automatic only; otherwise,
     /// or when that fails, a remembered refusal answers); a wake's
     /// also sends what is pending while sending is Automatic. `generation`
     /// comes back with the reply. `battery`: the last reading, for
     /// whether Wi-Fi may be turned on.
-    Pull { book: Book, generation: u64, trigger: Trigger, battery: Option<Battery> },
+    Pull {
+        book: Book,
+        generation: u64,
+        trigger: Trigger,
+        battery: Option<Battery>,
+    },
     /// Queues a position read here and, while sending is Automatic, sends
     /// what is pending.
-    Push { book: Book, local: Local, trigger: Trigger, battery: Option<Battery> },
+    Push {
+        book: Book,
+        local: Local,
+        trigger: Trigger,
+        battery: Option<Battery>,
+    },
     /// Sends what is pending (sending Automatic only). `battery` as for
     /// [`Job::Pull`].
-    Flush { trigger: Trigger, battery: Option<Battery> },
+    Flush {
+        trigger: Trigger,
+        battery: Option<Battery>,
+    },
     /// Queues `page`, the open book's page on screen, sends what is pending, then asks for the
     /// open book's record, in Manual too. `id` comes back with the answer.
-    SyncNow { id: u64, open: Option<(Book, u64)>, page: Option<Local> },
+    SyncNow {
+        id: u64,
+        open: Option<(Book, u64)>,
+        page: Option<Local>,
+    },
     /// *Test connection*: checks the address and login (Manual too).
-    Check { id: u64 },
+    Check {
+        id: u64,
+    },
     /// Explicit historical-upload decision, bound at admission to the profile.
-    History { id: u64 },
+    History {
+        id: u64,
+    },
 }
 
 /// What Settings or the Top Drawer asks for; [`Service::ask`] sends it.
@@ -231,6 +251,22 @@ pub(crate) struct Hooks {
     pub opened_books: Box<dyn Fn() -> Option<Vec<OpenedBook>> + Send>,
 }
 
+#[derive(Clone)]
+pub struct RedirectChallenge {
+    pub origin: String,
+    pub config: Config,
+    pub authorization: crate::store::credentials::Authorization,
+    pub revision: u64,
+}
+impl RedirectChallenge {
+    pub fn current(&self, store: &crate::store::Store) -> bool {
+        let (config, _, revision) = store.sync_authorized_snapshot();
+        self.authorization.current()
+            && revision == self.revision
+            && config.account_fingerprint() == self.config.account_fingerprint()
+    }
+}
+
 struct Dispatch {
     wifi_generation: Option<u64>,
     job: Job,
@@ -245,6 +281,15 @@ enum Message {
     Ping(mpsc::Sender<()>),
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct QueueSummary {
+    pub pending: usize,
+    pub account: String,
+    pub retained_accounts: usize,
+    pub legacy_records: usize,
+    pub history_consent: bool,
+    pub durable: bool,
+}
 #[derive(Default)]
 struct Shared {
     replies: VecDeque<ScopedReply>,
@@ -253,9 +298,14 @@ struct Shared {
     next_id: u64,
     waker: Option<Waker>,
     status: Status,
+    challenge: Option<RedirectChallenge>,
+    counts: QueueSummary,
+    legacy: Vec<(String, Local)>,
+    recovery: VecDeque<(String, Local)>,
     /// The book the reader has open, and its open generation, for *Sync
     /// now* from Settings or the Top Drawer.
     open: Option<(Book, u64)>,
+    open_scope: Option<(Config, Option<crate::store::credentials::Authorization>)>,
     /// The open's page on screen, with that open's generation, for *Sync
     /// now*.
     page: Option<(u64, Local)>,
@@ -285,13 +335,7 @@ impl Service {
         let hooks = Hooks {
             credentials: Some(store.clone()),
             wifi: Some(wifi.clone()),
-            config: Arc::new(move || {
-                let mut config = store.sync_profile().0;
-                // Preserve persisted values; the legacy worker must never dispatch
-                // production requests or backfill historical positions in this batch.
-                config.on = false;
-                config
-            }),
+            config: Arc::new(move || store.sync_authorized_snapshot().0),
             server: Box::new(|config, device_id, total| {
                 Box::new(match total {
                     Some(total) => super::kosync::Kosync::bounded(config, device_id, total),
@@ -307,9 +351,7 @@ impl Service {
             }),
             opened_books: Box::new(move || opened_books(&library)),
         };
-        let mut service = Self::with(path, hooks);
-        service.available = false;
-        Arc::new(service)
+        Arc::new(Self::with(path, hooks))
     }
 
     pub(crate) fn with(path: PathBuf, hooks: Hooks) -> Self {
@@ -330,6 +372,8 @@ impl Service {
                 wifi_generation: None,
                 lease: None,
                 uncertain: false,
+                storage_failed: false,
+                manual: false,
                 active_account: None,
                 dispatched: Config::default(),
                 server: None,
@@ -359,15 +403,87 @@ impl Service {
         self.available
     }
 
+    pub fn queue_summary(&self) -> QueueSummary {
+        lock(&self.shared).counts.clone()
+    }
+    pub fn cancel(&self) {
+        if let Some(store) = &self.credentials {
+            store.cancel_sync_requests();
+        }
+        self.cancel_redirect();
+    }
+    fn snapshot(&self) -> (Config, Option<crate::store::credentials::Authorization>) {
+        match &self.credentials {
+            Some(store) => {
+                let (config, auth, _) = store.sync_authorized_snapshot();
+                (config, Some(auth))
+            }
+            None => ((self.config)(), None),
+        }
+    }
+    /// Copies never remove or reassign the worker's retained records.
+    pub fn request_legacy_recovery(&self, id: &str) -> usize {
+        if (self.config)().on {
+            return 0;
+        }
+        let mut shared = lock(&self.shared);
+        let records: Vec<_> = shared.legacy.iter().filter(|(book, _)| book == id).cloned().collect();
+        let count = records.len();
+        shared.recovery.extend(records);
+        count
+    }
+    pub fn take_legacy_recovery(&self, id: &str) -> Option<Local> {
+        let mut shared = lock(&self.shared);
+        let index = shared.recovery.iter().position(|(book, _)| book == id)?;
+        shared.recovery.remove(index).map(|(_, local)| local)
+    }
+    pub fn redirect_challenge(&self) -> Option<RedirectChallenge> {
+        let challenge = lock(&self.shared).challenge.clone()?;
+        self.credentials.as_ref().filter(|store| challenge.current(store)).map(|_| challenge)
+    }
+    pub fn cancel_redirect(&self) {
+        lock(&self.shared).challenge = None;
+    }
+
     /// Sends `job`; false when capability-gated or the thread isn't running.
     pub fn send(&self, job: Job) -> bool {
+        let (config, authorization) = self.snapshot();
         self.available
             && lock(&self.jobs).as_ref().is_some_and(|tx| {
                 tx.send(Message::Job(Box::new(Dispatch {
                     job,
                     wifi_generation: self.wifi.as_ref().map(|wifi| wifi.generation()),
-                    config: (self.config)(),
-                    authorization: self.credentials.as_ref().map(|s| s.credential_authorization()),
+                    config,
+                    authorization,
+                })))
+                .is_ok()
+            })
+    }
+
+    /// Reader positions retain the account/credential authorization of the
+    /// presented event; a profile edit cannot recapture them as new-account work.
+    pub fn send_for_reader(
+        &self,
+        job: Job,
+        expected: &Config,
+        authorization: Option<&crate::store::credentials::Authorization>,
+    ) -> bool {
+        let (config, current) = self.snapshot();
+        if config.login() != expected.login()
+            || config.on != expected.on
+            || config.redirect_origins != expected.redirect_origins
+            || authorization.zip(current.as_ref()).is_some_and(|(a, b)| a != b || !a.current())
+            || self.credentials.is_some() && authorization.is_none()
+        {
+            return false;
+        }
+        self.available
+            && lock(&self.jobs).as_ref().is_some_and(|tx| {
+                tx.send(Message::Job(Box::new(Dispatch {
+                    job,
+                    config,
+                    authorization: current,
+                    wifi_generation: self.wifi.as_ref().map(|w| w.generation()),
                 })))
                 .is_ok()
             })
@@ -379,17 +495,30 @@ impl Service {
     }
 
     /// The pull replies, oldest first; answers stay for [`Self::answer`].
+    #[cfg(test)]
     pub fn take_pulls(&self) -> Vec<Reply> {
+        self.take_reader_pulls().into_iter().map(|(reply, _, _)| reply).collect()
+    }
+    /// Keep the admitted tokens through Reader consumption; never recapture a
+    /// fresh account/radio generation after dropping the completion envelope.
+    pub(crate) fn take_reader_pulls(
+        &self,
+    ) -> Vec<(Reply, Option<crate::store::credentials::Authorization>, Option<u64>)> {
         let mut shared = lock(&self.shared);
-        let (taken, rest) =
+        let (taken, rest): (Vec<_>, Vec<_>) =
             std::mem::take(&mut shared.replies).into_iter().partition(|r| matches!(r.reply, Reply::Pulled { .. }));
-        shared.replies = rest;
-        taken.into_iter().filter(|r| r.current(&(self.config)())).map(|r| r.reply).collect()
+        shared.replies = rest.into();
+        taken
+            .into_iter()
+            .filter(|r| r.current(&(self.config)()))
+            .map(|r| (r.reply, r.authorization, r.wifi.map(|(_, generation)| generation)))
+            .collect()
     }
 
     /// Sends *Sync now* (with the reader's open book and its unsent page) or *Test connection*
     /// for `asker`; returns the id its answer comes back with.
     pub fn ask(&self, asker: Asker, ask: Ask) -> u64 {
+        let (config, authorization) = self.snapshot();
         let (id, open, page) = {
             let mut shared = lock(&self.shared);
             if let Some(&(id, _, _)) = shared.asked.iter().find(|(_, _, pending)| *pending == ask) {
@@ -401,18 +530,36 @@ impl Service {
             shared.next_id += 1;
             let id = shared.next_id;
             shared.asked.push((id, asker, ask));
-            let open = shared.open.clone();
+            // This explicit new action authorizes the currently presented page
+            // for the same saved profile. Earlier dispatch/reply tokens stay old.
+            let open = shared.open.clone().filter(|_| {
+                shared.open_scope.as_ref().is_some_and(|(saved, _)| {
+                    saved.login() == config.login()
+                        && saved.on == config.on
+                        && saved.redirect_origins == config.redirect_origins
+                })
+            });
             let page = match ask {
                 Ask::SyncNow => shared.page.clone().filter(|(g, _)| open.as_ref().is_some_and(|(_, o)| o == g)),
                 Ask::Check | Ask::History => None,
             };
             (id, open, page.map(|(_, local)| local))
         };
-        let sent = match ask {
-            Ask::SyncNow => self.send(Job::SyncNow { id, open, page }),
-            Ask::Check => self.send(Job::Check { id }),
-            Ask::History => self.send(Job::History { id }),
+        let job = match ask {
+            Ask::SyncNow => Job::SyncNow { id, open, page },
+            Ask::Check => Job::Check { id },
+            Ask::History => Job::History { id },
         };
+        let sent = self.available
+            && lock(&self.jobs).as_ref().is_some_and(|tx| {
+                tx.send(Message::Job(Box::new(Dispatch {
+                    job,
+                    config: config.clone(),
+                    authorization: authorization.clone(),
+                    wifi_generation: self.wifi.as_ref().map(|w| w.generation()),
+                })))
+                .is_ok()
+            });
         if !sent {
             let error = SyncError::Network(
                 if self.available { "progress sync didn't start" } else { UNAVAILABLE_REASON }.into(),
@@ -422,8 +569,8 @@ impl Service {
                 ScopedReply {
                     wifi: self.wifi.as_ref().map(|wifi| (wifi.clone(), wifi.generation())),
                     reply: Reply::Answered { id, result: Err(error) },
-                    config: (self.config)(),
-                    authorization: self.credentials.as_ref().map(|s| s.credential_authorization()),
+                    config,
+                    authorization,
                 },
             );
         }
@@ -499,21 +646,48 @@ impl Service {
     }
 
     /// The reader opened a book that syncs, or learned its `sync_seen`.
+    #[cfg(test)]
     pub fn set_open(&self, book: Book, generation: u64) {
-        lock(&self.shared).open = Some((book, generation));
+        let (config, authorization) = self.snapshot();
+        self.set_open_for_reader(book, generation, &config, authorization.as_ref());
+    }
+    pub fn set_open_for_reader(
+        &self,
+        book: Book,
+        generation: u64,
+        expected: &Config,
+        authorization: Option<&crate::store::credentials::Authorization>,
+    ) {
+        let (config, current) = self.snapshot();
+        if config.login() != expected.login()
+            || config.on != expected.on
+            || self.credentials.is_some() && authorization != current.as_ref()
+            || authorization.is_some_and(|a| !a.current())
+        {
+            return;
+        }
+        let mut shared = lock(&self.shared);
+        shared.open = Some((book, generation));
+        shared.open_scope = Some((config, current));
     }
 
     /// The reader closed the open with `generation`.
     pub fn closed(&self, generation: u64) {
         let mut shared = lock(&self.shared);
-        shared.open.take_if(|(_, open)| *open == generation);
+        if shared.open.as_ref().is_some_and(|(_, open)| *open == generation) {
+            shared.open = None;
+            shared.open_scope = None;
+        }
         shared.page.take_if(|(open, _)| *open == generation);
     }
 
     /// The open with `generation` shows `page`, for *Sync now*. Only pages
     /// that reached the screen.
     pub fn set_page(&self, generation: u64, page: Local) {
-        lock(&self.shared).page = Some((generation, page));
+        let mut shared = lock(&self.shared);
+        if shared.open.as_ref().is_some_and(|(_, g)| *g == generation) {
+            shared.page = Some((generation, page));
+        }
     }
 
     /// The book the reader has open, for [`Job::SyncNow`].
@@ -623,6 +797,7 @@ fn load_state(path: &Path) -> Option<State> {
 fn loggable(e: &SyncError) -> String {
     match e {
         SyncError::Network(_) => "couldn't reach the server".into(),
+        SyncError::RedirectTrustRequired(_) => "redirect destination requires trust".into(),
         other => other.to_string(),
     }
 }
@@ -700,6 +875,8 @@ struct Worker {
     wifi_generation: Option<u64>,
     lease: Option<Hold>,
     uncertain: bool,
+    storage_failed: bool,
+    manual: bool,
     active_account: Option<String>,
     state: State,
     /// `state` came from `sync-state.json`. Until it does (the file
@@ -750,6 +927,34 @@ impl Worker {
                     self.authorization = dispatch.authorization;
                     self.job(dispatch.job);
                     self.lease = None;
+                    let mut legacy = Vec::new();
+                    if self.state.account.is_empty() {
+                        legacy.extend(self.state.pending.iter().map(|(id, p)| (id.clone(), p.clone())));
+                    }
+                    for (account, records) in &self.state.retained {
+                        if account.starts_with("legacy:") {
+                            legacy.extend(records.pending.iter().map(|(id, p)| (id.clone(), p.clone())));
+                        }
+                    }
+                    let legacy_records = legacy.len();
+                    lock(&self.shared).legacy = legacy;
+                    lock(&self.shared).counts = QueueSummary {
+                        pending: self.state.pending.len(),
+                        account: self.state.account.clone(),
+                        retained_accounts: self
+                            .state
+                            .retained
+                            .iter()
+                            .filter(|(k, _)| !k.starts_with("legacy:"))
+                            .map(|(_, s)| s.pending.len())
+                            .sum(),
+                        legacy_records,
+                        history_consent: self.state.history_consent,
+                        durable: self.loaded && !self.uncertain && !self.storage_failed,
+                    };
+                    if let Some(waker) = lock(&self.shared).waker.clone() {
+                        waker.wake();
+                    }
                 }
                 #[cfg(test)]
                 Message::Ping(done) => {
@@ -760,8 +965,32 @@ impl Worker {
     }
 
     fn job(&mut self, job: Job) {
+        if matches!(job, Job::InspectRetained) {
+            self.loaded();
+            return;
+        }
+        self.manual = matches!(job, Job::SyncNow { .. });
         let config = self.dispatched.clone();
         if !self.profile_current(&config) {
+            // Cancellation fences transmission, not the ownership of an event
+            // already admitted by Reader. Sleep/radio/profile changes may race
+            // this FIFO: checkpoint the presented position under its ORIGINAL
+            // account, never through a newly captured login, without a socket.
+            let presented = match &job {
+                Job::Push { book, local, .. } => Some((book, local)),
+                Job::SyncNow { open: Some((book, _)), page: Some(local), .. } => Some((book, local)),
+                _ => None,
+            };
+            if let Some((book, local)) = presented
+                && config.on
+                && config.has_login()
+                && self.loaded()
+            {
+                self.activate(&config);
+                if self.queue(&config, book, local.clone()) {
+                    log::debug!("sync: cancelled request retained its presented position");
+                }
+            }
             if let Job::SyncNow { id, .. } | Job::Check { id } | Job::History { id } = job {
                 self.reply(Reply::Answered {
                     id,
@@ -910,19 +1139,26 @@ impl Worker {
                 }
                 let result = match self.reach(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
-                    Ok(_hold) => self.backfill(&config).and_then(|()| {
-                        if self.state.pending.is_empty() && open.is_none() {
+                    Ok(_hold) => {
+                        let history = self.backfill(&config);
+                        if history.is_err()
+                            && (history != Err(SyncError::ConsentRequired)
+                                || self.state.reading_pending.is_empty() && open.is_none())
+                        {
+                            history
+                        } else if self.state.pending.is_empty() && open.is_none() {
                             let result = self.check_profile(&config).and_then(|()| self.server(&config).check());
                             self.outcome(&config, result.clone());
-                            return result;
+                            result
+                        } else {
+                            let sent = self.flush(&config, open.as_ref().map(|(book, _)| book));
+                            let checked = match &open {
+                                Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
+                                None => Ok(()),
+                            };
+                            sent.and(checked).and(history)
                         }
-                        let sent = self.flush(&config, open.as_ref().map(|(book, _)| book));
-                        let checked = match &open {
-                            Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
-                            None => Ok(()),
-                        };
-                        sent.and(checked)
-                    }),
+                    }
                 };
                 let result = if self.profile_current(&config) {
                     self.record_result(&result);
@@ -948,7 +1184,7 @@ impl Worker {
                 }
                 self.reply(Reply::Answered { id, result });
             }
-            Job::Check { .. } => unreachable!("handled before state activation"),
+            Job::Check { .. } | Job::InspectRetained => unreachable!("handled before state activation"),
         }
     }
 
@@ -1010,6 +1246,7 @@ impl Worker {
             && self.lease.as_ref().is_none_or(|lease| !lease.cancelled())
             && current.on == config.on
             && current.login() == config.login()
+            && current.redirect_origins == config.redirect_origins
             && self.authorization.as_ref().is_none_or(|a| a.current())
     }
     fn check_profile(&self, config: &Config) -> Result<(), SyncError> {
@@ -1036,6 +1273,7 @@ impl Worker {
                 let current = settings();
                 current.on == captured.on
                     && current.login() == captured.login()
+                    && current.redirect_origins == captured.redirect_origins
                     && authorization.as_ref().is_none_or(|a| a.current())
                     && wifi.as_ref().zip(generation).is_none_or(|(wifi, generation)| wifi.generation() == generation)
             }));
@@ -1099,12 +1337,20 @@ impl Worker {
         if self.state.backfilled {
             return Ok(());
         }
-        if !self.state.history_consent {
-            return Err(SyncError::ConsentRequired);
-        }
         let Some(books) = (self.hooks.opened_books)() else {
             return Ok(());
         };
+        if books.is_empty() {
+            self.state.backfilled = true;
+            return self.save();
+        }
+        if !self.state.history_consent
+            && books
+                .iter()
+                .any(|book| !self.state.pending.contains_key(&book.id) && !self.state.pushed.contains_key(&book.id))
+        {
+            return Err(SyncError::ConsentRequired);
+        }
         let mut queued = 0usize;
         for book in books {
             if self.state.pending.contains_key(&book.id) || self.state.pushed.contains_key(&book.id) {
@@ -1130,8 +1376,12 @@ impl Worker {
         let Some((key, _)) = self.ensure_key(config, &book.id, &book.path) else {
             return false;
         };
+        if self.state.pending.get(&book.id).is_some_and(|prior| prior.position != local.position) {
+            self.state.refused.remove(&book.id);
+        }
         self.state.pending_keys.insert(book.id.clone(), key);
         self.state.pending.insert(book.id.clone(), local);
+        self.state.reading_pending.insert(book.id.clone());
         self.save().is_ok()
     }
 
@@ -1141,7 +1391,14 @@ impl Worker {
     /// keeping the rest pending.
     fn flush(&mut self, config: &Config, open: Option<&Book>) -> Result<(), SyncError> {
         let open_id = open.map(|b| b.id.as_str());
-        let mut ids: Vec<String> = self.state.pending.keys().cloned().collect();
+        let mut ids: Vec<String> = self
+            .state
+            .pending
+            .keys()
+            .filter(|id| self.state.history_consent || self.state.reading_pending.contains(*id))
+            .filter(|id| self.manual || !self.state.refused.contains_key(*id))
+            .cloned()
+            .collect();
         ids.sort_by(|a, b| {
             let a_open = open_id == Some(a.as_str());
             let b_open = open_id == Some(b.as_str());
@@ -1158,6 +1415,7 @@ impl Worker {
         let mut succeeded = 0usize;
         let mut protected = false;
         let mut last_rejected: Option<SyncError> = None;
+        let mut rejected = 0;
         for id in ids {
             let Some(key) = self.state.pending_keys.get(&id).cloned() else {
                 return Err(SyncError::Storage);
@@ -1183,6 +1441,7 @@ impl Worker {
                 }
                 Ok(SendOutcome::Rejected(e)) => {
                     last_rejected = Some(e);
+                    rejected += 1;
                     unsaved += 1;
                     if unsaved >= SAVE_BATCH {
                         self.save()?;
@@ -1201,22 +1460,22 @@ impl Worker {
         if unsaved > 0 {
             self.save()?;
         }
-        if protected {
+        if !self.state.history_consent && self.state.pending.keys().any(|id| !self.state.reading_pending.contains(id)) {
+            self.outcome(config, Err(SyncError::ConsentRequired));
+            return Err(SyncError::ConsentRequired);
+        }
+        if protected || self.state.pending.keys().any(|id| self.state.refused.contains_key(id)) {
+            self.outcome(config, Err(SyncError::ServerNewer));
             return Err(SyncError::ServerNewer);
         }
-        if succeeded == 0
-            && let Some(err) = last_rejected
-        {
-            if config.preset == Preset::BookOrbit {
-                self.outcome(config, Ok(()));
-                return Ok(());
-            }
-            lock(&self.shared).status = Status {
-                last: Some((unix_now(), Err(err.clone()))),
-                last_login: Some(config.login()),
-                stopped: self.stopped.clone(),
+        if rejected > 0 {
+            let error = if succeeded == 0 && config.preset != Preset::BookOrbit {
+                last_rejected.expect("rejected result")
+            } else {
+                SyncError::Partial { uploaded: succeeded, rejected }
             };
-            return Err(err);
+            self.outcome(config, Err(error.clone()));
+            return Err(error);
         }
         Ok(())
     }
@@ -1236,7 +1495,13 @@ impl Worker {
         let remote = self.server(config).pull(key)?;
         self.check_profile(config)?;
         let outcome = match remote {
-            Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
+            Some(remote)
+                if !may_push(Some(&remote), &device_id, seen, pushed)
+                    && !self.state.acknowledged.get(id).is_some_and(|ack| super::same_record(&remote, ack))
+                    && !(remote.position.as_ref() == Some(&local.position)
+                        || remote.position.is_none()
+                            && remote.percent == Some(f64::from(local.progress) / 10_000.0)) =>
+            {
                 log::info!("sync: book {id} was read further on another device; not sending");
                 self.state.refuse(id, remote, &config.account_fingerprint());
                 SendOutcome::Protected
@@ -1249,6 +1514,18 @@ impl Worker {
                         self.check_profile(config)?;
                         log::info!("sync: sent book {id}");
                         self.state.pushed.insert(id.to_owned(), timestamp);
+                        self.state.acknowledged.insert(
+                            id.to_owned(),
+                            Remote {
+                                cached: false,
+                                time: super::RemoteTime::Unknown,
+                                position: Some(local.position.clone()),
+                                percent: Some(f64::from(local.progress) / 10_000.0),
+                                device: "Verso".into(),
+                                device_id: device_id.clone(),
+                                timestamp,
+                            },
+                        );
                         self.state.refused.remove(id);
                         SendOutcome::Done
                     }
@@ -1261,8 +1538,11 @@ impl Worker {
                 }
             }
         };
-        self.state.pending.remove(id);
-        self.state.pending_keys.remove(id);
+        if !matches!(outcome, SendOutcome::Protected) {
+            self.state.pending.remove(id);
+            self.state.reading_pending.remove(id);
+            self.state.pending_keys.remove(id);
+        }
         Ok(outcome)
     }
 
@@ -1275,6 +1555,8 @@ impl Worker {
         self.check_profile(config)?;
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
+        let remote = remote
+            .filter(|remote| !self.state.acknowledged.get(&book.id).is_some_and(|ack| super::same_record(remote, ack)));
         // The server is authoritative: what it has now, even nothing,
         // supersedes the record it had when it stopped our send.
         if self.state.refused.get(&book.id).is_some_and(|old| remote.as_ref() != Some(old)) {
@@ -1323,6 +1605,9 @@ impl Worker {
 
     /// Notes how a request ended: back-off, the 401 stop, and Settings' status.
     fn outcome(&mut self, config: &Config, result: Result<(), SyncError>) {
+        if let Err(error) = &result {
+            self.challenge(error);
+        }
         if !self.profile_current(config) {
             return;
         }
@@ -1331,6 +1616,15 @@ impl Worker {
             Ok(()) => {
                 self.backoff.succeed();
                 self.stopped = None;
+            }
+            Err(
+                SyncError::RedirectTrustRequired(_)
+                | SyncError::ServerNewer
+                | SyncError::ConsentRequired
+                | SyncError::Partial { .. }
+                | SyncError::Status(404 | 422),
+            ) => {
+                self.backoff.succeed();
             }
             Err(SyncError::Unauthorized) => {
                 log::warn!("sync: wrong username or password; automatic sync stops until the login changes");
@@ -1374,7 +1668,21 @@ impl Worker {
         self.state.last_result = Some((unix_now(), safe));
     }
 
+    fn challenge(&self, error: &SyncError) {
+        let SyncError::RedirectTrustRequired(origin) = error else { return };
+        let Some(store) = &self.hooks.credentials else { return };
+        let (config, authorization, revision) = store.sync_authorized_snapshot();
+        if !self.profile_current(&self.dispatched) || config.login() != self.dispatched.login() {
+            return;
+        }
+        lock(&self.shared).challenge =
+            Some(RedirectChallenge { origin: origin.clone(), config, authorization, revision });
+    }
+
     fn reply(&self, reply: Reply) {
+        if let Reply::Answered { result: Err(error), .. } = &reply {
+            self.challenge(error);
+        }
         answer(
             &self.shared,
             ScopedReply {
@@ -1425,8 +1733,12 @@ impl Worker {
             return Err(SyncError::Storage);
         }
         match self.state.save(&self.path) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.storage_failed = false;
+                Ok(())
+            }
             Err(e) => {
+                self.storage_failed = true;
                 if e.is::<crate::store::IndeterminateWrite>() {
                     self.uncertain = true;
                 }
