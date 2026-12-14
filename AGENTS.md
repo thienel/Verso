@@ -9,6 +9,13 @@ provider/removal remain authenticated and revision checked. Production Sync stay
 gated; no history or pending records are sent/reassigned/discarded by Save.
 Exactly **166 canonical IDs** remain. **B is not owner-accepted; C is not begun.**
 
+Final application **`b4f9cd93`**: workspace **1,943/0/6**, strict Clippy/fmt,
+desktop/Kindle build + read-only ELF guard, **18 security runtime / 7 web** cases
+and **166 unique IDs** pass. **49 connectivity** scenarios are reused at `075648b6`
+(the final change only shortens failure text). Independent review and final receipt/hash seal pass with no remaining
+material in-scope finding; nine inherited ARM warnings and all I5/I6 gates remain.
+Earlier position-waker/Finished timing failures remain explicitly unresolved.
+
 [Actual inventory, guarantees, limitations, verification and independent review](<../Verso Reader Redesign/specs/native-implementation-plan.md#i49b--credentials--provider-security>).
 All I5/I6 investigations/gates remain, including the position-waker recurrence,
 Finished worker timeout/latest recurrence, grayscale, Library rebuild, post-rename
