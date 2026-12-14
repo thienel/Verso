@@ -45,7 +45,7 @@ size cap during a running session. R01 report creation no longer removes histori
 crash reports; older files can therefore accumulate. The rollback record describes
 the last rollback, not every update. Missing/overwritten evidence cannot be
 reconstructed by this procedure. `/tmp/verso-redesign/mdns.log` is runtime storage,
-not a USB-visible file; a standard problem report captures its last 40 lines when
+not a USB-visible file; a standard problem report projects safe events from its last 40 lines when
 available. Reboot can lose it. USB review does not recover arbitrary `/tmp`, RAM or
 past versions. No new SSH provisioning or access is required or claimed.
 
