@@ -1018,6 +1018,11 @@ impl Reader {
         } else {
             format!("{} · {}", numbering.reference_label(card.page), remote_percent)
         };
+        if let Source::Server(remote, _) = &card.source
+            && self.sync_authorized()
+        {
+            self.store.sync().set_remote_reference(self.bars.opened, remote, card.title.clone());
+        }
     }
 }
 

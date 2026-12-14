@@ -192,6 +192,19 @@ impl Reader {
             self.sync.handed = Some(page.position.clone());
             self.store.sync().set_page(self.bars.opened, local(page));
         }
+        self.store.sync().set_local_reference(
+            self.bars.opened,
+            page.position.clone(),
+            format!(
+                "{} · {}%",
+                self.page_numbering().reference_label(page.number),
+                crate::reader::bars::book_percent(
+                    page.number,
+                    self.bars.hidden.last_main_page(self.pages),
+                    self.bars.main_progress(page.progress, None)
+                )
+            ),
+        );
         let config = &self.settings.progress_sync;
         if config.send_every == 0 {
             return;

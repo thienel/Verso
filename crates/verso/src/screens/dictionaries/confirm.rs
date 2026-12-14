@@ -4,7 +4,7 @@ use super::*;
 use crate::screens::settings::pagination::Pages;
 use crate::ui::{layout::ReferenceViewport, widgets::Sheet};
 
-pub(in crate::screens) struct Confirmation<T> {
+pub(crate) struct Confirmation<T> {
     pub target: T,
     pub cancel: Button,
     pub delete: Button,
@@ -25,6 +25,7 @@ impl<T> Confirmation<T> {
         let width = r.w - t.px(32.);
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         let action = match title {
+            "Sync current position?" => "Send",
             "Reassign languages" => "Reassign",
             "Forget dictionary" => "Forget",
             "Remove dictionary pack" => "Remove",
@@ -58,6 +59,37 @@ impl<T> Confirmation<T> {
         let content_h = (self.text.h - t.px(44.)).max(t.body.line_height().ceil() as i32);
         self.text_pages = text.pages(&self.message, t.body, self.text.w, content_h);
         self.pages.count(self.text, self.text_pages.len(), 0, t);
+    }
+    /// App-wide users apply exactly the incumbent Settings/dictionary theme.
+    pub fn draw_reference(&mut self, original: &mut DrawCx) {
+        let theme = shell::theme(original.theme, self.screen);
+        let mut hints = Vec::new();
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        cx.battery = original.battery;
+        self.draw(&mut cx);
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
+        }
+    }
+    pub fn reference_gesture(
+        &mut self,
+        g: &Gesture,
+        cx: &mut EventCx,
+        mode: crate::store::PaginationSwipe,
+    ) -> Option<bool> {
+        let theme = shell::theme(cx.theme, self.screen);
+        let mut local = EventCx {
+            theme: &theme,
+            screen: cx.screen,
+            now: cx.now,
+            battery: cx.battery,
+            toast: cx.toast,
+            forced: cx.forced,
+            needs_redraw: cx.needs_redraw,
+            swipe: cx.swipe,
+            dark: cx.dark,
+        };
+        self.gesture(g, &mut local, mode)
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.prepare(cx.theme, cx.text);
@@ -130,6 +162,6 @@ impl<T> Confirmation<T> {
     }
     #[cfg(feature = "desktop")]
     pub fn capture(&self) -> serde_json::Value {
-        serde_json::json!({"panel":shell::rect_json(self.sheet.rect()),"pages":self.text_pages.len(),"page":self.pages.collection.displayed,"cancel":shell::rect_json(self.cancel.rect()),"confirm":shell::rect_json(self.delete.rect()),"action":self.delete.label,"pagination":self.pages.capture()})
+        serde_json::json!({"title":self.title,"message":self.message,"panel":shell::rect_json(self.sheet.rect()),"pages":self.text_pages.len(),"page":self.pages.collection.displayed,"cancel":shell::rect_json(self.cancel.rect()),"confirm":shell::rect_json(self.delete.rect()),"action":self.delete.label,"pagination":self.pages.capture()})
     }
 }

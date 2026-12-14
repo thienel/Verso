@@ -1084,6 +1084,15 @@ order. Stay here leaves both positions unchanged. Go there saves the new positio
 only after presenting it. A failed presentation offers Retry and keeps the original
 place. Return is in the Reading Menu and keeps its origin through failed returns.
 
+To send the local position you deliberately kept, leave the book open and choose
+Settings → Reading → Progress sync → Sync now. If the open book conflicts with
+the server, **Sync current position?** compares **This device** and **Server**.
+**Cancel** keeps both positions and pending work. **Send** authorizes only the
+reviewed book, position, account and observed server version. A changed position,
+account or server record requires a fresh Sync now and confirmation. Automatic
+sync never makes this choice for you. A pre-upload recheck cannot prevent every
+concurrent server change because the protocol has no atomic compare-and-swap.
+
 Work retained for an earlier account resumes only with that exact server/account.
 Review retained data reads local queue information without connecting. Legacy data
 with unknown ownership stays unassigned. To recover a position locally, turn Sync

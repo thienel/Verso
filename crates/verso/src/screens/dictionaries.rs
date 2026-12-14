@@ -1,7 +1,7 @@
 //! Shared dictionary management, reachable from Settings and a retained lookup.
 
 mod actions;
-pub(in crate::screens) mod confirm;
+pub(crate) mod confirm;
 use confirm::Confirmation as ConfirmDelete;
 mod editor;
 mod layout;
