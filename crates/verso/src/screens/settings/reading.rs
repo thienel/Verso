@@ -177,8 +177,8 @@ impl Page for PagesPage {
 }
 
 /// Native percentages are used directly; the bookmark marker is schematic.
-/// Setup's separate shared legacy diagram remains untouched.
-fn diagram(cx: &mut DrawCx, rect: Rect, zones: TapZones, bookmark: bool) {
+/// Setup reuses this diagram with optional native tap feedback.
+pub(in crate::screens) fn diagram(cx: &mut DrawCx, rect: Rect, zones: TapZones, bookmark: bool) {
     let t = cx.theme;
     let previous = zones.back(rect, false);
     let next = if previous.x == rect.x { rect.split_left(previous.w).1 } else { rect.split_right(previous.w).1 };

@@ -2,7 +2,7 @@
 //! root X applies explicit tool edits; sleep/close retain their existing save path.
 //! Controls sketch the draft without sending engine previews;
 //! rebuilding the interface restores the draft, child, selection and picker page.
-//! Settings/setup retain their existing editor in `layout`.
+//! Setup embeds the same bar/progress controls with immediate saves and no margins.
 use super::layout::LayoutEvent;
 use crate::store::PaginationSwipe;
 use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
@@ -60,6 +60,7 @@ pub(crate) struct ReaderLayout {
     swipe: PaginationGesture,
     pub pagination_swipe: PaginationSwipe,
     revision: u64,
+    embedded: Option<Rect>,
 }
 
 impl ReaderLayout {
@@ -240,9 +241,64 @@ impl ReaderLayout {
             swipe: PaginationGesture::default(),
             pagination_swipe: PaginationSwipe::Both,
             revision: 0,
+            embedded: None,
         };
         s.sync();
         s
+    }
+    /// Setup shares the Reader controls; its Bar content child retains full-screen ownership.
+    pub fn embedded(
+        t: &Theme,
+        screen: Rect,
+        frame: Rect,
+        layout: &PageLayout,
+        ty: &crate::document::Typography,
+    ) -> Self {
+        let mut s = Self::new(t, screen, layout, ty);
+        s.embed(frame);
+        s
+    }
+    fn embed(&mut self, frame: Rect) {
+        self.embedded = Some(frame);
+        if self.state.child {
+            return;
+        }
+        let t = &self.theme;
+        let wide = self.screen.w > self.screen.h;
+        let (x, y, w) = if wide {
+            (frame.x + frame.w / 2 + t.px(10.), frame.y + t.px(28.), frame.w / 2 - t.px(10.))
+        } else {
+            (frame.x, frame.y + t.px(192.), frame.w)
+        };
+        self.preview = Rect::new(
+            frame.x,
+            frame.y + t.px(28.),
+            if wide { frame.w / 2 - t.px(10.) } else { frame.w },
+            if wide { frame.h - t.px(40.) } else { t.px(140.) },
+        );
+        let r = Rect::new(x, y, w - t.px(50.), t.px(44.));
+        self.navigation.place_with_hit(r, r);
+        self.master = ToggleCell::control("", false, Rect::new(x + w - t.px(42.), y, t.px(42.), t.px(44.)), t);
+        self.progress = ToggleCell::control("Progress line", false, Rect::new(x, y + t.px(46.), w, t.px(28.)), t);
+        for (i, position) in self.positions.iter_mut().enumerate() {
+            let r = Rect::new(x + i as i32 * (w + t.px(8.)) / 2, y + t.px(74.), (w - t.px(8.)) / 2, t.px(36.));
+            position.place_with_hit(r, r);
+        }
+        self.marks = ToggleCell::control("Chapter marks", false, Rect::new(x, y + t.px(110.), w, t.px(32.)), t);
+        self.sync();
+    }
+    pub fn picker_open(&self) -> bool {
+        self.state.child
+    }
+    pub fn reset(&mut self, layout: &PageLayout) {
+        self.layout = layout.clone();
+        self.state.visible = layout.remembered_bars.unwrap_or([layout.top.on, layout.bottom.on]);
+        self.state.line = if layout.progress == ProgressLine::Off {
+            layout.remembered_line.unwrap_or(ProgressLine::Bottom)
+        } else {
+            layout.progress
+        };
+        self.sync();
     }
     fn bar(&self, k: usize) -> &crate::page_layout::Bar {
         if k == 0 { &self.layout.top } else { &self.layout.bottom }
@@ -352,7 +408,7 @@ impl ReaderLayout {
             }
             return None;
         }
-        if self.shell.route(g) == PanelGesture::Dismiss {
+        if (self.embedded.is_none() || self.state.child) && self.shell.route(g) == PanelGesture::Dismiss {
             if self.state.child {
                 self.state.child = false;
                 self.rebuild();
@@ -418,7 +474,7 @@ impl ReaderLayout {
             if let Some(on) = self.marks.on_gesture(g) {
                 self.layout.chapter_marks = on;
             }
-            if !self.state.fixed {
+            if !self.state.fixed && self.embedded.is_none() {
                 if self.reset.on_gesture(g) {
                     self.layout.margins = Margins::default();
                 }
@@ -437,7 +493,11 @@ impl ReaderLayout {
     }
     fn rebuild(&mut self) {
         let revision = self.revision;
+        let embedded = self.embedded;
         *self = Self::restore(&self.theme, self.screen, self.resume());
+        if let Some(frame) = embedded {
+            self.embed(frame);
+        }
         self.revision = revision;
     }
     pub fn draw(&mut self, cx: &mut DrawCx, data: &BarData) {
@@ -446,7 +506,9 @@ impl ReaderLayout {
         let wide = self.screen.w > self.screen.h;
         let mut hints = vec![];
         let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
-        self.shell.draw(&mut c);
+        if self.embedded.is_none() || self.state.child {
+            self.shell.draw(&mut c);
+        }
         let at = |x, y, w, h| v.rect(x, y, w, h);
 
         draw_preview(
@@ -454,9 +516,13 @@ impl ReaderLayout {
             self.preview,
             &self.layout,
             data,
-            if !self.state.child && wide { Some(self.state.margin) } else { None },
+            if self.embedded.is_none() && !self.state.child && wide { Some(self.state.margin) } else { None },
             self.state.rtl,
+            self.embedded.is_some() && !self.state.child,
         );
+        if let Some(frame) = self.embedded.filter(|_| !self.state.child) {
+            label(&mut c, "Make the page feel like yours.", Rect { h: t.px(20.), ..frame }, 13., INK);
+        }
         if self.state.child {
             if wide {
                 c.canvas.fill_rect(at(183., 36., 1., 324.), RULE);
@@ -604,17 +670,19 @@ impl ReaderLayout {
                 b.draw(&mut c);
             }
             self.marks.draw(&mut c);
-            if wide {
+            if wide && self.embedded.is_none() {
                 c.canvas.fill_rect(at(240., 198., 224., 1.), DIVIDER);
             }
-            if wide {
+            if self.embedded.is_some() {
+                // Setup has no margin section or divider.
+            } else if wide {
                 c.canvas.fill_rect(at(223., 36., 1., 262.), RULE);
                 let text = format!("{} margins · {} mm", ["Top", "Bottom", "Side"][self.state.margin], self.value());
                 label(&mut c, &text, at(8., 244., 208., 20.), 12., INK);
             } else {
                 c.canvas.fill_rect(at(0., 228., 360., 1.), DIVIDER);
             }
-            if !self.state.fixed {
+            if !self.state.fixed && self.embedded.is_none() {
                 label(
                     &mut c,
                     "Margins",
@@ -683,7 +751,9 @@ impl ReaderLayout {
                 self.stepper.draw(&mut c);
             }
         }
-        self.shell.draw_border(&mut c);
+        if self.embedded.is_none() || self.state.child {
+            self.shell.draw_border(&mut c);
+        }
         for h in hints {
             cx.hint(h.rect, h.mode);
         }

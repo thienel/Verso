@@ -1,6 +1,6 @@
 //! First-time setup: a few pages over Home on the first launch (Welcome,
 //! Library, Turning pages, Your page, From KOReader, Ready), with Back /
-//! Skip / Next and "2 of 6". Every choice
+//! Skip / Next and continuous bottom-edge progress. Every choice
 //! is saved the moment it is made, through the same settings as Settings;
 //! only Skip and Ready set `Settings::setup_done`, so quitting midway
 //! shows setup again from Welcome with the choices in place. Settings →
@@ -30,17 +30,19 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::library::worker::Worker as LibraryWorker;
 use crate::platform::{DeviceModel, Waker};
-use crate::reader::{BOOKMARK_CORNER_MM, Zone, tap_zone};
+use crate::reader::{Zone, tap_zone};
 use crate::screens::folder_choice::FolderChoice;
 use crate::screens::folders::FolderPicker;
-use crate::screens::koreader_import::{self, Flow};
-use crate::screens::reader::layout::{LayoutView, sample_data, sample_toc};
-use crate::screens::settings::{draw_zones, switch_row};
+use crate::screens::koreader_import::Flow;
+use crate::screens::reader::layout::{sample_data, sample_toc};
+use crate::screens::reader::page_layout::ReaderLayout;
+use crate::screens::settings::{pagination::Pages, setup_diagram};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
 use crate::store::{Settings, Store, TapZones};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK2, Theme};
+use crate::ui::layout::ReferenceViewport;
+use crate::ui::theme::{INK, INK2, PAPER, RULE, Theme, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, Segmented, Toggle, TopBar};
 use verso_update::check::CHECK_EVERY;
@@ -63,10 +65,9 @@ pub fn untested_note(store: &Store, model: &DeviceModel) -> Option<String> {
 }
 
 /// The pages' content area: under the top bar, above Back and Next.
-pub(crate) fn body_rect(t: &Theme, screen: Rect) -> Rect {
-    let content = screen.split_top(t.top_bar).1.inset(t.margin);
-    let top = content.y + t.mm(4.0);
-    Rect::new(content.x, top, content.w, content.bottom() - t.button_h - t.mm(6.0) - top)
+pub(crate) fn body_rect(_t: &Theme, screen: Rect) -> Rect {
+    let v = ReferenceViewport::new(screen);
+    v.rect(16., 62., v.logical_width as f32 - 32., v.logical_height as f32 - 126.)
 }
 
 /// Where setup was before the display turned.
@@ -102,13 +103,6 @@ impl Page {
     }
 }
 
-const GESTURES: [(Icon, &str); 4] = [
-    (Icon::Menu, "Tap the middle of a page for the menu."),
-    (Icon::Sun, "Swipe down from the top for light, Wi-Fi and Settings."),
-    (Icon::BookOpen, "Long-press a word to look it up in the dictionary."),
-    (Icon::BookmarkFilled, "Tap the top-right corner to bookmark a page."),
-];
-
 const KOREADER_INTRO: &str =
     "Bring reading progress, highlights, notes and bookmarks over from KOReader, for every book in your library.";
 
@@ -123,8 +117,10 @@ pub struct SetupScreen {
     skip: Button,
     back: Button,
     next: Button,
-    /// The page count between Back and Next.
-    count: Rect,
+    /// Continuous current-step / stable conditional-total progress.
+    progress: Rect,
+    theme: Theme,
+    completion_failed: bool,
     /// Between the top bar and the buttons.
     body: Rect,
     // Welcome
@@ -146,7 +142,7 @@ pub struct SetupScreen {
     /// The column of the switch rows (Turning pages and Ready).
     switches: Rect,
     // Your page, with sample bar values.
-    layout: LayoutView,
+    layout: ReaderLayout,
     sample_toc: Vec<TocEntry>,
     // From KOReader: the library worker (only with the page), the import
     // once the library was scanned, and the folders it scanned.
@@ -156,9 +152,27 @@ pub struct SetupScreen {
     flow: Option<Flow>,
     flow_folders: Vec<PathBuf>,
     import: Button,
+    import_pages: Pages,
+    import_text: Vec<String>,
+    import_message: String,
     // Ready
     auto_check: Toggle,
     finish: Button,
+}
+
+fn draw_skip(button: &Button, cx: &mut DrawCx) {
+    let t = cx.theme;
+    let style = t.small.size(t.px_f32(12.));
+    button.draw_with_style(cx, style);
+    let width = cx.text.width(&button.label, style).ceil() as i32;
+    let r = button.rect();
+    cx.hline(
+        r.center().y + t.px(8.),
+        r.center().x - width / 2,
+        r.center().x + (width + 1) / 2,
+        t.hairline,
+        if button.enabled { INK } else { INK2 },
+    );
 }
 
 impl SetupScreen {
@@ -179,6 +193,14 @@ impl SetupScreen {
     }
 
     fn build(t: &Theme, screen: Rect, store: Store, waker: Waker, note: Option<String>, koreader: bool) -> Self {
+        let v = ReferenceViewport::new(screen);
+        let mut theme = crate::screens::settings::shell::theme(t, screen);
+        theme.top_bar = theme.px(56.);
+        theme.button_h = theme.px(38.);
+        theme.row2 = theme.px(64.);
+        let t = &theme;
+        let at = |x, y, w, h| v.rect(x, y, w, h);
+        let (width, height) = (v.logical_width as f32, v.logical_height as f32);
         let settings = store.settings();
         let mut pages = vec![Page::Welcome, Page::Library, Page::Turning, Page::Layout, Page::Ready];
         if koreader {
@@ -186,86 +208,49 @@ impl SetupScreen {
         }
         let library = koreader.then(|| store.library_worker(waker.clone()));
         let mut top = TopBar::new("", false);
+        top.border = false;
         top.place(screen, t);
-        let content = screen.split_top(t.top_bar).1.inset(t.margin);
-        let mut skip = Button::new("Skip", ButtonKind::Secondary);
-        let skip_w = t.mm(20.0);
-        let skip_h = t.button_h.min(t.top_bar - t.mm(3.0));
-        skip.place(Rect::new(screen.right() - t.margin - skip_w, (t.top_bar - skip_h) / 2, skip_w, skip_h), t);
-        top.trailing = skip_w + t.mm(2.0);
-
-        let nav = Rect::new(content.x, content.bottom() - t.button_h, content.w, t.button_h);
-        let nav_w = t.mm(34.0).min(content.w / 3);
-        let mut back = Button::new("Back", ButtonKind::Secondary).with_icon(Icon::ChevronLeft);
-        back.place(nav.split_left(nav_w).0, t);
-        let mut next = Button::new("Next", ButtonKind::Primary);
-        next.place(nav.split_right(nav_w).0, t);
-        let mut finish = Button::new("Start reading", ButtonKind::Primary);
-        finish.place(nav.split_right(nav_w).0, t);
-        let count = Rect { x: nav.x + nav_w, w: nav.w - 2 * nav_w, ..nav };
-        let body = body_rect(t, screen);
-        let layout = LayoutView::embedded(t, screen, body, &settings.page_layout, &settings.typography);
-
-        // Welcome: the two buttons at the bottom, centred.
-        let w = content.w.min(t.mm(80.0));
-        let x = content.x + (content.w - w) / 2;
-        let mut skip_setup = Button::new("Skip setup", ButtonKind::Secondary);
-        skip_setup.place(Rect::new(x, nav.y, w, t.button_h), t);
-        let mut start = Button::new("Start", ButtonKind::Primary);
-        start.place(Rect::new(x, nav.y - t.mm(3.0) - t.button_h, w, t.button_h), t);
-
-        // Turning pages: the sketch below the zones in portrait, with the
-        // caption and the corner switch under it; on the left in landscape.
-        let landscape = screen.w > screen.h;
-        let (left, right) = if landscape {
-            let gap = t.mm(10.0);
-            let w = (body.w - gap) / 2;
-            (Rect { w, ..body }, Rect { x: body.right() - w, w, ..body })
-        } else {
-            (body, body)
+        top.trailing = t.px(100.);
+        let button = |label: &str, kind, r: Rect| {
+            let mut b = Button::control(label, kind);
+            b.place_with_hit(r, r.at_least(r.w, t.px(44.)));
+            b
         };
+        let skip = button("Skip setup", ButtonKind::Text, at(width - 112., 6., 100., 44.));
+        let mut back = button("Back", ButtonKind::Text, at(16., height - 57., 84., 44.));
+        back = back.with_leading_icon(Icon::ArrowLeft);
+        let next = button("Next", ButtonKind::Primary, at(width - 116., height - 51., 100., 38.));
+        let finish = button("Start reading", ButtonKind::Primary, at(width - 144., height - 51., 128., 38.));
+        let progress = Rect::new(screen.x, screen.bottom() - t.px(3.), screen.w, t.px(3.));
+        let body = body_rect(t, screen);
+        let layout = ReaderLayout::embedded(t, screen, body, &settings.page_layout, &settings.typography);
+        let skip_setup = button("Skip setup", ButtonKind::Text, at(38., height - 66., width - 76., 44.));
+        let start = button("Start setup", ButtonKind::Primary, at(38., height - 108., width - 76., 38.));
+        let landscape = screen.w > screen.h;
+        let (right_x, right_w) = if landscape { (210., width - 226.) } else { (16., width - 32.) };
         let selected = TapZones::ALL.iter().position(|&z| z == settings.tap_zones).unwrap_or(0);
         let mut zones = Segmented::texts(&["Standard", "Left-handed", "Halves"], selected);
-        // The page title names them: no section label above the zones.
-        zones.place(Rect::new(right.x, right.y, right.w, t.button_h));
-        let (sketch_area, caption, switches_top) = if landscape {
-            let caption = Rect::new(right.x, zones.rect().bottom() + t.mm(4.0), right.w, t.mm(10.0));
-            (left, caption, caption.bottom() + t.mm(4.0))
-        } else {
-            // The switch row: a label line and a note.
-            let switches_top = body.bottom() - t.mm(14.0);
-            let caption = Rect::new(body.x, switches_top - t.mm(12.0), body.w, t.mm(10.0));
-            let top = zones.rect().bottom() + t.mm(5.0);
-            (Rect::new(body.x, top, body.w, caption.y - t.mm(2.0) - top), caption, switches_top)
-        };
-        // Shaped like the screen, as large as fits, centred.
-        let h = sketch_area.h.min(sketch_area.w * screen.h / screen.w.max(1)).max(0);
-        let w = h * screen.w / screen.h.max(1);
-        let sketch = Rect::new(sketch_area.x + (sketch_area.w - w) / 2, sketch_area.y, w, h);
-        let switches = Rect { y: switches_top, h: body.bottom() - switches_top, ..right };
-        let mut corner = Toggle::new(settings.bookmark_corner);
-        corner.place(switches.right(), switches.y + t.mm(4.0), t);
-        let mut auto_check = Toggle::new(settings.check_updates);
-        auto_check.place(body.right(), body.y, t);
-
-        // Library: the intro, the rows with a line of status under them
-        // (and Wi-Fi transfer when there are no books), a pager, and the
-        // add button at the bottom.
-        let intro = Rect::new(body.x, body.y, body.w, t.mm(12.0));
-        let mut add_folder = Button::new("Add another folder…", ButtonKind::Secondary);
-        add_folder.place(Rect::new(body.x, body.bottom() - t.button_h, body.w, t.button_h), t);
-        let pager = Rect::new(body.x, add_folder.rect().y - t.mm(13.0), body.w, t.mm(11.0));
-        let list_top = intro.bottom() + t.mm(2.0);
-        let list_rect = Rect::new(body.x, list_top, body.w, pager.y - list_top);
-        // Wi-Fi transfer goes under the status line while there are no books.
+        zones.place(at(right_x, 70., right_w, 44.));
+        let sketch = if landscape { at(16., 82., 174., 130.5) } else { at(124., 130., 112., 150.) };
+        let caption = if landscape { at(right_x, 128., right_w, 40.) } else { at(16., 294., width - 32., 40.) };
+        let switches = at(right_x, if landscape { 176. } else { 338. }, right_w, 44.);
+        let mut corner = Toggle::control(settings.bookmark_corner);
+        corner.place(switches.right(), switches.center().y, t);
+        let mut auto_check = Toggle::control(settings.check_updates);
+        auto_check.place(body.right(), body.bottom() - t.px(36.), t);
+        let intro = at(16., 62., width - 32., 40.);
+        let mut add_folder = button("Add another folder", ButtonKind::Text, at(16., height - 108., width - 32., 44.));
+        add_folder = add_folder.with_leading_icon(Icon::Plus);
+        let pager = at(16., height - 144., width - 32., 32.);
+        let list_rect = Rect::new(body.x, intro.bottom() + t.px(16.), body.w, pager.y - intro.bottom() - t.px(16.));
         let mut folders = FolderChoice::new(t, store.clone(), waker.clone(), true);
-        folders.place(list_rect, pager, t.mm(2.0) + t.button_h, t);
-        let transfer = Button::new("Wi-Fi transfer", ButtonKind::Primary).with_icon(Icon::Transfer);
-        // From KOReader: at the bottom of the body, or of its left column in
-        // landscape (the text takes the right one).
-        let mut import = Button::new("Import", ButtonKind::Primary);
-        let import_w = if landscape { (body.w - t.mm(6.0)) / 3 } else { body.w };
-        import.place(Rect { w: import_w, ..add_folder.rect() }, t);
+        folders.place(list_rect, pager, 0, t);
+        let transfer = Button::control("Wi-Fi transfer", ButtonKind::Primary).with_icon(Icon::Transfer);
+        let import = button(
+            "Import",
+            ButtonKind::Primary,
+            at(16., height - 108., if landscape { 140. } else { width - 32. }, 38.),
+        );
 
         let mut this = Self {
             store,
@@ -278,7 +263,9 @@ impl SetupScreen {
             skip,
             back,
             next,
-            count,
+            progress,
+            theme,
+            completion_failed: false,
             body,
             start,
             skip_setup,
@@ -300,6 +287,9 @@ impl SetupScreen {
             flow: None,
             flow_folders: Vec::new(),
             import,
+            import_pages: Pages::new(0x7610),
+            import_text: vec![],
+            import_message: String::new(),
             auto_check,
             finish,
         };
@@ -320,6 +310,9 @@ impl SetupScreen {
 
     fn go(&mut self, page: usize) {
         self.page = page.min(self.pages.len() - 1);
+        if self.current() == Page::Library {
+            self.folders.reload(&self.theme);
+        }
         self.top.title = self.current().title().into();
         self.tried = None;
         self.sync_koreader();
@@ -338,51 +331,88 @@ impl SetupScreen {
 
     /// Skip, Skip setup or Start reading: setup is done.
     fn finish(&mut self, cx: &mut EventCx) -> Action {
-        self.folders.save(cx);
-        if !self.store.settings().setup_done {
-            self.save(cx, "settings", |s| s.setup_done = true);
+        if !self.folders.save(cx) {
+            self.completion_failed = true;
+            return Action::None;
         }
+        if !self.save(cx, "setup completion. Retry to finish", |s| s.setup_done = true) {
+            self.completion_failed = true;
+            return Action::None;
+        }
+        self.completion_failed = false;
         Action::Pop
     }
 
-    fn corner_px(&self, t: &Theme) -> Option<i32> {
-        self.corner.on.then(|| t.mm(BOOKMARK_CORNER_MM) * self.sketch.w / self.screen.w.max(1))
+    fn corner_px(&self, _t: &Theme) -> Option<i32> {
+        self.corner.on.then_some(self.sketch.w * 12 / 100)
     }
 
     fn draw_welcome(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let c = self.body;
-        let title = Rect::new(c.x, c.y + c.h / 5, c.w, t.mm(14.0));
-        cx.icon(Icon::BookOpen, Rect { y: title.y - t.mm(8.0), h: t.mm(8.0), ..title }, t.icon, crate::ui::theme::INK);
-        cx.line("Verso", t.title, title, HAlign::Center);
-        let text = "A few choices before you start. Each one can be changed later in Settings.";
-        let w = c.w.min(t.mm(100.0));
-        let x = c.x + (c.w - w) / 2;
-        let h = cx.text.measure(text, t.body, Some(w as f32)).1.ceil() as i32;
-        let line = Rect::new(x, title.bottom() + t.mm(3.0), w, h);
-        cx.paragraph(text, t.body, line, HAlign::Center);
+        let h = if self.screen.w > self.screen.h { 46. } else { 90. };
+        let title = Rect::new(c.x, c.y + (c.h - t.px(h + 94.)) / 2 - t.px(16.), c.w, t.px(h));
+        let style = t
+            .text(TypeRole::ScreenTitle)
+            .size(t.px_f32(38.))
+            .family(crate::gfx::Family::SerifMedium)
+            .weight(crate::gfx::Weight::Medium)
+            .leading(1.15);
+        cx.paragraph(
+            if self.screen.w > self.screen.h { "Welcome to Verso." } else { "Welcome\nto Verso." },
+            style,
+            title,
+            HAlign::Center,
+        );
+        let r = Rect::new(c.x, title.bottom() + t.px(22.), c.w, t.px(46.));
+        cx.paragraph(
+            "A few choices before\nyour next chapter.",
+            t.body.size(t.px_f32(15.)).leading(23. / 15.),
+            r,
+            HAlign::Center,
+        );
+        cx.line(
+            "You can change them later.",
+            t.small.gray(INK2),
+            Rect { y: r.bottom() + t.px(14.), h: t.px(20.), ..r },
+            HAlign::Center,
+        );
         if let Some(note) = &self.note {
-            let style = t.small.gray(INK2);
-            let h = cx.text.measure(note, style, Some(w as f32)).1.ceil() as i32;
-            cx.paragraph(note, style, Rect::new(x, line.bottom() + t.mm(5.0), w, h), HAlign::Center);
+            cx.paragraph(
+                note,
+                t.small.gray(INK2),
+                Rect { y: r.bottom() + t.px(36.), h: t.px(44.), ..r },
+                HAlign::Center,
+            );
         }
         self.start.draw(cx);
-        self.skip_setup.draw(cx);
+        self.skip_setup.label = if self.completion_failed { "Retry" } else { "Skip setup" }.into();
+        draw_skip(&self.skip_setup, cx);
     }
 
     // ---- Library ----
 
     fn draw_library(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let intro = "Verso shows EPUB, PDF, FB2, comic, Markdown and text books in the folders switched on here, and in their subfolders.";
+        let intro = "Choose where Verso looks for books.\nSubfolders are included.";
         cx.paragraph(intro, t.body, self.intro, HAlign::Left);
         self.folders.draw(cx);
+        let v = ReferenceViewport::new(self.screen);
+        let width = v.logical_width as f32;
+        let y = v.logical_height as f32 - 108.;
         if self.folders.no_books() {
-            let status = self.folders.status_rect(t);
-            let w = status.w.min(t.mm(70.0));
-            self.transfer.place(Rect::new(status.x, status.bottom() + t.mm(2.0), w, t.button_h), t);
+            let action = v.rect(width - 152., y, 136., 38.);
+            self.transfer.place_with_hit(action, action.at_least(action.w, t.px(44.)));
             self.transfer.draw(cx);
         }
+        let add = v.rect(
+            16.,
+            y,
+            if self.folders.no_books() { 176. } else { self.add_folder.measured_width(cx.text, t) as f32 / v.scale },
+            44.,
+        );
+        self.add_folder.content_padding(0);
+        self.add_folder.place_with_hit(add, add);
         self.add_folder.enabled = !Store::library_folders_overridden();
         self.add_folder.draw(cx);
     }
@@ -392,7 +422,9 @@ impl SetupScreen {
             return Action::None;
         }
         if self.folders.no_books() && self.transfer.on_gesture(g) {
-            self.folders.save(cx);
+            if !self.folders.save(cx) {
+                return Action::None;
+            }
             return Action::Push(Box::new(TransferScreen::new(
                 cx.theme,
                 self.screen,
@@ -401,7 +433,9 @@ impl SetupScreen {
             )));
         }
         if self.add_folder.on_gesture(g) {
-            self.folders.save(cx);
+            if !self.folders.save(cx) {
+                return Action::None;
+            }
             return Action::Push(Box::new(FolderPicker::new(
                 cx.theme,
                 self.screen,
@@ -414,9 +448,14 @@ impl SetupScreen {
 
     fn draw_turning(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        self.zones.draw(cx);
+        for (i, r) in self.zones.rect().columns(3, 0).into_iter().enumerate() {
+            let mut segment = Button::choice(["Standard", "Left-handed", "Halves"][i], i == self.zones.selected);
+            segment.place_with_hit(r, r);
+            segment.content_padding(0);
+            segment.draw_with_style(cx, t.body.size(t.px_f32(11.)));
+        }
         let zones = TapZones::ALL[self.zones.selected];
-        draw_zones(cx, self.sketch, zones, self.corner_px(t), self.tried);
+        setup_diagram(cx, self.sketch, zones, self.corner.on, self.tried);
         let caption = match self.tried {
             None => "Tap the page above to try it. Swiping left or right also turns pages.",
             Some(Zone::Back) => "Back: the previous page.",
@@ -428,33 +467,51 @@ impl SetupScreen {
         let caption =
             if self.screen.w > self.screen.h { caption.replace("above", "on the left") } else { caption.into() };
         cx.paragraph(&caption, t.small.gray(INK2), self.caption, HAlign::Left);
-        let s = self.switches;
-        let corner = ("Tap the top-right corner to bookmark", "Tap it again to remove the bookmark.");
-        switch_row(cx, &mut self.corner, corner, s.x, s.y, s.w);
+        let r = self.switches;
+        cx.line("Bookmark corner", t.small.gray(INK), Rect { w: r.w - t.px(44.), ..r }, HAlign::Left);
+        self.corner.draw(cx);
+        cx.paragraph(
+            "Tap the top-right corner to add or remove a bookmark.",
+            t.small,
+            Rect { y: r.bottom(), h: t.px(36.), ..r },
+            HAlign::Left,
+        );
     }
 
     fn draw_ready(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let c = self.body;
-        let mut y = c.y;
-        let text_x = c.x + t.icon + t.mm(4.0);
-        let text_w = c.right() - text_x;
-        // Each icon centred on its text's first line.
-        let line_h = cx.text.measure("Tap", t.body, None).1.ceil() as i32;
-        for (icon, text) in GESTURES {
-            let h = (cx.text.measure(text, t.body, Some(text_w as f32)).1.ceil() as i32).max(t.icon);
-            cx.icon(icon, Rect::new(c.x, y, t.icon, line_h), t.icon, crate::ui::theme::INK);
-            cx.paragraph(text, t.body, Rect::new(text_x, y, text_w, h), HAlign::Left);
-            y += h + t.mm(5.0);
-        }
-        y += t.mm(3.0);
-        let every = format!("Every {} hours, only when Wi-Fi is already on.", CHECK_EVERY / 3600);
-        let updates = ("Check for updates automatically", every.as_str());
-        y = switch_row(cx, &mut self.auto_check, updates, c.x, y, c.w);
+        let wide = self.screen.w > self.screen.h;
+        let title = Rect::new(c.x, c.y + t.px(if wide { 8. } else { 48. }), c.w, t.px(44.));
+        cx.line(
+            "A page awaits.",
+            t.text(TypeRole::ScreenTitle)
+                .size(t.px_f32(32.))
+                .family(crate::gfx::Family::SerifMedium)
+                .weight(crate::gfx::Weight::Medium),
+            title,
+            HAlign::Center,
+        );
+        let text = if self.folders.no_books() {
+            "You’re ready to read.\nBooks can be added later\nwith Wi-Fi transfer."
+        } else {
+            "Open a book from Home or Library.\nTap the middle for the menu; swipe down for tools.\nHold a word for the dictionary; tap the corner to bookmark."
+        };
         cx.paragraph(
-            "Run setup again: Settings → Help.",
-            t.small.gray(INK2),
-            Rect::new(c.x, y, c.w, t.mm(6.0)),
+            text,
+            t.body.size(t.px_f32(14.)).leading(1.5),
+            Rect { y: title.bottom() + t.px(16.), h: t.px(if wide { 92. } else { 126. }), ..title },
+            HAlign::Center,
+        );
+        let r = Rect::new(c.x, c.bottom() - t.px(58.), c.w - t.px(46.), t.px(44.));
+        cx.line("Check for updates automatically", t.small, r, HAlign::Left);
+        self.auto_check.place(c.right(), r.center().y, t);
+        self.auto_check.draw(cx);
+        let every = format!("Every {} hours, while Wi-Fi is already on.", CHECK_EVERY / 3600);
+        cx.line(
+            &every,
+            t.small.size(t.px_f32(11.)).gray(INK2),
+            Rect { y: r.bottom(), w: c.w, h: t.px(18.), ..r },
             HAlign::Left,
         );
     }
@@ -511,19 +568,26 @@ impl SetupScreen {
         let t = cx.theme;
         let (intro, text) = self.koreader_areas(cx.text, t);
         cx.paragraph(KOREADER_INTRO, t.body, intro, HAlign::Left);
-        match &self.flow {
-            None => koreader_import::draw_text(cx, "Waiting for the library scan…", "", text),
-            Some(flow) => {
-                let (main, note) = flow.text();
-                koreader_import::draw_text(cx, &main, note, text);
-            }
+        let (main, note) = self.flow.as_ref().map_or(("Waiting for the library scan…".into(), ""), Flow::text);
+        let message = if note.is_empty() { main } else { format!("{main}\n\n{note}") };
+        if self.import_message != message || self.import_text.is_empty() {
+            self.import_message = message;
+            self.import_text = cx.text.pages(&self.import_message, t.body, text.w, (text.h - t.px(44.)).max(t.px(20.)));
+            self.import_pages.count_keep_page(text, self.import_text.len(), 0, t);
         }
+        if let Some(page) = self.import_text.get(self.import_pages.collection.displayed - 1) {
+            cx.paragraph(page, t.body, self.import_pages.list, HAlign::Left);
+        }
+        self.import_pages.draw(self.screen, cx);
         if self.flow.as_ref().is_some_and(Flow::importable) {
             self.import.draw(cx);
         }
     }
 
-    fn koreader_gesture(&mut self, g: &Gesture) {
+    fn koreader_gesture(&mut self, g: &Gesture, cx: &mut EventCx) {
+        if self.import_pages.gesture(g, self.screen, self.store.settings().pagination_swipe, cx) {
+            return;
+        }
         if let Some(flow) = &mut self.flow
             && flow.importable()
             && self.import.on_gesture(g)
@@ -572,7 +636,19 @@ impl Screen for SetupScreen {
 
     /// Takes the folders the walk found and saves the ticked ones when it
     /// ends; follows the library scan and the KOReader import.
-    fn on_background(&mut self, cx: &mut EventCx) {
+    fn on_background(&mut self, outer: &mut EventCx) {
+        let t = self.theme.clone();
+        let cx = &mut EventCx {
+            theme: &t,
+            screen: outer.screen,
+            now: outer.now,
+            battery: outer.battery,
+            dark: outer.dark,
+            toast: outer.toast,
+            forced: outer.forced,
+            needs_redraw: outer.needs_redraw,
+            swipe: outer.swipe,
+        };
         let waiting = self.flow.is_none();
         self.sync_koreader();
         let (moved, _) = self.flow.as_mut().map_or((false, None), Flow::on_background);
@@ -587,7 +663,7 @@ impl Screen for SetupScreen {
 
     /// Back from the folder picker or Wi-Fi transfer: count again.
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.folders.reload(cx.theme);
+        self.folders.reload(&self.theme);
         cx.redraw();
     }
 
@@ -605,20 +681,86 @@ impl Screen for SetupScreen {
 
     /// Not during the KOReader import, which a rebuild would cancel, or
     /// with the slot picker open on Your page.
-    fn can_auto_turn(&self) -> bool {
-        !self.importing() && !self.layout.picker_open()
+    fn can_relayout(&self) -> bool {
+        !self.importing() && !self.layout.picker_open() && !self.completion_failed && !self.folders.unsaved()
     }
 
-    fn draw(&mut self, cx: &mut DrawCx) {
+    fn can_auto_turn(&self) -> bool {
+        self.can_relayout()
+    }
+
+    fn draw(&mut self, outer: &mut DrawCx) {
+        let t = self.theme.clone();
+        let mut hints = vec![];
+        let mut cx = DrawCx::new(outer.canvas, outer.text, outer.icons, &t, &mut hints);
+        self.draw_page(&mut cx);
+        for hint in hints {
+            outer.hint(hint.rect, hint.mode);
+        }
+    }
+
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.current() == Page::Koreader {
+            self.import_pages.key(key);
+            cx.redraw();
+        }
+        if self.current() == Page::Library && self.folders.on_key(key) {
+            cx.redraw();
+        }
+        Action::None
+    }
+
+    fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if self.current() != Page::Koreader {
+            return false;
+        }
+        self.import_pages.text(input, cx);
+        true
+    }
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.import_pages.deadline()
+    }
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.import_pages.tick(cx.now) {
+            cx.redraw();
+        }
+        Action::None
+    }
+
+    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        let t = self.theme.clone();
+        let mut local = EventCx {
+            theme: &t,
+            screen: cx.screen,
+            now: cx.now,
+            battery: cx.battery,
+            dark: cx.dark,
+            toast: cx.toast,
+            forced: cx.forced,
+            needs_redraw: cx.needs_redraw,
+            swipe: cx.swipe,
+        };
+        self.gesture(g, &mut local)
+    }
+}
+
+impl SetupScreen {
+    fn draw_page(&mut self, cx: &mut DrawCx) {
+        cx.fill(self.screen, PAPER);
+        cx.fill(self.progress, RULE);
+        cx.fill(Rect { w: self.progress.w * (self.page + 1) as i32 / self.pages.len() as i32, ..self.progress }, INK);
         let page = self.current();
         if page == Page::Welcome {
             self.draw_welcome(cx);
             return;
         }
         self.sync_nav_enabled();
-        self.top.draw(cx);
         if page != Page::Ready {
-            self.skip.draw(cx);
+            self.top.draw(cx);
+        }
+        if page != Page::Ready {
+            self.skip.label = if self.completion_failed { "Retry" } else { "Skip setup" }.into();
+            draw_skip(&self.skip, cx);
         }
         match page {
             Page::Welcome => {}
@@ -630,9 +772,9 @@ impl Screen for SetupScreen {
             Page::Ready => self.draw_ready(cx),
         }
         self.back.draw(cx);
-        let count = format!("{} of {}", self.page + 1, self.pages.len());
-        cx.line(&count, cx.theme.small.gray(INK2), self.count, HAlign::Center);
+
         if page == Page::Ready {
+            self.finish.label = if self.completion_failed { "Retry" } else { "Start reading" }.into();
             self.finish.draw(cx)
         } else {
             self.next.draw(cx)
@@ -642,14 +784,7 @@ impl Screen for SetupScreen {
         }
     }
 
-    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        if self.current() == Page::Library && self.folders.on_key(key) {
-            cx.redraw();
-        }
-        Action::None
-    }
-
-    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+    fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         let page = self.current();
         if page == Page::Welcome {
@@ -689,6 +824,9 @@ impl Screen for SetupScreen {
             return Action::None;
         }
         if self.next.on_gesture(&g) {
+            if page == Page::Library && !self.folders.save(cx) {
+                return Action::None;
+            }
             self.go(self.page + 1);
             return Action::None;
         }
@@ -696,7 +834,7 @@ impl Screen for SetupScreen {
             Page::Library => return self.library_gesture(&g, cx),
             Page::Turning => self.turning_gesture(&g, cx),
             Page::Layout => self.layout_gesture(&g, cx),
-            Page::Koreader => self.koreader_gesture(&g),
+            Page::Koreader => self.koreader_gesture(&g, cx),
             _ => {}
         }
         Action::None
@@ -706,25 +844,27 @@ impl Screen for SetupScreen {
 /// From KOReader with the fullest preview, for `screens/fit_tests.rs`.
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> Vec<crate::ui::fit::Parts> {
-    use crate::library::discovery::COUNT_CAP;
     use crate::screens::folder_choice;
     use crate::ui::fit::text_h;
     let store = Store::at(std::env::temp_dir().join("verso-setup-fit"));
     let s = SetupScreen::build(t, screen, store, Waker::new(|| {}), None, false);
+    let t = &s.theme;
     let (_, area) = s.koreader_areas(text, t);
-    let (main, note) = koreader_import::fullest_text();
-    let needed = text_h(text, &main, t.body, area.w) + t.mm(3.0) + text_h(text, note, t.small, area.w);
+    let (main, note) = crate::screens::koreader_import::fullest_text();
+    let message = format!("{main}\n\n{note}");
+    let pages = text.pages(&message, t.body, area.w, area.h - t.px(44.));
+    let needed = pages.iter().map(|p| text_h(text, p, t.body, area.w)).max().unwrap_or(0);
     let buttons = [s.import.rect(), s.back.rect(), s.next.rect(), s.skip.rect()];
     // The longest statuses under the Library page's rows, from the top.
     let status = s.folders.status_rect(t);
     let status = Rect { y: status.y - t.mm(3.0), ..status };
-    let loose = folder_choice::loose_text(COUNT_CAP);
+    let loose = format!("1,000 loose books. {}", folder_choice::SETUP_LOOSE);
     vec![
-        crate::ui::fit::Parts::new("Setup: From KOReader", screen, buttons).body(area, needed),
+        crate::ui::fit::Parts::new("Setup: From KOReader", screen, buttons).reference(12., 12., 38.).body(area, needed),
         crate::ui::fit::Parts::new("Setup: no books", screen, [])
-            .body(status, text_h(text, &folder_choice::no_books_text(), t.small, status.w)),
+            .body(status, text_h(text, folder_choice::SETUP_EMPTY, t.small.size(t.px_f32(11.)), status.w)),
         crate::ui::fit::Parts::new("Setup: loose books", screen, [])
-            .body(status, text_h(text, &loose, t.small, status.w)),
+            .body(status, text_h(text, &loose, t.small.size(t.px_f32(11.)), status.w)),
     ]
 }
 
@@ -817,6 +957,102 @@ mod tests {
     }
 
     #[test]
+    fn completion_failure_stays_open_retries_and_restart_keeps_saved_choices() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        store.update_settings(|s| {
+            s.tap_zones = TapZones::Mirrored;
+            s.bookmark_corner = false;
+        })?;
+        let (mut s, t) = setup(&store);
+        s.go(s.pages.len() - 1);
+        let blocked = dir.path().join("settings.json.tmp");
+        std::fs::create_dir(&blocked)?;
+        assert!(matches!(tap(&mut s, &t, |s| s.finish.rect()), Action::None));
+        assert!(due(&store.settings()));
+        assert!(s.completion_failed && !s.can_auto_turn() && !s.can_relayout());
+        assert_eq!(s.finish.label, "Start reading"); // Draw publishes Retry on the next frame.
+        draw(&mut s, &t);
+        assert_eq!(s.finish.label, "Retry");
+        let (restarted, _) = setup(&store);
+        assert_eq!(restarted.current(), Page::Welcome);
+        assert_eq!((restarted.zones.selected, restarted.corner.on), (1, false));
+        std::fs::remove_dir(blocked)?;
+        assert!(matches!(tap(&mut s, &t, |s| s.finish.rect()), Action::Pop));
+        let reopened = Store::at(dir.path().to_path_buf());
+        assert!(!due(&reopened.settings()));
+        assert_eq!(reopened.settings().tap_zones, TapZones::Mirrored);
+        Ok(())
+    }
+
+    #[test]
+    fn supported_fonts_fit_setup_actions_and_turning_guidance_in_both_orientations() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().join("data"));
+        let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf");
+        for serif in [false, true] {
+            let mut text = TextRenderer::new();
+            if serif {
+                assert!(text.set_ui_font(Some(("Literata", &font))));
+            }
+            for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+                let mut s =
+                    SetupScreen::build(&Theme::for_dpi(300), screen, store.clone(), Waker::new(|| {}), None, false);
+                let base = Theme::for_dpi(300);
+                let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
+                let mut icons = crate::gfx::IconRenderer::default();
+                s.go(1);
+                s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
+                let t = &s.theme;
+                let action = &s.add_folder;
+                assert!(
+                    text.width(&action.label, t.text(TypeRole::Label)) + t.px(44.) as f32 <= action.rect().w as f32
+                );
+                let segment = s.zones.rect().columns(3, 0)[0];
+                for label in ["Standard", "Left-handed", "Halves"] {
+                    assert!(text.width(label, t.body.size(t.px_f32(11.))) <= segment.w as f32);
+                }
+                for b in [&s.start, &s.next, &s.finish, &s.skip] {
+                    assert!(text.width(&b.label, t.text(TypeRole::Label)) + t.px(24.) as f32 <= b.rect().w as f32);
+                }
+                let help = "Tap the top-right corner to add or remove a bookmark.";
+                let height = text.measure(help, t.small, Some(s.switches.w as f32)).1.ceil() as i32;
+                assert!(height <= t.px(36.));
+                assert!(s.switches.bottom() + height <= s.back.rect().y);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conditional_steps_and_reference_progress_survive_rotation() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        for koreader in [false, true] {
+            let t = Theme::for_dpi(300);
+            let mut s = SetupScreen::build(&t, SCREEN, store.clone(), Waker::new(|| {}), None, koreader);
+            let total = if koreader { 6 } else { 5 };
+            assert_eq!(s.pages.len(), total);
+            for page in 0..total {
+                s.go(page);
+                let mut state = RelayoutState::default();
+                s.relayout_state(&mut state);
+                let r = SetupScreen::resume(
+                    &t,
+                    Rect::new(0, 0, 1648, 1236),
+                    store.clone(),
+                    Waker::new(|| {}),
+                    &state.setup.unwrap(),
+                );
+                assert_eq!((r.page, r.pages.len()), (page, total));
+                assert_eq!(r.progress.bottom(), 1236);
+                assert_eq!(r.progress.h, r.theme.px(3.));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn run_again_shows_current_values_and_stays_done() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
@@ -841,17 +1077,18 @@ mod tests {
         let (mut s, t) = setup(&store);
         s.go(3);
         assert_eq!(s.current(), Page::Layout);
-        tap(&mut s, &t, |s| s.layout.bar_toggle(0));
-        assert!(store.settings().page_layout.top.on, "saved at once");
-        // The top bar's empty centre slot opens the picker; a tap on Next
-        // while it is open only closes it.
-        tap(&mut s, &t, |s| s.layout.slot(&t, 0, 1));
+        // Master and child use the shared Reader controls, saving each edit.
+        let v = ReferenceViewport::new(SCREEN);
+        let root_master = v.rect(302., 254., 42., 44.);
+        tap(&mut s, &t, |_| root_master);
+        assert!(!store.settings().page_layout.bottom.on);
+        tap(&mut s, &t, |_| root_master);
+        assert!(store.settings().page_layout.bottom.on);
+        tap(&mut s, &t, |_| v.rect(16., 254., 200., 44.));
         assert!(s.layout.picker_open());
-        tap(&mut s, &t, |s| s.next.rect());
-        assert!(!s.layout.picker_open() && s.current() == Page::Layout);
-        tap(&mut s, &t, |s| s.layout.slot(&t, 0, 1));
-        tap(&mut s, &t, |s| s.layout.picker_item(&t, BarItem::Author));
-        assert_eq!(store.settings().page_layout.top.slots[1], Some(BarItem::Author));
+        tap(&mut s, &t, |_| v.rect(16., 217., 328., 28.));
+        assert!(store.settings().page_layout.top.on, "child saves at once");
+        assert_eq!(store.settings().page_layout.top.slots[0], Some(BarItem::BookTitle));
         Ok(())
     }
 
