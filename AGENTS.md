@@ -1,3 +1,15 @@
+## I4.F-B local owner acceptance — 15 December 2026
+
+The owner accepts and freezes I4.F-B at native `06020bb0` / specifications
+`f14255f`, including R01 and the processing geometry correction. This separate
+acceptance supersedes historical B review-pending prose only; existing receipts
+retain their exact evidence scope. I4.F-C is authorized, not owner-accepted;
+the entire I4.F remains unaccepted. Preserve the immutable 292-record audit,
+166 canonical IDs, accepted A/B and I4.9/I4.10.A behavior, all I4.10.B/C/D and I5
+requirements, NETWORK_UPDATES=false, Sync default Off, fork/KOReader isolation,
+nine ARM warnings and PPW5-first physical gates. No push, PR, deployment,
+packaging or release. Stop after C for owner review.
+
 ## B processing geometry — owner review pending
 
 [Focused correction](<../Verso Reader Redesign/specs/feedback-processing-geometry.md>) contains the complete 20px bar visual
