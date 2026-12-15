@@ -39,6 +39,17 @@ impl BarStyle {
 /// Draws every bar that is on, and the progress line. Bars are part of the
 /// page frame, so they cost no extra screen update.
 pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data: &BarData, rtl: bool) -> Option<Rect> {
+    draw_status(cx, layout, geometry, data, rtl, "Not saved")
+}
+
+pub(super) fn draw_status(
+    cx: &mut DrawCx,
+    layout: &PageLayout,
+    geometry: &PageGeometry,
+    data: &BarData,
+    rtl: bool,
+    status: &str,
+) -> Option<Rect> {
     let style = BarStyle::page(cx.theme);
     for rect in [geometry.top_bar, geometry.bottom_bar, geometry.progress_line].into_iter().flatten() {
         cx.fill(rect, PAPER);
@@ -67,7 +78,7 @@ pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data:
         {
             labels[i] = Some((
                 if data.unsaved {
-                    ItemText::short("Not saved".into())
+                    ItemText::short(status.into())
                 } else {
                     ItemText { processing: true, ..ItemText::short(data.processing.unwrap_or_default().into()) }
                 },
@@ -119,11 +130,11 @@ pub(super) fn slots(
                     .ceil() as i32
                     + t.px(16.),
             )
-        } else if text.tail == "Not saved" {
+        } else if matches!(text.tail.as_str(), "Not saved" | "Layout failed") {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
             (
                 0,
-                (cx.text.width("Not saved", t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(11.))).ceil()
+                (cx.text.width(&text.tail, t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(11.))).ceil()
                     as i32
                     + t.px(30.))
                 .max(t.px(88.)),
@@ -155,8 +166,12 @@ pub(super) fn slots(
             crate::ui::widgets::feedback::processing(cx, &text.tail, Rect::new(x, y, w, h), false);
             continue;
         }
-        if text.tail == "Not saved" {
-            unsaved = Some(crate::ui::widgets::recovery::persistent(cx, Rect::new(x, rect.y, w, rect.h), true));
+        if matches!(text.tail.as_str(), "Not saved" | "Layout failed") {
+            unsaved = Some(crate::ui::widgets::recovery::persistent_label(
+                cx,
+                Rect::new(x, rect.y, w, rect.h),
+                Some(&text.tail),
+            ));
             continue;
         }
         let (head_w, tail_w) = widths[i];

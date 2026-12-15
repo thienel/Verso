@@ -45,7 +45,7 @@ use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{INK, INK2, PAPER, RULE, Theme, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::recovery::Recovery;
-use crate::ui::widgets::{Button, ButtonKind, Segmented, Sheet, Toggle, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, Segmented, Toggle, TopBar};
 use verso_update::check::CHECK_EVERY;
 
 /// True until setup was finished or skipped once.
@@ -365,51 +365,27 @@ impl SetupScreen {
         self.completion_recovery = None;
     }
 
-    /// Pattern 18.4: no live Reader surface here, so recovery owns the full surface.
-    /// Existing Recovery body/actions and Sheet retain presentation, never persistence.
+    /// Approved Setup composition: visible inert Setup under shared docked Recovery.
     fn draw_completion_recovery(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
         if self.completion_recovery.is_none() {
-            let r = self.screen;
-            let title_style = t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(19.));
-            let heading_h =
-                cx.text.measure(COMPLETION_TITLE, title_style, Some((r.w - t.px(58.)) as f32)).1.ceil() as i32;
-            let heading = Rect::new(r.x + t.px(42.), r.y + t.px(16.), r.w - t.px(58.), heading_h);
-            let body_h = cx
-                .text
-                .measure(self.completion_detail, t.text(TypeRole::Body).leading(1.45), Some((r.w - t.px(32.)) as f32))
-                .1
-                .ceil() as i32;
-            let body = Rect::new(r.x + t.px(16.), heading.bottom() + t.px(8.), r.w - t.px(32.), body_h);
-            let context = Rect::new(body.x, body.bottom() + t.px(12.), body.w, 0);
-            let w = (r.w - t.px(40.)) / 2;
-            let buttons = std::array::from_fn(|i| {
-                let mut b = Button::control(
-                    if i == 0 { "Back to setup" } else { "Retry saving" },
-                    if i == 0 { ButtonKind::Secondary } else { ButtonKind::Primary },
-                );
-                let hit = Rect::new(
-                    if i == 0 { r.x + t.px(16.) } else { r.right() - t.px(16.) - w },
-                    r.bottom() - t.px(52.),
-                    w,
-                    t.px(44.),
-                );
-                b.place_with_hit(hit.center_box(w, t.px(40.)), hit);
-                b
-            });
-            self.completion_recovery = Some(Recovery {
-                sheet: Sheet::contextual(r, r, false).expect("full recovery surface"),
-                areas: [heading, body, context],
-                buttons,
-            });
+            self.completion_recovery = Recovery::new(
+                self.screen,
+                cx.theme,
+                cx.text,
+                COMPLETION_TITLE,
+                self.completion_detail,
+                0,
+                "Back to setup",
+            );
         }
-        let view = self.completion_recovery.as_ref().unwrap();
+        let view = self.completion_recovery.as_ref().expect("measured Setup recovery fits");
         view.sheet.draw(cx);
         let fits = Recovery::body(cx, &view.sheet, view.areas, COMPLETION_TITLE, self.completion_detail, &[]);
         debug_assert!(fits, "measured Setup recovery fits");
         for b in &view.buttons {
             b.draw(cx);
         }
+        view.sheet.draw_border(cx);
     }
 
     fn corner_px(&self, _t: &Theme) -> Option<i32> {
@@ -779,6 +755,13 @@ impl Screen for SetupScreen {
         }
     }
 
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"screen":"SetupScreen","step":format!("{:?}",self.current()),"completion_failed":self.completion_failed,
+            "recovery":self.completion_recovery.as_ref().map(|v| serde_json::json!({"panel": [v.sheet.rect().x,v.sheet.rect().y,v.sheet.rect().w,v.sheet.rect().h],
+                "back":[v.buttons[0].rect().x,v.buttons[0].rect().y,v.buttons[0].rect().w,v.buttons[0].rect().h],
+                "retry":[v.buttons[1].rect().x,v.buttons[1].rect().y,v.buttons[1].rect().w,v.buttons[1].rect().h]}))})
+    }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
         if self.completion_failed {
             return Action::None;
@@ -830,10 +813,13 @@ impl Screen for SetupScreen {
 impl SetupScreen {
     fn draw_page(&mut self, cx: &mut DrawCx) {
         cx.fill(self.screen, PAPER);
+        self.draw_setup_surface(cx);
         if self.completion_failed {
             self.draw_completion_recovery(cx);
-            return;
         }
+    }
+
+    fn draw_setup_surface(&mut self, cx: &mut DrawCx) {
         cx.fill(self.progress, RULE);
         cx.fill(Rect { w: self.progress.w * (self.page + 1) as i32 / self.pages.len() as i32, ..self.progress }, INK);
         let page = self.current();
@@ -1147,8 +1133,23 @@ mod tests {
                     "Setup completion couldn't be saved. Setup stays open. Previously saved preferences are kept.",
                 );
                 s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
+                if let Ok(out) = std::env::var("I4FC_EVIDENCE") {
+                    crate::gfx::save_gray_png(
+                        &Path::new(&out).join(format!("setup-{}-{serif}.png", screen.w)),
+                        screen.w as u32,
+                        screen.h as u32,
+                        canvas.gray_data(),
+                    )?;
+                }
                 let v = s.completion_recovery.as_ref().unwrap();
-                assert_eq!(v.sheet.rect(), screen);
+                assert!(screen.contains_rect(&v.sheet.rect()));
+                if wide {
+                    assert_eq!(v.sheet.rect().w, s.theme.px(288.));
+                    assert_eq!(v.sheet.rect().right(), screen.right());
+                } else {
+                    assert_eq!(v.sheet.rect().w, screen.w);
+                    assert!(v.sheet.rect().y > screen.y);
+                }
                 assert!(v.areas[1].bottom() < v.buttons[0].rect().y);
                 for b in &v.buttons {
                     assert!(

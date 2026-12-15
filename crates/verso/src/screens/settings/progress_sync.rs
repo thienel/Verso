@@ -155,6 +155,7 @@ pub(super) struct ProgressSyncPage {
     feedback: Option<(crate::store::credentials::Authorization, String)>,
     history: Option<(Config, crate::store::credentials::Authorization)>,
     trust: Option<trust::TrustSheet>,
+    history_view: Option<crate::screens::dictionaries::confirm::Confirmation<()>>,
     trusting: Option<mpsc::Receiver<Result<u64, String>>>,
     trust_failure: Option<super::save_failure::SaveFailure>,
     /// When the request whose "… ago" the rows last showed was made.
@@ -173,6 +174,7 @@ impl ProgressSyncPage {
             testing: Asking::new(&env, Ask::Check),
             feedback: None,
             history: None,
+            history_view: None,
             trust: None,
             trusting: None,
             trust_failure: None,
@@ -317,15 +319,6 @@ impl Page for ProgressSyncPage {
                 ]));
             }
         }
-        if let Some((profile, _)) = &self.history {
-            sections.push(Section::labelled("Historical progress", vec![
-                Row::text("history_scope", "Upload the saved reading positions of previously opened eligible books to this account? Cancel keeps all local data and pending work. Completed uploads cannot be rolled back."),
-                Row::text("history_account", format!("Account: {}", profile.username)),
-                Row::text("history_endpoint", format!("Destination: {}", crate::sync::kosync::base(profile))),
-                Row::button("history_accept", "Upload historical progress", ButtonKind::Primary),
-                Row::button("history_cancel", "Cancel", ButtonKind::Secondary),
-            ]));
-        }
         if self.env.store.sync_started().and_then(|s| s.redirect_challenge()).is_some() {
             sections.push(Section::new(vec![
                 Row::link("redirect", "Review redirect destination")
@@ -362,6 +355,7 @@ impl Page for ProgressSyncPage {
                 save(store, cx, "progress sync", |s| s.progress_sync.on = on);
                 if on && store.settings().progress_sync.on && store.settings().progress_sync.has_login() {
                     let (config, auth, _) = store.sync_authorized_snapshot();
+                    self.history_view = None;
                     self.history = Some((config, auth));
                     cx.redraw();
                 }
@@ -408,16 +402,20 @@ impl Page for ProgressSyncPage {
                 store.sync().cancel();
                 self.asking.id = None;
                 self.testing.id = None;
+                self.history_view = None;
                 self.history = None;
                 self.trust = None;
                 cx.toast("Request cancelled. Pending work retained.", None);
                 cx.redraw();
             }
             ("history_cancel", RowEvent::Tap) => {
+                self.history_view = None;
+                self.history_view = None;
                 self.history = None;
                 cx.redraw();
             }
             ("history_accept", RowEvent::Tap) => {
+                self.history_view = None;
                 if let Some((profile, authorization)) = self.history.take() {
                     self.asking.kind = Ask::History;
                     store.sync().set_waker(self.env.waker.clone());
@@ -499,6 +497,7 @@ impl Page for ProgressSyncPage {
         }
         if result == Err(crate::sync::SyncError::ConsentRequired) {
             let (config, auth, _) = self.env.store.sync_authorized_snapshot();
+            self.history_view = None;
             self.history = Some((config, auth));
             cx.redraw();
             return;
@@ -511,10 +510,28 @@ impl Page for ProgressSyncPage {
     }
 
     fn has_overlay(&self) -> bool {
-        self.owns_save_recovery() || self.trust.is_some()
+        self.owns_save_recovery() || self.trust.is_some() || self.history.is_some()
     }
     fn draw_overlay(&mut self, cx: &mut DrawCx) {
-        if let Some(sheet) = &self.trust {
+        if let Some((profile, _)) = &self.history {
+            if self.history_view.is_none() {
+                self.history_view = Some(crate::screens::dictionaries::confirm::Confirmation::new(
+                    cx.theme,
+                    cx.canvas.bounds(),
+                    (),
+                    "Upload historical progress?",
+                    format!(
+                        "Upload the saved reading positions of previously opened eligible books to this account? Cancel keeps all local data and pending work. Completed uploads cannot be rolled back.\n\nAccount: {}\nDestination: {}",
+                        profile.username,
+                        crate::sync::kosync::base(profile)
+                    ),
+                ));
+            }
+            self.history_view.as_mut().unwrap().draw_reference(cx);
+        } else {
+            self.history_view = None;
+        }
+        if let Some(sheet) = &mut self.trust {
             sheet.draw(cx);
         }
         if let Some(f) = &mut self.trust_failure {
@@ -543,7 +560,15 @@ impl Page for ProgressSyncPage {
             }
             return Action::None;
         }
-        let decision = self.trust.as_mut().and_then(|sheet| sheet.gesture(g));
+        if self.trust.is_none() && self.history.is_some() {
+            let mode = self.env.store.settings().pagination_swipe;
+            if let Some(choice) = self.history_view.as_mut().and_then(|v| v.reference_gesture(g, cx, mode)) {
+                self.history_view = None;
+                return self.on_row(if choice { "history_accept" } else { "history_cancel" }, RowEvent::Tap, cx);
+            }
+            return Action::None;
+        }
+        let decision = self.trust.as_mut().and_then(|sheet| sheet.gesture(g, cx));
         if let Some(accept) = decision {
             let sheet = self.trust.take().unwrap();
             if accept {
@@ -577,28 +602,66 @@ impl Page for ProgressSyncPage {
     }
 
     fn on_sleep(&mut self) {
+        self.history_view = None;
         self.history = None;
         self.trust = None;
     }
 
     /// "Synced 5 min ago" moves on with the clock.
     fn deadline(&self) -> Option<Instant> {
-        self.relabel_at.get()
+        [
+            self.relabel_at.get(),
+            self.trust.as_ref().and_then(|s| s.deadline()),
+            self.history_view.as_ref().and_then(|v| v.deadline()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         self.schedule_relabel();
+        if let Some(s) = &mut self.trust {
+            s.tick(cx);
+        }
+        if let Some(v) = &mut self.history_view {
+            v.tick(cx);
+        }
         cx.redraw();
         Action::None
     }
 
+    fn overlay_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        if let Some(s) = &mut self.trust {
+            s.key(key, cx);
+        } else if let Some(v) = &mut self.history_view {
+            v.key(key, cx);
+        }
+    }
     fn owns_save_recovery(&self) -> bool {
         self.trust_failure.as_ref().is_some_and(|f| f.active())
     }
     fn can_leave(&self) -> bool {
         self.trusting.is_none() && self.trust_failure.is_none()
     }
-    fn on_text_input(&mut self, _: &crate::platform::TextInput, _: &mut EventCx) -> bool {
+    fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if let Some(s) = &mut self.trust {
+            if s.input(input, cx) {
+                self.trust = None;
+                self.env.store.sync().cancel_redirect();
+                cx.redraw();
+            }
+            return true;
+        }
+        if let Some(v) = &mut self.history_view {
+            if v.input(input, cx) {
+                self.history_view = None;
+                self.history = None;
+                self.history_view = None;
+                cx.redraw();
+            }
+            return true;
+        }
         self.owns_save_recovery()
     }
     fn busy(&self) -> bool {

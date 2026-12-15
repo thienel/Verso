@@ -15,6 +15,8 @@ pub(crate) struct Confirmation<T> {
     pages: Pages,
     text_pages: Vec<String>,
     text: Rect,
+    heading: Rect,
+    dismissible: bool,
 }
 impl<T> Confirmation<T> {
     pub fn new(base: &Theme, screen: Rect, target: T, title: &str, message: String) -> Self {
@@ -26,6 +28,11 @@ impl<T> Confirmation<T> {
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         let action = match title {
             "Sync current position?" => "Send",
+            "Trust redirect destination?" => "Trust",
+            "Remove bookmark and its note?" => "Remove",
+            "Remove saved DeepL key?" => "Remove key",
+            "Upload historical progress?" => "Upload",
+            "Replace watched folder" => "Replace",
             "Reassign languages" => "Reassign",
             "Forget dictionary" => "Forget",
             "Remove dictionary pack" => "Remove",
@@ -47,7 +54,14 @@ impl<T> Confirmation<T> {
             pages: Pages::new(0x7d90),
             text_pages: vec![],
             text,
+            heading: Rect::default(),
+            dismissible: true,
         }
+    }
+    pub fn explicit_acknowledgement(mut self) -> Self {
+        self.dismissible = false;
+        self.sheet = self.sheet.explicit_acknowledgement();
+        self
     }
     pub fn into_target(self) -> T {
         self.target
@@ -56,7 +70,36 @@ impl<T> Confirmation<T> {
         if !self.text_pages.is_empty() {
             return;
         }
-        let content_h = (self.text.h - t.px(44.)).max(t.body.line_height().ceil() as i32);
+        // R02 Sync conflict is an approved feature variant with its original geometry.
+        if self.title != "Sync current position?" {
+            let width = self.sheet.rect().w - t.px(32.);
+            let style =
+                t.text(crate::ui::theme::TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(19.));
+            let heading_h = text.measure(&self.title, style, Some(width as f32)).1.ceil() as i32;
+            let body_h = text.measure(&self.message, t.body, Some(width as f32)).1.ceil() as i32;
+            let height = (heading_h + body_h + t.px(100.)).min(self.screen.h);
+            self.sheet = Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), self.dismissible)
+                .expect("decision fits reference viewport");
+            let r = self.sheet.rect();
+            self.heading = Rect::new(r.x + t.px(16.), r.y + t.px(16.), width, heading_h);
+            self.text = Rect::new(
+                self.heading.x,
+                self.heading.bottom() + t.px(8.),
+                width,
+                r.bottom() - t.px(60.) - self.heading.bottom() - t.px(8.),
+            );
+            let w = (r.w - t.px(40.)) / 2;
+            for (i, b) in [&mut self.cancel, &mut self.delete].into_iter().enumerate() {
+                let hit = Rect::new(r.x + t.px(16.) + i as i32 * (w + t.px(8.)), r.bottom() - t.px(52.), w, t.px(44.));
+                b.place_with_hit(hit.center_box(w, t.px(40.)), hit);
+            }
+        }
+        let measured = text.measure(&self.message, t.body, Some(self.text.w as f32)).1.ceil() as i32;
+        let content_h = if self.title != "Sync current position?" && measured <= self.text.h {
+            self.text.h
+        } else {
+            (self.text.h - t.px(44.)).max(t.body.line_height().ceil() as i32)
+        };
         self.text_pages = text.pages(&self.message, t.body, self.text.w, content_h);
         self.pages.count(self.text, self.text_pages.len(), 0, t);
     }
@@ -96,18 +139,33 @@ impl<T> Confirmation<T> {
         let t = cx.theme;
         self.sheet.draw(cx);
         let r = self.sheet.rect();
-        cx.line(
-            &self.title,
-            t.body.weight(crate::gfx::Weight::SemiBold),
-            Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(24.)),
-            HAlign::Left,
-        );
+        if self.title == "Sync current position?" {
+            cx.line(
+                &self.title,
+                t.body.weight(crate::gfx::Weight::SemiBold),
+                Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(24.)),
+                HAlign::Left,
+            );
+        } else {
+            cx.paragraph(
+                &self.title,
+                t.text(crate::ui::theme::TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(19.)),
+                self.heading,
+                HAlign::Left,
+            );
+        }
         if let Some(page) = self.text_pages.get(self.pages.collection.displayed - 1) {
             cx.paragraph(page, t.body, self.pages.list, HAlign::Left);
+        }
+        if self.title != "Sync current position?" {
+            self.sheet.divider(cx, Rect::new(r.x, r.bottom() - t.px(60.), r.w, t.hairline), crate::ui::theme::RULE);
         }
         self.cancel.draw(cx);
         self.delete.draw(cx);
         self.pages.draw(self.screen, cx);
+        if self.title != "Sync current position?" {
+            self.sheet.draw_border(cx);
+        }
     }
     /// The incumbent Cancel/confirm contract, including outside dismissal.
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
@@ -130,7 +188,7 @@ impl<T> Confirmation<T> {
     }
     /// True cancels the containing confirmation. An expanded child consumes Escape first.
     pub fn input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        if *input == TextInput::Dismiss && !self.pages.active() {
+        if *input == TextInput::Dismiss && !self.pages.active() && self.dismissible {
             return true;
         }
         self.pages.text(input, cx);
@@ -163,5 +221,81 @@ impl<T> Confirmation<T> {
     #[cfg(feature = "desktop")]
     pub fn capture(&self) -> serde_json::Value {
         serde_json::json!({"title":self.title,"message":self.message,"panel":shell::rect_json(self.sheet.rect()),"pages":self.text_pages.len(),"page":self.pages.collection.displayed,"cancel":shell::rect_json(self.cancel.rect()),"confirm":shell::rect_json(self.delete.rect()),"action":self.delete.label,"pagination":self.pages.capture()})
+    }
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+    #[test]
+    fn measured_decisions_preserve_long_context_and_approved_sync_geometry() {
+        let base = Theme::for_dpi(300);
+        for serif in [false, true] {
+            for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+                let mut text = TextRenderer::new();
+                if serif {
+                    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../assets/fonts/Literata-Regular.ttf");
+                    assert!(text.set_ui_font(Some(("Literata", &font))));
+                }
+                let theme = shell::theme(&base, screen);
+                for long in [false, true] {
+                    let message: String = if long {
+                        (0..24)
+                            .map(|i| format!("Language {i}: Previous dictionary set → New dictionary set.\n"))
+                            .collect()
+                    } else {
+                        "Delete set ‘Reference dictionaries’? Installed dictionary files are kept.".into()
+                    };
+                    let mut view = Confirmation::new(
+                        &base,
+                        screen,
+                        (),
+                        if long {
+                            "Delete this dictionary set and its saved lookup order?"
+                        } else {
+                            "Delete a dictionary set?"
+                        },
+                        message.clone(),
+                    );
+                    view.prepare(&theme, &mut text);
+                    assert_eq!(view.text_pages.concat(), message);
+                    assert!(view.heading.bottom() <= view.text.y);
+                    assert!(view.text.bottom() <= view.cancel.rect().y);
+                    assert!(screen.contains_rect(&view.sheet.rect()));
+                    for b in [&view.cancel, &view.delete] {
+                        assert_eq!(b.hit_rect().h, theme.px(44.));
+                        assert!(screen.contains_rect(&b.hit_rect()));
+                    }
+                    if screen.w > screen.h {
+                        assert_eq!(view.sheet.rect().w, theme.px(288.));
+                    } else if !long {
+                        assert!(view.sheet.rect().h < screen.h);
+                    }
+                    if let Ok(out) = std::env::var("I4FC_EVIDENCE") {
+                        let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
+                        let mut icons = crate::gfx::IconRenderer::default();
+                        canvas.fill(crate::ui::theme::PAPER);
+                        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+                        crate::gfx::save_gray_png(
+                            &std::path::Path::new(&out).join(format!("decision-{}-{serif}-{long}.png", screen.w)),
+                            screen.w as u32,
+                            screen.h as u32,
+                            canvas.gray_data(),
+                        )
+                        .unwrap();
+                    }
+                }
+                let mut sync =
+                    Confirmation::new(&base, screen, (), "Sync current position?", "This device / Server".into());
+                sync.prepare(&theme, &mut text);
+                assert_eq!(
+                    sync.sheet.rect(),
+                    Sheet::docked(theme.px(300.).min(screen.h), screen, ReferenceViewport::new(screen), true)
+                        .unwrap()
+                        .rect()
+                );
+            }
+        }
     }
 }

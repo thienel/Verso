@@ -6,6 +6,7 @@ use crate::ui::widgets::recovery::Recovery;
 
 pub(super) enum Intent {
     Reading,
+    Render,
     Annotations,
     Close(Leave),
     Barrier,
@@ -17,9 +18,15 @@ pub(super) enum Intent {
 pub(super) struct SaveRecovery {
     pub(super) intent: Intent,
     pub(super) view: Option<Recovery>,
+    pub(super) render: Option<crate::screens::dictionaries::confirm::Confirmation<()>>,
 }
 
 impl Reader {
+    pub(super) fn clear_render_recovery(&mut self) {
+        if self.recovery.as_ref().is_some_and(|r| matches!(r.intent, Intent::Render)) {
+            self.recovery = None;
+        }
+    }
     pub(super) fn unsaved(&self) -> bool {
         self.annotations.save_error.is_some()
             || self.required_save_failed
@@ -39,12 +46,25 @@ impl Reader {
             _ => {}
         }
         self.stats.pause(Moment::now());
-        self.recovery = Some(SaveRecovery { intent, view: None });
+        self.recovery = Some(SaveRecovery { intent, view: None, render: None });
         self.worker.waker().wake();
     }
 
     pub(super) fn recovery_draw(&mut self, cx: &mut DrawCx) {
         let Some(state) = &mut self.recovery else { return };
+        if matches!(state.intent, Intent::Render) {
+            if state.render.is_none() {
+                let mut view = crate::screens::dictionaries::confirm::Confirmation::new(cx.theme,
+                    self.screen, (), "Couldn’t update the book",
+                    format!("{}\n\nBook: {}\nThe last valid page remains. Keep reading or retry the current layout with the same text settings.",
+                        self.error.as_deref().unwrap_or("Rendering failed"), if self.metadata.title.is_empty() { self.book_path.as_ref().map_or_else(|| self.id.clone(), |p| p.display().to_string()) } else { self.metadata.title.clone() })).explicit_acknowledgement();
+                view.cancel.label = "Keep reading".into();
+                view.delete.label = "Retry layout".into();
+                state.render = Some(view);
+            }
+            state.render.as_mut().unwrap().draw_reference(cx);
+            return;
+        }
         let title = if matches!(state.intent, Intent::Annotations) {
             "Couldn't save annotations"
         } else if matches!(state.intent, Intent::Reading) {
@@ -87,6 +107,21 @@ impl Reader {
     }
 
     pub(super) fn recovery_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
+        if self.recovery.as_ref().is_some_and(|r| matches!(r.intent, Intent::Render)) {
+            let mode = self.store.settings().pagination_swipe;
+            let choice =
+                self.recovery.as_mut().and_then(|r| r.render.as_mut()).and_then(|v| v.reference_gesture(g, cx, mode));
+            match choice {
+                Some(true) => {
+                    self.recovery = None;
+                    self.relayout();
+                }
+                Some(false) => self.recovery = None,
+                None => {}
+            }
+            cx.redraw();
+            return Action::None;
+        }
         let choice = self.recovery.as_mut().and_then(|r| r.view.as_mut()).and_then(|v| v.gesture(g));
         cx.redraw();
         match choice {
@@ -98,6 +133,7 @@ impl Reader {
             Some(1) => {
                 let state = self.recovery.take().expect("recovery choice");
                 match state.intent {
+                    Intent::Render => unreachable!("render retry has its own operation"),
                     Intent::Annotations => {
                         self.annotations.save();
                         Action::None

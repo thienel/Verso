@@ -938,7 +938,13 @@ mod tests {
             b.run_pending_work(cx);
             wait_deleting(&mut b, cx);
             assert!(folder.join("unsupported.bin").exists() && folder.join(".new-hidden").exists());
-            assert!(cx.toast.as_ref().unwrap().text.contains("confirm deletion again"));
+            let Some(Overlay::Details(report)) = &b.overlay else {
+                panic!("rejected deletion retains an acknowledged report")
+            };
+            assert!(report.content.contains("confirm deletion again"));
+            assert!(b.failure_report_active);
+            b.acknowledge_failure_report();
+            assert!(b.overlay.is_none(), "acknowledgement cannot restore invalid destructive consent");
         });
         drop(b);
         std::fs::remove_dir_all(root)?;

@@ -513,6 +513,8 @@ fn language_transfers_review_together_cancel_atomically_and_revalidate_at_the_wo
     assert!(s.editor.is_some(), "stale review retains manual draft");
     assert!(s.sets.iter().find(|s| s.id == "two").unwrap().languages.is_empty());
     assert_eq!(s.sets.iter().find(|s| s.id == "three").unwrap().languages, ["en"]);
+    assert!(s.details.is_some(), "combined failure remains reviewable above the draft");
+    with_cx(&t, screen, |cx| s.on_text_input(&TextInput::Dismiss, cx));
     with_cx(&t, screen, |cx| s.save_editor(cx));
     assert!(s.confirm.is_some());
     let accept = s.confirm.as_ref().unwrap().delete.rect().center();

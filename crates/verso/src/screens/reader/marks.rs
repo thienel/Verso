@@ -283,14 +283,12 @@ impl Reader {
                 } else {
                     "This bookmark has a note. Removing the bookmark deletes the note too."
                 };
-                self.overlay = Overlay::RemoveBookmark(Box::new(ConfirmDelete::with_action(
+                self.overlay = Overlay::RemoveBookmark(Box::new(ConfirmDelete::new(
                     cx.theme,
                     self.screen,
                     from_menu,
                     "Remove bookmark and its note?",
                     message.into(),
-                    "Remove",
-                    Icon::Trash,
                 )));
             }
         }

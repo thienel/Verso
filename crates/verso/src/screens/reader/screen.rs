@@ -191,6 +191,7 @@ impl Screen for Reader {
         self.bars.drawn_bare = bare;
         if let Overlay::ImageViewer(viewer) = &mut self.overlay {
             viewer.draw(cx);
+            self.recovery_draw(cx);
             return;
         }
         if let Overlay::Layout(view) = &mut self.overlay {
@@ -213,6 +214,8 @@ impl Screen for Reader {
         let local_failure = matches!(self.overlay, Overlay::Highlights(_))
             || (self.card_visible() && self.offer.card().is_some_and(|c| c.failed));
         let unsaved = self.unsaved() && !local_failure;
+        let render_failed = self.error.is_some() && self.shown.is_some() && !local_failure;
+        let actionable = unsaved || render_failed;
         self.unsaved_hit = None;
         if let Some(page) = &self.shown {
             if page.dark == self.dark {
@@ -246,12 +249,16 @@ impl Screen for Reader {
                     self.pages,
                     &self.bars,
                 );
-                data.unsaved = unsaved;
+                data.unsaved = actionable;
                 if !unsaved && !self.owns_save_recovery() && matches!(self.overlay, Overlay::None | Overlay::Layout(_))
                 {
                     data.processing = self.processing_message();
                 }
-                self.unsaved_hit = bars::draw(cx, layout, &geometry, &data, self.is_rtl());
+                self.unsaved_hit = if render_failed && !unsaved {
+                    bars::draw_status(cx, layout, &geometry, &data, self.is_rtl(), "Layout failed")
+                } else {
+                    bars::draw(cx, layout, &geometry, &data, self.is_rtl())
+                };
                 log::debug!("bars drawn in {} us", started.elapsed().as_micros());
             }
         } else {
@@ -384,7 +391,7 @@ impl Screen for Reader {
                 view.draw(cx, &self.annotations, numbering);
             }
             Overlay::Footnote(note) => note.draw(cx),
-            Overlay::RemoveBookmark(confirm) => confirm.draw(cx),
+            Overlay::RemoveBookmark(confirm) => confirm.draw_reference(cx),
             Overlay::Install(sheet) => sheet.draw(cx),
             Overlay::End(sheet) => sheet.draw(cx),
             Overlay::ImageViewer(_) => {}
@@ -394,71 +401,63 @@ impl Screen for Reader {
         // Without a page, the centred message above is the only one.
         // Required-save failures use recovery / Not saved below, never this
         // transient rendering feedback as a second surface for the same error.
-        if !self.owns_save_recovery() && !unsaved && self.shown.is_some() {
-            if let Some(message) = self.error.as_deref() {
-                // Contextual render recovery belongs C; retain its incumbent owner.
-                Toast::new(message, None, Instant::now()).draw_above(cx, t.mm(26.0));
-            } else if let Some(message) = self.processing_message() {
-                let preview = (self.layout_notice()
-                    || (matches!(self.overlay, Overlay::PageView(_))
-                        && self.cache.pending(self.target, self.target_part)))
-                    && match &self.overlay {
-                        Overlay::Text(sheet) => sheet.draw_status(cx, "Updating preview…"),
-                        Overlay::Fonts(sheet) => crate::ui::widgets::feedback::preview(
-                            cx,
-                            "Updating preview…",
-                            self.screen,
-                            sheet.sheet_rect(),
-                        ),
-                        Overlay::PageView(sheet) => crate::ui::widgets::feedback::preview(
-                            cx,
-                            "Updating preview…",
-                            self.screen,
-                            sheet.sheet_rect(),
-                        ),
-                        _ => false,
-                    };
-                if !preview && self.annotations.pending {
-                    let panel = match &self.overlay {
-                        Overlay::Lookup(lookup) => {
-                            lookup.draw_processing(cx, message);
-                            None
-                        }
-                        Overlay::SelectionActions(actions) => {
-                            Some(Rect { x: self.screen.x, w: self.screen.w, ..actions.rect() })
-                        }
-                        _ => None,
-                    };
-                    if let Some(panel) = panel {
-                        crate::ui::widgets::feedback::preview(cx, message, self.screen, panel);
+        if !self.owns_save_recovery()
+            && !unsaved
+            && self.shown.is_some()
+            && let Some(message) = self.processing_message().filter(|_| !render_failed)
+        {
+            let preview = (self.layout_notice()
+                || (matches!(self.overlay, Overlay::PageView(_)) && self.cache.pending(self.target, self.target_part)))
+                && match &self.overlay {
+                    Overlay::Text(sheet) => sheet.draw_status(cx, "Updating preview…"),
+                    Overlay::Fonts(sheet) => {
+                        crate::ui::widgets::feedback::preview(cx, "Updating preview…", self.screen, sheet.sheet_rect())
                     }
-                }
-                if !preview
-                    && geometry.bottom_bar.is_none()
-                    && geometry.top_bar.is_none()
-                    && matches!(self.overlay, Overlay::None | Overlay::Layout(_))
-                {
-                    let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
-                    let area = if geometry.bottom >= rt.px(20.) {
-                        Rect::new(
-                            self.screen.x + rt.px(16.),
-                            self.screen.bottom() - geometry.bottom,
-                            self.screen.w - rt.px(32.),
-                            geometry.bottom,
-                        )
-                    } else {
-                        Rect::new(
-                            self.screen.x + rt.px(16.),
-                            self.screen.bottom() - rt.px(28.),
-                            self.screen.w - rt.px(32.),
-                            rt.px(20.),
-                        )
-                    };
-                    crate::ui::widgets::feedback::processing(cx, message, area, false);
+                    Overlay::PageView(sheet) => {
+                        crate::ui::widgets::feedback::preview(cx, "Updating preview…", self.screen, sheet.sheet_rect())
+                    }
+                    _ => false,
+                };
+            if !preview && self.annotations.pending {
+                let panel = match &self.overlay {
+                    Overlay::Lookup(lookup) => {
+                        lookup.draw_processing(cx, message);
+                        None
+                    }
+                    Overlay::SelectionActions(actions) => {
+                        Some(Rect { x: self.screen.x, w: self.screen.w, ..actions.rect() })
+                    }
+                    _ => None,
+                };
+                if let Some(panel) = panel {
+                    crate::ui::widgets::feedback::preview(cx, message, self.screen, panel);
                 }
             }
+            if !preview
+                && geometry.bottom_bar.is_none()
+                && geometry.top_bar.is_none()
+                && matches!(self.overlay, Overlay::None | Overlay::Layout(_))
+            {
+                let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+                let area = if geometry.bottom >= rt.px(20.) {
+                    Rect::new(
+                        self.screen.x + rt.px(16.),
+                        self.screen.bottom() - geometry.bottom,
+                        self.screen.w - rt.px(32.),
+                        geometry.bottom,
+                    )
+                } else {
+                    Rect::new(
+                        self.screen.x + rt.px(16.),
+                        self.screen.bottom() - rt.px(28.),
+                        self.screen.w - rt.px(32.),
+                        rt.px(20.),
+                    )
+                };
+                crate::ui::widgets::feedback::processing(cx, message, area, false);
+            }
         }
-        if unsaved && self.unsaved_hit.is_none() {
+        if actionable && self.unsaved_hit.is_none() {
             let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
             // Owner-approved22px corner overlay: narrow native margins may allow
             // page-content coverage; never enable bars or change document allocation.
@@ -479,6 +478,13 @@ impl Screen for Reader {
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
         if self.owns_save_recovery() {
+            if let Some(v) = self.recovery.as_mut().and_then(|r| r.render.as_mut()) {
+                v.key(key, cx);
+            }
+            return Action::None;
+        }
+        if let Overlay::RemoveBookmark(v) = &mut self.overlay {
+            v.key(key, cx);
             return Action::None;
         }
         if self.card_visible() {
@@ -571,6 +577,7 @@ impl Screen for Reader {
             Overlay::Lookup(view) => view.deadline(),
             Overlay::Contents(view) => view.deadline(),
             Overlay::Search(view) => view.deadline(),
+            Overlay::RemoveBookmark(view) => view.deadline(),
             _ => None,
         };
         let opening_dots =
@@ -578,6 +585,7 @@ impl Screen for Reader {
         [
             self.processing_at.filter(|_| !self.processing_visible).map(|(_, due)| due),
             self.finished_session.due,
+            self.recovery.as_ref().and_then(|r| r.render.as_ref()).and_then(|v| v.deadline()),
             self.layout.due(),
             self.search_deadline(),
             match self.layout.notice() {
@@ -602,6 +610,14 @@ impl Screen for Reader {
         if let Overlay::Lookup(lookup) = &mut self.overlay { lookup.on_idle(text) } else { false }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Overlay::RemoveBookmark(v) = &mut self.overlay {
+            v.tick(cx);
+        }
+
+        if let Some(v) = self.recovery.as_mut().and_then(|r| r.render.as_mut()) {
+            v.tick(cx);
+        }
+
         match (self.pending_processing(), self.processing_at) {
             (Some("Updating layout…"), _) => {
                 self.processing_at = None;
@@ -819,9 +835,19 @@ impl Screen for Reader {
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if self.recovery.is_some() {
+            if let Some(v) = self.recovery.as_mut().and_then(|r| r.render.as_mut()) {
+                v.input(input, cx);
+            }
             return true;
         }
         self.sync_menu_navigation(cx.now);
+        if let Overlay::RemoveBookmark(v) = &mut self.overlay {
+            if v.input(input, cx) {
+                self.overlay = Overlay::None;
+                cx.redraw();
+            }
+            return true;
+        }
         match &mut self.overlay {
             Overlay::Menu(menu) => {
                 let (consumed, event) = menu.input(input);
@@ -949,6 +975,7 @@ impl Screen for Reader {
         };
         let recovery = self.recovery.as_ref().map(|s| match &s.intent {
             recovery::Intent::Reading => "reading",
+            recovery::Intent::Render => "render",
             recovery::Intent::Annotations => "annotations",
             recovery::Intent::Close(Leave::Home) => "home",
             recovery::Intent::Close(Leave::Next(_)) => "next",

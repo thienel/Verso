@@ -324,7 +324,9 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         books.start_selection(Target::Book("2".into()), cx);
         books.delete_selection(vec![Target::Book("2".into())], cx);
         wait_deleting(&mut books, cx);
-        assert!(cx.toast.as_ref().unwrap().text.contains("Nothing deleted"));
+        let Some(Overlay::Details(report)) = &books.overlay else { panic!("failed deletion keeps its report") };
+        assert!(report.content.contains("Nothing deleted"));
+        assert!(books.failure_report_active);
         assert!(books.index.books.iter().any(|b| b.id == "2"));
     });
     drop(books);

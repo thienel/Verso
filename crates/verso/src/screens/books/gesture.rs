@@ -166,6 +166,9 @@ impl Books {
             } else {
                 vec![(None, "Library preferences".into()), (None, "Rescan library".into())]
             };
+            if !self.errors.is_empty() {
+                items.push((None, "Scan diagnostics".into()));
+            }
             if self.search.is_none() && !self.in_groups() && self.navigation.folder.is_some() {
                 items.push((None, "Folder path".into()));
                 if self.new_folder.enabled {
@@ -345,6 +348,9 @@ impl Books {
                 cx.redraw();
             }
         } else if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+            if sheet.error_gesture(&g, cx) {
+                return Action::None;
+            }
             let before = (
                 sheet.keyboard.visual_state(),
                 sheet.sheet.is_pressed(),
@@ -454,6 +460,17 @@ impl Books {
                     "Library preferences" => {
                         self.flush_navigation();
                         return Action::OpenSettings(Some(crate::screens::settings::PageId::Library));
+                    }
+                    "Scan diagnostics" => {
+                        self.overlay = Some(Overlay::Details(Details::from_text(
+                            cx.theme,
+                            self.screen,
+                            "Scan diagnostics",
+                            format!(
+                                "{}\n\nCheck the named folders and access, then use Library options → Rescan library. Existing books remain available.",
+                                self.errors.join("\n\n")
+                            ),
+                        )));
                     }
                     "Rescan library" => {
                         self.manual_rescan = Some(self.library.rescan());

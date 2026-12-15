@@ -50,7 +50,16 @@ impl Screen for Dictionaries {
             } else {
                 "Choose a name for this dictionary set."
             };
-            cx.paragraph(hint, t.small.gray(INK2), editor.hint, HAlign::Left);
+            cx.paragraph(
+                if self.warnings.is_empty() {
+                    hint
+                } else {
+                    "Dictionary changes need attention. Tap for full details."
+                },
+                t.small.gray(INK2),
+                editor.hint,
+                HAlign::Left,
+            );
             editor.cancel.draw(&mut cx);
             editor.save.draw(&mut cx);
             editor.keyboard.draw(&mut cx);
@@ -98,6 +107,14 @@ impl Screen for Dictionaries {
                 ""
             };
             cx.paragraph(note, t.small.gray(INK2), self.note, HAlign::Left);
+            if !self.pending
+                && self.warnings.is_empty()
+                && self.dictionaries.is_empty()
+                && matches!(self.view, View::Set(_) | View::Installed)
+            {
+                let guidance = "No dictionaries found. Use Folders to choose dictionary locations, or Get dictionaries from Dictionaries to add resources.";
+                cx.paragraph(guidance, t.body, self.list_rect, HAlign::Left);
+            }
             self.navigation.draw(&self.pager, self.pager.rect(), self.screen, &mut cx);
         }
         if let Some(details) = &mut self.details {
@@ -192,6 +209,11 @@ impl Screen for Dictionaries {
             }
             if editor.cancel.on_gesture(&g) || self.top.on_gesture(&g) {
                 return self.back(cx.theme);
+            }
+            if !self.warnings.is_empty() && matches!(g, Gesture::Tap(p) if editor.hint.contains(p)) {
+                self.details =
+                    Some(Details::from_text(cx.theme, self.screen, "Dictionary problems", self.warnings.join("\n\n")));
+                return Action::None;
             }
             if editor.save.on_gesture(&g) {
                 self.save_editor(cx);
@@ -295,6 +317,13 @@ impl Screen for Dictionaries {
         Action::None
     }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if self.details.is_some() {
+            if *input == TextInput::Dismiss {
+                self.details = None;
+                cx.redraw();
+            }
+            return true;
+        }
         if let Some(confirm) = &mut self.confirm {
             if confirm.input(input, cx) {
                 self.confirm = None;
@@ -383,7 +412,16 @@ impl Screen for Dictionaries {
                 .chain(reply.save_error.map(|e| format!("Couldn’t save dictionary preferences: {e}")))
                 .collect::<Vec<_>>();
             if !errors.is_empty() {
-                cx.toast(errors.join("\n"), None);
+                // Keep both actual causes reachable in the existing contextual details entry.
+                self.warnings.extend(errors);
+                if self.editor.is_some() {
+                    self.details = Some(Details::from_text(
+                        cx.theme,
+                        self.screen,
+                        "Dictionary changes not saved",
+                        self.warnings.join("\n\n"),
+                    ));
+                }
             }
             if self.awaiting_editor {
                 self.awaiting_editor = false;

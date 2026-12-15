@@ -45,8 +45,8 @@ use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::hidden::Hidden;
 use crate::reader::speed::{ReadingSpeed, Sampler, Turn};
 use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
-use crate::screens::books::ConfirmDelete;
 use crate::screens::contents::{Contents, ContentsEvent};
+use crate::screens::dictionaries::confirm::Confirmation as ConfirmDelete;
 use crate::screens::dictionary::{Languages, Lookup, LookupEvent, SelectionAction, SelectionActions, Tab, Tabs};
 use crate::screens::downloads::ModuleSheet;
 use crate::screens::footnote::{Footnote, FootnoteEvent};
@@ -63,7 +63,7 @@ use crate::store::{
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{BusyDots, Toast};
+use crate::ui::widgets::BusyDots;
 use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
 use image_viewer::ImageViewer;

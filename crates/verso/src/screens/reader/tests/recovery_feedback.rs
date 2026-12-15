@@ -77,3 +77,49 @@ fn notes_recovery_owns_overlapping_bottom_targets_with_bars_on_or_off() {
         assert!(matches!(&r.overlay,Overlay::Highlights(v) if v.error_shown));
     }
 }
+
+#[test]
+fn render_recovery_retains_page_requires_explicit_action_and_retries_layout() {
+    let (mut r, _commands) = test_reader("render-recovery");
+    let t = Theme::for_dpi(150);
+    r.shown = Some(test_page(1, 0));
+    let settings = r.settings.typography.clone();
+    test_cx(&t, |cx| {
+        r.receive(Reply::Error { generation: 99, message: "stale".into() }, cx);
+        assert!(r.error.is_none() && r.recovery.is_none());
+        r.receive(Reply::Error { generation: 1, message: "Layout engine unavailable".into() }, cx);
+        assert!(cx.toast.is_none());
+        assert!(matches!(r.recovery.as_ref().unwrap().intent, recovery::Intent::Render));
+        draw_reader(&mut r, &t);
+        if let Ok(out) = std::env::var("I4FC_EVIDENCE") {
+            let mut canvas = crate::gfx::Canvas::new(600, 800);
+            let mut text = crate::gfx::TextRenderer::new();
+            let mut icons = crate::gfx::IconRenderer::default();
+            r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+            crate::gfx::save_gray_png(&std::path::Path::new(&out).join("B-render.png"), 600, 800, canvas.gray_data())
+                .unwrap();
+        }
+        let outside = crate::geom::Point::new(1, 1);
+        r.on_gesture(Gesture::Down(outside), cx);
+        r.on_gesture(Gesture::Tap(outside), cx);
+        assert!(r.recovery.is_some(), "outside cannot acknowledge recovery");
+        let keep = r.recovery.as_ref().unwrap().render.as_ref().unwrap().cancel.rect().center();
+        r.on_gesture(Gesture::Down(keep), cx);
+        r.on_gesture(Gesture::Tap(keep), cx);
+        assert!(r.recovery.is_none() && r.error.is_some());
+        assert_eq!(r.shown.as_ref().unwrap().number, 0);
+        draw_reader(&mut r, &t);
+        let hit = r.unsaved_hit.unwrap();
+        assert!(r.screen.contains_rect(&hit));
+        r.on_gesture(Gesture::Down(hit.center()), cx);
+        r.on_gesture(Gesture::Tap(hit.center()), cx);
+        draw_reader(&mut r, &t);
+        let retry = r.recovery.as_ref().unwrap().render.as_ref().unwrap().delete.rect().center();
+        r.on_gesture(Gesture::Down(retry), cx);
+        r.on_gesture(Gesture::Tap(retry), cx);
+        assert!(r.recovery.is_none() && r.layout.busy());
+        assert_eq!(r.settings.typography, settings);
+        assert!(r.error.is_some(), "pending is not successful resolution");
+        assert_eq!(r.shown.as_ref().unwrap().number, 0);
+    });
+}

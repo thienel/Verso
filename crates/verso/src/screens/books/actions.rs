@@ -653,8 +653,13 @@ impl Books {
                     sheet.cancel.enabled = true;
                     sheet.error = error;
                 } else {
+                    let context = match &self.overlay {
+                        Some(Overlay::Confirm(c)) => c.message.clone(),
+                        _ => "Reviewed deletion request".into(),
+                    };
+                    // The rejected receipt cannot be restored as a working confirmation.
                     self.overlay = None;
-                    cx.toast(error, None);
+                    self.retain_failure_report("Deletion not performed", format!("{error}\n\n{context}\n\nClose this report, review the target and request a fresh confirmation. No destructive consent is retained."), cx);
                 }
                 cx.redraw();
             }
@@ -684,9 +689,24 @@ impl Books {
         let (contents, receipt) = match result {
             Ok(preview) => preview,
             Err(e) => {
+                let targets = match &request {
+                    ConfirmRequest::CountItem(target) => vec![target.clone()],
+                    ConfirmRequest::CountSelection(targets) => targets.clone(),
+                    _ => vec![],
+                };
+                let context = targets
+                    .iter()
+                    .map(|target| match target {
+                        Target::Folder(path) => path.display().to_string(),
+                        Target::Book(id) => self
+                            .book(id)
+                            .map_or_else(|| id.clone(), |b| format!("{} · {}", b.metadata.title, b.path.display())),
+                        Target::Group(name, _) => name.clone(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 self.overlay = None;
-                cx.redraw();
-                cx.toast(format!("{e:#}"), None);
+                self.retain_failure_report("Couldn’t review deletion", format!("{e:#}\n\nTargets:\n{context}\n\nClose this report, check the target and choose Delete again to review a fresh count. Nothing was deleted."), cx);
                 return;
             }
         };

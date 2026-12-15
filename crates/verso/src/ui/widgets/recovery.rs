@@ -105,10 +105,17 @@ impl Recovery {
 /// Frozen 18.5. The owner supplies an existing bar/local status allocation,
 /// or a page-margin target. Neither allocation nor page geometry is changed.
 pub fn persistent(cx: &mut DrawCx, target: Rect, label: bool) -> Rect {
+    persistent_label(cx, target, label.then_some("Not saved"))
+}
+
+/// The same persistent visual with the actual unresolved operation label.
+pub fn persistent_label(cx: &mut DrawCx, target: Rect, message: Option<&str>) -> Rect {
+    let label = message.is_some();
+    let message = message.unwrap_or("");
     let t = cx.theme.with_reference(ReferenceViewport::new(cx.canvas.bounds()));
     let style = t.text(TypeRole::Label).size(t.px_f32(11.0));
     let width =
-        if label { (cx.text.width("Not saved", style).ceil() as i32 + t.px(30.)).max(t.px(88.)) } else { t.px(22.) };
+        if label { (cx.text.width(message, style).ceil() as i32 + t.px(30.)).max(t.px(88.)) } else { t.px(22.) };
     let bounds = cx.canvas.bounds();
     let visual = target.center_box(width, t.px(22.));
     let visual = Rect::new(
@@ -127,7 +134,7 @@ pub fn persistent(cx: &mut DrawCx, target: Rect, label: bool) -> Rect {
     cx.icon(Icon::PanelAlert, icon, t.px(14.), INK);
     if label {
         cx.line(
-            "Not saved",
+            message,
             style,
             Rect::new(icon.right() + t.px(4.), visual.y, visual.right() - icon.right() - t.px(8.), visual.h),
             HAlign::Left,
