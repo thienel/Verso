@@ -57,7 +57,7 @@ impl Reader {
                 let mut view = crate::screens::dictionaries::confirm::Confirmation::new(cx.theme,
                     self.screen, (), "Couldn’t update the book",
                     format!("{}\n\nBook: {}\nThe last valid page remains. Keep reading or retry the current layout with the same text settings.",
-                        self.error.as_deref().unwrap_or("Rendering failed"), if self.metadata.title.is_empty() { self.book_path.as_ref().map_or_else(|| self.id.clone(), |p| p.display().to_string()) } else { self.metadata.title.clone() })).explicit_acknowledgement();
+                        self.error.as_deref().unwrap_or("Rendering failed"), if self.metadata.title.is_empty() { self.book_path.as_ref().map_or_else(|| self.id.clone(), |p| p.display().to_string()) } else { self.metadata.title.clone() })).recovery();
                 view.cancel.label = "Keep reading".into();
                 view.delete.label = "Retry layout".into();
                 state.render = Some(view);
