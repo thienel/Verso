@@ -1,3 +1,24 @@
+## I4.10.B Phase 0 — targeted plan, owner review pending
+
+I4.F-C/R01 is locally accepted at `c5983cbf` / `e938847`, separately recorded in
+native `ae8620e2` / specifications `0757492`; whole-I4.F freeze is separately
+recorded in `711bd497` / `e31dc55`. Historical pending prose/receipt flags below
+retain their original evidence scope and are superseded only as to acceptance.
+
+[The targeted File Transfer/Web App plan](<../Verso Reader Redesign/specs/file-transfer-webapp-plan.md>) compares original routes, accepted
+source and frozen designs; records confirmed gaps/error paths; proposes transport,
+explicit SSH public-key trust, report retrieval and four bounded implementation
+batches with final integration. SSH tunnel is a conditional recommendation, not an
+approved desktop/mobile workflow replacement. Stop for owner review before implementation.
+
+Exactly **166** IDs and all **292** immutable feedback records/final dispositions remain;
+Transfer/report future records are not resolved. Accepted I4.9/I4.F, production Sync
+available/default Off, NETWORK_UPDATES=false, fork/KOReader isolation, I5.2.A,
+I4.10.C/D/L07, all I5 investigations, nine ARM warnings and PPW5-first physical
+gates remain. Documentation/source review only; no production/canonical design
+source change, broad tests/builds, device access, adaptive/UI-font-size work,
+push, PR, deployment, packaging or release.
+
 ## Whole I4.F local freeze — 16 December 2026
 
 The owner accepts and freezes the complete I4.F A/B/C milestone, including its
