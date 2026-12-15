@@ -348,8 +348,14 @@ impl Screen for Reader {
             let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
             // Owner-approved22px corner overlay: narrow native margins may allow
             // page-content coverage; never enable bars or change document allocation.
-            let target =
-                Rect::new(self.screen.right() - rt.px(36.), self.screen.bottom() - rt.px(41.), rt.px(44.), rt.px(44.));
+            let (x, y) = if geometry.side >= rt.px(22.) {
+                (self.screen.right() - geometry.side / 2, self.screen.bottom() - rt.px(19.))
+            } else if geometry.bottom >= rt.px(22.) {
+                (self.screen.right() - rt.px(14.), self.screen.bottom() - geometry.bottom / 2)
+            } else {
+                (self.screen.right() - rt.px(14.), self.screen.bottom() - rt.px(19.))
+            };
+            let target = Rect::new(x - rt.px(22.), y - rt.px(22.), rt.px(44.), rt.px(44.));
             self.unsaved_hit = Some(crate::ui::widgets::recovery::persistent(cx, target, false));
         }
         self.recovery_draw(cx);

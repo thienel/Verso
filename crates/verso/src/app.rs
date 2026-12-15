@@ -735,16 +735,14 @@ impl App {
                             .net
                             .as_ref()
                             .and_then(|net| net.failures().into_iter().find(|f| f.id == *id))
-                            .map(|f| f.message);
-                        if let Some(message) = message {
+                            .map(|f| f.recovery_copy());
+                        if let Some((title, body)) = message {
                             crate::ui::widgets::recovery::Recovery::body(
                                 &mut cx,
                                 &view.sheet,
                                 view.areas,
-                                "Connection failed",
-                                &format!(
-                                    "{message}. Review Connections for the current service state, then retry when available."
-                                ),
+                                &title,
+                                &body,
                                 &[],
                             );
                         }

@@ -364,3 +364,45 @@ impl Shared {
         self.failures.retain(|f| f.connection != connection);
     }
 }
+
+impl ConnectionFailure {
+    pub fn recovery_copy(&self) -> (String, String) {
+        let title = if self.message.starts_with("Couldn't ") {
+            self.message.trim_end_matches('.').to_owned()
+        } else {
+            format!("{} failed", self.connection.name())
+        };
+        let cause = self.message.trim().trim_end_matches('.');
+        let actionable = ["retry", "restart", "wait", "stop ", "check "]
+            .iter()
+            .any(|word| cause.split('.').any(|sentence| sentence.trim().to_lowercase().starts_with(word)));
+        let body = if actionable {
+            format!("{cause}.")
+        } else {
+            format!(
+                "{}Review {} in Connections and retry when available.",
+                if title == cause { String::new() } else { format!("{cause}. ") },
+                self.connection.name()
+            )
+        };
+        (title, body)
+    }
+}
+
+#[cfg(test)]
+mod recovery_copy_tests {
+    use super::*;
+    #[test]
+    fn cause_specific_correction_is_not_repeated_and_punctuation_is_normalized() {
+        let f = ConnectionFailure {
+            id: 1,
+            connection: Connection::Ssh,
+            message: "SSH didn't stop. Stop SSH, then retry Wi-Fi Off.",
+            acknowledged: false,
+        };
+        let (title, body) = f.recovery_copy();
+        assert_eq!(title, "SSH failed");
+        assert_eq!(body, f.message);
+        assert!(!body.contains(".."));
+    }
+}
