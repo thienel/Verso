@@ -17,6 +17,7 @@ pub(crate) struct Confirmation<T> {
     text: Rect,
     heading: Rect,
     dismissible: bool,
+    recovery: bool,
 }
 impl<T> Confirmation<T> {
     pub fn new(base: &Theme, screen: Rect, target: T, title: &str, message: String) -> Self {
@@ -56,7 +57,13 @@ impl<T> Confirmation<T> {
             text,
             heading: Rect::default(),
             dismissible: true,
+            recovery: false,
         }
+    }
+    /// Recovery hierarchy with the shared alert heading; pagination stays with this owner.
+    pub fn recovery(mut self) -> Self {
+        self.recovery = true;
+        self.explicit_acknowledgement()
     }
     pub fn explicit_acknowledgement(mut self) -> Self {
         self.dismissible = false;
@@ -65,6 +72,16 @@ impl<T> Confirmation<T> {
     }
     pub fn into_target(self) -> T {
         self.target
+    }
+    fn body_style(&self, t: &Theme) -> crate::gfx::TextStyle {
+        if self.recovery { t.text(crate::ui::theme::TypeRole::Body).leading(1.45) } else { t.body }
+    }
+    fn page_area(&self, page: &str, t: &Theme, text: &mut TextRenderer) -> Rect {
+        let mut area = self.pages.list;
+        if self.title != "Sync current position?" {
+            area.h = text.measure(page, self.body_style(t), Some(area.w as f32)).1.ceil() as i32;
+        }
+        area
     }
     pub fn prepare(&mut self, t: &Theme, text: &mut TextRenderer) {
         if !self.text_pages.is_empty() {
@@ -75,15 +92,17 @@ impl<T> Confirmation<T> {
             let width = self.sheet.rect().w - t.px(32.);
             let style =
                 t.text(crate::ui::theme::TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(19.));
-            let heading_h = text.measure(&self.title, style, Some(width as f32)).1.ceil() as i32;
-            let body_h = text.measure(&self.message, t.body, Some(width as f32)).1.ceil() as i32;
+            let heading_width = width - if self.recovery { t.px(26.) } else { 0 };
+            let heading_h = text.measure(&self.title, style, Some(heading_width as f32)).1.ceil() as i32;
+            let body_h = text.measure(&self.message, self.body_style(t), Some(width as f32)).1.ceil() as i32;
             let height = (heading_h + body_h + t.px(100.)).min(self.screen.h);
             self.sheet = Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), self.dismissible)
                 .expect("decision fits reference viewport");
             let r = self.sheet.rect();
-            self.heading = Rect::new(r.x + t.px(16.), r.y + t.px(16.), width, heading_h);
+            self.heading =
+                Rect::new(r.x + t.px(if self.recovery { 42. } else { 16. }), r.y + t.px(16.), heading_width, heading_h);
             self.text = Rect::new(
-                self.heading.x,
+                r.x + t.px(16.),
                 self.heading.bottom() + t.px(8.),
                 width,
                 r.bottom() - t.px(60.) - self.heading.bottom() - t.px(8.),
@@ -94,13 +113,13 @@ impl<T> Confirmation<T> {
                 b.place_with_hit(hit.center_box(w, t.px(40.)), hit);
             }
         }
-        let measured = text.measure(&self.message, t.body, Some(self.text.w as f32)).1.ceil() as i32;
+        let measured = text.measure(&self.message, self.body_style(t), Some(self.text.w as f32)).1.ceil() as i32;
         let content_h = if self.title != "Sync current position?" && measured <= self.text.h {
             self.text.h
         } else {
             (self.text.h - t.px(44.)).max(t.body.line_height().ceil() as i32)
         };
-        self.text_pages = text.pages(&self.message, t.body, self.text.w, content_h);
+        self.text_pages = text.pages(&self.message, self.body_style(t), self.text.w, content_h);
         self.pages.count(self.text, self.text_pages.len(), 0, t);
     }
     /// App-wide users apply exactly the incumbent Settings/dictionary theme.
@@ -146,6 +165,8 @@ impl<T> Confirmation<T> {
                 Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(24.)),
                 HAlign::Left,
             );
+        } else if self.recovery {
+            crate::ui::widgets::recovery::Recovery::heading(cx, &self.sheet, self.heading, &self.title);
         } else {
             cx.paragraph(
                 &self.title,
@@ -155,7 +176,8 @@ impl<T> Confirmation<T> {
             );
         }
         if let Some(page) = self.text_pages.get(self.pages.collection.displayed - 1) {
-            cx.paragraph(page, t.body, self.pages.list, HAlign::Left);
+            let area = self.page_area(page, t, cx.text);
+            cx.paragraph(page, self.body_style(t), area, HAlign::Left);
         }
         if self.title != "Sync current position?" {
             self.sheet.divider(cx, Rect::new(r.x, r.bottom() - t.px(60.), r.w, t.hairline), crate::ui::theme::RULE);
@@ -260,6 +282,13 @@ mod geometry_tests {
                     );
                     view.prepare(&theme, &mut text);
                     assert_eq!(view.text_pages.concat(), message);
+                    let area = view.page_area(&view.text_pages[0], &theme, &mut text);
+                    assert_eq!(area.y, view.heading.bottom() + theme.px(8.));
+                    assert_eq!(
+                        area.h,
+                        text.measure(&view.text_pages[0], view.body_style(&theme), Some(area.w as f32)).1.ceil() as i32
+                    );
+                    assert!(area.bottom() <= view.pages.list.bottom());
                     assert!(view.heading.bottom() <= view.text.y);
                     assert!(view.text.bottom() <= view.cancel.rect().y);
                     assert!(screen.contains_rect(&view.sheet.rect()));

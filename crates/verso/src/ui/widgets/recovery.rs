@@ -68,19 +68,13 @@ impl Recovery {
         let t = cx.theme;
         let panel = sheet.rect();
         let [heading, body, context] = areas;
-        cx.icon(
-            Icon::PanelAlert,
-            Rect::new(panel.x + t.px(16.0), panel.y + t.px(17.0), t.px(18.0), t.px(18.0)),
-            t.px(18.0),
-            INK,
-        );
-        for (label, style, rect) in [
-            (title, t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(19.0)), heading),
-            (detail, t.text(TypeRole::Body).leading(1.45), body),
-        ] {
-            let Some(f) = Feedback::measured(label, style, rect, cx.text) else { return false };
-            f.draw(cx);
+        if !Self::heading(cx, sheet, heading, title) {
+            return false;
         }
+        let Some(f) = Feedback::measured(detail, t.text(TypeRole::Body).leading(1.45), body, cx.text) else {
+            return false;
+        };
+        f.draw(cx);
         cx.canvas.fill_rounded_rect(context, t.px_f32(3.0), ROW);
         cx.canvas.stroke_rounded_rect(context, t.px_f32(3.0), t.hairline as f32, RULE);
         for (i, (label, value)) in facts.iter().enumerate() {
@@ -94,6 +88,28 @@ impl Recovery {
             cx.line(value, t.text(TypeRole::Label), row, HAlign::Right);
         }
         sheet.divider(cx, Rect::new(panel.x, panel.bottom() - t.px(60.0), panel.w, t.hairline), RULE);
+        true
+    }
+
+    /// Standard alert and measured serif heading, shared with paginated Recovery.
+    pub fn heading(cx: &mut DrawCx, sheet: &Sheet, heading: Rect, title: &str) -> bool {
+        let t = cx.theme;
+        let panel = sheet.rect();
+        cx.icon(
+            Icon::PanelAlert,
+            Rect::new(panel.x + t.px(16.0), panel.y + t.px(17.0), t.px(18.0), t.px(18.0)),
+            t.px(18.0),
+            INK,
+        );
+        let Some(f) = Feedback::measured(
+            title,
+            t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(19.0)),
+            heading,
+            cx.text,
+        ) else {
+            return false;
+        };
+        f.draw(cx);
         true
     }
 

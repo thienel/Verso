@@ -1,3 +1,11 @@
+## I4.F-C-R01 — owner review pending
+
+[Focused visual refinement](<../Verso Reader Redesign/specs/feedback-implementation-c.md>) top-aligns measured Decision text and
+uses the shared Recovery alert heading for render failure. Setup, Sync R02 and
+Library 61D/61E stay approved and unchanged. All 292 records, 166 IDs, 15 future
+assignments, seven limitations and every existing gate remain. No I4.10.B, push,
+deployment, packaging or release. Stop for final owner review.
+
 ## I4.F-C — local implementation, owner review pending
 
 B acceptance is separately recorded at native `a6adb889` / specifications
