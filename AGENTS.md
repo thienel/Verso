@@ -1,3 +1,17 @@
+## I4.F-B closure reconciliation — owner review pending
+
+Baseline native `c181714f` / specifications `4b13d32`; documentation only.
+[Reconciled 123 partial records](<../Verso Reader Redesign/specs/feedback-closure-reconciliation-b.md>): 69 verified consumer semantics
+(including three accepted A supersessions), 35 dependencies on three actual B
+defects, eight C, eight I4.10 and three verification-only gaps. Existing shared
+and representative owner evidence is sufficient for equivalent consumers;
+renderer changes alone do not close semantics. Deferred contextual notice
+relevance, duplicate Text Files validation and visible provider-save feedback
+remain B defects. Original 292 records, 166 IDs and every existing gate remain.
+No new builds/tests or production changes; no C start, push, PR or release.
+B/I4.F remain unaccepted. Stop for owner review. Historical checkpoint counts
+below retain their original scope; the linked supplement is current.
+
 ## I4.F-B — local transient/processing checkpoint, owner review pending
 
 Accepted A/R01 is separately recorded at native `068b577c` / specs `c7accf2`.
