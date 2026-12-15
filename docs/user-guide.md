@@ -411,9 +411,18 @@ the document position even when a font or size change moves it to another Screen
 If a required save fails, the book stays open. **Stay in book** keeps the current
 reading context; **Retry saving** tries the same save again and completes the
 pending close only after it succeeds. **Keep reading** dismisses a reading-save
-warning; tap **Not saved** to reopen it. This label replaces page/total when that
-slot is visible, or appears at the right edge with the bars off. Keep the book
-open until saving succeeds; memory retention does not protect against power loss.
+warning without dropping unsaved work; tap **Not saved** to reopen it. A warning
+chip uses an existing bar slot. With bars off, tap the alert at the lower-right
+corner; it can cover a small part of the page when the margin is narrow. Bars and
+book layout stay unchanged. Notes **Keep editing** preserves your draft and leaves
+Save and the retained warning reachable. Keep the book open until saving succeeds;
+memory retention does not protect against power loss.
+
+Settings save failures keep their corrective guidance. Retry repeats the exact
+failed save; a changed profile requires review. If the save outcome is unknown,
+exit and restart Verso before editing again. Readable settings are not proof that
+the write completed safely. Connection failures appear one at a time, while
+Connections retains unresolved failures for each service.
 
 ### Turning pages and menus
 

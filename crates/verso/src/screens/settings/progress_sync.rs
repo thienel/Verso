@@ -156,6 +156,7 @@ pub(super) struct ProgressSyncPage {
     history: Option<(Config, crate::store::credentials::Authorization)>,
     trust: Option<trust::TrustSheet>,
     trusting: Option<mpsc::Receiver<Result<u64, String>>>,
+    trust_failure: Option<super::save_failure::SaveFailure>,
     /// When the request whose "… ago" the rows last showed was made.
     shown_at: Cell<Option<u64>>,
     /// When that "… ago" next changes. Stored, not worked out from now in
@@ -174,6 +175,7 @@ impl ProgressSyncPage {
             history: None,
             trust: None,
             trusting: None,
+            trust_failure: None,
             shown_at: Cell::new(None),
             relabel_at: Cell::new(None),
         }
@@ -330,10 +332,25 @@ impl Page for ProgressSyncPage {
                     .note("No Sync credentials have been sent to the untrusted destination."),
             ]));
         }
+        if self.trusting.is_some() {
+            sections.insert(0, Section::new(vec![Row::text("trust_saving", "Saving redirect trust…")]));
+        }
+        if let Some(f) = &self.trust_failure {
+            sections.insert(0, Section::new(vec![f.row()]));
+        }
         sections
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        if id == "save_failure" {
+            if let Some(f) = &mut self.trust_failure {
+                f.reopen();
+            }
+            return Action::None;
+        }
+        if self.trusting.is_some() {
+            return Action::None;
+        }
         let store = &self.env.store;
         match (id, event) {
             // Off keeps the directions for turning sync on again.
@@ -376,7 +393,7 @@ impl Page for ProgressSyncPage {
                 if let Some(challenge) = store.sync().redirect_challenge() {
                     match trust::TrustSheet::new(challenge, cx.theme, cx.screen, store) {
                         Ok(sheet) => self.trust = Some(sheet),
-                        Err(error) => cx.toast(error, None),
+                        Err(error) => self.trust_failure = Some(super::save_failure::SaveFailure::new(error)),
                     }
                 }
                 cx.redraw();
@@ -417,9 +434,10 @@ impl Page for ProgressSyncPage {
             match rx.try_recv() {
                 Ok(result) => {
                     self.trusting = None;
-                    self.env.store.sync().cancel_redirect();
                     match result {
                         Ok(revision) => {
+                            self.trust_failure = None;
+                            self.env.store.sync().cancel_redirect();
                             cx.toast(
                                 if revision == self.env.store.settings_saves() {
                                     "Redirect trust saved. Test connection or retry Sync now."
@@ -429,14 +447,16 @@ impl Page for ProgressSyncPage {
                                 None,
                             );
                         }
-                        Err(error) => cx.toast(error, None),
+                        Err(error) => self.trust_failure = Some(super::save_failure::SaveFailure::new(error)),
                     }
                     cx.redraw();
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(_) => {
                     self.trusting = None;
-                    cx.toast("Trust writer stopped before acknowledgement", None);
+                    self.trust_failure =
+                        Some(super::save_failure::SaveFailure::new("Trust writer stopped before acknowledgement"));
+                    cx.redraw();
                 }
             }
         }
@@ -458,7 +478,9 @@ impl Page for ProgressSyncPage {
                 }
             }
             self.feedback = Some((self.testing.authorization.clone(), message.clone()));
-            cx.toast(message, None);
+            if self.trust.is_none() {
+                cx.toast(message, None);
+            }
             cx.redraw();
         }
         let kind = self.asking.kind;
@@ -486,14 +508,38 @@ impl Page for ProgressSyncPage {
     }
 
     fn has_overlay(&self) -> bool {
-        self.trust.is_some()
+        self.owns_save_recovery() || self.trust.is_some()
     }
     fn draw_overlay(&mut self, cx: &mut DrawCx) {
         if let Some(sheet) = &self.trust {
             sheet.draw(cx);
         }
+        if let Some(f) = &mut self.trust_failure {
+            f.draw(cx);
+        }
     }
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
+        if self.owns_save_recovery() {
+            match self.trust_failure.as_mut().and_then(|f| f.gesture(g)) {
+                Some(super::save_failure::Correction::Restart) => return Action::Exit,
+                Some(_) => {
+                    // Re-review exact current challenge; Store still revalidates revision/auth.
+                    if let Some(c) = self.env.store.sync().redirect_challenge().filter(|c| c.current(&self.env.store)) {
+                        match trust::TrustSheet::new(c, cx.theme, cx.screen, &self.env.store) {
+                            Ok(sheet) => {
+                                self.trust = Some(sheet);
+                            }
+                            Err(error) => self.trust_failure = Some(super::save_failure::SaveFailure::new(error)),
+                        }
+                    } else {
+                        self.env.store.sync().cancel_redirect();
+                        self.trust_failure = None;
+                    }
+                }
+                None => {}
+            }
+            return Action::None;
+        }
         let decision = self.trust.as_mut().and_then(|sheet| sheet.gesture(g));
         if let Some(accept) = decision {
             let sheet = self.trust.take().unwrap();
@@ -543,14 +589,27 @@ impl Page for ProgressSyncPage {
         Action::None
     }
 
+    fn owns_save_recovery(&self) -> bool {
+        self.trust_failure.as_ref().is_some_and(|f| f.active())
+    }
+    fn can_leave(&self) -> bool {
+        self.trusting.is_none() && self.trust_failure.is_none()
+    }
+    fn on_text_input(&mut self, _: &crate::platform::TextInput, _: &mut EventCx) -> bool {
+        self.owns_save_recovery()
+    }
     fn busy(&self) -> bool {
-        self.asking.id.is_some() || self.testing.id.is_some()
+        self.trusting.is_some() || self.asking.id.is_some() || self.testing.id.is_some()
     }
 
     /// A rebuilt page waits on for the question (`Service::waiting`), but
     /// an answer arriving in between would go unshown.
     fn can_auto_turn(&self) -> bool {
-        self.history.is_none() && self.testing.id.is_none() && self.asking.id.is_none()
+        self.trusting.is_none()
+            && self.trust_failure.is_none()
+            && self.history.is_none()
+            && self.testing.id.is_none()
+            && self.asking.id.is_none()
     }
 }
 

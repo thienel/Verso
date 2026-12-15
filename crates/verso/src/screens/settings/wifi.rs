@@ -157,6 +157,20 @@ impl Page for WifiPage {
                 .enabled(!self.switching())
                 .keywords(&["wi-fi transfer", "wifi transfer", "upload", "send", "computer", "browser"]),
         );
+        for failure in self.env.net.failures() {
+            services.push(Row::text(
+                match failure.connection {
+                    Connection::Wifi => "wifi_failure",
+                    Connection::Bluetooth => "bluetooth_failure",
+                    Connection::Ssh => "ssh_failure",
+                },
+                format!(
+                    "{}: {}. Check the service above and retry when available.",
+                    failure.connection.name(),
+                    failure.message
+                ),
+            ));
+        }
         let mut policy = vec![
             Row::switch("wifi_auto", "Automatic Wi-Fi", self.env.store.settings().wifi_auto)
                 .note(auto_note)
@@ -204,8 +218,9 @@ impl Page for WifiPage {
         if self.sync_net(cx.now) {
             cx.redraw();
         }
-        if let Some(error) = self.env.net.take_errors().pop() {
-            cx.toast(error, None);
+        // App presents one exact error; this page reads the same retained owner.
+        if !self.env.net.failures().is_empty() {
+            cx.redraw();
         }
     }
 

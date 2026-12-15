@@ -271,6 +271,9 @@ pub struct Books {
     home_view: HomeView,
     /// The one menu or sheet open over Home, Library or Search.
     overlay: Option<Overlay>,
+    failure_reports: VecDeque<Details>,
+    failure_report_active: bool,
+    failure_return: Option<Overlay>,
     selection: Option<Selection>,
     carry: Option<Carry>,
     /// Edits after a publication's revision are replayed in order. Acknowledged
@@ -493,6 +496,9 @@ impl Books {
             header: Rect::default(),
             home_view: HomeView::new(),
             overlay: None,
+            failure_reports: VecDeque::new(),
+            failure_report_active: false,
+            failure_return: None,
             selection: None,
             carry: None,
             changes: Vec::new(),

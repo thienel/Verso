@@ -39,7 +39,7 @@ use crate::document::{
     thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, Reply, SelectionRequest, Worker},
 };
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Icon};
+use crate::gfx::Icon;
 use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::hidden::Hidden;

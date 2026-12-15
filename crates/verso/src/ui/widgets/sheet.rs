@@ -48,6 +48,13 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// A feature-owned retained report acknowledges through its own labelled control.
+    pub fn explicit_acknowledgement(mut self) -> Self {
+        self.close = None;
+        self.dismissible = false;
+        self
+    }
+
     /// A sheet `height` pixels tall at the bottom of `screen`.
     pub fn open(title: impl Into<String>, height: i32, screen: Rect, theme: &Theme) -> Self {
         Self::at(title, screen.split_bottom(height).0, screen, theme)
@@ -259,6 +266,9 @@ impl Sheet {
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
         if self.reference.is_some() {
             return self.route(g) == PanelGesture::Dismiss;
+        }
+        if !self.dismissible {
+            return false;
         }
         if let Gesture::Down(p) = *g {
             self.outside = !self.rect.contains(p);

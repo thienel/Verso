@@ -16,7 +16,7 @@ use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::TopBar;
 
-use super::{Env, PageId, SettingsScreen, save};
+use super::{Env, PageId, SettingsScreen};
 
 const SAMPLE: [&str; 2] = [
     "The sea lay flat and pale under the early light, a single line of gulls turning slowly above the harbour wall.",
@@ -39,6 +39,8 @@ pub(super) struct TextScreen {
     fonts_pending: bool,
     settings_seen: u64,
     save_pending: bool,
+    sleep_failure: Option<super::save_failure::SaveFailure>,
+    failure_hit: Option<Rect>,
 }
 
 impl TextScreen {
@@ -62,6 +64,8 @@ impl TextScreen {
             fonts_pending,
             settings_seen,
             save_pending: false,
+            sleep_failure: None,
+            failure_hit: None,
         }
     }
 
@@ -112,15 +116,31 @@ impl TextScreen {
     fn flush_save(&mut self, cx: Option<&mut EventCx>) {
         let typography = self.typography.clone();
         match cx {
-            Some(cx) => {
-                if !save(&self.env.store, cx, "text settings", |s| s.typography = typography) {
+            Some(cx) => match self.env.store.update_settings(|s| s.typography = typography) {
+                Ok(_) => self.sleep_failure = None,
+                Err(error) => {
                     self.typography = self.env.store.settings().typography;
                     self.sheet.sync(&self.typography);
+                    let failure = super::save_failure::SaveFailure::new(error.to_string());
+                    if failure.correction == super::save_failure::Correction::Restart {
+                        self.sleep_failure = Some(failure);
+                    } else {
+                        cx.toast("Couldn't save text settings", None);
+                    }
                 }
-            }
+            },
             None => {
                 if let Err(e) = self.env.store.update_settings(|s| s.typography = typography) {
                     log::warn!("saving text settings: {e:#}");
+                    let mut failure = super::save_failure::SaveFailure::new(e.to_string());
+                    if failure.correction == super::save_failure::Correction::Retry {
+                        failure = super::save_failure::SaveFailure::new(
+                            "Settings changed: the rejected held edit was restored",
+                        );
+                    }
+                    self.sleep_failure = Some(failure);
+                    self.typography = self.env.store.settings().typography;
+                    self.sheet.sync(&self.typography);
                 }
             }
         }
@@ -138,7 +158,13 @@ impl Screen for TextScreen {
         state.settings.push(SettingsScreen::Page(PageId::Text));
     }
 
+    fn owns_save_recovery(&self) -> bool {
+        self.sleep_failure.as_ref().is_some_and(|f| f.active())
+    }
     fn can_auto_turn(&self) -> bool {
+        if self.sleep_failure.is_some() {
+            return false;
+        }
         !self.save_pending && self.font_list.is_none()
     }
 
@@ -180,6 +206,12 @@ impl Screen for TextScreen {
         } else {
             self.sheet.draw(cx, &self.typography);
         }
+        let rect = self.preview_rects(cx.theme).0;
+        self.failure_hit = self.sleep_failure.as_ref().map(|_| rect);
+        if let Some(f) = &mut self.sleep_failure {
+            f.entry(cx, rect);
+            f.draw(cx);
+        }
     }
 
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
@@ -192,6 +224,24 @@ impl Screen for TextScreen {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        if self.owns_save_recovery() {
+            match self.sleep_failure.as_mut().and_then(|f| f.gesture(&g)) {
+                Some(super::save_failure::Correction::Restart) => return Action::Exit,
+                Some(_) => self.sleep_failure = None, // explicit review of the restored confirmed value
+                None => {}
+            }
+            cx.redraw();
+            return Action::None;
+        }
+        if let Some(failure) = &mut self.sleep_failure
+            && self.failure_hit.is_some_and(|r| r.contains(g.pos()))
+        {
+            if matches!(g, Gesture::Tap(_)) {
+                failure.reopen();
+                cx.redraw();
+            }
+            return Action::None;
+        }
         if let Some(fonts) = &mut self.font_list {
             let before = fonts.visual_state();
             let event = fonts.on_gesture(&g);
@@ -217,7 +267,7 @@ impl Screen for TextScreen {
             }
             return Action::None;
         }
-        if self.top.on_gesture(&g) {
+        if self.top.on_gesture(&g) && self.sleep_failure.is_none() {
             if self.save_pending {
                 self.flush_save(Some(cx));
             }
@@ -436,5 +486,62 @@ mod tests {
             s.open_fonts(&t);
             draw(&mut s, &t, screen);
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_sleep_tests {
+    use super::*;
+    use crate::screens::settings::screen::tests::{env, with_cx};
+    use std::{cell::RefCell, rc::Rc};
+    struct Held(Rc<RefCell<TextScreen>>);
+    impl Screen for Held {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            self.0.borrow_mut().draw(cx);
+        }
+        fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+            self.0.borrow_mut().on_gesture(g, cx)
+        }
+        fn on_sleep(&mut self) {
+            self.0.borrow_mut().on_sleep();
+        }
+        fn owns_save_recovery(&self) -> bool {
+            self.0.borrow().owns_save_recovery()
+        }
+    }
+    #[test]
+    fn production_app_sleep_cancel_retains_indeterminate_held_preference_guidance() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::at(dir.path().join("data"));
+        store.save_settings(&store.settings()).unwrap();
+        let t = Theme::for_dpi(300);
+        let r = Rect::new(0, 0, 1236, 1648);
+        let mut page = TextScreen::new(&t, r, env(&store));
+        let more = page.sheet.stepper_parts("Size").2.center();
+        with_cx(&t, r, &mut false, |cx| {
+            page.on_gesture(Gesture::Down(more), cx);
+            page.on_gesture(Gesture::LongPress(more), cx);
+        });
+        assert!(page.save_pending && page.sheet.deadline().is_some());
+        let shared = Rc::new(RefCell::new(page));
+        let info = crate::platform::DeviceInfo {
+            name: "test".into(),
+            width: 1236,
+            height: 1648,
+            dpi: 300,
+            color: crate::gfx::ColorMode::Gray8,
+        };
+        let mut app = crate::app::App::new(&info, t, Box::new(Held(shared.clone())));
+        crate::store::inject_atomic_fault(store.root().join("settings.json"), crate::store::AtomicFault::PostRename);
+        app.on_sleep();
+        app.on_wake();
+        let page = shared.borrow();
+        assert!(
+            page.sleep_failure
+                .as_ref()
+                .is_some_and(|f| f.correction == super::super::save_failure::Correction::Restart)
+        );
+        assert!(!page.save_pending);
+        assert!(store.update_settings(|s| s.check_updates = false).is_err());
     }
 }

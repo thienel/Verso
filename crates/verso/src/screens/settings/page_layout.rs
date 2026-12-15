@@ -14,7 +14,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 
-use super::{PageId, SettingsScreen, save};
+use super::{PageId, SettingsScreen};
 
 /// Current bar configuration, for Reading's link row and Settings search.
 pub(super) fn summary(s: &Settings) -> String {
@@ -35,6 +35,8 @@ pub(super) struct PageLayoutScreen {
     sample_toc: Vec<TocEntry>,
     settings_seen: u64,
     save_pending: bool,
+    sleep_failure: Option<super::save_failure::SaveFailure>,
+    failure_hit: Option<Rect>,
 }
 
 impl PageLayoutScreen {
@@ -42,20 +44,43 @@ impl PageLayoutScreen {
         let settings = store.settings();
         let settings_seen = store.settings_saves();
         let view = LayoutView::new(t, screen, &settings.page_layout, &settings.typography).with_battery();
-        Self { store, view, sample_toc: sample_toc(), settings_seen, save_pending: false }
+        Self {
+            store,
+            view,
+            sample_toc: sample_toc(),
+            settings_seen,
+            save_pending: false,
+            sleep_failure: None,
+            failure_hit: None,
+        }
     }
 
     fn flush_save(&mut self, cx: Option<&mut EventCx>) {
         let layout = self.view.layout.clone();
         match cx {
-            Some(cx) => {
-                if !save(&self.store, cx, "page layout", |s| s.page_layout = layout) {
+            Some(cx) => match self.store.update_settings(|s| s.page_layout = layout) {
+                Ok(_) => self.sleep_failure = None,
+                Err(error) => {
                     self.view.reset(&self.store.settings().page_layout);
+                    let failure = super::save_failure::SaveFailure::new(error.to_string());
+                    if failure.correction == super::save_failure::Correction::Restart {
+                        self.sleep_failure = Some(failure);
+                    } else {
+                        cx.toast("Couldn't save page layout", None);
+                    }
                 }
-            }
+            },
             None => {
                 if let Err(e) = self.store.update_settings(|s| s.page_layout = layout) {
                     log::warn!("saving page layout: {e:#}");
+                    let mut failure = super::save_failure::SaveFailure::new(e.to_string());
+                    if failure.correction == super::save_failure::Correction::Retry {
+                        failure = super::save_failure::SaveFailure::new(
+                            "Settings changed: the rejected held edit was restored",
+                        );
+                    }
+                    self.sleep_failure = Some(failure);
+                    self.view.reset(&self.store.settings().page_layout);
                 }
             }
         }
@@ -73,7 +98,13 @@ impl Screen for PageLayoutScreen {
         state.settings.push(SettingsScreen::Page(PageId::PageLayout));
     }
 
+    fn owns_save_recovery(&self) -> bool {
+        self.sleep_failure.as_ref().is_some_and(|f| f.active())
+    }
     fn can_auto_turn(&self) -> bool {
+        if self.sleep_failure.is_some() {
+            return false;
+        }
         !self.save_pending && !self.view.picker_open()
     }
 
@@ -84,9 +115,34 @@ impl Screen for PageLayoutScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         let data = sample_data(&self.sample_toc);
         self.view.draw(cx, &data);
+        let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
+        let rect = Rect::new(t.px(56.), 0, cx.canvas.bounds().w - t.px(112.), t.px(44.));
+        self.failure_hit = self.sleep_failure.as_ref().map(|_| rect);
+        if let Some(f) = &mut self.sleep_failure {
+            f.entry(cx, rect);
+            f.draw(cx);
+        }
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        if self.owns_save_recovery() {
+            match self.sleep_failure.as_mut().and_then(|f| f.gesture(&g)) {
+                Some(super::save_failure::Correction::Restart) => return Action::Exit,
+                Some(_) => self.sleep_failure = None, // explicit review of the restored confirmed value
+                None => {}
+            }
+            cx.redraw();
+            return Action::None;
+        }
+        if let Some(failure) = &mut self.sleep_failure
+            && self.failure_hit.is_some_and(|r| r.contains(g.pos()))
+        {
+            if matches!(g, Gesture::Tap(_)) {
+                failure.reopen();
+                cx.redraw();
+            }
+            return Action::None;
+        }
         let data = sample_data(&self.sample_toc);
         let before = self.view.visual_state();
         let before_layout = self.view.layout.clone();
@@ -107,7 +163,9 @@ impl Screen for PageLayoutScreen {
             if self.save_pending {
                 self.flush_save(Some(cx));
             }
-            return Action::Pop;
+            if self.sleep_failure.is_none() {
+                return Action::Pop;
+            }
         }
         Action::None
     }

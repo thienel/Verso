@@ -21,7 +21,8 @@ pub(super) struct SaveRecovery {
 
 impl Reader {
     pub(super) fn unsaved(&self) -> bool {
-        self.required_save_failed
+        self.annotations.save_error.is_some()
+            || self.required_save_failed
             || self.save_error.is_some()
             || (self.settings_save_pending && self.settings_save_at.is_none())
     }
@@ -60,7 +61,8 @@ impl Reader {
         // The first failed required operation is not necessarily a position write,
         // and an I/O error is not necessarily full storage. Do not invent a cause.
         let body = "Your changes could not be saved. The book stays open to keep them. Check device storage, then retry saving.";
-        let stay = if matches!(state.intent, Intent::Reading) { "Keep reading" } else { "Stay in book" };
+        let stay =
+            if matches!(state.intent, Intent::Reading | Intent::Annotations) { "Keep reading" } else { "Stay in book" };
         if state.view.is_none() {
             state.view = Recovery::new(self.screen, cx.theme, cx.text, title, body, 1, stay);
         }
@@ -89,6 +91,7 @@ impl Reader {
         cx.redraw();
         match choice {
             Some(0) => {
+                self.annotations.save_deferred = true;
                 self.recovery = None;
                 Action::None
             }

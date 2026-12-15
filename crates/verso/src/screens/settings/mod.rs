@@ -26,6 +26,7 @@ mod progress_import;
 mod progress_sync;
 mod reading;
 mod report;
+mod save_failure;
 mod screen;
 mod search;
 pub(in crate::screens) mod shell;

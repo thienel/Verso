@@ -272,3 +272,103 @@ fn a_host_can_defer_rebuild_without_saving_or_discarding_its_draft() {
     assert!(app.prepare_orientation().is_some(), "deferral doesn't permanently block retry");
     assert_eq!(saves.get(), 1);
 }
+
+#[test]
+fn active_recovery_suppresses_late_notice_and_relayout_duplicates_without_acknowledging_it() {
+    struct RecoveryOwner {
+        active: Rc<Cell<bool>>,
+        taps: Rc<Cell<usize>>,
+    }
+    impl Screen for RecoveryOwner {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            cx.canvas.fill(119);
+        }
+        fn owns_save_recovery(&self) -> bool {
+            self.active.get()
+        }
+        fn on_relayout(&mut self) -> anyhow::Result<()> {
+            self.active.set(true);
+            anyhow::bail!("required write failed")
+        }
+        fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+            if matches!(g, Gesture::Tap(_)) {
+                self.taps.set(self.taps.get() + 1);
+            }
+            Action::None
+        }
+    }
+    let mut app = book_app(false);
+    let active = Rc::new(Cell::new(false));
+    let taps = Rc::new(Cell::new(0));
+    app.stack = vec![Box::new(RecoveryOwner { active: active.clone(), taps: taps.clone() })];
+    assert!(!app.prepare_relayout());
+    assert!(app.toast.is_none());
+    app.toast = Some(Toast::new("independent completed report", None, Instant::now()));
+    app.on_background();
+    app.frame();
+    assert!(app.canvas.gray_data().iter().all(|&p| p == 119), "late toast never paints over recovery");
+    tap(&mut app, Point::new(300, 700));
+    assert_eq!(taps.get(), 1);
+    assert!(app.toast.is_some());
+    app.on_tick(Instant::now() + Duration::from_secs(20));
+    assert!(app.toast.is_some(), "suspension is not acknowledgement");
+    active.set(false);
+    app.on_background();
+    app.refresh_all(RefreshMode::Ui);
+    app.frame();
+    assert!(app.canvas.gray_data().iter().any(|&p| p != 119));
+}
+
+#[test]
+fn covered_required_save_owner_is_presented_without_dropping_the_top_draft() {
+    struct Lower {
+        active: bool,
+        taps: Rc<Cell<usize>>,
+    }
+    impl Screen for Lower {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            cx.canvas.fill(119);
+        }
+        fn owns_save_recovery(&self) -> bool {
+            self.active
+        }
+        fn on_relayout(&mut self) -> anyhow::Result<()> {
+            self.active = true;
+            anyhow::bail!("required save failed")
+        }
+        fn on_key(&mut self, _: KeyAction, _: &mut EventCx) -> Action {
+            self.taps.set(self.taps.get() + 10);
+            Action::None
+        }
+        fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+            if matches!(g, Gesture::Tap(_)) {
+                self.taps.set(self.taps.get() + 1);
+            }
+            Action::None
+        }
+    }
+    let mut app = book_app(false);
+    let lower = Rc::new(Cell::new(0));
+    app.stack.insert(0, Box::new(Lower { active: false, taps: lower.clone() }));
+    assert!(!app.prepare_relayout());
+    assert_eq!(app.stack.len(), 2);
+    app.refresh_all(RefreshMode::Ui);
+    app.frame();
+    assert!(app.canvas.gray_data().iter().all(|&p| p == 119));
+    tap(&mut app, Point::new(300, 400));
+    assert_eq!(lower.get(), 1);
+    let view = crate::ui::widgets::recovery::Recovery::new(
+        app.canvas.bounds(),
+        &app.theme,
+        &mut app.text,
+        "Connection failed",
+        "Review Connections and retry.",
+        0,
+        "Later",
+    )
+    .unwrap();
+    app.connection_recovery = Some((99, view));
+    app.on_key(KeyAction::PageNext, true);
+    assert_eq!(lower.get(), 11, "a deferred connection report cannot steal the presented recovery owner keyboard");
+    assert_eq!(app.stack.len(), 2);
+}

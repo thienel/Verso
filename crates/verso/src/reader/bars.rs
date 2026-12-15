@@ -10,7 +10,7 @@ use crate::platform::Battery;
 
 /// What the bar items are computed from: the displayed page, the book, and
 /// the clock and battery as of the last reader redraw.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct BarData<'a> {
     pub toc: &'a [TocEntry],
     pub title: &'a str,

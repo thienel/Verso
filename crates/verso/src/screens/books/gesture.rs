@@ -432,6 +432,9 @@ impl Books {
             if details.on_gesture(&g, cx) {
                 let reset = details.book.is_some() && !self.home_active && self.search.is_none();
                 self.overlay = None;
+                if self.failure_report_active {
+                    self.acknowledge_failure_report();
+                }
                 if reset {
                     self.navigation.reset_page();
                     self.pager.page = 0;

@@ -71,6 +71,9 @@ pub struct App {
     diff: FrameDiff,
     stack: Vec<Box<dyn Screen>>,
     toast: Option<Toast>,
+    notice_suspended: bool,
+    terminal_notice: Option<(bool, Toast)>, // true: Sync; false: report. Existing terminal owners only.
+    connection_recovery: Option<(u64, crate::ui::widgets::recovery::Recovery)>,
     /// Where the toast was drawn last.
     toast_rect: Rect,
     /// The current touch started on the toast.
@@ -166,6 +169,9 @@ impl App {
             theme,
             stack: vec![screen],
             toast: None,
+            notice_suspended: false,
+            terminal_notice: None,
+            connection_recovery: None,
             toast_rect: Rect::default(),
             toast_touch: false,
             forced: Vec::new(),
@@ -316,7 +322,7 @@ impl App {
     /// A failed save leaves the request pending, and it's tried again only
     /// after the next touch or a new turn, not on every loop iteration.
     pub fn prepare_orientation(&mut self) -> Option<(Orientation, RelayoutState)> {
-        if self.touch_down || self.stack.iter().any(|s| !s.can_relayout()) {
+        if self.touch_down || self.connection_recovery.is_some() || self.stack.iter().any(|s| !s.can_relayout()) {
             return None;
         }
         if self.relayout_blocked {
@@ -343,7 +349,7 @@ impl App {
     /// build the same in the new font. A failed save leaves it pending like
     /// `prepare_orientation`.
     pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
-        if self.touch_down || self.stack.iter().any(|s| !s.can_relayout()) {
+        if self.touch_down || self.connection_recovery.is_some() || self.stack.iter().any(|s| !s.can_relayout()) {
             return None;
         }
         if self.relayout_blocked || self.ui_font_request.is_none() {
@@ -363,6 +369,7 @@ impl App {
     /// aren't rebuilt, so they'd keep the old layout; the USB prompt is.
     fn can_auto_turn(&self) -> bool {
         !self.touch_down
+            && self.connection_recovery.is_none()
             && self.exit_prompt.is_none()
             && self.sync_confirmation.is_none()
             && self.notices.is_empty()
@@ -444,7 +451,9 @@ impl App {
         for s in &mut self.stack {
             if let Err(e) = s.on_relayout() {
                 log::error!("before turning the screen: {e:#}");
-                self.toast = Some(Toast::new(e.to_string(), None, Instant::now()));
+                if !s.owns_save_recovery() {
+                    self.toast = Some(Toast::new(e.to_string(), None, Instant::now()));
+                }
                 self.needs_redraw = true;
                 return false;
             }
@@ -648,12 +657,15 @@ impl App {
             forced.extend(self.fast_debt.drain(..).map(|rect| Update { rect, mode: RefreshMode::Ui }));
         }
         let bounds = self.canvas.bounds();
-        let keeps = self.stack.last().is_some_and(|s| s.keeps_canvas());
+        let presented =
+            self.stack.iter().rposition(|s| s.owns_save_recovery()).unwrap_or(self.stack.len().saturating_sub(1));
+        let keeps = self.stack.get(presented).is_some_and(|s| s.keeps_canvas());
         let overlays = self.drawer.is_some()
             || !self.notices.is_empty()
             || self.sync_confirmation.is_some()
             || self.usb_prompt.is_some()
             || self.exit_prompt.is_some()
+            || self.terminal_notice.is_some()
             || self.toast.is_some();
         // Nothing draws over a kept canvas, so diffing it would find nothing:
         // only forced refreshes (a pressed cover's cleanup) go out.
@@ -681,10 +693,11 @@ impl App {
             Duration::ZERO
         };
 
+        let recovery = self.stack.iter().any(|s| s.owns_save_recovery());
         let draw_started = Instant::now();
         // A kept canvas an overlay or the sleep screen drew over can't show
         // the kept frame again: it goes blank until the screen draws.
-        if !self.stack.last().is_some_and(|s| s.fills_canvas()) || keeps && !overlays {
+        if !self.stack.get(presented).is_some_and(|s| s.fills_canvas()) || keeps && !overlays {
             self.canvas.fill(PAPER);
         }
         self.kept_dirty = keeps && overlays;
@@ -693,26 +706,67 @@ impl App {
         {
             let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints);
             cx.battery = self.battery;
-            if let Some(screen) = self.stack.last_mut() {
+            if let Some(screen) = self.stack.get_mut(presented) {
                 screen.draw(&mut cx);
             }
-            if let Some(drawer) = &mut self.drawer {
-                drawer.draw(&mut cx);
-            }
-            if let Some(sheet) = &mut self.sync_confirmation {
-                sheet.draw_reference(&mut cx);
-            }
-            if let Some(notice) = self.notices.front_mut() {
-                notice.draw(&mut cx);
-            }
-            if let Some(prompt) = &mut self.usb_prompt {
-                prompt.draw(&mut cx);
-            }
-            if let Some(prompt) = &self.exit_prompt {
-                prompt.draw(&mut cx);
-            }
-            if let Some(toast) = &self.toast {
-                self.toast_rect = toast.draw(&mut cx);
+            if !recovery {
+                if let Some(drawer) = &mut self.drawer {
+                    drawer.draw(&mut cx);
+                }
+                if let Some(sheet) = &mut self.sync_confirmation {
+                    sheet.draw_reference(&mut cx);
+                }
+                if let Some(notice) = self.notices.front_mut() {
+                    notice.draw(&mut cx);
+                }
+                if let Some(prompt) = &mut self.usb_prompt {
+                    prompt.draw(&mut cx);
+                }
+                if let Some(prompt) = &self.exit_prompt {
+                    prompt.draw(&mut cx);
+                }
+                if let Some((id, view)) = &mut self.connection_recovery {
+                    let adapted = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(bounds));
+                    let mut connection_hints = Vec::new();
+                    {
+                        let mut cx = DrawCx::new(cx.canvas, cx.text, cx.icons, &adapted, &mut connection_hints);
+                        view.sheet.draw(&mut cx);
+                        let message = self
+                            .net
+                            .as_ref()
+                            .and_then(|net| net.failures().into_iter().find(|f| f.id == *id))
+                            .map(|f| f.message);
+                        if let Some(message) = message {
+                            crate::ui::widgets::recovery::Recovery::body(
+                                &mut cx,
+                                &view.sheet,
+                                view.areas,
+                                "Connection failed",
+                                &format!(
+                                    "{message}. Review Connections for the current service state, then retry when available."
+                                ),
+                                &[],
+                            );
+                        }
+                        for b in &view.buttons {
+                            b.draw(&mut cx);
+                        }
+                        view.sheet.draw_border(&mut cx);
+                    }
+                    for hint in connection_hints {
+                        cx.hint(hint.rect, hint.mode);
+                    }
+                } else if self.sync_confirmation.is_some()
+                    || self.exit_prompt.is_some()
+                    || self.usb_prompt.is_some()
+                    || !self.notices.is_empty()
+                {
+                    // Deferred notice never covers a decision or recovery.
+                } else if let Some((_, toast)) = &self.terminal_notice {
+                    self.toast_rect = toast.draw(&mut cx);
+                } else if let Some(toast) = &self.toast {
+                    self.toast_rect = toast.draw(&mut cx);
+                }
             }
         }
         let drawn = draw_started.elapsed();
@@ -775,13 +829,23 @@ impl App {
         }
         if matches!(g, Gesture::Down(_)) {
             self.touch_down = true;
-            self.toast_touch = self.toast.is_some() && self.toast_rect.contains(g.pos());
+            self.toast_touch =
+                (self.toast.is_some() || self.terminal_notice.is_some()) && self.toast_rect.contains(g.pos());
         } else if g.ends_touch() {
             self.touch_down = false;
             self.relayout_blocked = false;
             // Fast pressed/drag feedback needs a grayscale cleanup even when
             // the release itself changes no pixels.
             self.needs_redraw |= !self.fast_debt.is_empty();
+        }
+        if self.stack.iter().any(|s| s.owns_save_recovery()) {
+            self.toast_touch = false;
+            let owner = self.stack.iter().rposition(|s| s.owns_save_recovery()).expect("recovery owner");
+            self.with_screen_at(owner, |screen, cx| screen.on_gesture(g, cx));
+            return;
+        }
+        if self.connection_gesture(&g) {
+            return;
         }
         if let Some(mut prompt) = self.exit_prompt.take() {
             let choice = prompt.on_gesture(&g);
@@ -830,7 +894,9 @@ impl App {
             if g.ends_touch() {
                 self.toast_touch = false;
                 if matches!(g, Gesture::Tap(_)) {
-                    self.toast = None;
+                    if self.terminal_notice.take().is_none() {
+                        self.toast = None;
+                    }
                     self.needs_redraw = true;
                 }
             }
@@ -846,6 +912,15 @@ impl App {
     /// Prompts, notices and the Top Drawer ignore it; the screen below them
     /// decides what it means.
     pub fn on_key(&mut self, key: KeyAction, button: bool) {
+        if !self.asleep
+            && let Some(owner) = self.stack.iter().rposition(|s| s.owns_save_recovery())
+        {
+            self.with_screen_at(owner, |s, cx| s.on_key(key, cx));
+            return;
+        }
+        if self.connection_recovery.is_some() {
+            return;
+        }
         if !self.asleep
             && self.exit_prompt.is_none()
             && self.usb_prompt.is_none()
@@ -877,6 +952,17 @@ impl App {
     pub fn on_text_input(&mut self, input: &TextInput) -> bool {
         if self.asleep {
             return false;
+        }
+        if self.stack.iter().any(|s| s.owns_save_recovery()) {
+            let owner = self.stack.iter().rposition(|s| s.owns_save_recovery()).expect("recovery owner");
+            self.with_screen_at(owner, |s, cx| {
+                s.on_text_input(input, cx);
+                Action::None
+            });
+            return true;
+        }
+        if self.connection_recovery.is_some() {
+            return true;
         }
         if self.exit_prompt.is_some() {
             if matches!(input, TextInput::Dismiss) {
@@ -940,7 +1026,8 @@ impl App {
             screen,
             idle,
             drawer,
-            self.toast.as_ref().map(|t| t.until),
+            self.toast.as_ref().filter(|_| !self.notice_suspended).map(|t| t.until),
+            self.terminal_notice.as_ref().filter(|_| !self.notice_suspended).map(|(_, t)| t.until),
             self.wake_cleanup,
             dark,
             self.sync_confirmation.as_ref().and_then(|s| s.deadline()),
@@ -978,9 +1065,14 @@ impl App {
             self.forced.push(Update { rect, mode: RefreshMode::Ui });
             self.needs_redraw = true;
         }
-        if self.toast.as_ref().is_some_and(|t| now >= t.until) {
+        if !self.notice_suspended && self.toast.as_ref().is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.needs_redraw = true;
+        }
+        if !self.notice_suspended && self.terminal_notice.as_ref().is_some_and(|(_, t)| now >= t.until) {
+            self.terminal_notice = None;
+            self.needs_redraw = true;
+            self.on_background();
         }
         self.drawer_tick(now);
         if let Some((dark, due)) = self.dark_pending
@@ -1017,13 +1109,35 @@ impl App {
             return;
         }
         self.sync_drawer();
-        self.finish_report();
-        self.finish_sync();
         self.poll_sync_conflict();
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
             Action::None
         });
+        self.poll_connection_failure();
+        let suspended = self.stack.iter().any(|s| s.owns_save_recovery())
+            || self.connection_recovery.is_some()
+            || self.sync_confirmation.is_some()
+            || self.exit_prompt.is_some()
+            || self.usb_prompt.is_some()
+            || !self.notices.is_empty();
+        if !suspended {
+            self.finish_report();
+            self.finish_sync();
+        }
+        if self.notice_suspended
+            && !suspended
+            && let Some((_, toast)) = &mut self.terminal_notice
+        {
+            toast.until = Instant::now() + Duration::from_millis(2500);
+        }
+        if self.notice_suspended
+            && !suspended
+            && let Some(toast) = &mut self.toast
+        {
+            toast.until = Instant::now() + Duration::from_millis(2500);
+        }
+        self.notice_suspended = suspended;
         self.finish_dark_wait_if_ready();
     }
     /// True once after a frame that showed a page turn.
@@ -1033,9 +1147,24 @@ impl App {
 
     #[cfg(feature = "desktop")]
     pub fn capture_state(&self) -> serde_json::Value {
-        let mut state = self.stack.last().map_or(serde_json::Value::Null, |s| s.capture_state());
+        let index =
+            self.stack.iter().rposition(|s| s.owns_save_recovery()).unwrap_or(self.stack.len().saturating_sub(1));
+        let mut state = self.stack.get(index).map_or(serde_json::Value::Null, |s| s.capture_state());
         if let Some(object) = state.as_object_mut() {
-            object.insert("transient_notice".into(), serde_json::json!(self.toast.as_ref().map(|t| &t.text)));
+            object.insert(
+                "transient_notice".into(),
+                serde_json::json!(
+                    self.terminal_notice
+                        .as_ref()
+                        .map(|(_, t)| &t.text)
+                        .or_else(|| self.toast.as_ref().map(|t| &t.text))
+                ),
+            );
+            object.insert("notice_suspended".into(), serde_json::json!(self.notice_suspended));
+            object.insert(
+                "connection_recovery".into(),
+                serde_json::json!(self.connection_recovery.as_ref().map(|(id, _)| id)),
+            );
             object.insert(
                 "sync_confirmation".into(),
                 serde_json::json!(self.sync_confirmation.as_ref().map(|s| s.capture())),
@@ -1049,13 +1178,16 @@ impl App {
         state
     }
     pub fn after_present(&mut self) {
-        let covered = self.drawer.is_some()
+        let covered = self.connection_recovery.is_some()
+            || self.drawer.is_some()
             || self.exit_prompt.is_some()
             || self.sync_confirmation.is_some()
             || self.usb_prompt.is_some()
             || !self.notices.is_empty();
-        if let Some(s) = self.stack.last_mut() {
-            s.set_covered(covered);
+        let owner = self.stack.iter().rposition(|s| s.owns_save_recovery());
+        let presented = owner.unwrap_or(self.stack.len().saturating_sub(1));
+        if let Some(s) = self.stack.get_mut(presented) {
+            s.set_covered(owner.is_none() && covered);
             s.after_present();
         }
     }
@@ -1152,6 +1284,9 @@ impl App {
     /// The drawer's problem report, once built: a toast names the file, in
     /// `verso/reports/` (the path doesn't fit a 6" toast).
     fn finish_report(&mut self) {
+        if self.terminal_notice.is_some() {
+            return;
+        }
         let Some(result) = self.report.as_ref().and_then(crate::report::Building::finished) else { return };
         self.report = None;
         let message = match result {
@@ -1161,7 +1296,7 @@ impl App {
                 "Couldn't create problem report".to_owned()
             }
         };
-        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.terminal_notice = Some((false, Toast::new(message, None, Instant::now())));
         self.needs_redraw = true;
     }
 
@@ -1361,8 +1496,12 @@ impl App {
     }
 
     fn with_screen(&mut self, f: impl FnOnce(&mut dyn Screen, &mut EventCx) -> Action) {
+        let Some(index) = self.stack.len().checked_sub(1) else { return };
+        self.with_screen_at(index, f);
+    }
+    fn with_screen_at(&mut self, index: usize, f: impl FnOnce(&mut dyn Screen, &mut EventCx) -> Action) {
         let dark = self.dark_mode();
-        let Some(screen) = self.stack.last_mut() else { return };
+        let Some(screen) = self.stack.get_mut(index) else { return };
         let mut cx = EventCx {
             theme: &self.theme,
             screen: self.canvas.bounds(),

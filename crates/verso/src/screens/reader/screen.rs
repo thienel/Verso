@@ -152,7 +152,9 @@ impl Screen for Reader {
         }
         // Once per draw: the bars, the bookmark mark and the folded search bar.
         let geometry = self.page_geometry(t.dpi);
-        let unsaved = self.unsaved();
+        let local_failure = matches!(self.overlay, Overlay::Highlights(_))
+            || (self.card_visible() && self.offer.card().is_some_and(|c| c.failed));
+        let unsaved = self.unsaved() && !local_failure;
         self.unsaved_hit = None;
         if let Some(page) = &self.shown {
             if page.dark == self.dark {
@@ -330,7 +332,7 @@ impl Screen for Reader {
         // Without a page, the centred message above is the only one.
         // Required-save failures use recovery / Not saved below, never this
         // transient rendering feedback as a second surface for the same error.
-        if self.shown.is_some() && (self.layout_notice() || self.error.is_some()) {
+        if !self.owns_save_recovery() && self.shown.is_some() && (self.layout_notice() || self.error.is_some()) {
             let message = self.error.as_deref().unwrap_or(if self.trying_text() {
                 "Updating preview…"
             } else {
@@ -343,11 +345,12 @@ impl Screen for Reader {
             }
         }
         if unsaved && self.unsaved_hit.is_none() {
-            let w = cx.text.width("Not saved", t.caption).ceil() as i32 + t.mm(2.0);
-            let rect = Rect::new(self.screen.right() - t.margin - w, self.screen.bottom() - t.mm(10.0), w, t.mm(8.0));
-            cx.fill(rect, crate::ui::theme::PAPER);
-            cx.line("Not saved", t.caption, rect, HAlign::Right);
-            self.unsaved_hit = Some(rect);
+            let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+            // Owner-approved22px corner overlay: narrow native margins may allow
+            // page-content coverage; never enable bars or change document allocation.
+            let target =
+                Rect::new(self.screen.right() - rt.px(36.), self.screen.bottom() - rt.px(41.), rt.px(44.), rt.px(44.));
+            self.unsaved_hit = Some(crate::ui::widgets::recovery::persistent(cx, target, false));
         }
         self.recovery_draw(cx);
     }
@@ -355,7 +358,7 @@ impl Screen for Reader {
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
-        if self.recovery.is_some() {
+        if self.owns_save_recovery() {
             return Action::None;
         }
         if self.card_visible() {
@@ -617,7 +620,14 @@ impl Screen for Reader {
             lookup.receive(cx);
         }
         let bookmarked = self.page_bookmarked();
+        let failure_id = self.annotations.save_failure_id;
         if self.annotations.drain(self.cache.generation, &self.worker, cx) {
+            if failure_id != self.annotations.save_failure_id
+                && let Overlay::Highlights(view) = &mut self.overlay
+            {
+                view.error_shown = false;
+                view.recovery = None;
+            }
             if let Overlay::Highlights(view) = &mut self.overlay {
                 let numbering =
                     PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
@@ -629,7 +639,15 @@ impl Screen for Reader {
             self.restore_notes(self.notes_resume.clone(), cx.theme);
         }
         self.annotations_saved(cx);
+        if self.annotations.save_error.is_none()
+            && self.recovery.as_ref().is_some_and(|r| matches!(r.intent, recovery::Intent::Annotations))
+        {
+            self.recovery = None;
+            cx.redraw();
+        }
         if self.annotations.save_error.is_some()
+            && !self.annotations.pending
+            && !self.annotations.save_deferred
             && self.recovery.is_none()
             && !matches!(self.overlay, Overlay::Highlights(_))
         {
@@ -801,7 +819,7 @@ impl Screen for Reader {
             recovery::Intent::Settings => "settings",
             recovery::Intent::Rebuild => "rebuild",
         });
-        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"sync_offer":self.sync_offer_capture(),"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"menu_header":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_header()),_=>None},"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"font_pagination":match &self.overlay {Overlay::Text(t)=>t.capture_pagination(),_=>None},"lookup":match &self.overlay{Overlay::Lookup(v)=>Some(v.capture_state(&Theme::for_dpi(300))),_=>None},"image_viewer":match &self.overlay{Overlay::ImageViewer(v)=>Some(v.capture_state()),_=>None},"selection":self.selection.selected.as_ref().map(|s|serde_json::json!({"text":s.text,"range":s.range,"rects":s.rects.iter().map(|r|[r.x,r.y,r.w,r.h]).collect::<Vec<_>>() })),"passage_actions":match &self.overlay{Overlay::SelectionActions(v)=>Some(v.capture_state()),_=>None},"annotations":match &self.overlay {Overlay::Highlights(v)=>Some(v.capture_state()),_=>None},"annotation_count":self.annotations.collection.records.len(),"annotation_pending":self.annotations.pending,"annotation_error":self.annotations.save_error,"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"finished_v2":match &self.overlay {Overlay::End(s)=>Some(s.capture()),_=>None},"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
+        serde_json::json!({"screen":"Reader","viewport":[self.screen.w,self.screen.h],"book":self.id,"overlay":overlay,"sync_offer":self.sync_offer_capture(),"draft":self.layout_resume(),"layout":self.settings.page_layout,"typography":self.settings.typography,"pdf":self.pdf,"presented":self.last_presented.as_ref().map(|p|serde_json::json!({"position":p.position.0,"page":p.number,"part":p.part,"parts":p.parts,"generation":p.generation})),"generation":self.cache.generation,"pages":self.pages,"ready":self.presentation_ready(),"recovery":recovery,"unsaved":self.unsaved(),"finished":self.finished,"error":self.error,"searchable":self.metadata.searchable,"has_outline":!self.toc.is_empty(),"links":self.last_presented.as_ref().map(|p|p.links.iter().map(|(id,r)|serde_json::json!({"id":id,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>()),"menu_header":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_header()),_=>None},"actions":match &self.overlay {Overlay::Menu(m)=>Some(m.capture_actions()),_=>None},"font_pagination":match &self.overlay {Overlay::Text(t)=>t.capture_pagination(),_=>None},"lookup":match &self.overlay{Overlay::Lookup(v)=>Some(v.capture_state(&Theme::for_dpi(300))),_=>None},"image_viewer":match &self.overlay{Overlay::ImageViewer(v)=>Some(v.capture_state()),_=>None},"selection":self.selection.selected.as_ref().map(|s|serde_json::json!({"text":s.text,"range":s.range,"rects":s.rects.iter().map(|r|[r.x,r.y,r.w,r.h]).collect::<Vec<_>>() })),"passage_actions":match &self.overlay{Overlay::SelectionActions(v)=>Some(v.capture_state()),_=>None},"annotations":match &self.overlay {Overlay::Highlights(v)=>Some(v.capture_state()),_=>None},"unsaved_hit":self.unsaved_hit.map(|r|[r.x,r.y,r.w,r.h]),"annotation_save_deferred":self.annotations.save_deferred,"annotation_count":self.annotations.collection.records.len(),"annotation_pending":self.annotations.pending,"annotation_error":self.annotations.save_error,"contents":match &self.overlay {Overlay::Contents(c)=>Some(c.capture_state()),_=>None},"footnote":match &self.overlay{Overlay::Footnote(f)=>Some(f.capture_state()),_=>None},"search":self.search_capture(),"finished_v2":match &self.overlay {Overlay::End(s)=>Some(s.capture()),_=>None},"next_book":self.next_book.as_ref().map(|b|b.id.as_str())})
     }
     fn before_settings(&mut self) -> anyhow::Result<()> {
         let result = self.save_for_relayout();
@@ -821,6 +839,8 @@ impl Screen for Reader {
     }
     fn owns_save_recovery(&self) -> bool {
         self.recovery.is_some()
+            || matches!(&self.overlay, Overlay::Highlights(v) if self.annotations.save_error.is_some() && !self.annotations.pending && !v.error_shown)
+            || (self.card_visible() && self.offer.card().is_some_and(|card| card.failed))
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.stop_pending();

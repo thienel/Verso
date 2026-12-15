@@ -400,7 +400,9 @@ impl Reader {
     }
     /// A toast over the page; without one, `draw` shows the error itself.
     fn report_error(&self, message: String, cx: &mut EventCx) {
-        if self.shown.is_some() {
+        if self.offer.card().is_some_and(|card| card.failed) {
+            cx.redraw();
+        } else if self.shown.is_some() {
             cx.toast(message, None);
         } else {
             cx.redraw();

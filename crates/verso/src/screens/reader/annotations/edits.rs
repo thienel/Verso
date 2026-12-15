@@ -3,6 +3,38 @@
 use super::*;
 
 impl State {
+    /// A revised failed note is still one exact editor target. Keep the failed
+    /// snapshot intact if the replacement cannot be admitted, and keep the
+    /// error until the replacement's actual save acknowledgement.
+    pub fn save_note(&mut self, target: NoteTarget, note: Option<String>) -> Result<bool, &'static str> {
+        let failure = self.save_error.clone();
+        let snapshot =
+            failure.as_ref().map(|_| (self.collection.clone(), self.before_edit.clone(), self.resolved.clone()));
+        self.revise_failed();
+        let result = match target {
+            NoteTarget::New(mut a) => {
+                a.note = note;
+                self.add(*a).map(|()| true)
+            }
+            NoteTarget::Existing(i) => self.set_note(i, note),
+        };
+        if result.is_err()
+            && let Some((collection, before, resolved)) = snapshot
+        {
+            self.collection = collection;
+            self.before_edit = before;
+            self.resolved = resolved;
+        }
+        if failure.is_some() {
+            self.save_error = failure;
+            if matches!(result, Ok(false)) {
+                self.save();
+                return Ok(true);
+            }
+        }
+        result
+    }
+
     /// True when a new highlight or note can be saved now.
     pub fn can_save(&self) -> bool {
         self.ready && !self.pending && self.save_error.is_none()

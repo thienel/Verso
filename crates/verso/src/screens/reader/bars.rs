@@ -43,10 +43,31 @@ pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data:
     for rect in [geometry.top_bar, geometry.bottom_bar, geometry.progress_line].into_iter().flatten() {
         cx.fill(rect, PAPER);
     }
+    let bars = [(&layout.top, geometry.top_bar), (&layout.bottom, geometry.bottom_bar)];
+    let normal = BarData { unsaved: false, ..data.clone() };
+    let slot = if data.unsaved {
+        let available = || bars.iter().enumerate().rev().filter(|(_, (_, r))| r.is_some());
+        available()
+            .find_map(|(k, (bar, _))| {
+                bar.slots.iter().position(|i| *i == Some(crate::page_layout::BarItem::PageTotal)).map(|i| (k, i))
+            })
+            .or_else(|| {
+                available().find_map(|(k, (bar, _))| bar.slots.iter().position(Option::is_none).map(|i| (k, i)))
+            })
+            .or_else(|| available().next().map(|(k, _)| (k, 1)))
+    } else {
+        None
+    };
     let mut unsaved = None;
-    for (bar, rect) in [(&layout.top, geometry.top_bar), (&layout.bottom, geometry.bottom_bar)] {
+    for (k, (bar, rect)) in bars.into_iter().enumerate() {
         let Some(rect) = rect else { continue };
-        let hit = slots(cx, &texts(bar, data, style.text.gray), rect, &style);
+        let mut labels = texts(bar, &normal, style.text.gray);
+        if let Some((owner, i)) = slot
+            && owner == k
+        {
+            labels[i] = Some((ItemText::short("Not saved".into()), crate::ui::theme::INK));
+        }
+        let hit = slots(cx, &labels, rect, &style);
         if data.unsaved {
             unsaved = hit.or(unsaved);
         }
@@ -77,7 +98,18 @@ pub(super) fn slots(
     let needs: [Option<Need>; 3] = std::array::from_fn(|i| {
         let (text, _) = texts[i].as_ref()?;
         let mut width = |s: &str| if s.is_empty() { 0 } else { cx.text.width(s, style.text).ceil() as i32 };
-        let (head, tail) = (width(&text.head), width(&text.tail) + lead(text));
+        let (head, tail) = if text.tail == "Not saved" {
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
+            (
+                0,
+                (cx.text.width("Not saved", t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(11.))).ceil()
+                    as i32
+                    + t.px(30.))
+                .max(t.px(88.)),
+            )
+        } else {
+            (width(&text.head), width(&text.tail) + lead(text))
+        };
         widths[i] = (head, tail);
         Some(Need { min: tail, full: head + tail })
     });
@@ -93,7 +125,8 @@ pub(super) fn slots(
             _ => rect.right() - w,
         };
         if text.tail == "Not saved" {
-            unsaved = Some(Rect::new(x, rect.y, w, rect.h));
+            unsaved = Some(crate::ui::widgets::recovery::persistent(cx, Rect::new(x, rect.y, w, rect.h), true));
+            continue;
         }
         let (head_w, tail_w) = widths[i];
         // Glyphs are clipped to the bar, not to their measured width.

@@ -179,18 +179,11 @@ impl Reader {
             }
             Event::Retry => self.annotations.save(),
             Event::SaveNote(target, text) => {
-                self.annotations.revise_failed();
                 let note = crate::annotations::clean_note(&text);
                 if note.is_none() {
                     return;
                 }
-                let result = match target {
-                    annotations::NoteTarget::New(mut a) => {
-                        a.note = note;
-                        self.annotations.add(*a).map(|()| true)
-                    }
-                    annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note),
-                };
+                let result = self.annotations.save_note(target, note);
                 match result {
                     Ok(true) => {
                         self.annotations.transition = Some(annotations::Completion::Note);

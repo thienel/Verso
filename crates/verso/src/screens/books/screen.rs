@@ -495,6 +495,9 @@ impl Screen for Books {
         Action::None
     }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if self.reader.is_none() && matches!(&self.overlay,Some(Overlay::Details(d)) if d.recovery_owner) {
+            return true;
+        }
         if let Some(reader) = &mut self.reader {
             return reader.on_text_input(input, cx);
         }
@@ -675,6 +678,7 @@ impl Screen for Books {
         cx.toast("Book was removed", None);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
+        self.present_failure_report();
         self.probe_destination();
         if let Some(e) = self.navigation_writer.errors().last() {
             self.navigation_failed(e);
@@ -876,7 +880,12 @@ impl Screen for Books {
     }
     /// Plain reading, or Home or Library with nothing open over them.
     fn can_relayout(&self) -> bool {
-        !self.pasting() && self.pending_deletes.is_empty() && self.reader.as_ref().is_none_or(|r| r.can_relayout())
+        !matches!(&self.overlay,Some(Overlay::Details(d)) if d.recovery_owner)
+            && !self.failure_report_active
+            && self.failure_reports.is_empty()
+            && !self.pasting()
+            && self.pending_deletes.is_empty()
+            && self.reader.as_ref().is_none_or(|r| r.can_relayout())
     }
     fn can_auto_turn(&self) -> bool {
         match &self.reader {
@@ -992,7 +1001,9 @@ impl Screen for Books {
         Ok(())
     }
     fn owns_save_recovery(&self) -> bool {
-        self.reader.as_ref().is_some_and(|r| r.owns_save_recovery())
+        (self.reader.is_none()
+            && (self.failure_report_active || matches!(&self.overlay,Some(Overlay::Details(d)) if d.recovery_owner)))
+            || self.reader.as_ref().is_some_and(|r| r.owns_save_recovery())
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(self.pending_deletes.is_empty(), "A Library operation is still running. Wait and retry.");

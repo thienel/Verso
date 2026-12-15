@@ -49,7 +49,9 @@ impl DrawerWorker {
         };
         let shared = Arc::new(Mutex::new(Shared {
             state,
-            errors: Vec::new(),
+            failures: Vec::new(),
+            failure_id: 0,
+            wifi_error_operation: None,
             bluetooth_revision: 0,
             verify_restore: false,
             saving_policy: false,
@@ -130,9 +132,34 @@ impl DrawerWorker {
         }
     }
 
-    /// Failures since the last call, to show as toasts.
+    /// Persistent, typed failures at the existing connectivity owner. Reading never
+    /// acknowledges them. App and Settings share this exact snapshot.
+    pub fn failures(&self) -> Vec<ConnectionFailure> {
+        let wifi = self.wifi.snapshot();
+        let errors = self.wifi.take_errors();
+        let mut shared = self.lock();
+        if let Some(reason) = wifi.failure {
+            if shared.wifi_error_operation != Some((wifi.operation, reason)) {
+                shared.fail(Connection::Wifi, reason);
+                shared.wifi_error_operation = Some((wifi.operation, reason));
+            }
+        } else if wifi.status.pending.is_none() && wifi.radio.is_some() && shared.wifi_error_operation.take().is_some()
+        {
+            shared.resolved(Connection::Wifi);
+        }
+        // Only Keeper's current generation-bound failure is authoritative.
+        // Its old untyped event backlog can no longer resurrect a resolved error.
+        let _ = errors;
+        shared.failures.clone()
+    }
+    pub fn acknowledge_failure(&self, id: u64) {
+        if let Some(f) = self.lock().failures.iter_mut().find(|f| f.id == id) {
+            f.acknowledged = true;
+        }
+    }
+    #[cfg(test)]
     pub fn take_errors(&self) -> Vec<&'static str> {
-        let mut errors = std::mem::take(&mut self.lock().errors);
+        let mut errors: Vec<_> = std::mem::take(&mut self.lock().failures).into_iter().map(|f| f.message).collect();
         errors.extend(self.wifi.take_errors());
         errors
     }
@@ -193,7 +220,7 @@ impl DrawerWorker {
             return self.wifi.turn_on();
         }
         if self.wifi.bluetooth_conflict() {
-            self.lock().errors.push("Wait for Bluetooth to finish before turning Wi-Fi off");
+            self.lock().fail(Connection::Wifi, "Wait for Bluetooth to finish before turning Wi-Fi off");
             return false;
         }
         let Some(id) = self.wifi.begin_shutdown() else {
@@ -214,7 +241,7 @@ impl DrawerWorker {
             match *pending {
                 None => {
                     if !self.wifi.begin_bluetooth() {
-                        shared.errors.push("Wait for Wi-Fi shutdown before switching Bluetooth");
+                        shared.fail(Connection::Bluetooth, "Wait for Wi-Fi shutdown before switching Bluetooth");
                         return false;
                     }
                     self.ops.bluetooth_intent();
@@ -238,7 +265,7 @@ impl DrawerWorker {
             let mut shared = self.lock();
             shared.state.bluetooth_pending = None;
             self.wifi.end_bluetooth();
-            shared.errors.push("Couldn't switch Bluetooth");
+            shared.fail(Connection::Bluetooth, "Couldn't switch Bluetooth");
         }
         true
     }
@@ -304,7 +331,7 @@ impl DrawerWorker {
                     let mut shared = self.lock();
                     let s = &mut shared.state;
                     (s.probing, s.wifi_pending, s.ssh_pending) = (false, None, None);
-                    shared.errors.push("Couldn't switch Wi-Fi or SSH");
+                    shared.fail(Connection::Ssh, "Couldn't switch Wi-Fi or SSH");
                     self.wifi.abort_shutdown(self.wifi.operation(), "Connectivity worker unavailable");
                     return;
                 }
@@ -345,7 +372,12 @@ fn switch_bluetooth(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared
             continue;
         }
         if result.is_err() || bluetooth != Some(on) {
-            shared.errors.push(if on { "Couldn't turn Bluetooth on" } else { "Couldn't turn Bluetooth off" });
+            shared.fail(
+                Connection::Bluetooth,
+                if on { "Couldn't turn Bluetooth on" } else { "Couldn't turn Bluetooth off" },
+            );
+        } else {
+            shared.resolved(Connection::Bluetooth);
         }
         wifi.end_bluetooth();
         let s = &mut shared.state;
@@ -375,7 +407,9 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                 if shared.verify_restore && current_read {
                     shared.verify_restore = false;
                     if bluetooth != Some(true) {
-                        shared.errors.push("Bluetooth restoration not confirmed");
+                        shared.fail(Connection::Bluetooth, "Bluetooth restoration not confirmed");
+                    } else {
+                        shared.resolved(Connection::Bluetooth);
                     }
                 }
                 let s = &mut shared.state;
@@ -447,7 +481,13 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                     wifi.keep(ssh::SSH_HOLD, ssh.running);
                 }
                 let mut shared = lock();
-                shared.errors.extend(error);
+                if let Some(error) = error {
+                    if !on || result_is_current(&request) {
+                        shared.fail(Connection::Ssh, error);
+                    }
+                } else if !on || result_is_current(&request) {
+                    shared.resolved(Connection::Ssh);
+                }
                 let s = &mut shared.state;
                 s.ssh_pending = None;
                 s.ssh = ssh;
@@ -513,4 +553,63 @@ fn cleanup_dependencies(
         wifi.finish_shutdown(id);
     }
     ssh
+}
+
+#[cfg(test)]
+mod feedback_tests {
+    use super::*;
+    #[test]
+    fn independent_failures_survive_acknowledgement_and_only_matching_success_resolves_them() {
+        let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(true, false));
+        let keeper = ops.keeper();
+        let worker = DrawerWorker::new(ops, keeper, Waker::new(|| {}));
+        {
+            let mut shared = worker.lock();
+            shared.fail(Connection::Bluetooth, "Couldn't turn Bluetooth on");
+            shared.fail(Connection::Ssh, "Couldn't start SSH");
+        }
+        let errors = worker.failures();
+        assert_eq!(errors.len(), 2);
+        let bluetooth = errors.iter().find(|f| f.connection == Connection::Bluetooth).unwrap().id;
+        worker.acknowledge_failure(bluetooth);
+        let shown = worker.failures();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown.iter().filter(|f| !f.acknowledged).count(), 1);
+        let old = shown.iter().find(|f| f.connection == Connection::Ssh).unwrap().id;
+        worker.lock().fail(Connection::Ssh, "Couldn't stop SSH");
+        worker.acknowledge_failure(old);
+        assert!(
+            worker
+                .failures()
+                .iter()
+                .any(|f| f.connection == Connection::Ssh && !f.acknowledged && f.message.contains("stop"))
+        );
+        worker.lock().resolved(Connection::Ssh);
+        assert_eq!(worker.failures().len(), 1);
+        assert_eq!(worker.failures()[0].connection, Connection::Bluetooth);
+    }
+}
+
+#[cfg(test)]
+mod cause_revision_tests {
+    use super::*;
+    #[test]
+    fn same_operation_new_cause_is_delivered_but_identical_poll_is_not_duplicated() {
+        let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(true, false));
+        let keeper = ops.keeper();
+        let worker = DrawerWorker::new(ops, keeper.clone(), Waker::new(|| {}));
+        keeper.service_failure("Connection lost");
+        let first = worker.failures();
+        let id = first[0].id;
+        let operation = keeper.snapshot().operation;
+        worker.acknowledge_failure(id);
+        assert!(worker.failures()[0].acknowledged);
+        keeper.service_failure("SSH didn't stop. Stop SSH, then retry Wi-Fi Off.");
+        let second = worker.failures();
+        assert_eq!(keeper.snapshot().operation, operation);
+        assert_ne!(second[0].id, id);
+        assert!(!second[0].acknowledged);
+        assert!(second[0].message.contains("SSH"));
+        assert_eq!(worker.failures(), second);
+    }
 }

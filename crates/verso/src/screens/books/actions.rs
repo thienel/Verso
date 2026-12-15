@@ -387,13 +387,15 @@ impl Books {
             cx.redraw();
         }
         let word = if finished { "finished" } else { "unfinished" };
-        cx.toast(
-            match error {
-                None => format!("Marked {} in “{name}” {word}", counted(count, "book")),
-                Some(e) => format!("Couldn't save book status: {e:#}. {} marked.", counted(count, "book")),
-            },
-            None,
-        );
+        if let Some(error) = error {
+            let report = format!(
+                "Couldn't save book status: {error:#}. {} marked.\n\nGroup: {name}\nCompleted changes stay saved. Close this report and review the current book states before explicitly marking the remaining books again.",
+                counted(count, "book")
+            );
+            self.retain_failure_report("Book status incomplete", report, cx);
+        } else {
+            cx.toast(format!("Marked {} in “{name}” {word}", counted(count, "book")), None);
+        }
     }
     pub(super) fn folder_protected(&self, path: &std::path::Path) -> bool {
         self.roots.iter().any(|r| r.starts_with(path))
@@ -772,11 +774,18 @@ impl Books {
         for (id, _) in &deletion.books {
             self.forget_deleted(id);
         }
+        let mut persistence_causes = deletion.state_errors;
+        if let Some(error) = save_error
+            && !persistence_causes.contains(&error)
+        {
+            persistence_causes.push(error);
+        }
+        let persistence_error = (!persistence_causes.is_empty()).then(|| persistence_causes.join("\n"));
         match deletion.error {
             None => {
                 self.apply_changes(changes, cx);
-                if let Some(error) = save_error {
-                    cx.toast(error, None);
+                if let Some(error) = persistence_error {
+                    self.retain_failure_report("Folder cleanup not saved",format!("{error}\n\nFolder: {}\nRemoved books: {}. Physical deletions remain in place. Close this report and Rescan Library to retry derived cleanup; inspect the remaining folder before any newly confirmed deletion.",path.display(),deletion.books.len()),cx);
                     return;
                 }
                 cx.toast(format!("Deleted “{}”", collections::name(&path)), None);
@@ -791,13 +800,8 @@ impl Books {
                     cx.redraw();
                 }
                 self.library.rescan();
-                cx.toast(
-                    match removed {
-                        0 => format!("{e:#}"),
-                        n => format!("{e:#}. {} removed before it stopped.", counted(n, "book")),
-                    },
-                    None,
-                );
+                let state_errors = persistence_error.unwrap_or_default();
+                self.retain_failure_report("Folder deletion incomplete",format!("{e:#}\n\nFolder: {}\n{} removed before it stopped.\n{state_errors}\n\nCompleted deletions stay in place. Close this report, review the remaining folder and choose Delete again only after fresh confirmation. Rescan Library to retry derived state cleanup.",path.display(),counted(removed,"book")),cx);
             }
         }
     }
@@ -809,26 +813,87 @@ impl Books {
             Ok(deletion) => deletion,
             Err(e) => {
                 log::warn!("deleting {}: {e:#}", book.path.display());
-                cx.toast(format!("Couldn't delete the book: {e:#}"), None);
+                self.retain_failure_report("Book deletion failed",format!("Couldn't delete the book: {e:#}\n\nFile: {}\nNothing was confirmed deleted. Close this report, review the book, then choose Delete again for fresh confirmation.",book.path.display()),cx);
                 return;
             }
         };
-        if let Some(error) = &deletion.state_error {
-            cx.toast(format!("Book removed, but reading-state cleanup failed: {error:#}"), None);
+        let mut causes = Vec::new();
+        if let Some(error) = deletion.state_error {
+            causes.push(format!("Reading-state cleanup failed: {error:#}"));
+        }
+        if let Some(error) = deletion.sidecar_error {
+            causes.push(format!("KOReader sidecar cleanup failed: {error:#}"));
         }
         let changes = self.library.change_paths(deletion.changes);
         self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
-        if deletion.state_error.is_some() {
+        let title = crate::gfx::isolate_bidi(&book.metadata.title);
+        if causes.is_empty() {
+            cx.toast(format!("Deleted “{title}”"), None);
+        } else {
+            self.retain_failure_report("Book cleanup incomplete",format!("Book removed: {title}\nOriginal file: {}\n\n{}\n\nThe book deletion stays in place. Close this report and review the named reading-state or KOReader data. Rescan Library to retry derived cleanup; do not repeat the completed deletion blindly.",book.path.display(),causes.join("\n\n")),cx);
+        }
+    }
+}
+
+impl Books {
+    pub(super) fn retain_failure_report(&mut self, title: &str, body: String, cx: &mut EventCx) {
+        let t = self.library_theme(cx.theme);
+        self.failure_reports.push_back(Details::failure(&t, self.screen, title, body));
+        self.present_failure_report();
+        cx.redraw();
+    }
+    pub(super) fn retain_existing_failure_report(&mut self, title: &str, body: String, cx: &mut EventCx) {
+        self.failure_reports.push_back(Details::from_text(cx.theme, self.screen, title, body).recovery());
+        self.present_failure_report();
+        cx.redraw();
+    }
+    pub(super) fn present_failure_report(&mut self) {
+        if self.failure_report_active || self.reader.is_some() {
             return;
         }
-        let title = crate::gfx::isolate_bidi(&book.metadata.title);
-        cx.toast(
-            match deletion.sidecar_error {
-                None => format!("Deleted “{title}”"),
-                Some(_) => format!("Deleted “{title}”, but couldn't remove its KOReader data"),
-            },
-            None,
-        );
+        if let Some(report) = self.failure_reports.pop_front() {
+            self.failure_return = self.overlay.take();
+            self.overlay = Some(Overlay::Details(report));
+            self.failure_report_active = true;
+        }
+    }
+    pub(super) fn acknowledge_failure_report(&mut self) {
+        self.failure_report_active = false;
+        self.overlay = self.failure_return.take();
+        self.present_failure_report();
+    }
+}
+
+#[cfg(test)]
+mod retained_failure_tests {
+    use super::*;
+    #[test]
+    fn combined_physical_and_index_save_failures_both_survive_in_one_retained_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1236, 1648);
+        let mut books = Books::with_library(&t, screen, Rc::new(Worker::stub()), store, Some(LibraryWorker::stub()));
+        super::super::tests::with_cx(&t, screen, |cx| {
+            books.apply_folder_delete(
+                dir.path().join("remaining"),
+                files::Deletion {
+                    books: vec![],
+                    error: Some(anyhow::anyhow!("physical removal failed")),
+                    state_errors: vec!["reading state cleanup failed".into()],
+                },
+                vec![],
+                Some("index save failed".into()),
+                cx,
+            );
+            let Some(Overlay::Details(report)) = &books.overlay else {
+                panic!("retained operation failure");
+            };
+            for cause in ["physical removal failed", "reading state cleanup failed", "index save failed"] {
+                assert!(report.content.contains(cause), "{cause}");
+            }
+            assert!(books.owns_save_recovery() && !books.can_relayout());
+        });
     }
 }

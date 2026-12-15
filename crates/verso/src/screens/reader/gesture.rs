@@ -21,7 +21,11 @@ impl Reader {
         }
         if self.unsaved_touch {
             if matches!(g, Gesture::Tap(_)) && self.unsaved_hit.is_some_and(|r| r.contains(g.pos())) {
-                self.show_save_recovery(recovery::Intent::Reading);
+                self.show_save_recovery(if self.annotations.save_error.is_some() {
+                    recovery::Intent::Annotations
+                } else {
+                    recovery::Intent::Reading
+                });
                 cx.redraw();
             }
             if g.ends_touch() {

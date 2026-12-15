@@ -265,10 +265,20 @@ enum Job {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectionFailure {
+    pub id: u64,
+    pub connection: Connection,
+    pub message: &'static str,
+    pub acknowledged: bool,
+}
+
 struct Shared {
     state: NetState,
     /// Failures to show as toasts.
-    errors: Vec<&'static str>,
+    failures: Vec<ConnectionFailure>,
+    failure_id: u64,
+    wifi_error_operation: Option<(u64, &'static str)>,
     bluetooth_revision: u64,
     verify_restore: bool,
     saving_policy: bool,
@@ -343,3 +353,14 @@ pub struct TopDrawer {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+impl Shared {
+    fn fail(&mut self, connection: Connection, message: &'static str) {
+        self.failures.retain(|f| f.connection != connection);
+        self.failure_id += 1;
+        self.failures.push(ConnectionFailure { id: self.failure_id, connection, message, acknowledged: false });
+    }
+    fn resolved(&mut self, connection: Connection) {
+        self.failures.retain(|f| f.connection != connection);
+    }
+}

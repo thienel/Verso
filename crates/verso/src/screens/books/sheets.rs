@@ -244,6 +244,9 @@ pub(crate) struct Details {
     pub(super) pages: Vec<String>,
     pub(super) content: String,
     pub(super) text: Rect,
+    acknowledgement: Option<Button>,
+    failure_title: Option<Rect>,
+    pub(super) recovery_owner: bool,
 }
 impl Details {
     pub(super) fn new(t: &Theme, screen: Rect, book: &Book, state: &BookState) -> Self {
@@ -274,7 +277,36 @@ impl Details {
         let mut pager = Pager::new(1);
         pager.place(Rect::new(area.x, area.bottom() - t.mm(11.0), area.w, t.mm(11.0)), t);
         let text = Rect { h: area.h - t.mm(13.0), ..area };
-        Self { sheet, pager, pages: Vec::new(), content, text, book: None }
+        Self {
+            sheet,
+            pager,
+            pages: Vec::new(),
+            content,
+            text,
+            book: None,
+            acknowledgement: None,
+            failure_title: None,
+            recovery_owner: false,
+        }
+    }
+    pub(super) fn recovery(mut self) -> Self {
+        self.recovery_owner = true;
+        self
+    }
+    pub(super) fn failure(t: &Theme, screen: Rect, title: &str, content: String) -> Self {
+        let mut view = Self::from_text(t, screen, title, content);
+        view.failure_title = view.sheet.title_rect(t);
+        view.sheet = view.sheet.explicit_acknowledgement();
+        let area = view.pager.rect();
+        let height = t.px(44.);
+        let width = t.px(120.);
+        let hit = Rect::new(area.right() - width, area.y + (area.h - height) / 2, width, height);
+        let mut button = Button::control("Close report", ButtonKind::Secondary);
+        button.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        view.pager.place(Rect::new(area.x, area.y, (area.w - width - t.px(12.)).max(0), area.h), t);
+        view.recovery_owner = true;
+        view.acknowledgement = Some(button);
+        view
     }
     pub(crate) fn draw(&mut self, cx: &mut DrawCx) {
         if self.pages.is_empty() {
@@ -282,16 +314,25 @@ impl Details {
             self.pager.set(0, self.pages.len());
         }
         self.sheet.draw(cx);
+        if let Some(title) = self.failure_title {
+            cx.line(&self.sheet.title, cx.theme.title, title, HAlign::Left);
+        }
         if let Some(page) = self.pages.get(self.pager.page) {
             let height = cx.text.measure(page, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
             cx.paragraph(page, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
         }
         self.pager.draw(cx);
+        if let Some(button) = &self.acknowledgement {
+            button.draw(cx);
+        }
     }
     /// True when the sheet should close.
     pub(crate) fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
         if self.book.is_some() {
             return self.book_gesture(g, cx);
+        }
+        if self.acknowledgement.as_mut().is_some_and(|button| button.on_gesture(g)) {
+            return true;
         }
         if self.sheet.on_gesture(g) {
             return true;
