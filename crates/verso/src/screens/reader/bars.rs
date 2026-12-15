@@ -148,14 +148,11 @@ pub(super) fn slots(
         if text.processing {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
             let h = t.px(20.);
-            // The native bar allocation stays fixed. The reference visual is
-            // centered on its slot, like the accepted persistent-status visual.
-            crate::ui::widgets::feedback::processing(
-                cx,
-                &text.tail,
-                Rect::new(x, rect.center().y - h / 2, w, h),
-                false,
-            );
+            // Preserve the bar allocation while containing the complete visual
+            // at edge slots. Only presentation moves; document geometry stays fixed.
+            let bounds = cx.canvas.bounds();
+            let y = (rect.center().y - h / 2).clamp(bounds.y, (bounds.bottom() - h).max(bounds.y));
+            crate::ui::widgets::feedback::processing(cx, &text.tail, Rect::new(x, y, w, h), false);
             continue;
         }
         if text.tail == "Not saved" {
@@ -256,16 +253,23 @@ mod tests {
             let data = BarData {
                 title: "A long title that must share its actual measured allocation",
                 pages: 100,
+                pages_stale: true,
                 processing: Some("Updating layout…"),
                 ..BarData::default()
             };
             assert_eq!(draw(&mut cx, &layout, &geometry, &data, false), None, "processing has no input target");
             let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
-            let top = geometry.bottom_bar.unwrap().center().y - rt.px(20.) / 2;
+            let top = (geometry.bottom_bar.unwrap().center().y - rt.px(20.) / 2).min(1648 - rt.px(20.));
             let center = geometry.bottom_bar.unwrap().center().x;
             assert!(
                 (top - 2..=top + 2).any(|y| cx.canvas.gray_data()[(y * 1236 + center) as usize] < PAPER),
-                "the full-height processing outline actually renders beyond the native bar allocation"
+                "the complete processing top outline renders inside the viewport"
+            );
+            let bottom = top + rt.px(20.) - 1;
+            assert!(bottom < 1648);
+            assert!(
+                (bottom - 1..=bottom).any(|y| cx.canvas.gray_data()[(y * 1236 + center) as usize] < PAPER),
+                "the bottom outline is present, not clipped at the viewport edge"
             );
             if let Ok(dir) = std::env::var("VERSO_FEEDBACK_EVIDENCE") {
                 crate::gfx::save_gray_png(

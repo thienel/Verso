@@ -1,3 +1,10 @@
+## B processing geometry — owner review pending
+
+[Focused correction](<../Verso Reader Redesign/specs/feedback-processing-geometry.md>) contains the complete 20px bar visual
+inside the viewport without changing Reader allocation. The historical 0% was
+fixture default data; production stale-layout suppression is retained. All gates
+and 292 records/166 IDs remain. No C, push or release. Stop for owner review.
+
 ## I4.F-B-R01 — owner review pending
 
 [Notice relevance and deduplication](<../Verso Reader Redesign/specs/feedback-implementation-b-r01.md>) resolves D1/D2/D3 and the
