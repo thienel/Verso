@@ -1,3 +1,15 @@
+## I4.F-A/R01 local owner acceptance — 15 December 2026
+
+The owner accepts and freezes I4.F-A including R01 at native `0a4ef19e` /
+specifications `1bdc988`, against original `141e247a` and audit `961bf54c` /
+`c65a7d2`. This supersedes historical A review-pending prose only. Existing
+A/R01 receipts retain their original verification scope; no new physical or
+release acceptance is claimed. I4.F-B (RC-01/02) is now authorized, not accepted.
+Preserve 292 immutable audit records, 166 canonical IDs, accepted I4.9/I4.10.A,
+NETWORK_UPDATES=false, fork/KOReader isolation, I5.2.A discovery parity, all
+I4.10.B/C/D and I5 blockers, nine ARM warnings and PPW5-first physical gates.
+No I4.F-C, push, PR, deployment, packaging or release. Stop for B owner review.
+
 ## I4.F-A-R01 — minor refinement, owner review pending
 
 Suppress same-owner Settings status drawing only while Recovery is active, retaining
