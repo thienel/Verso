@@ -272,6 +272,10 @@ impl Books {
             cx.redraw();
         }
     }
+    pub(super) fn carry_processing(&self) -> Option<&'static str> {
+        let paste = self.carry.as_ref()?.paste.as_ref()?;
+        paste.waiting.then_some(if paste.cancelled { "Finishing the current move…" } else { "Moving…" })
+    }
     pub(super) fn paste_reason(&self) -> Option<&'static str> {
         let carry = self.carry.as_ref()?;
         let Some(dest) = &self.navigation.folder else {

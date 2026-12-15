@@ -146,6 +146,17 @@ impl Screen for Books {
         }
         !self.overlay_open() && self.search.is_none() && self.selection.is_none() && self.carry.is_none()
     }
+    fn notice_area(&self, screen: Rect, _theme: &Theme) -> Rect {
+        if let Some(reader) = &self.reader {
+            return reader.notice_area(screen, _theme);
+        }
+        if let Some(search) = &self.search
+            && search.keyboard.visible
+        {
+            return Rect { h: search.keyboard.rect().y - screen.y, ..screen };
+        }
+        screen
+    }
     fn draw(&mut self, cx: &mut DrawCx) {
         if let Some(reader) = &mut self.reader {
             reader.draw(cx);
@@ -192,8 +203,13 @@ impl Screen for Books {
                         HAlign::Left,
                     );
                     cx.line(
-                        &format!("{count} carried · {path}"),
-                        t.small.gray(crate::ui::theme::SECONDARY),
+                        &self
+                            .carry_processing()
+                            .or_else(|| self.paste_reason())
+                            .map_or_else(|| format!("{count} carried · {path}"), str::to_owned),
+                        t.text(crate::ui::theme::TypeRole::Metadata)
+                            .size(t.px_f32(11.))
+                            .weight(crate::gfx::Weight::Medium),
                         Rect { y: self.path_rect.y + t.px(28.), h: t.px(14.), ..self.path_rect },
                         HAlign::Left,
                     );

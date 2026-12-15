@@ -98,6 +98,7 @@ impl Reader {
             cx.toast("Couldn’t remember the highlight style", None);
         }
         self.annotations.transition = Some(annotations::Completion::Highlight);
+        self.arm_processing(cx.now);
         cx.redraw();
     }
     /// Opens the note editor for the selection; saving the note saves the

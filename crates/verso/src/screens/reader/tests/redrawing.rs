@@ -700,7 +700,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
 }
 
 #[test]
-fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() {
+fn slow_book_open_stays_static_and_stops_on_page_or_error() {
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("opening-dots");
@@ -724,23 +724,13 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
         needs_redraw
     };
     assert!(tick(&mut r, notice_due), "150 ms notice shows static Opening book…");
-    // Next wakeup is at 5 seconds; nothing redraws before then.
-    let anim_start = started + crate::ui::widgets::busy::ANIMATE_AFTER;
-    assert_eq!(r.deadline(), Some(anim_start));
-    assert!(!tick(&mut r, anim_start - Duration::from_millis(1)));
-
-    // At 5s and 6s, Reader redraws and hints the dot slot with RefreshMode::Fast.
-    assert!(tick(&mut r, anim_start));
-    assert_eq!(r.opening_dots.dots(), ".");
-    assert_eq!(r.deadline(), Some(anim_start + Duration::from_secs(1)));
+    assert_eq!(r.deadline(), None, "static opening schedules no animation");
+    assert!(!tick(&mut r, started + Duration::from_secs(5)));
+    assert!(!tick(&mut r, started + Duration::from_secs(6)));
     let mut canvas = Canvas::new(600, 800);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
     r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
-    assert_eq!(hints.len(), 1);
-    assert_eq!(hints[0].mode, RefreshMode::Fast);
-
-    assert!(tick(&mut r, anim_start + Duration::from_secs(1)));
-    assert_eq!(r.opening_dots.dots(), "..");
+    assert!(!hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Once the first page arrives, no dot timer remains.
     test_cx(&theme, |cx| r.display(test_page(1, 0), cx));
@@ -753,4 +743,53 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
 
     remove_store("opening-dots");
     remove_store("opening-dots-err");
+}
+
+#[test]
+fn delayed_processing_uses_current_owner_and_settles_after_matching_failure() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("processing-owner");
+    r.layout = LayoutState::Idle { trying: false };
+    r.shown = Some(test_page(1, 0));
+    r.target = 1;
+    r.turn_pending = true;
+    let now = Instant::now();
+    r.arm_processing(now);
+    assert_eq!(r.processing_message(), None);
+    test_cx(&theme, |cx| {
+        cx.now = now + Duration::from_millis(150);
+        r.on_tick(cx);
+    });
+    assert_eq!(r.processing_message(), Some("Loading page…"));
+    assert!(r.processing_visible);
+    test_cx(&theme, |cx| {
+        r.receive(Reply::PageFailed { generation: 0, number: 1, part: 0, message: "obsolete".into() }, cx)
+    });
+    assert_eq!(r.processing_message(), Some("Loading page…"), "obsolete reply cannot clear current work");
+    test_cx(&theme, |cx| {
+        r.receive(Reply::PageFailed { generation: 1, number: 1, part: 0, message: "failed".into() }, cx)
+    });
+    assert_eq!(r.processing_message(), None, "failed work never remains processing");
+    r.settings.typography.contrast = r.shown.as_ref().unwrap().contrast + 1;
+    r.request_target();
+    assert!(r.cache.pending(r.target, r.target_part), "contrast redraw has an actual raster request");
+    let due = r.processing_at.unwrap().1;
+    test_cx(&theme, |cx| {
+        cx.now = due;
+        r.on_tick(cx);
+    });
+    assert_eq!(r.processing_message(), Some("Loading page…"));
+    test_cx(&theme, |cx| {
+        r.receive(
+            Reply::PageFailed {
+                generation: 1,
+                number: r.target,
+                part: r.target_part,
+                message: "contrast failed".into(),
+            },
+            cx,
+        )
+    });
+    assert_eq!(r.processing_message(), None);
+    remove_store("processing-owner");
 }

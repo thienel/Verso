@@ -127,6 +127,25 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
         .flat_map(|y| (t.margin..screen.right() - t.margin).map(move |x| gray[y as usize * 1272 + x as usize]))
         .any(|p| p < PAPER);
     assert!(prompt_ink, "empty Home shows the muted prompt above the Library card");
+    let drawn_before_failure = books.home_view.drawn.clone();
+    // A settled failed summary has no active work to advertise.
+    books.scanning = false;
+    books.pending_home = None;
+    books.home.complete = false;
+    assert!(!books.home.complete);
+    assert_eq!(books.home_message(), Some(HomeMessage::OpenLibrary));
+    canvas.fill(PAPER);
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    if let Ok(dir) = std::env::var("VERSO_FEEDBACK_EVIDENCE") {
+        crate::gfx::save_gray_png(
+            &std::path::Path::new(&dir).join("application-home-failed.png"),
+            1272,
+            1696,
+            canvas.gray_data(),
+        )?;
+    }
+    books.scanning = true;
+    books.home_view.drawn = drawn_before_failure;
     // The worker calls the unscanned Home complete. Only a finished scan
     // of these folders says there are no books.
     books.home.complete = true;

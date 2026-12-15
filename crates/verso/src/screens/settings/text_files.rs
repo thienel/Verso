@@ -119,6 +119,9 @@ impl TextFilesPage {
 }
 
 impl Page for TextFilesPage {
+    fn notice_area(&self, screen: Rect) -> Rect {
+        self.panel.notice_area(screen)
+    }
     fn id(&self) -> PageId {
         PageId::TextFiles
     }

@@ -200,7 +200,11 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     let (t, screen, mut page) = page(&store);
     let sync_now = page.control("actions");
     tap(&mut page, &t, screen, sync_now);
-    assert_eq!(settle(&mut page, &t, screen).as_deref(), Some("Synced"));
+    assert_eq!(
+        settle(&mut page, &t, screen),
+        None,
+        "the confirmed visible status owns this result without a duplicate notice"
+    );
     assert_eq!(sync.fake.requests(), ["check", "GET a.epub"]);
     assert!(matches!(&sync.service.take_pulls()[..], [Reply::Pulled { generation: 3, .. }]));
     assert_eq!(note(&page, "actions").as_deref(), Some("Synced just now."));

@@ -48,6 +48,7 @@ pub(super) fn bar_data<'a>(
         battery: bars.battery,
         pages_stale: bars.pages_stale,
         unsaved: false,
+        processing: None,
     }
 }
 
@@ -63,6 +64,49 @@ pub(crate) struct HomeReading {
     pub chapter_values: [Option<String>; 3],
 }
 impl Reader {
+    pub(super) fn arm_processing(&mut self, now: Instant) {
+        if let Some(label) = self.pending_processing().filter(|s| *s != "Updating layout…") {
+            self.processing_at = Some((label, now + Duration::from_millis(150)));
+            self.processing_visible = false;
+        }
+    }
+    pub(super) fn pending_processing(&self) -> Option<&'static str> {
+        if self.shown.is_none() || self.error.is_some() {
+            return None;
+        }
+        if self.layout_notice() {
+            return Some("Updating layout…");
+        }
+        if self.annotations.pending {
+            return Some("Saving…");
+        }
+        if self.image_pending.is_some() {
+            return Some("Loading image…");
+        }
+        if self.link_pending.is_some() {
+            return Some("Opening link…");
+        }
+        if self.selection.busy() {
+            return Some("Selecting…");
+        }
+        if self.shown.as_ref().is_some_and(|p| {
+            (self.turn_pending && !self.is_target(p))
+                || (self.cache.pending(self.target, self.target_part)
+                    && (!self.is_target(p) || p.contrast != self.contrast() || p.dark != self.dark))
+        }) {
+            return Some("Loading page…");
+        }
+        None
+    }
+    pub(super) fn processing_message(&self) -> Option<&'static str> {
+        let label = self.pending_processing()?;
+        if self.layout_notice() || self.processing_at.is_some_and(|(old, _)| old == label && self.processing_visible) {
+            Some(label)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn home_reading(&self) -> Option<HomeReading> {
         if let Some(closed) = &self.closed_home {
             return Some(closed.clone());

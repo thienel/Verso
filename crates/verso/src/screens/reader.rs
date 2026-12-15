@@ -156,6 +156,8 @@ pub struct Reader {
     opening_notice_at: Option<Instant>,
     /// Delayed animated dots for `"Opening book…"` when opening takes 5+ seconds.
     opening_dots: BusyDots,
+    processing_at: Option<(&'static str, Instant)>,
+    processing_visible: bool,
     selection: SelectionState,
     dictionary: Option<Rc<crate::dictionary::worker::Worker>>,
     language: BookLanguage,
@@ -506,6 +508,8 @@ impl Reader {
             opened_at: Some(now),
             opening_notice_at: Some(now + OPENING_NOTICE_DELAY),
             opening_dots: BusyDots::start(now),
+            processing_at: None,
+            processing_visible: false,
             selection: SelectionState::default(),
             dictionary: None,
             language: BookLanguage::default(),

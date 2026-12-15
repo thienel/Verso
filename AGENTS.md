@@ -1,3 +1,14 @@
+## I4.F-B — local transient/processing checkpoint, owner review pending
+
+Accepted A/R01 is separately recorded at native `068b577c` / specs `c7accf2`.
+B migrates the existing notice renderer and operation-owned static processing;
+[verification, evidence, dispositions and limits](<../Verso Reader Redesign/specs/feedback-implementation-b.md>).
+The immutable 292-record audit and 166 IDs remain. 24 B records are fully resolved;
+consumer-specific gaps remain explicit, not automatically closed by shared styling.
+I4.F-B/I4.F are not owner-accepted. No C/I4.10.B, push, PR, deployment, packaging
+or release. Preserve all accepted behavior, isolation, NETWORK_UPDATES=false,
+I5.2.A storage parity, I5/I4.10 blockers, nine ARM warnings and PPW5-first gates.
+
 ## I4.F-A/R01 local owner acceptance — 15 December 2026
 
 The owner accepts and freezes I4.F-A including R01 at native `0a4ef19e` /

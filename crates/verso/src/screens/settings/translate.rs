@@ -186,6 +186,10 @@ impl TranslatePage {
     }
 }
 impl Page for TranslatePage {
+    fn notice_area(&self, screen: Rect) -> Rect {
+        self.panel.notice_area(screen)
+    }
+
     fn id(&self) -> PageId {
         PageId::Translate
     }

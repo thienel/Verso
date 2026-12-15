@@ -30,6 +30,36 @@ impl Feedback {
     }
 }
 
+/// Static 18.2 chip, positioned within an existing allocation by its owner.
+pub fn processing(cx: &mut DrawCx, message: &str, area: Rect, trailing: bool) -> Option<Rect> {
+    use crate::ui::theme::{INK, PAPER, TypeRole};
+    let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));
+    let style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(crate::gfx::Weight::Medium).leading(1.0);
+    let w = cx.text.width(message, style).ceil() as i32 + t.px(16.);
+    let h = t.px(20.);
+    let r = Rect::new(if trailing { area.right() - w } else { area.center().x - w / 2 }, area.center().y - h / 2, w, h);
+    if !area.contains_rect(&r) {
+        return None;
+    }
+    let label = Feedback::measured(message, style, r.inset_xy(t.px(8.), 0), cx.text)?;
+    cx.canvas.fill_rounded_rect(r, t.px_f32(3.), PAPER);
+    cx.canvas.stroke_rounded_rect(r, t.px_f32(3.), t.hairline as f32, INK);
+    label.draw(cx);
+    Some(r)
+}
+
+/// 18.6 uses only exposed page space at the active panel's trailing boundary.
+pub fn preview(cx: &mut DrawCx, message: &str, screen: Rect, panel: Rect) -> bool {
+    let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+    let exposed = if panel.x > screen.x {
+        Rect::new(screen.x, screen.y, panel.x - screen.x, screen.h)
+    } else {
+        Rect::new(screen.x, screen.y, screen.w, panel.y - screen.y)
+    };
+    let area = Rect::new(exposed.x + t.px(16.), exposed.bottom() - t.px(28.), exposed.w - t.px(32.), t.px(20.));
+    processing(cx, message, area, true).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,5 +71,58 @@ mod tests {
         assert!(Feedback::measured("Retrying save…", style, Rect::new(0, 0, 500, 100), &mut text).is_some());
         assert!(Feedback::measured("Retrying save…", style, Rect::new(0, 0, 5, 100), &mut text).is_none());
         assert!(Feedback::measured("Retrying save…", style, Rect::new(0, 0, 500, 1), &mut text).is_none());
+    }
+}
+
+#[cfg(test)]
+mod processing_tests {
+    use super::*;
+    use crate::gfx::{Canvas, IconRenderer};
+    use crate::ui::theme::{PAPER, Theme};
+    #[test]
+    fn preview_uses_exposed_page_without_resizing_panel_or_allocating_input() {
+        let mut text = TextRenderer::new();
+        for literata in [false, true] {
+            if literata {
+                let p =
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf");
+                assert!(text.set_ui_font(Some(("Literata", &p))));
+            }
+            for (w, h) in [(1236_i32, 1648_i32), (1648, 1236)] {
+                for dark in [false, true] {
+                    let screen = Rect::new(0, 0, w, h);
+                    let theme = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+                    let panel = if w > h {
+                        Rect::new(theme.px(192.), 0, theme.px(288.), h)
+                    } else {
+                        Rect::new(0, theme.px(234.), w, h - theme.px(234.))
+                    };
+                    let mut canvas = Canvas::new(w as u32, h as u32);
+                    canvas.set_dark(dark);
+                    canvas.fill(PAPER);
+                    canvas.fill_rect(panel, 200);
+                    let (mut icons, mut hints) = (IconRenderer::default(), vec![]);
+                    let before = canvas.gray_data().to_vec();
+                    let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+                    assert!(preview(&mut cx, "Updating preview…", screen, panel));
+                    for y in panel.y..panel.bottom() {
+                        for x in panel.x..panel.right() {
+                            let i = (y * w + x) as usize;
+                            assert_eq!(before[i], cx.canvas.gray_data()[i], "active panel pixels stay unchanged");
+                        }
+                    }
+                    if let Ok(dir) = std::env::var("VERSO_FEEDBACK_EVIDENCE") {
+                        crate::gfx::save_gray_png(
+                            &std::path::Path::new(&dir).join(format!("preview-{literata}-{w}-{dark}.png")),
+                            w as u32,
+                            h as u32,
+                            cx.canvas.gray_data(),
+                        )
+                        .unwrap();
+                    }
+                    assert!(hints.is_empty());
+                }
+            }
+        }
     }
 }

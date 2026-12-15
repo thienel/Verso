@@ -131,6 +131,7 @@ pub(super) struct LibraryManagement {
     remove: Vec<(std::path::PathBuf, IconButton)>,
     progress: Option<crate::ui::widgets::PopupMenu>,
     focus: Option<RowId>,
+    rescan_ticket: Option<u64>,
 }
 impl LibraryManagement {
     #[cfg(test)]
@@ -165,6 +166,7 @@ impl LibraryManagement {
             remove: Vec::new(),
             progress: None,
             focus,
+            rescan_ticket: None,
         };
         this.reload(t);
         let destination = focus
@@ -242,6 +244,19 @@ impl LibraryManagement {
     }
 }
 impl Screen for LibraryManagement {
+    fn on_background(&mut self, cx: &mut EventCx) {
+        if let Some(ticket) = self.rescan_ticket {
+            let status = self.worker.status_snapshot();
+            if status.rescan >= ticket && !status.scanning {
+                self.rescan_ticket = None;
+                cx.redraw();
+                if !status.errors.is_empty() {
+                    cx.toast(status.errors.join("\n"), None);
+                }
+            }
+        }
+    }
+
     fn name(&self) -> &'static str {
         "Library & Home"
     }
@@ -346,7 +361,13 @@ impl Screen for LibraryManagement {
                     cx.line(&button.label, t.body, Rect { w: r.w - t.px(20.), ..r }, HAlign::Left);
                     cx.icon(Icon::ChevronRight, Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h), t.px(12.), INK);
                 }
-                Control::Rescan => button.draw_with_style(&mut cx, t.body.weight(crate::gfx::Weight::Medium)),
+                Control::Rescan => {
+                    if self.rescan_ticket.is_some() {
+                        crate::ui::widgets::feedback::processing(&mut cx, "Rescanning Library…", r, false);
+                    } else {
+                        button.draw_with_style(&mut cx, t.body.weight(crate::gfx::Weight::Medium));
+                    }
+                }
             }
         }
         for (_, remove) in &self.remove {
@@ -487,8 +508,8 @@ impl Screen for LibraryManagement {
                     ));
                 }
                 Control::Rescan => {
-                    self.worker.rescan();
-                    cx.toast("Rescanning Library…", None);
+                    self.rescan_ticket = Some(self.worker.rescan());
+                    cx.redraw();
                 }
                 Control::Root(_) => {}
                 _ => {

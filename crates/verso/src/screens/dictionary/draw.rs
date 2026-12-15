@@ -6,6 +6,13 @@ use super::*;
 use content::content;
 
 impl Lookup {
+    /// Saving a selected passage reuses the query header's existing allocation.
+    pub(crate) fn draw_processing(&self, cx: &mut DrawCx, message: &str) {
+        let area = Rect { w: self.heading.w - cx.theme.px(44.), ..self.heading };
+        cx.fill(area, PAPER);
+        crate::ui::widgets::feedback::processing(cx, message, area, false);
+    }
+
     /// The name, plus its source when another dictionary has the same name.
     pub(super) fn title(&self, d: &Dictionary) -> String {
         if self.catalog.iter().filter(|o| o.name == d.name).count() > 1 {
@@ -192,7 +199,17 @@ impl Lookup {
             .iter()
             .find(|d| Some(&d.id) == self.selected.as_ref())
             .map_or_else(|| "Dictionaries".into(), |d| self.title(d));
-        self.switcher.draw(cx, &name, "");
+        self.switcher.draw(
+            cx,
+            &name,
+            if self.complete {
+                ""
+            } else if self.preparing.is_some() {
+                "Preparing…"
+            } else {
+                "Searching…"
+            },
+        );
         let _ = status;
         let counter =
             index.map_or_else(|| self.matches.len().to_string(), |i| format!("{} / {}", i + 1, self.matches.len()));

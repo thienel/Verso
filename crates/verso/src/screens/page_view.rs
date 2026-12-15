@@ -61,6 +61,10 @@ impl PageViewSheet {
         s.sync(pdf);
         s
     }
+    pub(crate) fn sheet_rect(&self) -> Rect {
+        self.sheet.rect()
+    }
+
     fn sync(&mut self, pdf: &PdfView) {
         let v = PdfView::CONTRAST.clamp(pdf.contrast);
         self.selected = VIEWS.iter().position(|p| *p == pdf.view).unwrap_or(0);

@@ -161,7 +161,9 @@ impl Books {
                 }
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast(if finished { "Marked finished" } else { "Marked unfinished" }, None);
+                if !self.status_result_visible(id) {
+                    cx.toast(if finished { "Marked finished" } else { "Marked unfinished" }, None);
+                }
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
@@ -182,7 +184,9 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast("Marked did not finish", None);
+                if !self.status_result_visible(id) {
+                    cx.toast("Marked did not finish", None);
+                }
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
@@ -862,6 +866,15 @@ impl Books {
         self.failure_report_active = false;
         self.overlay = self.failure_return.take();
         self.present_failure_report();
+    }
+}
+
+impl Books {
+    fn status_result_visible(&self, id: &str) -> bool {
+        self.list()
+            && self.search.is_none()
+            && self.navigation.browse == Browse::Folders
+            && self.visible_book_ids().iter().any(|visible| visible == id)
     }
 }
 

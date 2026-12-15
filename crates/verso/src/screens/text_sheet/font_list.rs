@@ -270,7 +270,6 @@ impl FontList {
         self.close.rect()
     }
 
-    #[cfg(test)]
     pub(crate) fn sheet_rect(&self) -> Rect {
         self.sheet.rect()
     }

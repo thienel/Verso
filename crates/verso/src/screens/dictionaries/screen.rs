@@ -19,6 +19,9 @@ impl Screen for Dictionaries {
     fn name(&self) -> &'static str {
         "Dictionaries"
     }
+    fn notice_area(&self, screen: Rect, _theme: &Theme) -> Rect {
+        self.editor.as_ref().map_or(screen, |e| Rect { h: e.input.rect().y - screen.y, ..screen })
+    }
     fn draw(&mut self, original: &mut DrawCx) {
         let t = shell::theme(original.theme, self.screen);
         let mut hints = vec![];
@@ -26,7 +29,10 @@ impl Screen for Dictionaries {
         cx.battery = original.battery;
         self.measure(&t, cx.text);
         self.top.draw(&mut cx);
-        if let Some(editor) = &self.editor {
+        if let Some(editor) = &mut self.editor {
+            editor.save.enabled = !self.pending;
+            editor.cancel.enabled = !self.pending;
+            editor.save.label = if self.pending { "Saving…" } else { "Save" }.into();
             editor.input.draw(&mut cx);
             let hint = if matches!(editor.field, Field::Languages(_)) {
                 "Language codes, separated by commas: en, ru, fr. Empty clears them. Transfers are reviewed before saving."
@@ -362,11 +368,13 @@ impl Screen for Dictionaries {
                 .then(|| self.store.updates().offer(RUSSIAN_FORMS))
                 .flatten();
             let failed = reply.change_error.is_some() || reply.save_error.is_some();
-            if let Some(error) = reply.change_error {
-                cx.toast(error, None);
-            }
-            if let Some(error) = reply.save_error {
-                cx.toast(format!("Couldn’t save dictionary preferences: {error}"), None);
+            let errors = reply
+                .change_error
+                .into_iter()
+                .chain(reply.save_error.map(|e| format!("Couldn’t save dictionary preferences: {e}")))
+                .collect::<Vec<_>>();
+            if !errors.is_empty() {
+                cx.toast(errors.join("\n"), None);
             }
             if self.awaiting_editor {
                 self.awaiting_editor = false;

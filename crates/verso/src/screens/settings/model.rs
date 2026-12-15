@@ -303,6 +303,10 @@ pub(super) trait Page {
         false
     }
 
+    fn notice_area(&self, screen: Rect) -> Rect {
+        screen
+    }
+
     fn has_overlay(&self) -> bool {
         false
     }

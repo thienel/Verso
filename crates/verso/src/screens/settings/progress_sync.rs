@@ -332,6 +332,10 @@ impl Page for ProgressSyncPage {
                     .note("No Sync credentials have been sent to the untrusted destination."),
             ]));
         }
+        if self.env.store.sync_started().is_some_and(|s| s.inspecting_retained()) {
+            sections
+                .insert(0, Section::new(vec![Row::text("inspecting_retained", "Reading retained queue information…")]));
+        }
         if self.trusting.is_some() {
             sections.insert(0, Section::new(vec![Row::text("trust_saving", "Saving redirect trust…")]));
         }
@@ -371,8 +375,10 @@ impl Page for ProgressSyncPage {
             ("actions", RowEvent::Tap) if self.can_sync() => self.asking.ask(&self.env, cx),
             ("inspect_retained", RowEvent::Tap) => {
                 store.sync().set_waker(self.env.waker.clone());
-                store.sync().send(crate::sync::service::Job::InspectRetained);
-                cx.toast("Reading retained queue information", None);
+                if !store.sync().send(crate::sync::service::Job::InspectRetained) {
+                    cx.toast("Couldn’t start reading retained queue information", None);
+                }
+
                 cx.redraw();
             }
             ("recover_local", RowEvent::Tap) if !store.settings().progress_sync.on => {
@@ -478,9 +484,6 @@ impl Page for ProgressSyncPage {
                 }
             }
             self.feedback = Some((self.testing.authorization.clone(), message.clone()));
-            if self.trust.is_none() {
-                cx.toast(message, None);
-            }
             cx.redraw();
         }
         let kind = self.asking.kind;
@@ -501,7 +504,7 @@ impl Page for ProgressSyncPage {
             return;
         }
         match result {
-            Ok(()) => cx.toast("Synced", None),
+            Ok(()) => {}
             Err(e) => cx.toast(e.to_string(), None),
         }
         cx.redraw();
@@ -599,7 +602,10 @@ impl Page for ProgressSyncPage {
         self.owns_save_recovery()
     }
     fn busy(&self) -> bool {
-        self.trusting.is_some() || self.asking.id.is_some() || self.testing.id.is_some()
+        self.env.store.sync_started().is_some_and(|s| s.inspecting_retained())
+            || self.trusting.is_some()
+            || self.asking.id.is_some()
+            || self.testing.id.is_some()
     }
 
     /// A rebuilt page waits on for the question (`Service::waiting`), but

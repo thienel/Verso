@@ -311,7 +311,6 @@ impl ReaderText {
         self.pager.restore_draft(&state.draft, &self.navigation, self.screen, &self.theme);
         self.sync(typography);
     }
-    #[cfg(test)]
     pub(super) fn shell_rect(&self) -> Rect {
         self.shell.rect()
     }
@@ -604,34 +603,9 @@ impl ReaderText {
         None
     }
     pub(super) fn draw_status(&self, cx: &mut DrawCx, message: &str) -> bool {
-        let theme = &self.theme;
-        let style = theme.text(TypeRole::Metadata).weight(Weight::Medium).gray(INK).leading(1.0);
-        let width = cx.text.width(message, style).ceil() as i32 + theme.px(16.0);
-        let panel = self.shell.rect();
-        let exposed = if panel.x > self.screen.x {
-            Rect::new(self.screen.x, self.screen.y, panel.x - self.screen.x, self.screen.h)
-        } else {
-            Rect::new(self.screen.x, self.screen.y, self.screen.w, panel.y - self.screen.y)
-        };
-        let rect = Rect::new(
-            exposed.right() - theme.px(16.0) - width,
-            exposed.bottom() - theme.px(8.0 + 20.0),
-            width,
-            theme.px(20.0),
-        );
-        if !exposed.contains_rect(&rect) {
-            log::warn!("Text feedback does not fit at the configured UI font");
-            return false;
-        }
-        let inner = rect.inset_xy(theme.px(8.0), 0);
-        let Some(feedback) = crate::ui::widgets::feedback::Feedback::measured(message, style, inner, cx.text) else {
-            return false;
-        };
-        cx.canvas.fill_rounded_rect(rect, theme.px_f32(3.0), PAPER);
-        cx.canvas.stroke_rounded_rect(rect, theme.px_f32(3.0), theme.hairline as f32, INK);
-        feedback.draw(cx);
-        true
+        crate::ui::widgets::feedback::preview(cx, message, self.screen, self.shell.rect())
     }
+
     fn check_fit(&mut self, text: &mut crate::gfx::TextRenderer) {
         let mut errors = Vec::new();
         for (row, (_, rect)) in self.selectors.rows.iter().zip(self.selectors.visible()) {

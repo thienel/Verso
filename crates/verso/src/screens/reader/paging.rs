@@ -303,6 +303,7 @@ impl Reader {
         self.next_link += 1;
         let request = LinkRequest { generation: page.generation, page: page.number, link, id: self.next_link };
         self.link_pending = Some((request, rect));
+        self.arm_processing(Instant::now());
         self.worker.send(Command::Link(request));
         true
     }
@@ -353,6 +354,7 @@ impl Reader {
         self.next_image += 1;
         let request = ImageRequest { generation: page.generation, page: page.number, image, id: self.next_image };
         self.image_pending = Some(request);
+        self.arm_processing(Instant::now());
         self.worker.send(Command::Image(request));
         true
     }

@@ -695,5 +695,6 @@ impl Reader {
                 prefetch: false,
             });
         }
+        self.arm_processing(Instant::now());
     }
 }

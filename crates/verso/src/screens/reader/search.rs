@@ -258,6 +258,13 @@ pub(super) struct SearchView {
     restore_collection: Option<CollectionResume>,
 }
 impl SearchView {
+    pub(super) fn notice_area(&self, screen: Rect) -> Rect {
+        Rect {
+            h: if self.keyboard.visible { self.keyboard.rect().y - screen.y } else { self.status.y - screen.y },
+            ..screen
+        }
+    }
+
     pub fn new(t: &Theme, screen: Rect, session: &Session, focus: bool, layouts: &[KeyboardLayout]) -> Self {
         use crate::ui::{
             layout::ReferenceViewport,

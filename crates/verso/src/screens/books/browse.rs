@@ -367,6 +367,10 @@ impl Books {
             return;
         }
         let t = cx.theme;
+        if self.manual_rescan.is_some() {
+            crate::ui::widgets::feedback::processing(cx, "Rescanning Library…", self.path_rect, false);
+            return;
+        }
         let title = self.browse_title();
         let style = folder_title_style(t, self.screen);
         let width = (cx.text.width(&title, style).ceil() as i32).min((self.path_rect.w - t.px(25.)).max(0));

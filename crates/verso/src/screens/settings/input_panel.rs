@@ -28,12 +28,17 @@ pub(super) struct InputPanel {
     pub(super) open: bool,
     pub(super) field: TextField,
     field_rect: Rect,
+    panel_top: i32,
     pub(super) keyboard: Keyboard,
     pub(super) cancel: Button,
     pub(super) save: Button,
 }
 
 impl InputPanel {
+    pub(super) fn notice_area(&self, screen: Rect) -> Rect {
+        if self.open { Rect { h: (self.panel_top - self.screen.y).max(0), ..screen } } else { screen }
+    }
+
     pub(super) fn new(
         t: &Theme,
         screen: Rect,
@@ -54,6 +59,7 @@ impl InputPanel {
             open: false,
             field: TextField::new(placeholder),
             field_rect: Rect::default(),
+            panel_top: 0,
             keyboard,
             cancel: Button::new("Cancel", ButtonKind::Secondary),
             save: Button::new("Save", ButtonKind::Primary),
@@ -79,6 +85,7 @@ impl InputPanel {
         let kb = self.keyboard.rect();
         let edit_h = (t.mm(14.0) + t.target + t.mm(3.0) + t.button_h + t.margin).min(kb.y);
         let edit_y = (kb.y - edit_h).max(0);
+        self.panel_top = edit_y;
         let inner = Rect::new(self.screen.x + t.margin, edit_y + t.mm(14.0), self.screen.w - 2 * t.margin, edit_h);
         self.field_rect = Rect::new(inner.x, inner.y, inner.w, t.target);
         let gap = t.mm(3.0);

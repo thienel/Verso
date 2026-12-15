@@ -165,7 +165,7 @@ impl Books {
         // and the paused library worker must resume.
         if self.mutation_waiting() {
             self.cancel_after_move();
-            cx.toast("Finishing the current move…", None);
+            cx.redraw();
             return;
         }
         if self.pasting() {

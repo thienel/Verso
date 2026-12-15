@@ -372,3 +372,35 @@ fn covered_required_save_owner_is_presented_without_dropping_the_top_draft() {
     assert_eq!(lower.get(), 11, "a deferred connection report cannot steal the presented recovery owner keyboard");
     assert_eq!(app.stack.len(), 2);
 }
+
+#[test]
+fn unreadable_terminal_notice_retains_owner_until_region_is_presentable() {
+    struct Region(Rc<Cell<bool>>);
+    impl Screen for Region {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            cx.canvas.fill(crate::ui::theme::PAPER);
+        }
+        fn notice_area(&self, screen: Rect, _: &Theme) -> Rect {
+            if self.0.get() { screen } else { Rect { h: 1, ..screen } }
+        }
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+    }
+    let expanded = Rc::new(Cell::new(false));
+    let mut app = book_app(false);
+    app.stack = vec![Box::new(Region(expanded.clone()))];
+    app.terminal_notice = Some((true, Toast::new("Independent confirmed result", None, Instant::now())));
+    app.frame();
+    assert!(app.notice_fit_suspended && app.toast_rect.is_empty());
+    app.on_tick(Instant::now() + Duration::from_secs(10));
+    assert!(app.terminal_notice.is_some(), "an unreadable independent result cannot expire");
+    expanded.set(true);
+    app.needs_redraw = true;
+    app.frame();
+    assert!(!app.notice_fit_suspended && !app.toast_rect.is_empty());
+    let due = app.terminal_notice.as_ref().unwrap().1.until;
+    assert!(due >= Instant::now() + Duration::from_secs(2));
+    app.on_tick(due + Duration::from_millis(1));
+    assert!(app.terminal_notice.is_none(), "presented result keeps normal brief expiry");
+}
