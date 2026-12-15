@@ -83,19 +83,19 @@ impl Reader {
     /// colour, or with `picked` in the style picker, which is remembered.
     pub(super) fn save_highlight(&mut self, picked: Option<crate::annotations::Mark>, cx: &mut EventCx) {
         if !self.annotations.can_save() || self.selection.busy() {
-            cx.toast(annotations::NOT_READY, None);
+            cx.contextual_toast(annotations::NOT_READY, None);
             return;
         }
         let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
         if let Err(message) = self.annotations.add(a) {
-            cx.toast(message, None);
+            cx.contextual_toast(message, None);
             return;
         }
         if let Some(mark) = picked
             && let Err(e) = self.store.update_settings(|s| s.highlight = mark)
         {
             log::error!("saving the highlight style: {e:#}");
-            cx.toast("Couldn’t remember the highlight style", None);
+            cx.receipt("Couldn’t remember the highlight style", None);
         }
         self.annotations.transition = Some(annotations::Completion::Highlight);
         self.arm_processing(cx.now);
@@ -105,7 +105,7 @@ impl Reader {
     /// highlight with it. The selection is cleared: Cancel returns to reading.
     pub(super) fn note_selection(&mut self, cx: &mut EventCx) {
         if !self.annotations.ready || self.selection.busy() {
-            cx.toast(annotations::NOT_READY, None);
+            cx.contextual_toast(annotations::NOT_READY, None);
             return;
         }
         let Some(a) = self.draft(self.store.settings().highlight) else { return };
@@ -194,7 +194,7 @@ impl Reader {
                             v.close_note(cx.theme);
                         }
                     }
-                    Err(e) => cx.toast(e, None),
+                    Err(e) => cx.contextual_toast(e, None),
                 }
             }
             Event::CancelNote => {
@@ -208,7 +208,7 @@ impl Reader {
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
                 Ok(true) => self.annotations.transition = Some(annotations::Completion::Note),
                 Ok(false) => {}
-                Err(e) => cx.toast(e, None),
+                Err(e) => cx.contextual_toast(e, None),
             },
             Event::Export => {
                 let (title, author) = self.export_names();
@@ -269,11 +269,11 @@ impl Reader {
     /// after asking; `from_menu` returns there after the question.
     pub(super) fn toggle_bookmark(&mut self, confirmed: bool, from_menu: bool, cx: &mut EventCx) {
         let Some(page) = self.bookmark_page() else {
-            cx.toast(annotations::NOT_READY, None);
+            cx.contextual_toast(annotations::NOT_READY, None);
             return;
         };
         match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {
-            Err(message) => cx.toast(message, None),
+            Err(message) => cx.contextual_toast(message, None),
             // Added when the page's opening words arrive (`Reply::Opening`).
             Ok(annotations::Toggle::Requested | annotations::Toggle::Removed) => {}
             Ok(annotations::Toggle::Confirm) => {

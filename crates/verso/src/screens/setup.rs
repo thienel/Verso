@@ -702,6 +702,10 @@ impl SetupScreen {
 }
 
 impl Screen for SetupScreen {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((std::mem::discriminant(&self.current()), self.store.settings_saves()))
+    }
+
     fn allows_top_drawer(&self) -> bool {
         !self.completion_failed
     }

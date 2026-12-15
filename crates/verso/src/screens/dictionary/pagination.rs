@@ -23,6 +23,15 @@ impl Default for Navigation {
     }
 }
 impl Navigation {
+    pub(in crate::screens) fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            self.collection.displayed,
+            self.collection.expanded,
+            self.collection.bounds.available(),
+            self.collection.bounds.total(),
+        ))
+    }
+
     fn sync(&mut self, pager: &Pager) {
         let bounds =
             if pager.incomplete { Bounds::Unknown { available: pager.pages } } else { Bounds::Known(pager.pages) };
@@ -68,7 +77,7 @@ impl Navigation {
         if let Some(intent) = self.widget.on_gesture(g, &self.collection, screen, &theme) {
             self.swipe.cancel();
             if let Some(message) = self.intent(intent, pager, cx.now) {
-                cx.toast(message, None);
+                cx.contextual_toast(message, None);
             }
             return true;
         }

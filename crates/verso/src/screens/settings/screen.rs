@@ -53,6 +53,8 @@ pub(super) struct SettingsPage<P: Page> {
     /// `laid` was built, so its own state may have changed.
     stale: bool,
     control_touch: bool,
+    covered: bool,
+    visible_page: Option<usize>,
 }
 
 /// A page's rows and their layout, kept between draws so that a press,
@@ -127,6 +129,8 @@ impl<P: Page> SettingsPage<P> {
             laid: None,
             stale: true,
             control_touch: false,
+            covered: false,
+            visible_page: None,
         }
     }
 
@@ -330,6 +334,17 @@ fn draw_service_label(row: &Row, placed: &Placed, cx: &mut DrawCx, pressed: bool
 }
 
 impl<P: Page> Screen for SettingsPage<P> {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            self.page.id() as u64,
+            self.pages.collection.displayed,
+            self.pages.collection.expanded,
+            self.picker.is_some(),
+            self.page.has_overlay(),
+            self.store.settings_saves(),
+        ))
+    }
+
     fn name(&self) -> &'static str {
         self.page.id().title()
     }
@@ -433,6 +448,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                     self.widgets.insert(row.id, widget);
                 }
             }
+            self.visible_page = Some(self.pages.collection.displayed);
             self.laid = Some(Laid { key, sections, layout, visible });
             self.stale = false;
         }
@@ -674,7 +690,16 @@ impl<P: Page> Screen for SettingsPage<P> {
 
     /// Settings saved elsewhere (the Top Drawer, Wi-Fi transfer) show at once.
     fn on_background(&mut self, cx: &mut EventCx) {
-        self.page.on_background(cx);
+        let rows = if !self.covered
+            && self.visible_page == Some(self.pages.collection.displayed)
+            && self.picker.is_none()
+            && !self.page.has_overlay()
+        {
+            self.placed.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        self.page.on_background_visible(cx, &rows);
         self.stale = true;
         if self.store.settings_saves() != self.settings_seen {
             cx.redraw();
@@ -707,6 +732,7 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn set_covered(&mut self, covered: bool) {
+        self.covered = covered;
         self.page.set_covered(covered);
     }
 

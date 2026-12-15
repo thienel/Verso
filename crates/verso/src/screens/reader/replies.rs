@@ -152,7 +152,7 @@ impl Reader {
                     reader::chapter(&self.toc, request.page).map(|i| self.toc[i].title.clone()).unwrap_or_default();
                 if let Some(message) = self.annotations.receive_opening(request, result, self.cache.generation, chapter)
                 {
-                    cx.toast(message, None);
+                    cx.contextual_toast(message, None);
                 }
                 cx.redraw();
             }
@@ -403,7 +403,7 @@ impl Reader {
         if self.offer.card().is_some_and(|card| card.failed) {
             cx.redraw();
         } else if self.shown.is_some() {
-            cx.toast(message, None);
+            cx.contextual_toast(message, None);
         } else {
             cx.redraw();
         }

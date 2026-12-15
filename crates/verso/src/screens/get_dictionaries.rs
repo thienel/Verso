@@ -593,6 +593,19 @@ impl GetDictionaries {
 }
 
 impl Screen for GetDictionaries {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            &self.query,
+            self.request,
+            self.pager.pages,
+            self.navigation.notice_context(),
+            self.status.revision,
+            self.sheet
+                .as_ref()
+                .map(|s| (&s.pack.id, s.pager.page, s.pager.pages, s.navigation.notice_context(), s.remove.is_some())),
+        ))
+    }
+
     fn can_relayout(&self) -> bool {
         self.pending_install.is_none()
             && !self.keyboard.visible
@@ -765,7 +778,7 @@ impl Screen for GetDictionaries {
             let (handled, message) = details.navigation.text(input, &mut details.pager, cx.now);
             details.rows.page = details.pager.page;
             if let Some(message) = message {
-                cx.toast(message, None);
+                cx.contextual_toast(message, None);
             }
             if handled {
                 cx.redraw();
@@ -776,7 +789,7 @@ impl Screen for GetDictionaries {
             let (handled, message) = self.navigation.text(input, &mut self.pager, cx.now);
             self.list.page = self.pager.page;
             if let Some(message) = message {
-                cx.toast(message, None);
+                cx.contextual_toast(message, None);
             }
             if handled {
                 cx.redraw();

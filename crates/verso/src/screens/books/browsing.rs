@@ -374,7 +374,7 @@ impl Books {
                         }
                     }
                     Intent::Slide(n) => pane.collection.slide(n, cx.now),
-                    Intent::Invalid(s) => cx.toast(s, None),
+                    Intent::Invalid(s) => cx.contextual_toast(s, None),
                     Intent::Consumed => {}
                 }
                 break;
@@ -442,7 +442,7 @@ impl Books {
                     }
                 }
                 Intent::Collapse => pane.collection.collapse(),
-                Intent::Invalid(s) => cx.toast(s, None),
+                Intent::Invalid(s) => cx.contextual_toast(s, None),
                 _ => {}
             }
         }

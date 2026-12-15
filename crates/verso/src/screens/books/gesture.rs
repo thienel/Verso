@@ -243,7 +243,7 @@ impl Books {
                     if let Some(path) = self.folders.get(i).cloned() {
                         self.navigate(Some(path), cx);
                     } else {
-                        cx.toast("Paste or cancel first", None);
+                        cx.contextual_toast("Paste or cancel first", None);
                     }
                 }
                 self.apply_pending(cx);
@@ -566,7 +566,7 @@ impl Books {
                         && let Target::Book(id) = &target
                         && !self.reveal_book(id, cx)
                     {
-                        cx.toast("This book is no longer available in Library", None);
+                        cx.contextual_toast("This book is no longer available in Library", None);
                         return Action::None;
                     }
                     if let Target::Book(id) = &target
@@ -596,7 +596,7 @@ impl Books {
                                 )));
                             } else {
                                 self.library.refresh_home();
-                                cx.toast("Book details are still loading. Try again shortly.", None);
+                                cx.contextual_toast("Book details are still loading. Try again shortly.", None);
                             }
                         }
                         "Synopsis" => self.show_synopsis(&id, cx),

@@ -1,3 +1,16 @@
+## I4.F-B-R01 — owner review pending
+
+[Notice relevance and deduplication](<../Verso Reader Redesign/specs/feedback-implementation-b-r01.md>) resolves D1/D2/D3 and the
+35 dependent B records against production `c181714f`, B evidence `4b13d32`
+and reconciliation `885a8556` / `166b71e`. Contextual instructions bind to the
+actual originating instance and relevant state; ordinary cross-screen receipts
+and accepted A terminal-result/recovery semantics remain distinct. Effective B
+consumer closures: 125; eight C, eight I4.10, FB-A-023 and verification gaps stay
+assigned. The immutable 292-record baseline, 166 IDs and every gate remain.
+No C implementation, push, PR, deployment, packaging or release. R01/B/I4.F are
+not owner-accepted. Stop for owner review. Earlier checkpoints below retain
+their dated scope; the linked R01 receipt is current.
+
 ## I4.F-B closure reconciliation — owner review pending
 
 Baseline native `c181714f` / specifications `4b13d32`; documentation only.

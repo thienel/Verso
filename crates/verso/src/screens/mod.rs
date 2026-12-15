@@ -228,6 +228,12 @@ pub trait Screen {
         None
     }
 
+    /// Semantic worker state that can obsolete a local notice without input.
+    /// Ordinary input and screen instance changes are also checked by App.
+    fn notice_context(&self) -> u64 {
+        0
+    }
+
     /// Available notice region after excluding active controls and keyboards.
     fn notice_area(&self, screen: Rect, _theme: &Theme) -> Rect {
         screen
@@ -387,8 +393,23 @@ impl EventCx<'_> {
         *self.needs_redraw = true;
     }
 
-    /// Shows a short message at the bottom of the screen.
+    /// A short receipt whose meaning survives navigation (legacy callers).
     pub fn toast(&mut self, text: impl Into<String>, icon: Option<Icon>) {
+        self.receipt(text, icon);
+    }
+
+    /// Local instruction/validation, relevant only to its originating instance,
+    /// interaction and feature revision. App binds it after this event returns.
+    pub fn contextual_toast(&mut self, text: impl Into<String>, icon: Option<Icon>) {
+        let mut toast = Toast::new(text, icon, self.now);
+        toast.contextual = true;
+        *self.toast = Some(toast);
+        self.redraw();
+    }
+
+    /// A confirmed outcome intentionally useful after leaving its producer.
+    /// Still ordinary replacement/brief expiry; never a protected terminal job.
+    pub fn receipt(&mut self, text: impl Into<String>, icon: Option<Icon>) {
         *self.toast = Some(Toast::new(text, icon, self.now));
         self.redraw();
     }

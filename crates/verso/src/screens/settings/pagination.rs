@@ -73,7 +73,7 @@ impl Pages {
                 }
             }
             Intent::Slide(p) => self.collection.slide(p, cx.now),
-            Intent::Invalid(s) => cx.toast(s, None),
+            Intent::Invalid(s) => cx.contextual_toast(s, None),
             Intent::Consumed => {}
         }
     }

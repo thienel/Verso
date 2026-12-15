@@ -51,7 +51,7 @@ impl Dictionaries {
         let value = editor.input.value().trim().to_owned();
         let edit = match &editor.field {
             Field::New | Field::Rename(_) if value.is_empty() => {
-                cx.toast("Enter a set name", None);
+                cx.contextual_toast("Enter a set name", None);
                 return;
             }
             Field::New => {
@@ -74,7 +74,7 @@ impl Dictionaries {
         // Use the backend's validation before closing the editor.
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
-            cx.toast(error.to_string(), None);
+            cx.contextual_toast(error.to_string(), None);
             return;
         }
         if let Edit::Languages { set, languages } = edit {

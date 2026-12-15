@@ -208,7 +208,7 @@ impl Books {
             })
             .collect();
         if items.len() != targets.len() {
-            cx.toast("The selection has changed", None);
+            cx.contextual_toast("The selection has changed", None);
             return;
         }
         let roots = self.store.library_folders();
@@ -222,7 +222,7 @@ impl Books {
         let identities = match identities {
             Ok(ids) => ids,
             Err(e) => {
-                cx.toast(format!("Cannot move: {e:#}"), None);
+                cx.contextual_toast(format!("Cannot move: {e:#}"), None);
                 return;
             }
         };

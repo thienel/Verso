@@ -71,7 +71,7 @@ impl Dictionaries {
         let (View::Set(set), Some(item)) = (self.view.clone(), self.dictionaries.get(index)) else { return };
         let dictionary = item.id().to_owned();
         let Some(position) = self.move_target(&dictionary, up) else {
-            cx.toast("Couldn’t move this dictionary. Tap Rescan and try again.", None);
+            cx.contextual_toast("Couldn’t move this dictionary. Tap Rescan and try again.", None);
             return;
         };
         self.apply(Edit::MoveDictionary { set, dictionary: dictionary.clone(), position }, cx);
@@ -100,7 +100,7 @@ impl Dictionaries {
         let preferences = Preferences { sets: self.sets.clone() };
         let mut candidate = preferences.clone();
         if let Err(error) = candidate.edit(Edit::Languages { set: set.clone(), languages }) {
-            cx.toast(error.to_string(), None);
+            cx.contextual_toast(error.to_string(), None);
             return;
         }
         let target = candidate.set(&set);
