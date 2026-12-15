@@ -1,3 +1,16 @@
+## I4.F-C local owner acceptance — 16 December 2026
+
+The owner accepts and freezes I4.F-C, including R01, at native **`c5983cbf`** /
+specifications and evidence **`e938847`**, against original **`141e247a`**.
+This separate acceptance supersedes historical C review-pending wording only;
+existing receipts retain their exact source, fixture and runtime scope. Acceptance
+is local implementation acceptance, not physical, live-provider or release acceptance.
+The immutable 292 records retain their final dispositions, including 15 future
+assignments and seven verification limitations; exactly 166 canonical IDs remain.
+All accepted I4.9/A/B behavior and existing security, isolation, storage, I4.10/I5,
+nine ARM warning and PPW5-first physical gates remain. No production or canonical
+design change, push, PR, deployment, packaging or release.
+
 ## I4.F-C-R01 — owner review pending
 
 [Focused visual refinement](<../Verso Reader Redesign/specs/feedback-implementation-c.md>) top-aligns measured Decision text and
