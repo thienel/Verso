@@ -87,6 +87,18 @@ pub struct Contents {
     popup: Option<(usize, PopupMenu)>,
 }
 impl Contents {
+    pub(in crate::screens) fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            self.navigation.displayed,
+            self.navigation.expanded,
+            self.shown.len(),
+            self.entries.len(),
+            self.references_pending,
+            self.loading,
+            self.current,
+        ))
+    }
+
     /// `current` is the reader's page and `pages` the book's count (0 while
     /// it is still opening, when an empty table shows "Loading contents…").
     /// `left_out` is per entry, or None where entries can't be left out.

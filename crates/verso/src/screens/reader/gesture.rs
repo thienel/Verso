@@ -473,7 +473,7 @@ impl Reader {
                         )))
                     }
                     Some(TextEvent::Changed) => self.text_changed(&typography),
-                    Some(TextEvent::Error(message)) => cx.toast(message, None),
+                    Some(TextEvent::Error(message)) => cx.contextual_toast(message, None),
                     Some(TextEvent::More) => {
                         let downloads = crate::screens::downloads::DownloadsScreen::new(
                             cx.theme,
@@ -660,7 +660,7 @@ impl Reader {
                     Some(ContentsEvent::Retry) => {
                         self.worker.send(Command::Contents { generation: self.cache.generation })
                     }
-                    Some(ContentsEvent::PaginationError(message)) => cx.toast(message, None),
+                    Some(ContentsEvent::PaginationError(message)) => cx.contextual_toast(message, None),
                     Some(ContentsEvent::Position(position)) => {
                         self.contents_resume = None;
                         self.jump_away(None, position, cx);

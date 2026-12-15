@@ -39,6 +39,14 @@ pub(super) struct SelectionState {
 }
 
 impl SelectionState {
+    pub(super) fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            self.next_id,
+            self.pending.map(|r| (r.id, r.generation, r.page)),
+            self.selected.as_ref().map(|s| (&s.range.start.0, &s.range.end.0)),
+        ))
+    }
+
     pub fn restore_selection(&mut self, mut selection: Selection) {
         self.clear();
         selection.rects.clear();
@@ -400,7 +408,7 @@ impl SelectionState {
             Ok(None) => {} // Blank space leaves the last valid selection intact.
             Err(message) => {
                 log::warn!("selection: {message}");
-                cx.toast("Couldn't select text", None);
+                cx.contextual_toast("Couldn't select text", None);
             }
         }
         if let Some(focus) = self.queued.take()

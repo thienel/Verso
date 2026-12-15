@@ -4,6 +4,44 @@ use super::draw::bar_data;
 use super::*;
 
 impl Screen for Reader {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            &self.id,
+            self.cache.generation,
+            self.target,
+            self.target_part,
+            self.shown.as_ref().map(|p| (p.generation, p.number, p.part, &p.position.0, Arc::as_ptr(p) as usize)),
+            self.jump,
+            self.next_image,
+            self.next_link,
+            self.selection.notice_context(),
+            (
+                self.annotations.revision,
+                self.annotations.can_save(),
+                self.annotations.can_toggle(),
+                self.pages,
+                self.page_map_generation,
+                self.toc.len(),
+                self.layout.busy(),
+            ),
+            (
+                std::mem::discriminant(&self.overlay),
+                match &self.overlay {
+                    Overlay::Lookup(lookup) => lookup.notice_context(),
+                    Overlay::Contents(contents) => contents.notice_context(),
+                    _ => 0,
+                },
+            ),
+            (
+                &self.search.query,
+                self.search.current,
+                self.search.list_page,
+                self.finished_session.seq,
+                self.finished_session.reply.as_ref().map(|reply| reply.seq),
+            ),
+        ))
+    }
+
     fn notice_area(&self, screen: Rect, _theme: &Theme) -> Rect {
         let panel = match &self.overlay {
             Overlay::Text(v) => Some(v.sheet_rect()),
@@ -802,7 +840,7 @@ impl Screen for Reader {
                     cx.redraw();
                 }
                 if let Some(TextEvent::Error(message)) = event {
-                    cx.toast(message, None);
+                    cx.contextual_toast(message, None);
                 }
                 consumed
             }
@@ -812,7 +850,7 @@ impl Screen for Reader {
                     cx.redraw();
                 }
                 if let Some(ContentsEvent::PaginationError(message)) = event {
-                    cx.toast(message, None);
+                    cx.contextual_toast(message, None);
                 }
                 consumed
             }

@@ -91,7 +91,7 @@ impl Reader {
             return Action::None;
         }
         if self.store.running_library_worker().is_none() {
-            cx.toast("This book couldn't be verified. Stay here and try again.", None);
+            cx.contextual_toast("This book couldn't be verified. Stay here and try again.", None);
             return Action::None;
         }
         self.request_finished(Some(book));
@@ -132,7 +132,7 @@ impl Reader {
                     if reply.candidate.as_ref().is_some_and(|b| b.id == book.id && b.path == book.path) {
                         return Some(self.close_for_destination(Leave::Next(Box::new(book)), cx));
                     }
-                    cx.toast("This book couldn't be verified. Stay here and try again.", None);
+                    cx.contextual_toast("This book couldn't be verified. Stay here and try again.", None);
                     self.begin_finished();
                 } else {
                     if let Some(current) = &reply.completed {

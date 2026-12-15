@@ -113,16 +113,16 @@ impl SyncServerPage {
         match field {
             Field::Address => match parse_address(&typed) {
                 Ok(address) => self.draft.address = address,
-                Err(why) => return cx.toast(why, None),
+                Err(why) => return cx.contextual_toast(why, None),
             },
             Field::Username => {
                 let username = typed.trim().to_owned();
                 if username.chars().any(char::is_control) {
-                    return cx.toast("Invalid username", None);
+                    return cx.contextual_toast("Invalid username", None);
                 }
                 self.draft.username = username;
             }
-            Field::Password if typed.is_empty() => return cx.toast("Enter a password", None),
+            Field::Password if typed.is_empty() => return cx.contextual_toast("Enter a password", None),
             Field::Password => {
                 self.password_cleared = false;
                 self.password = Some(typed);
@@ -291,7 +291,7 @@ impl Page for SyncServerPage {
                 self.remove_password = true;
                 self.password = None;
                 self.draft.has_password = false;
-                cx.toast("Password removal is staged. Save to confirm, or leave to cancel.", None);
+                cx.contextual_toast("Password removal is staged. Save to confirm, or leave to cancel.", None);
                 cx.redraw();
             }
             ("revoke_redirects", RowEvent::Tap) => {

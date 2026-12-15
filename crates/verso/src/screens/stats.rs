@@ -304,6 +304,17 @@ impl StatsScreen {
     }
 }
 impl Screen for StatsScreen {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            std::mem::discriminant(&self.tab),
+            &self.books.selected,
+            self.calendar.detail,
+            self.calendar.pages.notice_context(),
+            self.books.pages.notice_context(),
+            self.books.detail_pages.notice_context(),
+        ))
+    }
+
     fn allows_top_drawer(&self) -> bool {
         true
     }

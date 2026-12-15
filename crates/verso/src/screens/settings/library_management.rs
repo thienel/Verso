@@ -244,6 +244,16 @@ impl LibraryManagement {
     }
 }
 impl Screen for LibraryManagement {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            &self.roots,
+            self.env.store.settings_saves(),
+            self.collection.displayed,
+            self.collection.expanded,
+            self.collection.bounds.available(),
+        ))
+    }
+
     fn on_background(&mut self, cx: &mut EventCx) {
         if let Some(ticket) = self.rescan_ticket {
             let status = self.worker.status_snapshot();
@@ -402,7 +412,7 @@ impl Screen for LibraryManagement {
                     }
                 }
                 Intent::Collapse => self.collection.collapse(),
-                Intent::Invalid(error) => cx.toast(error, None),
+                Intent::Invalid(error) => cx.contextual_toast(error, None),
                 _ => {}
             }
         }
@@ -444,7 +454,7 @@ impl Screen for LibraryManagement {
             }
             Some(Intent::Consumed) => return Action::None,
             Some(Intent::Invalid(ref error)) => {
-                cx.toast(error.clone(), None);
+                cx.contextual_toast(error.clone(), None);
                 return Action::None;
             }
             _ => {}

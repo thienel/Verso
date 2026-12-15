@@ -7,6 +7,7 @@ use crate::geom::Point;
 use std::{cell::Cell, rc::Rc};
 
 mod exit_usb;
+mod notice_relevance;
 mod refreshes;
 mod relayouts;
 mod sleep_wake;

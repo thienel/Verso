@@ -325,6 +325,12 @@ pub(super) trait Page {
         false
     }
 
+    /// Actual exposed rows in the host; a matching result can be communicated
+    /// by a confirmed row instead of a redundant transient receipt.
+    fn on_background_visible(&mut self, cx: &mut EventCx, _rows: &[RowId]) {
+        self.on_background(cx);
+    }
+
     /// A worker has news for the page.
     fn on_background(&mut self, _cx: &mut EventCx) {}
 

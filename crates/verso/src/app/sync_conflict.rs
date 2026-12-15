@@ -51,7 +51,10 @@ impl App {
             Some(true) => {
                 self.syncing = self.services.as_ref().and_then(|s| s.store.sync().resolve_local(sheet.into_target()));
                 if self.syncing.is_none() {
-                    self.toast = Some(Toast::new("Position changed. Sync now again to review.", None, Instant::now()));
+                    self.with_screen(|_, cx| {
+                        cx.contextual_toast("Position changed. Sync now again to review.", None);
+                        Action::None
+                    });
                 }
             }
             Some(false) => {

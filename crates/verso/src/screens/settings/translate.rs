@@ -168,8 +168,8 @@ impl TranslatePage {
             Ok(Some(value)) => {
                 self.commit(self.draft_revision, true, Some(TranslateProvider::DeepL), KeyChange::Replace(value), cx)
             }
-            Ok(None) => cx.toast("Enter an API key", None),
-            Err(msg) => cx.toast(msg, None),
+            Ok(None) => cx.contextual_toast("Enter an API key", None),
+            Err(msg) => cx.contextual_toast(msg, None),
         }
     }
     fn apply_input(&mut self, input: &TextInput, cx: &mut EventCx) {
@@ -394,6 +394,9 @@ impl Page for TranslatePage {
         true
     }
     fn on_background(&mut self, cx: &mut EventCx) {
+        self.on_background_visible(cx, &[]);
+    }
+    fn on_background_visible(&mut self, cx: &mut EventCx, rows: &[super::model::RowId]) {
         let Some(pending) = self.pending.as_ref() else { return };
         let result = match pending.result.try_recv() {
             Ok(result) => result,
@@ -408,7 +411,12 @@ impl Page for TranslatePage {
                 self.failure = None;
                 self.attempt = None;
                 self.panel.close();
-                cx.toast(if pending.key { "DeepL key settings saved" } else { "Translation provider saved" }, None);
+                if pending.key || !rows.contains(&"provider") {
+                    cx.receipt(
+                        if pending.key { "DeepL key settings saved" } else { "Translation provider saved" },
+                        None,
+                    );
+                }
             }
             Ok(_) => {
                 self.panel.close();
@@ -477,6 +485,43 @@ mod tests {
         }
         panic!("writer did not acknowledge");
     }
+    #[test]
+    fn provider_acknowledgement_uses_visible_authoritative_row_or_cross_screen_receipt() {
+        use super::super::screen::tests::draw;
+        for exposure in ["visible", "covered", "undrawn"] {
+            let exposed = exposure == "visible";
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("data"));
+            let t = Theme::for_dpi(300);
+            let r = Rect::new(0, 0, 1236, 1648);
+            let page = TranslatePage::new(&t, r, store.clone(), Waker::new(|| {}));
+            let mut host = SettingsPage::new(&t, r, store.clone(), page);
+            if exposure != "undrawn" {
+                draw(&mut host, &t, r);
+            }
+            host.set_covered(exposure == "covered");
+            let revision = store
+                .save_translation(store.settings_saves(), Some(TranslateProvider::DeepL), KeyChange::Keep)
+                .unwrap();
+            let (tx, rx) = mpsc::channel();
+            tx.send(Ok(revision)).unwrap();
+            host.page.pending = Some(Pending { result: rx, key: false });
+            with_cx(&t, r, &mut false, |cx| {
+                host.on_background(cx);
+                assert_eq!(cx.toast.is_none(), exposed);
+                if !exposed {
+                    assert!(!cx.toast.as_ref().unwrap().contextual);
+                }
+            });
+            let sections = host.page.sections();
+            let row = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == "provider").unwrap();
+            assert!(matches!(row.kind, super::super::model::Kind::Picker { selected: Some(1), .. }));
+            assert!(host.page.pending.is_none() && host.page.attempt.is_none());
+            assert!(!host.page.panel.open);
+            assert_eq!(store.settings().translate_provider, TranslateProvider::DeepL);
+        }
+    }
+
     #[test]
     fn saved_deepl_actions_share_the_first_landscape_page_with_provider_and_status() {
         use super::super::screen::tests::{draw, tap};

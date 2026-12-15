@@ -109,7 +109,7 @@ impl Dictionaries {
                 View::Sets
             }
             View::Dictionary(set, _) if self.dictionary_index().is_none() => {
-                cx.toast("That dictionary is no longer available", None);
+                cx.contextual_toast("That dictionary is no longer available", None);
                 View::Set(set.clone())
             }
             _ => return,
@@ -129,7 +129,7 @@ impl Dictionaries {
     pub(super) fn apply(&mut self, edit: Edit, cx: &mut EventCx) {
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
-            cx.toast(error.to_string(), None);
+            cx.contextual_toast(error.to_string(), None);
             return;
         }
         self.edit(edit);

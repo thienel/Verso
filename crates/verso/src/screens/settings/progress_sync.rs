@@ -384,7 +384,7 @@ impl Page for ProgressSyncPage {
             ("recover_local", RowEvent::Tap) if !store.settings().progress_sync.on => {
                 if let Some(id) = &self.env.open_book {
                     let count = store.sync().request_legacy_recovery(id);
-                    cx.toast(
+                    cx.contextual_toast(
                         if count > 0 {
                             "Return to the Reader to review retained local positions"
                         } else {

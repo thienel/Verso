@@ -93,6 +93,35 @@ pub(super) fn draw_dot(cx: &mut DrawCx, icon: Rect) {
     cx.canvas.fill_circle(x, y, r, INK);
 }
 impl Screen for Books {
+    fn notice_context(&self) -> u64 {
+        if let Some(reader) = &self.reader {
+            return reader.notice_context();
+        }
+        let mut selection = self
+            .selection
+            .as_ref()
+            .map(|s| s.items.iter().map(crate::ui::widgets::toast::context).collect::<Vec<_>>())
+            .unwrap_or_default();
+        selection.sort_unstable();
+        crate::ui::widgets::toast::context((
+            self.home_active,
+            &self.navigation.folder,
+            &self.navigation.group,
+            &self.navigation.series,
+            self.pager.page,
+            selection,
+            self.overlay.as_ref().map(std::mem::discriminant),
+            self.search.as_ref().map(|s| &s.folded),
+            (
+                self.settings_seen,
+                self.index_revision,
+                self.worker_home_revision,
+                self.index.books.len(),
+                self.store.book_saves(),
+            ),
+        ))
+    }
+
     fn name(&self) -> &'static str {
         match &self.reader {
             Some(reader) => reader.name(),
@@ -691,7 +720,7 @@ impl Screen for Books {
             log::warn!("closing a removed book: {e:#}");
         }
         self.returned(cx);
-        cx.toast("Book was removed", None);
+        cx.contextual_toast("Book was removed", None);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         self.present_failure_report();

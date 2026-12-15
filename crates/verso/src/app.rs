@@ -71,6 +71,8 @@ pub struct App {
     diff: FrameDiff,
     stack: Vec<Box<dyn Screen>>,
     toast: Option<Toast>,
+    // Changes on ordinary screen input/navigation, not recovery acknowledgement.
+    notice_epoch: u64,
     notice_suspended: bool,
     notice_fit_suspended: bool,
     terminal_notice: Option<(bool, Toast)>, // true: Sync; false: report. Existing terminal owners only.
@@ -170,6 +172,7 @@ impl App {
             theme,
             stack: vec![screen],
             toast: None,
+            notice_epoch: 0,
             notice_suspended: false,
             notice_fit_suspended: false,
             terminal_notice: None,
@@ -530,6 +533,7 @@ impl App {
     /// The tail of `relayout` and `rebuild`: the new screens, a fresh USB
     /// prompt and a full refresh.
     fn replace_stack(&mut self, stack: Vec<Box<dyn Screen>>) {
+        self.notice_epoch = self.notice_epoch.wrapping_add(1);
         self.sync_confirmation = None;
         if let Some(services) = &self.services {
             services.store.sync().dismiss_local_conflict();
@@ -652,6 +656,7 @@ impl App {
         if self.asleep || self.dark_pending.is_some() || !self.needs_redraw {
             return Vec::new();
         }
+        self.validate_notice();
         self.needs_redraw = false;
 
         let mut forced = std::mem::take(&mut self.forced);
@@ -711,6 +716,12 @@ impl App {
             cx.battery = self.battery;
             if let Some(screen) = self.stack.get_mut(presented) {
                 screen.draw(&mut cx);
+            }
+            // Layout may itself update a page/collection revision. Check again
+            // at admission, after drawing the owner and before drawing feedback.
+            if self.toast.as_ref().is_some_and(|toast| !Self::notice_relevant(toast, &self.stack, self.notice_epoch)) {
+                self.toast = None;
+                self.toast_touch = false;
             }
             if !recovery {
                 if let Some(drawer) = &mut self.drawer {
@@ -932,6 +943,9 @@ impl App {
         if self.drawer_takes(g) {
             return;
         }
+        if matches!(g, Gesture::Tap(_) | Gesture::LongPress(_) | Gesture::Swipe { .. } | Gesture::Move(_)) {
+            self.notice_epoch = self.notice_epoch.wrapping_add(1);
+        }
         self.with_screen(|screen, cx| screen.on_gesture(g, cx));
     }
 
@@ -973,6 +987,7 @@ impl App {
         }
         let swap = button && self.services.as_ref().is_some_and(|s| s.store.settings().swap_page_buttons);
         let key = if swap { key.reversed() } else { key };
+        self.notice_epoch = self.notice_epoch.wrapping_add(1);
         self.with_screen(|screen, cx| screen.on_key(key, cx));
     }
 
@@ -1031,6 +1046,7 @@ impl App {
             }
             return true;
         }
+        self.notice_epoch = self.notice_epoch.wrapping_add(1);
         let mut consumed = false;
         self.with_screen(|screen, cx| {
             consumed = screen.on_text_input(input, cx);
@@ -1143,6 +1159,23 @@ impl App {
         }
         self.sync_drawer();
         self.poll_sync_conflict();
+        // A prompt can open before its first presentation. Result consumers
+        // need current exposure now, not the preceding frame's coverage.
+        let recovery = self.stack.iter().rposition(|s| s.owns_save_recovery());
+        let covered = recovery.map_or_else(
+            || {
+                self.drawer.is_some()
+                    || self.connection_recovery.is_some()
+                    || self.sync_confirmation.is_some()
+                    || self.exit_prompt.is_some()
+                    || self.usb_prompt.is_some()
+                    || !self.notices.is_empty()
+            },
+            |owner| owner + 1 != self.stack.len(),
+        );
+        if let Some(screen) = self.stack.last_mut() {
+            screen.set_covered(covered);
+        }
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
             Action::None
@@ -1523,8 +1556,34 @@ impl App {
 
     /// A screen is about to go on top of the current one.
     fn cover_top(&mut self) {
+        // A fresh activation also distinguishes zero-sized or recycled boxes.
+        self.notice_epoch = self.notice_epoch.wrapping_add(1);
         if let Some(screen) = self.stack.last_mut() {
             screen.set_covered(true);
+        }
+    }
+
+    /// Recheck before presentation, including fit/recovery resume. Receipts and
+    /// protected terminal results deliberately do not participate in this test.
+    fn notice_relevant(toast: &Toast, stack: &[Box<dyn Screen>], epoch: u64) -> bool {
+        !toast.contextual
+            || stack.last().is_some_and(|screen| {
+                toast.origin
+                    == Some((
+                        screen.as_ref() as *const dyn Screen as *const () as usize,
+                        epoch,
+                        screen.notice_context(),
+                    ))
+            })
+    }
+
+    fn validate_notice(&mut self) {
+        let relevant =
+            self.toast.as_ref().is_none_or(|toast| Self::notice_relevant(toast, &self.stack, self.notice_epoch));
+        if !relevant {
+            self.toast = None;
+            self.toast_touch = false;
+            self.needs_redraw = true;
         }
     }
 
@@ -1547,7 +1606,18 @@ impl App {
             dark,
         };
         let action = f(screen.as_mut(), &mut cx);
+        if let Some(toast) = &mut self.toast
+            && toast.contextual
+            && toast.origin.is_none()
+        {
+            toast.origin = Some((
+                screen.as_ref() as *const dyn Screen as *const () as usize,
+                self.notice_epoch,
+                screen.notice_context(),
+            ));
+        }
         self.apply(action);
+        self.validate_notice();
     }
 
     fn apply(&mut self, action: Action) {
@@ -1559,6 +1629,7 @@ impl App {
                 self.needs_redraw = true;
             }
             Action::Pop => {
+                self.notice_epoch = self.notice_epoch.wrapping_add(1);
                 self.needs_redraw = true;
                 if self.stack.len() == 1 {
                     self.request_exit();
@@ -1599,6 +1670,7 @@ impl App {
             Action::UiFont(font) => {
                 if self.stack.len() > 1 && self.stack.last().is_some_and(|s| s.name() == "Interface font") {
                     self.stack.pop();
+                    self.notice_epoch = self.notice_epoch.wrapping_add(1);
                     self.with_screen(|screen, cx| {
                         screen.on_return(cx);
                         Action::None
@@ -1611,6 +1683,7 @@ impl App {
             Action::OpenSettings(page) => self.open_settings(page),
             Action::OpenTransfer => self.open_transfer(false),
         }
+        self.validate_notice();
         self.finish_dark_wait_if_ready();
     }
 }

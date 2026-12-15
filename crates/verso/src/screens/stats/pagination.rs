@@ -19,6 +19,16 @@ pub(super) struct Pages {
     revision: u64,
 }
 impl Pages {
+    pub(super) fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            self.key,
+            self.revision,
+            self.collection.displayed,
+            self.collection.expanded,
+            self.collection.bounds.available(),
+        ))
+    }
+
     pub fn new(key: u64) -> Self {
         Self {
             collection: Collection::new(key, 1, Bounds::Known(1), 1),
@@ -98,7 +108,7 @@ impl Pages {
                 }
             }
             Intent::Slide(p) => self.collection.slide(p, cx.now),
-            Intent::Invalid(s) => cx.toast(s, None),
+            Intent::Invalid(s) => cx.contextual_toast(s, None),
             Intent::Consumed => {}
         }
     }

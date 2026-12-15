@@ -2,6 +2,15 @@
 use super::*;
 
 impl Screen for Dictionaries {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            format!("{:?}", self.view),
+            self.request,
+            self.editor.is_some(),
+            (self.pager.page, self.pager.pages, self.navigation.notice_context()),
+        ))
+    }
+
     fn can_relayout(&self) -> bool {
         !self.pending
             && self.editor.is_none()
@@ -311,7 +320,7 @@ impl Screen for Dictionaries {
             let (_, message) = self.navigation.text(input, &mut self.pager, cx.now);
             self.list.page = self.pager.page;
             if let Some(message) = message {
-                cx.toast(message, None);
+                cx.contextual_toast(message, None);
             }
         }
         cx.redraw();

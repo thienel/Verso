@@ -18,7 +18,7 @@ impl Lookup {
         };
         if handled {
             if let Some(error) = error {
-                cx.toast(error, None);
+                cx.contextual_toast(error, None);
             }
             cx.redraw();
             return true;

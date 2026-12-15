@@ -388,14 +388,14 @@ impl FolderChoice {
                 }
             }
             if !left.iter().any(|f| f.starts_with(&outer)) {
-                cx.toast(format!("It’s inside {}, which is chosen", display_folder(&outer)), None);
+                cx.contextual_toast(format!("It’s inside {}, which is chosen", display_folder(&outer)), None);
                 return;
             }
             left
         } else if self.ticked(&path) {
             let left: Vec<PathBuf> = self.folders.iter().filter(|f| !f.starts_with(&path)).cloned().collect();
             if left.is_empty() {
-                cx.toast("Keep at least one folder", None);
+                cx.contextual_toast("Keep at least one folder", None);
                 return;
             }
             left

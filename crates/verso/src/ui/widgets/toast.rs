@@ -8,6 +8,15 @@ use crate::gfx::{HAlign, Icon};
 use crate::ui::theme::{INK, PAPER, TypeRole};
 use crate::ui::widget::DrawCx;
 
+/// An opaque comparison token; never log payloads or copy sensitive drafts.
+/// Feature owners supply only their existing non-sensitive identity/revisions.
+pub(crate) fn context(value: impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hash);
+    hash.finish()
+}
+
 pub const TOAST_TIME: Duration = Duration::from_millis(2500);
 
 pub struct Toast {
@@ -15,11 +24,22 @@ pub struct Toast {
     pub icon: Option<Icon>,
     pub until: Instant,
     image_viewport: bool,
+    // None is a confirmed receipt (or an independently owned terminal result).
+    // EventCx ordinary messages are bound by App after their producer returns.
+    pub(crate) contextual: bool,
+    pub(crate) origin: Option<(usize, u64, u64)>,
 }
 
 impl Toast {
     pub fn new(text: impl Into<String>, icon: Option<Icon>, now: Instant) -> Self {
-        Self { text: text.into(), icon, until: now + TOAST_TIME, image_viewport: false }
+        Self {
+            text: text.into(),
+            icon,
+            until: now + TOAST_TIME,
+            image_viewport: false,
+            contextual: false,
+            origin: None,
+        }
     }
 
     /// Reuses the application notice owner inside an overlay's image viewport.

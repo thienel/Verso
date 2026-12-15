@@ -386,11 +386,11 @@ impl FolderPicker {
     fn commit(&mut self, path: &Path, cx: &mut EventCx) -> Action {
         match self.target.add(path) {
             Ok(toast) => {
-                cx.toast(toast, None);
+                cx.receipt(toast, None);
                 Action::Pop
             }
             Err(error) => {
-                cx.toast(error, None);
+                cx.contextual_toast(error, None);
                 self.recheck();
                 Action::None
             }
@@ -399,6 +399,10 @@ impl FolderPicker {
 }
 
 impl Screen for FolderPicker {
+    fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((&self.current, self.confirmation.is_some(), &self.error))
+    }
+
     fn draw(&mut self, cx: &mut DrawCx) {
         let reference = self.reference.clone();
         let t = reference.as_ref().unwrap_or(cx.theme);
@@ -498,7 +502,7 @@ impl Screen for FolderPicker {
                     }
                 }
                 crate::ui::widgets::pager::universal::Intent::Collapse => self.collection.collapse(),
-                crate::ui::widgets::pager::universal::Intent::Invalid(error) => cx.toast(error, None),
+                crate::ui::widgets::pager::universal::Intent::Invalid(error) => cx.contextual_toast(error, None),
                 _ => {}
             }
         }
@@ -520,7 +524,7 @@ impl Screen for FolderPicker {
                 let confirm = self.confirmation.take().unwrap();
                 if accepted {
                     if let Err(e) = confirm.target.1.validate() {
-                        cx.toast(format!("Cannot replace: {e:#}"), None);
+                        cx.contextual_toast(format!("Cannot replace: {e:#}"), None);
                     } else {
                         return self.commit(&confirm.target.0, cx);
                     }
@@ -607,7 +611,7 @@ impl Screen for FolderPicker {
                             crate::gfx::Icon::Folder,
                         ))
                     }
-                    Err(e) => cx.toast(format!("Cannot replace: {e:#}"), None),
+                    Err(e) => cx.contextual_toast(format!("Cannot replace: {e:#}"), None),
                 }
             } else {
                 return self.commit(&self.current.clone(), cx);
@@ -645,6 +649,7 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let store = Store::at(root.join(".data"));
         let folders = vec![root.join("documents")];
+        store.save_library_folders(folders.clone())?;
         let target = LibraryFolders { store: store.clone(), folders: folders.clone() };
         let library = LibraryFolders { store, folders };
         let mut picker = FolderPicker::at(&t, screen, Box::new(target), root.clone(), PathBuf::from("/elsewhere"));
@@ -672,6 +677,24 @@ mod tests {
         );
         picker.open(root.join("missing"), &t);
         assert!(picker.error.is_some() && picker.entries.is_empty());
+        let mut toast = None;
+        let mut redraw = false;
+        let action = picker.commit(
+            &root.join("books"),
+            &mut EventCx {
+                theme: &t,
+                screen,
+                now: std::time::Instant::now(),
+                battery: None,
+                dark: false,
+                toast: &mut toast,
+                forced: &mut vec![],
+                needs_redraw: &mut redraw,
+                swipe: &mut None,
+            },
+        );
+        assert!(matches!(action, Action::Pop));
+        assert!(!toast.unwrap().contextual, "confirmed FolderPicker result deliberately survives Pop");
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

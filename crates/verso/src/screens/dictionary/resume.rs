@@ -33,6 +33,15 @@ impl std::fmt::Debug for Resume {
     }
 }
 impl Lookup {
+    pub(in crate::screens) fn notice_context(&self) -> u64 {
+        crate::ui::widgets::toast::context((
+            (&self.query, self.navigation.notice_context()),
+            self.pager.page,
+            self.pager.pages,
+            self.chooser.as_ref().map(|(choice, _)| std::mem::discriminant(choice)),
+        ))
+    }
+
     pub fn resume(&self) -> Resume {
         let tab = self.tabs.current();
         let mut pages = self.tab_pages;

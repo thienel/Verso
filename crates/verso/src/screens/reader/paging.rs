@@ -381,7 +381,7 @@ impl Reader {
             }
             Err(message) => {
                 log::warn!("image: {message}");
-                cx.toast("Couldn’t open this picture", None);
+                cx.contextual_toast("Couldn’t open this picture", None);
             }
         }
     }

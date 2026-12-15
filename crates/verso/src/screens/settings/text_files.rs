@@ -71,7 +71,8 @@ impl TextFilesPage {
     fn save_min(&mut self, cx: &mut EventCx) {
         let Some(kb) = parse_min_kb(self.panel.field.value()) else {
             self.input_error = true;
-            cx.toast(ERROR, None);
+            self.panel.save.enabled = false;
+            cx.redraw();
             return;
         };
         self.draft.min_kb = kb;
@@ -257,6 +258,28 @@ mod tests {
         for (input, expected) in [("0", 0), ("50", 50), ("100000", 100000)] {
             assert_eq!(parse_min_kb(input), Some(expected));
         }
+    }
+
+    #[test]
+    fn invalid_hardware_submit_keeps_inline_error_disabled_save_and_exact_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut page = TextFilesPage::new(&t, screen, env(&store));
+        let saved = store.settings_saves();
+        let draft = page.draft;
+        page.open_panel(&t);
+        page.panel.field.set_value("100001");
+        with_cx(&t, screen, &mut false, |cx| {
+            assert!(page.on_text_input(&TextInput::Submit, cx));
+            assert!(cx.toast.is_none());
+        });
+        assert!(page.input_error && page.panel.open && !page.panel.save.enabled);
+        assert_eq!(page.panel.field.value(), "100001");
+        assert_eq!(page.draft, draft);
+        assert_eq!(store.settings_saves(), saved);
+        assert_eq!(page.sections()[0].rows.iter().find(|r| r.id == "min_size").unwrap().note.as_deref(), Some(ERROR));
     }
 
     #[test]
