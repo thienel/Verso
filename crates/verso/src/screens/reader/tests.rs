@@ -14,6 +14,7 @@ mod menus;
 mod navigation;
 mod offers;
 mod pdf_view;
+mod recovery_feedback;
 mod redrawing;
 mod searching;
 mod selecting;

@@ -793,9 +793,10 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         std::fs::create_dir(&blocked).unwrap();
         books.mark_books("Nested", &ids, true);
         wait_marking(&mut books, cx);
-        let toast = cx.toast.as_ref().map(|t| t.text.as_str()).unwrap();
-        assert!(toast.starts_with("Couldn't save book status: "), "{toast}");
-        assert!(toast.ends_with(". 1 book marked."), "{toast}");
+        let report = &books.details().expect("retained failure report").content;
+        assert!(report.starts_with("Couldn't save book status: "), "{report}");
+        assert!(report.contains(". 1 book marked."), "{report}");
+        assert!(books.owns_save_recovery());
         assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
         assert!(ids[2..].iter().all(|id| !store.book(id).finished));
         assert!(!books.is_finished(&ids[1]), "the failed record keeps its last UI state");
@@ -929,4 +930,31 @@ fn synopsis_shared_pagination_respects_axes_and_keeps_real_styled_text() {
         synopsis.on_key(KeyAction::PageNext);
     }
     assert_eq!(synopsis.text.pager.page, synopsis.text.pager.pages - 1);
+}
+
+#[test]
+fn independent_durable_failure_reports_wait_for_explicit_acknowledgement() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store, Some(crate::library::worker::Worker::stub()));
+    with_cx(&t, screen, |cx| {
+        books.retain_failure_report("First failure", "One durable result".into(), cx);
+        books.retain_failure_report("Second failure", "Independent durable result".into(), cx);
+        assert!(books.owns_save_recovery());
+        assert!(!books.can_relayout());
+        assert!(books.on_text_input(&crate::platform::TextInput::Insert("unrelated".into()), cx));
+        assert_eq!(books.failure_reports.len(), 1);
+        assert_eq!(books.details().unwrap().content, "One durable result");
+        books.handle_gesture(Gesture::Down(Point::new(1, 1)), cx);
+        books.handle_gesture(Gesture::Tap(Point::new(1, 1)), cx);
+        assert_eq!(books.details().unwrap().content, "One durable result");
+        books.acknowledge_failure_report();
+        assert_eq!(books.details().unwrap().content, "Independent durable result");
+        books.acknowledge_failure_report();
+        assert!(!books.owns_save_recovery());
+        assert!(books.overlay.is_none());
+    });
 }

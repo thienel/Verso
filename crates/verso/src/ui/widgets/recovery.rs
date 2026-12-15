@@ -101,3 +101,70 @@ impl Recovery {
         self.buttons.iter_mut().enumerate().find_map(|(i, b)| b.on_gesture(g).then_some(i))
     }
 }
+
+/// Frozen 18.5. The owner supplies an existing bar/local status allocation,
+/// or a page-margin target. Neither allocation nor page geometry is changed.
+pub fn persistent(cx: &mut DrawCx, target: Rect, label: bool) -> Rect {
+    let t = cx.theme.with_reference(ReferenceViewport::new(cx.canvas.bounds()));
+    let style = t.text(TypeRole::Label).size(t.px_f32(11.0));
+    let width =
+        if label { (cx.text.width("Not saved", style).ceil() as i32 + t.px(30.)).max(t.px(88.)) } else { t.px(22.) };
+    let bounds = cx.canvas.bounds();
+    let visual = target.center_box(width, t.px(22.));
+    let visual = Rect::new(
+        visual.x.clamp(bounds.x, bounds.right() - visual.w),
+        visual.y.clamp(bounds.y, bounds.bottom() - visual.h),
+        visual.w,
+        visual.h,
+    );
+    cx.canvas.fill_rounded_rect(visual, t.px_f32(3.), crate::ui::theme::PAPER);
+    cx.canvas.stroke_rounded_rect(visual, t.px_f32(3.), t.hairline as f32, INK);
+    let icon = if label {
+        Rect::new(visual.x + t.px(6.), visual.y + t.px(4.), t.px(14.), t.px(14.))
+    } else {
+        visual.center_box(t.px(14.), t.px(14.))
+    };
+    cx.icon(Icon::PanelAlert, icon, t.px(14.), INK);
+    if label {
+        cx.line(
+            "Not saved",
+            style,
+            Rect::new(icon.right() + t.px(4.), visual.y, visual.right() - icon.right() - t.px(8.), visual.h),
+            HAlign::Left,
+        );
+    }
+    let hit = target.center_box(if label { width.max(t.px(88.)) } else { t.px(44.) }, t.px(44.));
+    let bounds = cx.canvas.bounds();
+    Rect::new(
+        hit.x.clamp(bounds.x, bounds.right() - hit.w),
+        hit.y.clamp(bounds.y, bounds.bottom() - hit.h),
+        hit.w,
+        hit.h,
+    )
+}
+
+#[cfg(test)]
+mod persistent_tests {
+    use super::*;
+    #[test]
+    fn a_short_bar_near_the_screen_edge_keeps_the_entire_visual_and_touch_target() {
+        let (mut canvas, mut text, mut icons) =
+            (crate::gfx::Canvas::new(360, 480), TextRenderer::new(), crate::gfx::IconRenderer::default());
+        canvas.fill(123);
+        let t = Theme::for_dpi(300);
+        let mut hints = vec![];
+        let hit = persistent(
+            &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints),
+            Rect::new(16, 474, 96, 10),
+            true,
+        );
+        assert!(Rect::new(0, 0, 360, 480).contains_rect(&hit));
+        assert_eq!(hit.h, 44);
+        assert_ne!(
+            canvas.gray_data()[(458 * 360 + 64) as usize],
+            123,
+            "top of the complete22px visual must be painted, not clipped below the short bar"
+        );
+        assert_ne!(canvas.gray_data()[(479 * 360 + 64) as usize], 123);
+    }
+}

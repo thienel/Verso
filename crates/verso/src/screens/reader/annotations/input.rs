@@ -89,7 +89,20 @@ impl View {
             let choice = dialog.gesture(g);
             if let Some(choice) = choice {
                 self.recovery = None;
+                let saving_recovery = state.save_error.is_some() && !self.error_shown;
                 self.error_shown = choice == 0;
+                if saving_recovery {
+                    if choice == 1 {
+                        self.error_shown = false;
+                        return Some(match &self.mode {
+                            Mode::Note(target) if !self.note.value().trim().is_empty() => {
+                                Event::SaveNote(target.clone(), self.note.value().into())
+                            }
+                            _ => Event::Retry,
+                        });
+                    }
+                    return None;
+                }
                 if let Some(prompt) = self.prompt.take() {
                     if choice == 1 {
                         return match prompt {
@@ -101,6 +114,12 @@ impl View {
                 } else if choice == 1 {
                     return Some(Event::Retry);
                 }
+            }
+            return None;
+        }
+        if self.unsaved_hit.is_some_and(|r| r.contains(g.pos())) {
+            if matches!(g, Gesture::Tap(_)) {
+                self.error_shown = false;
             }
             return None;
         }

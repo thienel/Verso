@@ -417,6 +417,9 @@ impl App {
 
     /// Same Service action/deduplication and admitted authorization as Settings.
     fn sync_now(&mut self) {
+        if self.terminal_notice.as_ref().is_some_and(|(sync, _)| *sync) {
+            self.terminal_notice = None;
+        }
         use crate::sync::service::{Ask, Asker};
         let Some(services) = &self.services else { return };
         let config = services.store.settings().progress_sync;
@@ -441,6 +444,9 @@ impl App {
     /// The Sync tile's result, as a toast; Settings' answers stay for it. A
     /// pull for the open book goes to the reader (`take_pulls`).
     pub(super) fn finish_sync(&mut self) {
+        if self.terminal_notice.is_some() {
+            return;
+        }
         let (Some(id), Some(services)) = (self.syncing, &self.services) else { return };
         let Some(result) = services.store.sync().answer(id) else { return };
         self.syncing = None;
@@ -448,7 +454,7 @@ impl App {
             Ok(()) => "Synced".to_owned(),
             Err(e) => e.to_string(),
         };
-        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.terminal_notice = Some((true, Toast::new(message, None, Instant::now())));
         self.needs_redraw = true;
     }
 
@@ -459,10 +465,6 @@ impl App {
         let Some(net) = &self.net else { return };
         let now = Instant::now();
         net.poll_recovery();
-        if let Some(message) = net.take_errors().pop() {
-            self.toast = Some(Toast::new(message, None, now));
-            self.needs_redraw = true;
-        }
         let state = net.state();
         if state.finished != self.net_seen {
             self.net_seen = state.finished;
@@ -917,7 +919,18 @@ pub(super) mod tests {
         d.ops.fail_stop.store(true, std::sync::atomic::Ordering::SeqCst);
         tap(&mut d.app, p);
         settle(&mut d.app);
-        assert!(d.app.toast.is_some(), "a failed stop says so");
+        assert!(d.app.connection_recovery.is_some(), "a failed stop has persistent actionable recovery");
+        assert!(
+            d.app
+                .net
+                .as_ref()
+                .unwrap()
+                .failures()
+                .iter()
+                .any(|f| f.connection == crate::screens::top_drawer::Connection::Ssh
+                    && f.message == "Couldn't stop SSH"
+                    && !f.acknowledged)
+        );
         assert!(d.app.drawer.as_ref().unwrap().net().ssh.running);
     }
 
@@ -970,7 +983,7 @@ pub(super) mod tests {
         assert!(d.app.busy());
         d.app.on_background();
         assert!(d.app.report.is_none());
-        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120000.txt");
+        assert_eq!(d.app.terminal_notice.take().unwrap().1.text, "Report saved: report-20261201-120000.txt");
         // One that finishes during sleep waits for the wake, so its toast is seen.
         d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120100.txt".into())));
         d.app.on_sleep();
@@ -978,7 +991,7 @@ pub(super) mod tests {
         assert!(d.app.report.is_some() && d.app.toast.is_none());
         d.app.on_wake();
         assert!(d.app.report.is_none());
-        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120100.txt");
+        assert_eq!(d.app.terminal_notice.take().unwrap().1.text, "Report saved: report-20261201-120100.txt");
     }
 
     #[test]
@@ -1519,23 +1532,23 @@ pub(super) mod tests {
             d.app.sync_now();
             t.service.wait_idle();
             d.app.finish_sync();
-            assert_eq!(d.app.toast.as_ref().unwrap().text, "Synced");
+            assert_eq!(d.app.terminal_notice.as_ref().unwrap().1.text, "Synced");
             t.fake.set_error(Some(SyncError::Unauthorized));
             d.app.sync_now();
             t.service.wait_idle();
             d.app.finish_sync();
-            assert!(d.app.toast.as_ref().unwrap().text.to_lowercase().contains("password"));
+            assert!(d.app.terminal_notice.as_ref().unwrap().1.text.to_lowercase().contains("password"));
             t.fake.set_error(Some(SyncError::Network("synthetic offline".into())));
             d.app.sync_now();
             t.service.wait_idle();
             d.app.finish_sync();
-            assert!(d.app.toast.as_ref().unwrap().text.contains("synthetic offline"));
+            assert!(d.app.terminal_notice.as_ref().unwrap().1.text.contains("synthetic offline"));
             t.fake.set_error(None);
             t.service.cancel();
             d.app.sync_now();
             t.service.wait_idle();
             d.app.finish_sync();
-            assert_eq!(d.app.toast.as_ref().unwrap().text, "Synced");
+            assert_eq!(d.app.terminal_notice.as_ref().unwrap().1.text, "Synced");
             assert!(t.service.waiting(Asker::Drawer).is_none());
             assert!(t.service.waiting(Asker::Settings).is_none());
             let _ = Ask::SyncNow;
@@ -1639,5 +1652,167 @@ mod transfer_save_barrier_tests {
         assert_eq!(d.app.stack.len(), depth, "no Transfer/session starts before required save");
         assert!(d.app.connections_drawer_caller_depth.is_none());
         assert!(d.app.toast.is_none(), "caller retains its existing recovery UI");
+    }
+}
+
+impl App {
+    pub(super) fn poll_connection_failure(&mut self) {
+        let Some(net) = &self.net else { return };
+        let failures = net.failures();
+        if self
+            .connection_recovery
+            .as_ref()
+            .is_some_and(|(id, _)| !failures.iter().any(|f| f.id == *id && !f.acknowledged))
+        {
+            self.connection_recovery = None;
+            self.needs_redraw = true;
+        }
+        if self.stack.iter().any(|s| s.owns_save_recovery())
+            || self.exit_prompt.is_some()
+            || self.usb_prompt.is_some()
+            || !self.notices.is_empty()
+            || self.connection_recovery.is_some()
+        {
+            return;
+        }
+        if let Some(failure) = failures.iter().find(|f| !f.acknowledged) {
+            let body = format!(
+                "{}. Review Connections for the current service state, then retry when available.",
+                failure.message
+            );
+            if let Some(mut view) = crate::ui::widgets::recovery::Recovery::new(
+                self.canvas.bounds(),
+                &self.theme,
+                &mut self.text,
+                "Connection failed",
+                &body,
+                0,
+                "Later",
+            ) {
+                view.buttons[1].label = "Connections".into();
+                self.connection_recovery = Some((failure.id, view));
+                self.needs_redraw = true;
+            }
+        }
+    }
+    pub(super) fn connection_gesture(&mut self, g: &Gesture) -> bool {
+        let Some((id, view)) = &mut self.connection_recovery else { return false };
+        if let Some(choice) = view.gesture(g) {
+            if let Some(net) = &self.net {
+                net.acknowledge_failure(*id);
+            }
+            self.connection_recovery = None;
+            if choice == 1 {
+                self.open_settings(Some(crate::screens::settings::PageId::Wifi));
+            }
+        }
+        self.needs_redraw = true;
+        true
+    }
+}
+
+#[cfg(test)]
+mod terminal_priority_tests {
+    use super::*;
+    #[test]
+    fn independent_report_and_sync_failures_are_delivered_one_at_a_time() {
+        let mut d = super::tests::drawer_app(true, true);
+        let fixture =
+            crate::sync::service::tests::setup_with(Some(crate::sync::Direction::Manual), Box::new(|_, _, _| Ok(None)));
+        let store = d.store.clone().with_sync(fixture.service.clone());
+        store.update_settings(|s| s.progress_sync = fixture.config.lock().unwrap().clone()).unwrap();
+        d.app.services.as_mut().unwrap().store = store;
+        fixture.fake.set_error(Some(crate::sync::SyncError::Network("synthetic offline".into())));
+        d.app.sync_now();
+        fixture.service.wait_idle();
+        let waiting = d.app.syncing;
+        d.app.report = Some(crate::report::Building::done(Err(anyhow::anyhow!("synthetic report failure"))));
+        d.app.on_background();
+        assert!(d.app.terminal_notice.as_ref().unwrap().1.text.contains("problem report"));
+        assert_eq!(d.app.syncing, waiting);
+        d.app.toast = Some(Toast::new("unrelated screen result", None, Instant::now()));
+        assert!(d.app.terminal_notice.as_ref().unwrap().1.text.contains("problem report"));
+        d.app.terminal_notice = None;
+        d.app.on_background();
+        assert!(d.app.terminal_notice.as_ref().unwrap().1.text.contains("synthetic offline"));
+        assert!(d.app.syncing.is_none());
+    }
+}
+
+#[cfg(test)]
+mod connection_evidence_tests {
+    use super::*;
+    use std::time::Duration;
+    #[test]
+    fn actual_connectivity_owner_retains_two_services_and_presents_sequential_recovery() {
+        use crate::screens::top_drawer::{Connection, tests::FakeNet};
+        use std::sync::{Arc, atomic::Ordering};
+        let mut d = super::tests::drawer_app(true, false);
+        let ops = Arc::new(FakeNet::new(true, true));
+        ops.fail_stop.store(true, Ordering::SeqCst);
+        let keeper = ops.keeper();
+        keeper.refresh();
+        assert!(keeper.wait_idle(Duration::from_secs(5)));
+        d.app.set_services(Services {
+            store: d.store.clone(),
+            waker: Waker::new(|| {}),
+            net: ops,
+            wifi: keeper.clone(),
+        });
+        d.app.set_net(d.app.services.as_ref().unwrap().drawer_worker());
+        assert!(d.app.net.as_ref().unwrap().set_connection(Connection::Ssh, false, String::new()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while d.app.net.as_ref().unwrap().busy() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        keeper.service_failure("File transfer cleanup failed. Retry cleanup there; restart Verso if blocked.");
+        d.app.on_background();
+        assert_eq!(d.app.net.as_ref().unwrap().failures().len(), 2);
+        for index in 0..2 {
+            d.app.refresh_all(RefreshMode::Ui);
+            d.app.frame();
+            d.app.after_present();
+            let heading = d.app.connection_recovery.as_ref().unwrap().1.areas[0];
+            let pixels = d.app.canvas.gray_data();
+            let ink = (heading.y..heading.bottom())
+                .flat_map(|y| (heading.x..heading.right()).map(move |x| pixels[(y * 600 + x) as usize]))
+                .filter(|&p| p < 128)
+                .count();
+            assert!(
+                ink > 10,
+                "actual App recovery must paint its heading, not silently reject the reference-scaled typography"
+            );
+            if let Some(out) = std::env::var_os("VERSO_I4FA_EVIDENCE") {
+                let out = std::path::PathBuf::from(out);
+                std::fs::create_dir_all(&out).unwrap();
+                crate::gfx::save_gray_png(
+                    &out.join(format!("connectivity-{index}.png")),
+                    600,
+                    800,
+                    d.app.canvas.gray_data(),
+                )
+                .unwrap();
+                let failures=d.app.net.as_ref().unwrap().failures().into_iter().map(|f|serde_json::json!({"id":f.id,"service":f.connection.name(),"cause":f.message,"acknowledged":f.acknowledged})).collect::<Vec<_>>();
+                std::fs::write(
+                    out.join(format!("connectivity-{index}.json")),
+                    serde_json::to_vec_pretty(&failures).unwrap(),
+                )
+                .unwrap();
+            }
+            let (id, view) = d.app.connection_recovery.as_ref().expect("one actionable failure");
+            let id = *id;
+            let later = view.buttons[0].hit_rect().center();
+            d.app.on_gesture(Gesture::Down(later));
+            d.app.on_gesture(Gesture::Tap(later));
+            d.app.on_background();
+            assert!(d.app.net.as_ref().unwrap().failures().iter().any(|f| f.id == id && f.acknowledged));
+        }
+        assert!(d.app.connection_recovery.is_none());
+        assert_eq!(
+            d.app.net.as_ref().unwrap().failures().len(),
+            2,
+            "acknowledgement never clears unresolved service state"
+        );
     }
 }

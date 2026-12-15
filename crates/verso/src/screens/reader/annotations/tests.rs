@@ -766,3 +766,64 @@ fn notes_reconstruction_keeps_the_visible_record_when_row_capacity_changes() {
     ));
     assert!(returned.list_anchor.is_none(), "explicit navigation replaces the retained layout anchor");
 }
+
+#[test]
+fn kept_note_has_persistent_recovery_and_saving_the_edited_draft_remains_reachable() {
+    let t = Theme::for_dpi(300);
+    let mut state = ready(&["a"]);
+    let map = PageMap::default();
+    let numbering =
+        PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let mut v = View::new(&t, Rect::new(0, 0, 1236, 1648), &state, numbering, None, None, &[], false);
+    v.edit_note(NoteTarget::Existing(0), &state, &t);
+    v.input(&TextInput::Insert("retained note".into()));
+    state.apply(worker::Reply::Saved(Err("disk full".into())), 1, &mut |_| {});
+    draw_view(&mut v, &state);
+    let keep = v.recovery.as_ref().unwrap().buttons[0].rect().center();
+    v.gesture(&Gesture::Down(keep), &state, numbering, &t);
+    v.gesture(&Gesture::Tap(keep), &state, numbering, &t);
+    draw_view(&mut v, &state);
+    assert!(v.recovery.is_none() && v.unsaved_hit.is_some());
+    assert_eq!(v.note.value(), "retained note");
+    v.input(&TextInput::Insert(" revised".into()));
+    assert!(v.save_note.enabled);
+    let save = v.save_note.rect().center();
+    v.gesture(&Gesture::Down(save), &state, numbering, &t);
+    assert!(
+        matches!(v.gesture(&Gesture::Tap(save),&state,numbering,&t),Some(Event::SaveNote(NoteTarget::Existing(0),ref draft)) if draft == "retained note revised")
+    );
+    assert_eq!(state.save_error.as_deref(), Some("disk full"));
+}
+
+#[test]
+fn repeated_annotation_retry_admission_queues_one_actual_worker_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::at(dir.path().join("data"));
+    std::fs::create_dir_all(store.root()).unwrap();
+    let mut book = crate::library::selection_tests::book(1);
+    book.annotation_id = "guarded".into();
+    book.path = dir.path().join("book.epub");
+    std::fs::write(&book.path, b"fixture fingerprint bytes").unwrap();
+    let service = worker::Worker::new(store, book, crate::platform::Waker::new(|| {}), None);
+    let mut state = State {
+        ready: true,
+        service: Some(service),
+        save_error: Some("previous failure".into()),
+        ..Default::default()
+    };
+    state.save();
+    state.save();
+    assert!(state.pending && state.save_error.is_some());
+    state.service.as_ref().unwrap().flush().unwrap();
+    let replies: Vec<_> = state.service.as_ref().unwrap().drain().collect();
+    assert_eq!(
+        replies.iter().filter(|reply| matches!(reply, worker::Reply::Saved(_))).count(),
+        1,
+        "one FIFO save, not two independently acknowledged commands"
+    );
+    assert!(state.pending);
+    for reply in replies {
+        state.apply(reply, 1, &mut |_| {});
+    }
+    assert!(!state.pending && state.save_error.is_none());
+}

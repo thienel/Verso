@@ -119,7 +119,12 @@ on desktop; condvar in headless mode).
 `App` owns `stack: Vec<Box<dyn Screen>>` and draws app-wide layers in fixed
 z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 `Notice` (`RollbackSheet`, `WhatsNewSheet`, `UntestedSheet`) → `UsbPrompt` → `ExitPrompt` →
-`Toast`. Screens return `screens::Action` (`Push`, `Pop`, `Exit`,
+`Toast`. Feature recovery selects its actual existing stack owner for draw/input;
+covering drafts stay retained. Local pickers and Reader status/pills yield to it.
+Report/Sync terminal results share one protected notice slot, leaving other
+results at their owners until admission. DrawerWorker retains service-bound
+failures through presentation acknowledgement, clearing only matching resolution.
+Screens return `screens::Action` (`Push`, `Pop`, `Exit`,
 `ExitWith(i32)`, `Orientation`, `OpenTopDrawer`) instead of mutating `App`.
 Feature screens retain panel drafts/selection/pending work. Adopted Sheet routes return
 Content/Consumed/Dismiss intent; hosts latch one touch owner, route keyboard first where

@@ -62,6 +62,9 @@ pub(super) struct State {
     pub load_error: Option<String>,
     /// The latest save failed and its snapshot is waiting for a retry.
     pub save_error: Option<String>,
+    /// Explicit continuation acknowledges presentation, never persistence.
+    pub save_deferred: bool,
+    pub save_failure_id: u64,
     /// Reading, parsing or validating the chosen KOReader file failed, or its
     /// preview became stale. Shown only in Import, separate from save retries.
     pub import_error: Option<String>,
@@ -201,8 +204,9 @@ pub(super) struct View {
     swipe: crate::ui::widgets::pager::gesture::PaginationGesture,
     pub pagination_swipe: crate::store::PaginationSwipe,
     prompt: Option<Prompt>,
-    recovery: Option<crate::ui::widgets::recovery::Recovery>,
-    error_shown: bool,
+    pub(super) recovery: Option<crate::ui::widgets::recovery::Recovery>,
+    pub(super) error_shown: bool,
+    unsaved_hit: Option<Rect>,
 }
 #[derive(Clone, Copy)]
 enum Prompt {

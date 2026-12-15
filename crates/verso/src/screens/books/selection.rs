@@ -361,38 +361,42 @@ impl Books {
             }
         }
         let sidecars = result.sidecar_errors.len();
-        if result.errors.is_empty() {
-            if let Some(error) = save_error {
-                cx.toast(error, None);
-                return;
-            }
-            cx.toast(
-                match sidecars {
-                    0 => format!("Deleted {}", counted(result.deleted, "item")),
-                    n => format!(
-                        "Deleted {}, but couldn't remove KOReader data for {}",
-                        counted(result.deleted, "item"),
-                        counted(n, "book")
-                    ),
-                },
-                None,
-            );
+        let mut persistence = result.state_errors;
+        if let Some(error) = save_error
+            && !persistence.contains(&error)
+        {
+            persistence.push(error);
+        }
+        let save_error = (!persistence.is_empty()).then(|| persistence.join("\n"));
+        if result.errors.is_empty() && sidecars == 0 && save_error.is_none() {
+            cx.toast(format!("Deleted {}", counted(result.deleted, "item")), None);
         } else {
-            // Rescan also settles empty subfolders left by partial remove_dir_all.
-            self.library.rescan();
+            if !result.errors.is_empty() {
+                self.library.rescan();
+            }
             let mut report = format!(
-                "Deleted {} of {}:\n\n{}\n\n{} items remain. Close this report and Delete again to review a fresh confirmation.",
+                "Deleted {} of {}.\nRemaining: {}.\n\n{}",
                 result.deleted,
                 item_count,
-                result.errors.join("\n\n"),
-                result.remaining.len()
+                result.remaining.len(),
+                result.errors.join("\n\n")
             );
             if sidecars > 0 {
                 report.push_str("\n\nDeleted, but their KOReader data stayed behind:\n\n");
                 report.push_str(&result.sidecar_errors.join("\n\n"));
             }
-            self.overlay =
-                Some(Overlay::Details(Details::from_text(cx.theme, self.screen, "Deletion incomplete", report)));
+            if let Some(error) = save_error
+                && !report.contains(&error)
+            {
+                report.push_str("\n\nPersistence: ");
+                report.push_str(&error);
+            }
+            report.push_str("\n\nCompleted deletions stay in place. Close this report and review remaining items. Delete remaining items only through a fresh confirmation. Rescan Library to retry derived cleanup; review named KOReader paths separately.");
+            if failed {
+                self.retain_existing_failure_report("Deletion incomplete", report, cx);
+            } else {
+                self.retain_failure_report("Deletion cleanup incomplete", report, cx);
+            }
         }
     }
 }

@@ -68,7 +68,7 @@ fn save_profile(page: &mut SettingsPage<SyncServerPage>, t: &Theme, screen: Rect
     with_cx(t, screen, &mut false, |cx| {
         page.page.on_row("save_profile", RowEvent::Tap, cx);
     });
-    settle(page, t, screen)
+    settle(page, t, screen).or_else(|| page.page.failure.as_ref().map(|failure| failure.message.clone()))
 }
 #[test]
 fn profile_drafts_are_obscured_cancelable_and_saved_as_one_transaction() {

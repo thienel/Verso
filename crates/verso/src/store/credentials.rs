@@ -62,12 +62,14 @@ pub struct TranslationState {
     pub tier: Option<DeepLTier>,
     pub revision: u64,
 }
+#[derive(Clone)]
 pub enum KeyChange {
     Keep,
     Replace(String),
     Remove,
 }
 /// Blank password drafts use Keep only for the same effective identity.
+#[derive(Clone)]
 pub struct SyncProfileEdit {
     pub preset: Preset,
     pub address: String,

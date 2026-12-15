@@ -443,6 +443,7 @@ impl Screen for StatsScreen {
                     if let Some(grouped) = self.calendar.gesture(&g, screen, &self.history, mode, &mut cx)
                         && let Err(e) = self.store.update_settings(|s| s.stats_group_by_book = grouped)
                     {
+                        self.calendar.grouped = self.store.settings().stats_group_by_book;
                         log::warn!("group by book: {e}");
                         cx.toast("Couldn't save the setting", None);
                     }

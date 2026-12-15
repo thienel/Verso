@@ -360,6 +360,10 @@ impl<P: Page> Screen for SettingsPage<P> {
         self.can_auto_turn()
     }
 
+    fn owns_save_recovery(&self) -> bool {
+        self.page.owns_save_recovery()
+    }
+
     fn can_auto_turn(&self) -> bool {
         self.picker.is_none()
             && !self.pages.active()
@@ -513,6 +517,9 @@ impl<P: Page> Screen for SettingsPage<P> {
         }) {
             self.picker = None;
         }
+        if self.page.owns_save_recovery() {
+            self.picker = None;
+        }
         if let Some(picker) = &mut self.picker {
             picker.draw(cx);
         }
@@ -554,6 +561,12 @@ impl<P: Page> Screen for SettingsPage<P> {
             dark: original.dark,
         };
         let cx = &mut local;
+        if self.page.owns_save_recovery() {
+            self.stale = true;
+            self.picker = None;
+            cx.redraw();
+            return self.page.overlay_gesture(&g, cx);
+        }
         if let Some(picker) = &mut self.picker {
             let id = picker.id;
             if let Some(result) = picker.gesture(&g) {
@@ -629,6 +642,10 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if self.page.owns_save_recovery() {
+            self.picker = None;
+            return self.page.on_text_input(input, cx);
+        }
         if self.picker.is_some() {
             if *input == TextInput::Dismiss {
                 self.picker = None;
@@ -1095,5 +1112,60 @@ pub(super) mod tests {
             }
             errors
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_priority_tests {
+    use super::tests::{draw, tap, with_cx};
+    use super::*;
+    struct LateFailure {
+        failed: bool,
+        touched: usize,
+    }
+    impl Page for LateFailure {
+        fn id(&self) -> super::super::PageId {
+            super::super::PageId::Translate
+        }
+        fn sections(&self) -> Vec<super::super::model::Section> {
+            vec![super::super::model::Section::new(vec![super::super::model::Row::picker(
+                "provider",
+                "Provider",
+                vec!["Google", "DeepL"],
+                Some(0),
+            )])]
+        }
+        fn on_row(&mut self, _: RowId, _: RowEvent, _: &mut EventCx) -> Action {
+            self.touched += 1;
+            Action::None
+        }
+        fn owns_save_recovery(&self) -> bool {
+            self.failed
+        }
+        fn has_overlay(&self) -> bool {
+            self.failed
+        }
+        fn overlay_gesture(&mut self, _: &Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+    }
+    #[test]
+    fn late_recovery_owns_hosted_settings_before_picker_and_pagination() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1236, 1648);
+        let mut page = SettingsPage::new(&t, screen, store, LateFailure { failed: false, touched: 0 });
+        draw(&mut page, &t, screen);
+        let picker = page.control("provider");
+        tap(&mut page, &t, screen, picker);
+        assert!(page.picker.is_some());
+        page.page.failed = true;
+        with_cx(&t, screen, &mut false, |cx| {
+            page.on_gesture(Gesture::Down(picker.center()), cx);
+            page.on_gesture(Gesture::Tap(picker.center()), cx);
+        });
+        assert!(page.picker.is_none());
+        assert_eq!(page.page.touched, 0);
     }
 }

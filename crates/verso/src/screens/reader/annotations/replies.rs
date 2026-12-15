@@ -4,7 +4,11 @@ use super::*;
 
 impl State {
     pub fn save(&mut self) {
+        if self.pending {
+            return;
+        }
         self.pending = true;
+        self.save_deferred = false;
         self.quiet = false;
         if let Some(w) = &self.service {
             w.send(worker::Command::Save(self.collection.clone()));
@@ -26,7 +30,10 @@ impl State {
         let replies: Vec<_> = self.service.as_ref().map(|w| w.drain().collect()).unwrap_or_default();
         let changed = !replies.is_empty();
         for reply in replies {
-            if let Some(message) = self.apply(reply, generation, &mut |c| worker.send(c)) {
+            let recovery_owned = matches!(&reply, worker::Reply::Saved(Err(_)));
+            if let Some(message) = self.apply(reply, generation, &mut |c| worker.send(c))
+                && !recovery_owned
+            {
                 cx.toast(message, None);
             }
         }
@@ -58,6 +65,7 @@ impl State {
             }
             worker::Reply::Saved(result) => {
                 self.pending = false;
+                self.save_deferred = false;
                 let quiet = std::mem::take(&mut self.quiet);
                 match result {
                     Ok(()) => {
@@ -76,6 +84,7 @@ impl State {
                             .then(|| if retried { "Saved after retry" } else { "Saved" }.into())
                     }
                     Err(e) => {
+                        self.save_failure_id += 1;
                         self.save_error = Some(e.clone());
                         Some(format!("Couldn't save highlights and notes: {e}"))
                     }

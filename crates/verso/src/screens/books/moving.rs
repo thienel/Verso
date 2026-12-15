@@ -463,7 +463,8 @@ impl Books {
                 "Moved {} of {total} ({} skipped):\nFailed: {failed} · Remaining: {remaining}\n\n{error}\n\nCompleted moves stay in place. {continuation}",
                 paste.moved, paste.skipped
             );
-            self.overlay = Some(Overlay::Details(Details::from_text(cx.theme, self.screen, "Move incomplete", report)));
+            self.overlay =
+                Some(Overlay::Details(Details::from_text(cx.theme, self.screen, "Move incomplete", report).recovery()));
         } else if end == PasteEnd::Cancelled {
             cx.toast(
                 format!(

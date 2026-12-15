@@ -299,6 +299,10 @@ pub(super) trait Page {
     }
 
     /// A dialog over the page, drawn last and touched first, while open.
+    fn owns_save_recovery(&self) -> bool {
+        false
+    }
+
     fn has_overlay(&self) -> bool {
         false
     }

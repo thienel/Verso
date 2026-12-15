@@ -81,6 +81,8 @@ pub(super) struct TranslatePage {
     draft_revision: u64,
     removal: Option<Removal>,
     pending: Option<Pending>,
+    failure: Option<super::save_failure::SaveFailure>,
+    attempt: Option<(u64, bool, Option<TranslateProvider>, KeyChange)>,
     key_action: Button,
     remove_action: Button,
 }
@@ -95,6 +97,8 @@ impl TranslatePage {
             draft_revision: 0,
             removal: None,
             pending: None,
+            failure: None,
+            attempt: None,
             key_action: Button::control("Add key", ButtonKind::Secondary),
             remove_action: Button::control("Remove key", ButtonKind::Secondary),
         }
@@ -119,15 +123,18 @@ impl TranslatePage {
         key: bool,
         provider: Option<TranslateProvider>,
         change: KeyChange,
-        cx: &mut EventCx,
+        _cx: &mut EventCx,
     ) {
         if self.pending.is_some() {
             return;
         }
         if self.store.live_data_edited() {
-            cx.toast("Restart Verso to apply data edits before changing translation settings", None);
+            self.failure = Some(super::save_failure::SaveFailure::new(
+                "Restart Verso to apply data edits before changing translation settings",
+            ));
             return;
         }
+        self.attempt = Some((revision, key, provider, change.clone()));
         let store = self.store.clone();
         let waker = self.waker.clone();
         let (tx, rx) = mpsc::channel();
@@ -146,7 +153,7 @@ impl TranslatePage {
             waker.wake();
         });
         if spawned.is_err() {
-            cx.toast("Couldn't start saving translation settings", None);
+            self.failure = Some(super::save_failure::SaveFailure::new("Couldn't start saving translation settings"));
             return;
         }
         self.pending = Some(Pending { result: rx, key });
@@ -185,7 +192,7 @@ impl Page for TranslatePage {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let s = self.store.settings();
-        serde_json::json!({"provider":s.translate_provider,"has_key":s.has_deepl_key(),"tier":s.deepl_key_tier().map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some(),"key_action":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.rect())),"remove_action":s.has_deepl_key().then(||super::shell::rect_json(self.remove_action.rect())),"key_hit":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.hit_rect())),"remove_hit":s.has_deepl_key().then(||super::shell::rect_json(self.remove_action.hit_rect()))})
+        serde_json::json!({"save_failure":self.failure.as_ref().map(|f|f.capture()),"provider":s.translate_provider,"has_key":s.has_deepl_key(),"tier":s.deepl_key_tier().map(|t|t.as_str()),"editing":self.panel.open,"removing":self.removal.is_some(),"saving":self.pending.is_some(),"key_action":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.rect())),"remove_action":s.has_deepl_key().then(||super::shell::rect_json(self.remove_action.rect())),"key_hit":(s.translate_provider==TranslateProvider::DeepL).then(||super::shell::rect_json(self.key_action.hit_rect())),"remove_hit":s.has_deepl_key().then(||super::shell::rect_json(self.remove_action.hit_rect()))})
     }
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
@@ -207,6 +214,11 @@ impl Page for TranslatePage {
         }
         if self.pending.is_some() {
             rows.push(Row::text("saving", "Saving translation settings…"));
+        }
+        if self.pending.is_none()
+            && let Some(failure) = &self.failure
+        {
+            rows.insert(0, failure.row());
         }
         let mut sections = vec![Section::new(rows)];
         if deepl || key.is_some() {
@@ -235,6 +247,12 @@ impl Page for TranslatePage {
     }
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         if self.pending.is_some() {
+            return Action::None;
+        }
+        if id == "save_failure" {
+            if let Some(f) = &mut self.failure {
+                f.reopen();
+            }
             return Action::None;
         }
         match (id, event) {
@@ -303,7 +321,7 @@ impl Page for TranslatePage {
         u32::from(self.key_action.is_pressed()) | u32::from(self.remove_action.is_pressed()) << 1
     }
     fn has_overlay(&self) -> bool {
-        self.panel.open || self.removal.is_some()
+        self.failure.as_ref().is_some_and(|f| f.active()) || self.panel.open || self.removal.is_some()
     }
     fn draw_overlay(&mut self, cx: &mut DrawCx) {
         if self.panel.open {
@@ -312,9 +330,34 @@ impl Page for TranslatePage {
         if let Some(removal) = &self.removal {
             removal.draw(cx);
         }
+        if let Some(f) = &mut self.failure {
+            f.draw(cx);
+        }
     }
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
         if self.pending.is_some() {
+            return Action::None;
+        }
+        if self.failure.as_ref().is_some_and(|f| f.active()) {
+            let correction = self.failure.as_mut().and_then(|f| f.gesture(g));
+            match correction {
+                Some(super::save_failure::Correction::Retry) => {
+                    if let Some((r, k, p, c)) = self.attempt.clone() {
+                        self.commit(r, k, p, c, cx);
+                    }
+                }
+                Some(super::save_failure::Correction::Edit) => {
+                    self.failure = None;
+                    self.attempt = None;
+                }
+                Some(super::save_failure::Correction::Review) => {
+                    self.draft_revision = self.store.settings_saves();
+                    self.failure = None;
+                    self.attempt = None;
+                }
+                Some(super::save_failure::Correction::Restart) => return super::save_failure::exit(),
+                None => {}
+            }
             return Action::None;
         }
         if let Some(removal) = &mut self.removal {
@@ -336,6 +379,9 @@ impl Page for TranslatePage {
         Action::None
     }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if self.owns_save_recovery() {
+            return true;
+        }
         if !self.panel.open {
             return false;
         }
@@ -355,23 +401,47 @@ impl Page for TranslatePage {
         self.panel.field.disabled = false;
         match result {
             Ok(revision) if revision == self.store.settings_saves() => {
+                self.failure = None;
+                self.attempt = None;
                 self.panel.close();
                 cx.toast(if pending.key { "DeepL key settings saved" } else { "Translation provider saved" }, None);
             }
-            Ok(_) => cx.toast("Settings changed again. Reopen the editor before saving.", None),
-            Err(error) => cx.toast(error, None),
+            Ok(_) => {
+                self.panel.close();
+                self.failure = None;
+                self.attempt = None;
+                cx.toast("Translation settings saved before a newer change. Review current settings.", None);
+            }
+            Err(error) => {
+                let mut failure = super::save_failure::SaveFailure::new(error);
+                if self.attempt.is_none() && failure.correction == super::save_failure::Correction::Retry {
+                    failure = super::save_failure::SaveFailure::new("Draft changed on sleep");
+                }
+                self.failure = Some(failure);
+            }
         }
         cx.redraw();
     }
     fn on_sleep(&mut self) {
         self.panel.close();
         self.removal = None;
+        if self.attempt.as_ref().is_some_and(|(_, key, _, _)| *key) {
+            self.attempt = None;
+            if self.failure.as_ref().is_some_and(|f| f.correction == super::save_failure::Correction::Retry) {
+                self.failure = Some(super::save_failure::SaveFailure::new(
+                    "Settings changed: sensitive draft cleared on sleep. Reopen the editor.",
+                ));
+            }
+        }
     }
     fn can_auto_turn(&self) -> bool {
-        !self.panel.open && self.pending.is_none()
+        !self.panel.open && self.pending.is_none() && self.failure.is_none()
+    }
+    fn owns_save_recovery(&self) -> bool {
+        self.failure.as_ref().is_some_and(|f| f.active())
     }
     fn can_leave(&self) -> bool {
-        self.pending.is_none()
+        self.pending.is_none() && self.failure.is_none()
     }
     fn busy(&self) -> bool {
         self.pending.is_some()
@@ -556,5 +626,72 @@ mod tests {
         let mut hosted = SettingsPage::new(&t, r, store.clone(), p);
         assert!(!hosted.busy());
         settle(&mut hosted, &t, r);
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::super::{save_failure::Correction, screen::tests::with_cx};
+    use super::*;
+    #[test]
+    fn indeterminate_credential_save_keeps_restart_guidance_and_quarantine_after_acknowledgement() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        store.update_settings(|s| s.deepl_api_key = Some("synthetic-old:fx".into())).unwrap();
+        crate::store::inject_atomic_fault(store.root().join("settings.json"), crate::store::AtomicFault::PostRename);
+        let result = store
+            .save_translation(
+                store.settings_saves(),
+                Some(TranslateProvider::DeepL),
+                KeyChange::Replace("synthetic-new:fx".into()),
+            )
+            .map_err(|e| e.to_string());
+        assert!(result.is_err());
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1236, 1648);
+        let mut page = TranslatePage::new(&t, screen, store.clone(), Waker::new(|| {}));
+        let (tx, rx) = mpsc::channel();
+        tx.send(result).unwrap();
+        page.pending = Some(Pending { result: rx, key: true });
+        with_cx(&t, screen, &mut false, |cx| {
+            page.on_background(cx);
+            assert!(cx.toast.is_none());
+        });
+        assert!(page.owns_save_recovery() && !page.can_leave() && !page.can_auto_turn());
+        let failure = page.failure.as_ref().unwrap();
+        assert!(failure.correction == Correction::Restart);
+        assert!(failure.message.contains("restart"));
+        page.on_sleep();
+        assert!(page.failure.is_some());
+        assert_eq!(store.settings().deepl_api_key.as_deref(), Some("synthetic-old:fx"));
+        assert!(
+            store.update_settings(|s| s.check_updates = false).is_err(),
+            "readable settings never bypass quarantine"
+        );
+    }
+    #[test]
+    fn disconnected_writer_and_sleep_cleared_draft_never_retry_another_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(300);
+        let r = Rect::new(0, 0, 1236, 1648);
+        for disconnected in [false, true] {
+            let mut p = TranslatePage::new(&t, r, store.clone(), Waker::new(|| {}));
+            let (tx, rx) = mpsc::channel();
+            p.pending = Some(Pending { result: rx, key: true });
+            p.attempt = Some((0, true, Some(TranslateProvider::DeepL), KeyChange::Replace("synthetic:fx".into())));
+            p.on_sleep();
+            assert!(p.attempt.is_none());
+            if !disconnected {
+                tx.send(Err("write rejected".into())).unwrap();
+            }
+            drop(tx);
+            with_cx(&t, r, &mut false, |cx| p.on_background(cx));
+            assert!(
+                p.failure.as_ref().unwrap().correction
+                    == if disconnected { Correction::Restart } else { Correction::Review }
+            );
+            assert!(!p.can_leave());
+        }
     }
 }

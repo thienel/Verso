@@ -86,6 +86,7 @@ pub struct FolderChoice {
     /// Folders found with books get ticked (a first setup).
     auto_tick: bool,
     retain_failed: bool,
+    save_failed: bool,
     unsaved: bool,
     discovery: Option<Discovery>,
     /// Books loose in the storage root, as the last walk counted them.
@@ -111,6 +112,7 @@ impl FolderChoice {
         let mut this = Self {
             folders: chosen_folders(&store),
             retain_failed: tick_found,
+            save_failed: false,
             auto_tick: tick_found && !saved(&store.settings()),
             root: if overridden { None } else { crate::platform::storage::paths().library_folders.first().cloned() },
             koreader_settings: None,
@@ -291,6 +293,9 @@ impl FolderChoice {
     /// The line under the rows: what the walk is doing, books it can't
     /// show, or why there is nothing to choose.
     fn status_text(&self) -> Option<String> {
+        if self.save_failed {
+            return Some("Library folders not saved. Tap here to retry saving these choices.".into());
+        }
         if self.retain_failed {
             if self.discovery.is_some() {
                 return Some("Looking for books…".into());
@@ -352,7 +357,10 @@ impl FolderChoice {
         }
         if let Err(e) = self.store.save_library_folders(self.folders.clone()) {
             log::error!("saving library folders: {e:#}");
-            cx.toast("Couldn't save library folders", None);
+            self.save_failed = self.retain_failed;
+            if !self.retain_failed {
+                cx.toast("Couldn't save library folders", None);
+            }
             if !self.retain_failed {
                 self.folders = chosen_folders(&self.store);
                 self.unsaved = false;
@@ -360,6 +368,7 @@ impl FolderChoice {
             return false;
         }
         self.unsaved = false;
+        self.save_failed = false;
         true
     }
 
@@ -427,6 +436,14 @@ impl FolderChoice {
 
     /// Pages and switches; true when it took the gesture.
     pub fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
+        if self.save_failed && self.status.contains(g.pos()) {
+            if matches!(g, Gesture::Tap(_)) {
+                self.save(cx);
+                self.refresh(cx.theme);
+                cx.redraw();
+            }
+            return true;
+        }
         if let Gesture::Swipe { dir, from, .. } = *g
             && self.area.contains(from)
             && let Some(page) = self.pager.on_swipe(dir)

@@ -144,16 +144,19 @@ impl View {
                 let hit =
                     Rect::new(self.screen.right() - t.px(92.), bottom - h + (h - t.px(44.)) / 2, t.px(76.), t.px(44.));
                 self.save_note.place_with_hit(hit.center_box(hit.w, t.px(36.)), hit);
-                self.save_note.enabled =
-                    state.can_save() && (!self.note.value().trim().is_empty() || !self.original.is_empty());
+                self.save_note.enabled = state.ready
+                    && !state.pending
+                    && (!self.note.value().trim().is_empty() || !self.original.is_empty());
                 self.save_note.label = if state.pending { "Saving…" } else { "Save" }.into();
                 self.save_note.draw(cx);
-                cx.line(
-                    &format!("{} / 4,000", self.note.value().chars().count()),
-                    self.style(11., false).gray(SECONDARY),
-                    Rect::new(t.px(16.), bottom - h, t.px(140.), h),
-                    HAlign::Left,
-                );
+                if state.save_error.is_none() {
+                    cx.line(
+                        &format!("{} / 4,000", self.note.value().chars().count()),
+                        self.style(11., false).gray(SECONDARY),
+                        Rect::new(t.px(16.), bottom - h, t.px(140.), h),
+                        HAlign::Left,
+                    );
+                }
                 self.keyboard.draw(cx);
             }
             Mode::Import => {
@@ -277,7 +280,14 @@ impl View {
                 HAlign::Right,
             );
         }
-        if let Some(prompt) = self.prompt {
+        if state.save_error.is_some() && !state.pending && !self.error_shown {
+            self.draw_dialog(
+                cx,
+                "Couldn't save annotations",
+                "Your changes are not saved. Keep them here and retry saving.",
+                "Retry saving",
+            );
+        } else if let Some(prompt) = self.prompt {
             let (title, body, action) = match prompt {
                 Prompt::Discard => ("Discard changes?", "Your note has unsaved changes.", "Discard"),
                 Prompt::Blank(_) | Prompt::DeleteNote(_) => {
@@ -288,17 +298,22 @@ impl View {
                 }
             };
             self.draw_dialog(cx, title, body, action);
-        } else if state.save_error.is_some() && !self.error_shown {
-            self.draw_dialog(
-                cx,
-                "Couldn't save annotations",
-                "Your changes are not saved. Keep them here and retry saving.",
-                "Retry saving",
-            );
         } else {
             self.recovery = None;
+            if state.save_error.is_some() && !state.pending {
+                let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+                let hit = crate::ui::widgets::recovery::persistent(
+                    cx,
+                    Rect::new(t.px(16.), bottom - t.px(48.), t.px(96.), t.px(44.)),
+                    true,
+                );
+                self.unsaved_hit = Some(hit);
+            } else {
+                self.unsaved_hit = None;
+            }
         }
     }
+
     fn draw_dialog(&mut self, cx: &mut DrawCx, title: &str, body: &str, action: &str) {
         if self.recovery.is_none() {
             self.recovery = Recovery::new(self.screen, &self.theme, cx.text, title, body, 0, "Keep editing");

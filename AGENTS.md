@@ -1,3 +1,25 @@
+## I4.F-A — recovery and priority implementation, owner review pending
+
+Owner authorizes RC-03/04/08 after the completed Phase1 audit. Existing Reader,
+Notes, Settings, Books and DrawerWorker retain exact failure/retry ownership;
+App and local hosts give recovery draw/input priority without discarding
+independent results. [Ledger, verification and review](<../Verso Reader Redesign/specs/feedback-implementation-a.md>)
+retain the original292-record baseline and21 resolved A dispositions.
+
+The owner explicitly permits a22px corner overlay when native margins are too
+small, even if it covers content; full44px hit, viewport/reflow/bars unchanged.
+Setup alternative C (visible inert Setup under shared docked Recovery, bottom
+actions) is approved for **I4.F-C**, documentation only in A. The accepted durable
+Setup barrier is unchanged. No global notice/processing/decision migration or
+I4.F-B/C / I4.10.B implementation occurred.
+
+**I4.F-A and I4.F are not owner-accepted.** Exactly166 canonical IDs, accepted
+I4.9/A, NETWORK_UPDATES=false, fork and KOReader isolation, I5.2.A original storage
+discovery parity, I4.10.B/C/D blockers, all I5 investigations, nine inherited ARM
+warnings and PPW5-first physical gates remain. No push, PR, deployment, packaging
+or release. Stop for owner review. Historical review-pending/status prose below
+retains its original checkpoint scope; the linked receipt is current.
+
 ## I4.F Phase 1 — audit complete, owner review pending
 
 Separate I4.10.A/R01 local acceptance commits are native **`62d57ccf`** /

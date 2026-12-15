@@ -107,6 +107,7 @@ impl View {
             prompt: None,
             recovery: None,
             error_shown: false,
+            unsaved_hit: None,
         };
         for b in [&mut v.import, &mut v.export, &mut v.remove, &mut v.delete_note] {
             b.content_padding(t.px(8.));
