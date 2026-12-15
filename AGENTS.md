@@ -1,3 +1,21 @@
+## Whole I4.F local freeze — 16 December 2026
+
+The owner accepts and freezes the complete I4.F A/B/C milestone, including its
+accepted refinements. C acceptance is separately committed at native **`ae8620e2`** /
+specifications **`0757492`**, accepting **`c5983cbf` / `e938847`**. Historical pending
+statements below retain their checkpoint scope and are superseded only as to local
+acceptance. All 292 immutable feedback records and final dispositions, exactly
+166 canonical IDs, accepted 18.1–18.6 contracts and all inherited gates remain.
+
+I4.10.B **Phase 0 targeted planning only** is now authorized; stop for owner review
+before implementation. Preserve accepted I4.9 behavior; production Sync available,
+default Off; NETWORK_UPDATES=false; development fork and KOReader isolation;
+I5.2.A storage-discovery parity; I4.10.C update/download/rollback and I4.10.D
+lifecycle/L07; all I5 investigations; nine inherited ARM warnings; PPW5-first
+physical gates. No adaptive UI or system/UI font-size work. No production source
+or canonical design source changes, push, PR, deployment, packaging or release.
+This freeze does not confer physical, live-provider or release acceptance.
+
 ## I4.F-C local owner acceptance — 16 December 2026
 
 The owner accepts and freezes I4.F-C, including R01, at native **`c5983cbf`** /
