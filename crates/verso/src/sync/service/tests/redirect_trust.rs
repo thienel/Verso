@@ -134,8 +134,10 @@ fn unassigned_recovery_is_read_only_offline_and_restartable_without_ownership_tr
     original.save(&State::path(&store.root())).unwrap();
     let bytes = std::fs::read(State::path(&store.root())).unwrap();
     let service = production(&store);
-    service.send(Job::InspectRetained);
+    assert!(service.send(Job::InspectRetained));
+    assert!(service.send(Job::InspectRetained));
     service.wait_idle();
+    assert!(!service.inspecting_retained(), "all inspections settle only after summary publication");
     assert_eq!(service.queue_summary().legacy_records, 1);
     assert_eq!(service.request_legacy_recovery("book"), 1);
     assert_eq!(service.take_legacy_recovery("book"), Some(local.clone()));

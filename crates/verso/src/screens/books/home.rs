@@ -105,7 +105,9 @@ impl HomeView {
 impl Books {
     /// Subtitle for Home's Library card from cached counts, without touching the index.
     pub(super) fn library_card_subtitle(&self) -> String {
-        if self.library_counts_scanning {
+        if self.manual_rescan.is_some() {
+            "Rescanning…".into()
+        } else if self.library_counts_scanning {
             "Scanning…".into()
         } else if self.home.library_folders > 0 || self.home.library_books > 0 {
             smart_counts(self.home.library_folders, self.home.library_books)
@@ -127,8 +129,8 @@ impl Books {
             return Some(HomeMessage::OpenLibrary);
         }
         // Building Home failed: nothing is known either way.
-        if !self.home.complete && !self.scanning {
-            return Some(HomeMessage::Finding);
+        if !self.home.complete && !self.scanning && self.pending_home.is_none() {
+            return Some(HomeMessage::OpenLibrary);
         }
         let scanned = !self.scanning && self.scanned.as_ref() == Some(&self.roots);
         let unapplied = self.changes.last().is_some_and(|(revision, _)| *revision > self.worker_home_revision);

@@ -181,6 +181,10 @@ impl SyncServerPage {
 }
 
 impl Page for SyncServerPage {
+    fn notice_area(&self, screen: Rect) -> Rect {
+        self.editing.as_ref().map_or(screen, |(_, p)| p.notice_area(screen))
+    }
+
     fn id(&self) -> PageId {
         PageId::SyncServer
     }

@@ -281,7 +281,6 @@ impl TextSheet {
     pub(crate) fn font_row(&self, k: usize) -> Rect {
         self.reader.as_ref().expect("production Text").font_row(k)
     }
-    #[cfg(test)]
     pub(crate) fn sheet_rect(&self) -> Rect {
         if let Some(r) = &self.reader {
             return r.shell_rect();

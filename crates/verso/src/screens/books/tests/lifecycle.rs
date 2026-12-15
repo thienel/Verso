@@ -878,7 +878,7 @@ fn a_text_files_change_rescans() -> anyhow::Result<()> {
 }
 
 #[test]
-fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyhow::Result<()> {
+fn finding_notices_stay_static_and_stop_when_done() -> anyhow::Result<()> {
     let root = temp_root("finding-dots");
     let library = root.join("books");
     std::fs::create_dir_all(&library)?;
@@ -905,29 +905,26 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
         needs_redraw
     };
 
-    // On Home while scanning with no books yet: Finding notice schedules a 5s wakeup.
-    assert!(books.is_home());
-    assert!(books.showing_finding_notice());
-    let anim_start = books.deadline().expect("Home finding notice schedules 5s wakeup");
-    assert!(!tick(&mut books, anim_start - std::time::Duration::from_millis(1)));
-    assert!(tick(&mut books, anim_start));
-    assert_eq!(books.scanning_dots.dots(), ".");
-    assert_eq!(books.deadline(), Some(anim_start + std::time::Duration::from_secs(1)));
-
-    // Drawing Home's Finding notice hints RefreshMode::Fast on the dot slot.
+    assert!(books.is_home() && books.showing_finding_notice());
+    let now = std::time::Instant::now();
+    assert_eq!(books.deadline(), None);
+    assert!(!tick(&mut books, now + std::time::Duration::from_secs(5)));
     let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
     let mut hints = Vec::new();
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-    assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
-
-    // Switching to empty Library while still scanning keeps animating dots and draws Fast hint.
+    assert!(!hints.iter().any(|h| h.mode == RefreshMode::Fast));
     with_cx(&t, screen, |cx| books.open_library(cx));
     assert!(!books.is_home() && books.showing_finding_notice());
-    assert!(tick(&mut books, anim_start + std::time::Duration::from_secs(1)));
-    assert_eq!(books.scanning_dots.dots(), "..");
+    books.warm_due = false;
+    books.prelayout_due = false;
+    assert!(
+        tick(&mut books, now + std::time::Duration::from_secs(6)),
+        "Library refreshes its pane allocation independently of the static wait"
+    );
+    assert_eq!(books.deadline(), None);
     hints.clear();
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-    assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
+    assert!(!hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Once scanning finishes, the finding notice and its timer stop.
     books.scanning = false;

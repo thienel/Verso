@@ -72,6 +72,7 @@ pub struct App {
     stack: Vec<Box<dyn Screen>>,
     toast: Option<Toast>,
     notice_suspended: bool,
+    notice_fit_suspended: bool,
     terminal_notice: Option<(bool, Toast)>, // true: Sync; false: report. Existing terminal owners only.
     connection_recovery: Option<(u64, crate::ui::widgets::recovery::Recovery)>,
     /// Where the toast was drawn last.
@@ -170,6 +171,7 @@ impl App {
             stack: vec![screen],
             toast: None,
             notice_suspended: false,
+            notice_fit_suspended: false,
             terminal_notice: None,
             connection_recovery: None,
             toast_rect: Rect::default(),
@@ -657,6 +659,7 @@ impl App {
             forced.extend(self.fast_debt.drain(..).map(|rect| Update { rect, mode: RefreshMode::Ui }));
         }
         let bounds = self.canvas.bounds();
+        self.toast_rect = Rect::default();
         let presented =
             self.stack.iter().rposition(|s| s.owns_save_recovery()).unwrap_or(self.stack.len().saturating_sub(1));
         let keeps = self.stack.get(presented).is_some_and(|s| s.keeps_canvas());
@@ -761,12 +764,38 @@ impl App {
                 {
                     // Deferred notice never covers a decision or recovery.
                 } else if let Some((_, toast)) = &self.terminal_notice {
-                    self.toast_rect = toast.draw(&mut cx);
+                    self.toast_rect = toast.draw_in(
+                        &mut cx,
+                        self.stack.get(presented).map_or(bounds, |s| s.notice_area(bounds, &self.theme)),
+                    );
                 } else if let Some(toast) = &self.toast {
-                    self.toast_rect = toast.draw(&mut cx);
+                    self.toast_rect = toast.draw_in(
+                        &mut cx,
+                        self.stack.get(presented).map_or(bounds, |s| s.notice_area(bounds, &self.theme)),
+                    );
+                } else if self.report.is_some() || self.syncing.is_some() {
+                    let t = self.theme.with_reference(crate::ui::layout::ReferenceViewport::new(bounds));
+                    let area = self.stack.get(presented).map_or(bounds, |s| s.notice_area(bounds, &self.theme));
+                    let slot = Rect::new(area.x + t.px(16.), area.bottom() - t.px(36.), area.w - t.px(32.), t.px(20.));
+                    crate::ui::widgets::feedback::processing(
+                        &mut cx,
+                        if self.report.is_some() { "Creating problem report…" } else { "Syncing…" },
+                        slot,
+                        false,
+                    );
                 }
             }
         }
+        let fit_suspended = (self.toast.is_some() || self.terminal_notice.is_some()) && self.toast_rect.is_empty();
+        if self.notice_fit_suspended && !fit_suspended {
+            if let Some((_, notice)) = &mut self.terminal_notice {
+                notice.until = Instant::now() + crate::ui::widgets::toast::TOAST_TIME;
+            }
+            if let Some(notice) = &mut self.toast {
+                notice.until = Instant::now() + crate::ui::widgets::toast::TOAST_TIME;
+            }
+        }
+        self.notice_fit_suspended = fit_suspended;
         let drawn = draw_started.elapsed();
 
         let diff_started = Instant::now();
@@ -1024,8 +1053,11 @@ impl App {
             screen,
             idle,
             drawer,
-            self.toast.as_ref().filter(|_| !self.notice_suspended).map(|t| t.until),
-            self.terminal_notice.as_ref().filter(|_| !self.notice_suspended).map(|(_, t)| t.until),
+            self.toast.as_ref().filter(|_| !self.notice_suspended && !self.notice_fit_suspended).map(|t| t.until),
+            self.terminal_notice
+                .as_ref()
+                .filter(|_| !self.notice_suspended && !self.notice_fit_suspended)
+                .map(|(_, t)| t.until),
             self.wake_cleanup,
             dark,
             self.sync_confirmation.as_ref().and_then(|s| s.deadline()),
@@ -1063,11 +1095,14 @@ impl App {
             self.forced.push(Update { rect, mode: RefreshMode::Ui });
             self.needs_redraw = true;
         }
-        if !self.notice_suspended && self.toast.as_ref().is_some_and(|t| now >= t.until) {
+        if !self.notice_suspended && !self.notice_fit_suspended && self.toast.as_ref().is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.needs_redraw = true;
         }
-        if !self.notice_suspended && self.terminal_notice.as_ref().is_some_and(|(_, t)| now >= t.until) {
+        if !self.notice_suspended
+            && !self.notice_fit_suspended
+            && self.terminal_notice.as_ref().is_some_and(|(_, t)| now >= t.until)
+        {
             self.terminal_notice = None;
             self.needs_redraw = true;
             self.on_background();

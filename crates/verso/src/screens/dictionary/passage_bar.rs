@@ -162,7 +162,6 @@ impl SelectionActions {
         });
         bar
     }
-    #[cfg(test)]
     pub(crate) fn rect(&self) -> Rect {
         self.rect
     }

@@ -4,6 +4,26 @@ use super::draw::bar_data;
 use super::*;
 
 impl Screen for Reader {
+    fn notice_area(&self, screen: Rect, _theme: &Theme) -> Rect {
+        let panel = match &self.overlay {
+            Overlay::Text(v) => Some(v.sheet_rect()),
+            Overlay::Fonts(v) => Some(v.sheet_rect()),
+            Overlay::PageView(v) => Some(v.sheet_rect()),
+            Overlay::Lookup(v) => Some(v.rect(_theme)),
+            Overlay::Search(v) => return v.notice_area(screen),
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            return if panel.x > screen.x {
+                Rect { w: panel.x - screen.x, ..screen }
+            } else {
+                Rect { h: panel.y - screen.y, ..screen }
+            };
+        }
+        let geometry = self.page_geometry(_theme.dpi);
+        Rect { h: geometry.bottom_bar.map_or(screen.h, |r| r.y - screen.y), ..screen }
+    }
+
     fn set_dark(&mut self, dark: bool, cx: &mut EventCx) {
         self.settings.dark_mode = dark;
         self.settings_seen = self.store.settings_saves();
@@ -189,6 +209,10 @@ impl Screen for Reader {
                     &self.bars,
                 );
                 data.unsaved = unsaved;
+                if !unsaved && !self.owns_save_recovery() && matches!(self.overlay, Overlay::None | Overlay::Layout(_))
+                {
+                    data.processing = self.processing_message();
+                }
                 self.unsaved_hit = bars::draw(cx, layout, &geometry, &data, self.is_rtl());
                 log::debug!("bars drawn in {} us", started.elapsed().as_micros());
             }
@@ -332,16 +356,68 @@ impl Screen for Reader {
         // Without a page, the centred message above is the only one.
         // Required-save failures use recovery / Not saved below, never this
         // transient rendering feedback as a second surface for the same error.
-        if !self.owns_save_recovery() && self.shown.is_some() && (self.layout_notice() || self.error.is_some()) {
-            let message = self.error.as_deref().unwrap_or(if self.trying_text() {
-                "Updating preview…"
-            } else {
-                "Updating layout…"
-            });
-            // Styled like the back pill, its top where the plain line's was.
-            let pill = Toast::new(message, None, Instant::now());
-            if !matches!(&self.overlay, Overlay::Text(sheet) if sheet.draw_status(cx,message)) {
-                pill.draw_above(cx, t.mm(26.0));
+        if !self.owns_save_recovery() && !unsaved && self.shown.is_some() {
+            if let Some(message) = self.error.as_deref() {
+                // Contextual render recovery belongs C; retain its incumbent owner.
+                Toast::new(message, None, Instant::now()).draw_above(cx, t.mm(26.0));
+            } else if let Some(message) = self.processing_message() {
+                let preview = (self.layout_notice()
+                    || (matches!(self.overlay, Overlay::PageView(_))
+                        && self.cache.pending(self.target, self.target_part)))
+                    && match &self.overlay {
+                        Overlay::Text(sheet) => sheet.draw_status(cx, "Updating preview…"),
+                        Overlay::Fonts(sheet) => crate::ui::widgets::feedback::preview(
+                            cx,
+                            "Updating preview…",
+                            self.screen,
+                            sheet.sheet_rect(),
+                        ),
+                        Overlay::PageView(sheet) => crate::ui::widgets::feedback::preview(
+                            cx,
+                            "Updating preview…",
+                            self.screen,
+                            sheet.sheet_rect(),
+                        ),
+                        _ => false,
+                    };
+                if !preview && self.annotations.pending {
+                    let panel = match &self.overlay {
+                        Overlay::Lookup(lookup) => {
+                            lookup.draw_processing(cx, message);
+                            None
+                        }
+                        Overlay::SelectionActions(actions) => {
+                            Some(Rect { x: self.screen.x, w: self.screen.w, ..actions.rect() })
+                        }
+                        _ => None,
+                    };
+                    if let Some(panel) = panel {
+                        crate::ui::widgets::feedback::preview(cx, message, self.screen, panel);
+                    }
+                }
+                if !preview
+                    && geometry.bottom_bar.is_none()
+                    && geometry.top_bar.is_none()
+                    && matches!(self.overlay, Overlay::None | Overlay::Layout(_))
+                {
+                    let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+                    let area = if geometry.bottom >= rt.px(20.) {
+                        Rect::new(
+                            self.screen.x + rt.px(16.),
+                            self.screen.bottom() - geometry.bottom,
+                            self.screen.w - rt.px(32.),
+                            geometry.bottom,
+                        )
+                    } else {
+                        Rect::new(
+                            self.screen.x + rt.px(16.),
+                            self.screen.bottom() - rt.px(28.),
+                            self.screen.w - rt.px(32.),
+                            rt.px(20.),
+                        )
+                    };
+                    crate::ui::widgets::feedback::processing(cx, message, area, false);
+                }
             }
         }
         if unsaved && self.unsaved_hit.is_none() {
@@ -403,6 +479,7 @@ impl Screen for Reader {
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         let action = self.gesture(g, cx);
+        self.arm_processing(cx.now);
         // Menus, selection and lookups interrupt reading: the page shown
         // now isn't timed for reading speed.
         if !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() || self.selection.extending {
@@ -461,6 +538,7 @@ impl Screen for Reader {
         let opening_dots =
             (self.shown.is_none() && self.error.is_none()).then(|| self.opening_dots.deadline()).flatten();
         [
+            self.processing_at.filter(|_| !self.processing_visible).map(|(_, due)| due),
             self.finished_session.due,
             self.layout.due(),
             self.search_deadline(),
@@ -486,6 +564,23 @@ impl Screen for Reader {
         if let Overlay::Lookup(lookup) = &mut self.overlay { lookup.on_idle(text) } else { false }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        match (self.pending_processing(), self.processing_at) {
+            (Some("Updating layout…"), _) => {
+                self.processing_at = None;
+                self.processing_visible = false;
+            }
+            (Some(label), Some((old, _))) if label == old => {}
+            (Some(_), _) => self.arm_processing(cx.now),
+            (None, _) => {
+                self.processing_at = None;
+                self.processing_visible = false;
+            }
+        }
+        if !self.processing_visible && self.processing_at.is_some_and(|(_, due)| cx.now >= due) {
+            self.processing_visible = true;
+            cx.redraw();
+        }
+
         if let Some(action) = self.poll_finished(cx) {
             return action;
         }

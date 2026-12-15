@@ -440,12 +440,17 @@ impl Contents {
         } else {
             self.pager.geometry.collapsed.x.max(bar.x)
         };
-        cx.line(
-            if self.references_pending { "Updating page numbers…" } else { &self.position },
-            t.text(crate::ui::theme::TypeRole::Metadata).gray(INK2),
-            Rect::new(pad, bar.y, trailing - pad, bar.h),
-            HAlign::Left,
-        );
+        let status_area = Rect::new(pad, bar.y, trailing - pad, bar.h);
+        if self.references_pending {
+            crate::ui::widgets::feedback::processing(
+                cx,
+                if self.current.is_none() { "Locating current chapter…" } else { "Updating page numbers…" },
+                status_area,
+                false,
+            );
+        } else {
+            cx.line(&self.position, t.text(crate::ui::theme::TypeRole::Metadata).gray(INK2), status_area, HAlign::Left);
+        }
         if self.failed || self.entries.is_empty() {
             let empty_y = if self.hide_notes.is_some() { self.divider.bottom() + t.mm(1.0) } else { t.top_bar };
             cx.line(

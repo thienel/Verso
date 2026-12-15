@@ -45,7 +45,7 @@ pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data:
     }
     let bars = [(&layout.top, geometry.top_bar), (&layout.bottom, geometry.bottom_bar)];
     let normal = BarData { unsaved: false, ..data.clone() };
-    let slot = if data.unsaved {
+    let slot = if data.unsaved || data.processing.is_some() {
         let available = || bars.iter().enumerate().rev().filter(|(_, (_, r))| r.is_some());
         available()
             .find_map(|(k, (bar, _))| {
@@ -65,14 +65,21 @@ pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data:
         if let Some((owner, i)) = slot
             && owner == k
         {
-            labels[i] = Some((ItemText::short("Not saved".into()), crate::ui::theme::INK));
+            labels[i] = Some((
+                if data.unsaved {
+                    ItemText::short("Not saved".into())
+                } else {
+                    ItemText { processing: true, ..ItemText::short(data.processing.unwrap_or_default().into()) }
+                },
+                crate::ui::theme::INK,
+            ));
         }
         let hit = slots(cx, &labels, rect, &style);
         if data.unsaved {
             unsaved = hit.or(unsaved);
         }
     }
-    if let Some(rect) = geometry.progress_line {
+    if let Some(rect) = geometry.progress_line.filter(|_| !data.pages_stale) {
         // In its strip, between the text and its bar.
         progress(cx, rect, layout.progress == ProgressLine::Bottom, layout.chapter_marks, rtl, data, &style);
     }
@@ -98,7 +105,21 @@ pub(super) fn slots(
     let needs: [Option<Need>; 3] = std::array::from_fn(|i| {
         let (text, _) = texts[i].as_ref()?;
         let mut width = |s: &str| if s.is_empty() { 0 } else { cx.text.width(s, style.text).ceil() as i32 };
-        let (head, tail) = if text.tail == "Not saved" {
+        let (head, tail) = if text.processing {
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
+            (
+                0,
+                cx.text
+                    .width(
+                        &text.tail,
+                        t.text(crate::ui::theme::TypeRole::Metadata)
+                            .size(t.px_f32(11.))
+                            .weight(crate::gfx::Weight::Medium),
+                    )
+                    .ceil() as i32
+                    + t.px(16.),
+            )
+        } else if text.tail == "Not saved" {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
             (
                 0,
@@ -124,6 +145,19 @@ pub(super) fn slots(
             1 => rect.x + (rect.w - w) / 2,
             _ => rect.right() - w,
         };
+        if text.processing {
+            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
+            let h = t.px(20.);
+            // The native bar allocation stays fixed. The reference visual is
+            // centered on its slot, like the accepted persistent-status visual.
+            crate::ui::widgets::feedback::processing(
+                cx,
+                &text.tail,
+                Rect::new(x, rect.center().y - h / 2, w, h),
+                false,
+            );
+            continue;
+        }
         if text.tail == "Not saved" {
             unsaved = Some(crate::ui::widgets::recovery::persistent(cx, Rect::new(x, rect.y, w, rect.h), true));
             continue;
@@ -195,6 +229,59 @@ mod tests {
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
     use crate::page_layout::BarItem;
     use crate::ui::theme::Theme;
+
+    #[test]
+    fn processing_replaces_one_measured_bar_slot_and_recovery_keeps_priority() {
+        use crate::page_layout::Bar;
+        for literata in [false, true] {
+            let t = Theme::for_dpi(300);
+            let mut text = TextRenderer::new();
+            if literata {
+                let p =
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf");
+                assert!(text.set_ui_font(Some(("Literata", &p))));
+            }
+            let layout = PageLayout {
+                bottom: Bar {
+                    on: true,
+                    slots: [Some(BarItem::BookTitle), Some(BarItem::PageTotal), Some(BarItem::Percent)],
+                },
+                ..PageLayout::default()
+            };
+            let geometry = layout.geometry(1236, 1648, t.dpi);
+            let mut canvas = Canvas::new(1236, 1648);
+            canvas.fill(PAPER);
+            let (mut icons, mut hints) = (IconRenderer::default(), vec![]);
+            let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+            let data = BarData {
+                title: "A long title that must share its actual measured allocation",
+                pages: 100,
+                processing: Some("Updating layout…"),
+                ..BarData::default()
+            };
+            assert_eq!(draw(&mut cx, &layout, &geometry, &data, false), None, "processing has no input target");
+            let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
+            let top = geometry.bottom_bar.unwrap().center().y - rt.px(20.) / 2;
+            let center = geometry.bottom_bar.unwrap().center().x;
+            assert!(
+                (top - 2..=top + 2).any(|y| cx.canvas.gray_data()[(y * 1236 + center) as usize] < PAPER),
+                "the full-height processing outline actually renders beyond the native bar allocation"
+            );
+            if let Ok(dir) = std::env::var("VERSO_FEEDBACK_EVIDENCE") {
+                crate::gfx::save_gray_png(
+                    &std::path::Path::new(&dir).join(format!("bar-processing-{literata}.png")),
+                    1236,
+                    1648,
+                    cx.canvas.gray_data(),
+                )
+                .unwrap();
+            }
+            assert!(
+                draw(&mut cx, &layout, &geometry, &BarData { unsaved: true, ..data }, false).is_some(),
+                "accepted unsaved entry owns the slot and its input"
+            );
+        }
+    }
 
     /// Renders the bars on a blank 600 × 800 page at 150 dpi.
     fn render(layout: &PageLayout, title: &str) -> (Vec<u8>, PageGeometry) {

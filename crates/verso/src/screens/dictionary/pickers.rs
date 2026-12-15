@@ -55,7 +55,9 @@ impl DropDown {
         let quiet = if pressed { PAPER } else { INK2 };
         let (pad, size, gap) = (t.px(16.), t.px(12.), t.px(6.));
         let style = t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(12.));
-        let width = (cx.text.width(label, style).ceil() as i32).min((r.w - pad - t.px(4.) - size - gap).max(0));
+        let note_w = if note.is_empty() { 0 } else { cx.text.width(note, t.small).ceil() as i32 + gap };
+        let width =
+            (cx.text.width(label, style).ceil() as i32).min((r.w - pad - t.px(4.) - size - gap - note_w).max(0));
         let visual = Rect { y: r.y - t.px(6.), ..r };
         cx.line(label, style.gray(ink), Rect::new(r.x + pad, visual.y, width, r.h), HAlign::Left);
         cx.icon(icon, Rect::new(r.x + pad + width + gap, visual.y, size, r.h), size, quiet);

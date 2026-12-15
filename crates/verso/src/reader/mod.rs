@@ -202,6 +202,10 @@ impl PageCache {
         self.pages.insert(key, p);
         self.retain_neighbours(current);
     }
+    /// Whether this exact current-generation raster is still outstanding.
+    pub fn pending(&self, page: usize, part: usize) -> bool {
+        self.requested.contains(&(page, self.resolve(page, part)))
+    }
     pub fn request(&mut self, page: usize, part: usize) -> bool {
         self.get(page, part).is_none() && self.requested.insert((page, self.resolve(page, part)))
     }

@@ -45,6 +45,7 @@ pub struct BarData<'a> {
     pub pages_stale: bool,
     /// Required local saves are still unacknowledged after a failure.
     pub unsaved: bool,
+    pub processing: Option<&'static str>,
 }
 
 /// An item's text in two parts. `head` may end in "…" when space is short;
@@ -55,6 +56,7 @@ pub struct ItemText {
     pub head: String,
     pub tail: String,
     pub battery: Option<Battery>,
+    pub processing: bool,
 }
 impl ItemText {
     pub fn short(text: String) -> Self {
@@ -110,7 +112,11 @@ impl BarData<'_> {
         }
         if self.pages_stale {
             match item {
-                BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter | BarItem::BookPage => return None,
+                BarItem::Percent
+                | BarItem::PageTotal
+                | BarItem::PagesLeft
+                | BarItem::PageInChapter
+                | BarItem::BookPage => return None,
                 BarItem::ChapterPagesLeft => return Some(ItemText::title(self.chapter().0)),
                 _ => {}
             }
@@ -119,7 +125,12 @@ impl BarData<'_> {
             BarItem::ChapterTitle => ItemText::title(self.chapter().0),
             BarItem::ChapterPagesLeft => {
                 let (title, _, end) = self.chapter();
-                ItemText { head: title.to_owned(), tail: format!(" · {}", self.pages_left(end)), battery: None }
+                ItemText {
+                    head: title.to_owned(),
+                    tail: format!(" · {}", self.pages_left(end)),
+                    battery: None,
+                    processing: false,
+                }
             }
             BarItem::BookTitle => ItemText::title(self.book_title()),
             BarItem::Author => ItemText::title(self.author.trim()),
@@ -289,7 +300,7 @@ mod tests {
         assert_eq!(text(&d, BarItem::ChapterTitle), "Detail");
         assert_eq!(
             d.text(BarItem::ChapterPagesLeft).unwrap(),
-            ItemText { head: "Detail".into(), tail: " · 2 pages left".into(), battery: None }
+            ItemText { head: "Detail".into(), tail: " · 2 pages left".into(), battery: None, processing: false }
         );
         assert_eq!(text(&d, BarItem::BookTitle), "Dune");
         assert_eq!(text(&d, BarItem::Author), "Frank Herbert");
@@ -339,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_pages_hide_page_numbers_and_counts_only() {
+    fn stale_layout_hides_page_counts_and_percentage() {
         use crate::document::PageMapEntry;
         let (toc, map) = (toc(), PageMap { entries: vec![PageMapEntry { label: "12".into(), page: 7 }] });
         let d = BarData {
@@ -349,7 +360,9 @@ mod tests {
             pages_stale: true,
             ..data(&toc, 7)
         };
-        for item in [BarItem::PageTotal, BarItem::PagesLeft, BarItem::PageInChapter, BarItem::BookPage] {
+        for item in
+            [BarItem::Percent, BarItem::PageTotal, BarItem::PagesLeft, BarItem::PageInChapter, BarItem::BookPage]
+        {
             assert_eq!(d.text(item), None, "{item:?}");
         }
         // The chapter keeps its title without the pages left.
@@ -359,7 +372,6 @@ mod tests {
             BarItem::ChapterTitle,
             BarItem::BookTitle,
             BarItem::Author,
-            BarItem::Percent,
             BarItem::Clock24,
             BarItem::Clock12,
             BarItem::Battery,

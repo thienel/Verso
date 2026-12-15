@@ -372,6 +372,10 @@ impl<P: Page> Screen for SettingsPage<P> {
             && self.page.can_auto_turn()
     }
 
+    fn notice_area(&self, screen: Rect, _theme: &Theme) -> Rect {
+        self.page.notice_area(screen)
+    }
+
     fn draw(&mut self, original: &mut DrawCx) {
         let adapted = shell::theme(original.theme, self.screen);
         let t = if self.header.is_some() { &adapted } else { original.theme };

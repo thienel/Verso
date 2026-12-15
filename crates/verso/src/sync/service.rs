@@ -348,6 +348,7 @@ struct Shared {
     status: Status,
     challenge: Option<RedirectChallenge>,
     counts: QueueSummary,
+    inspections: usize,
     legacy: Vec<(String, Local)>,
     recovery: VecDeque<(String, Local)>,
     /// The book the reader has open, and its open generation, for *Sync
@@ -526,9 +527,18 @@ impl Service {
     }
 
     /// Sends `job`; false when capability-gated or the thread isn't running.
+    pub fn inspecting_retained(&self) -> bool {
+        lock(&self.shared).inspections > 0
+    }
+
     pub fn send(&self, job: Job) -> bool {
+        let inspection = matches!(job, Job::InspectRetained);
+        if inspection {
+            lock(&self.shared).inspections += 1;
+        }
+
         let (config, authorization) = self.snapshot();
-        self.available
+        let sent = self.available
             && lock(&self.jobs).as_ref().is_some_and(|tx| {
                 tx.send(Message::Job(Box::new(Dispatch {
                     job,
@@ -537,7 +547,12 @@ impl Service {
                     authorization,
                 })))
                 .is_ok()
-            })
+            });
+        if inspection && !sent {
+            let mut state = lock(&self.shared);
+            state.inspections = state.inspections.saturating_sub(1);
+        }
+        sent
     }
 
     /// Reader positions retain the account/credential authorization of the
@@ -1029,6 +1044,7 @@ impl Worker {
                     self.wifi_generation = dispatch.wifi_generation;
                     self.dispatched = dispatch.config;
                     self.authorization = dispatch.authorization;
+                    let inspection = matches!(dispatch.job, Job::InspectRetained);
                     self.job(dispatch.job);
                     self.lease = None;
                     let mut legacy = Vec::new();
@@ -1056,6 +1072,10 @@ impl Worker {
                         history_consent: self.state.history_consent,
                         durable: self.loaded && !self.uncertain && !self.storage_failed,
                     };
+                    if inspection {
+                        let mut state = lock(&self.shared);
+                        state.inspections = state.inspections.saturating_sub(1);
+                    }
                     if let Some(waker) = lock(&self.shared).waker.clone() {
                         waker.wake();
                     }

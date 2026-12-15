@@ -228,6 +228,11 @@ pub trait Screen {
         None
     }
 
+    /// Available notice region after excluding active controls and keyboards.
+    fn notice_area(&self, screen: Rect, _theme: &Theme) -> Rect {
+        screen
+    }
+
     /// Draws the whole screen. Called whenever anything may have changed;
     /// only what actually changed reaches the display.
     fn draw(&mut self, cx: &mut DrawCx);

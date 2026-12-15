@@ -395,7 +395,7 @@ impl App {
                     let data = services.store.root();
                     self.report = Some(crate::report::Building::start(data, services.waker.clone()));
                 }
-                self.toast = Some(Toast::new("Creating problem report…", None, Instant::now()));
+                self.needs_redraw = true;
             }
             DrawerEvent::Settings => {
                 let caller_depth = self.stack.len();
@@ -434,7 +434,8 @@ impl App {
             } else {
                 sync.set_waker(services.waker.clone());
                 self.syncing = Some(sync.ask(Asker::Drawer, Ask::SyncNow));
-                "Syncing…"
+                self.needs_redraw = true;
+                return;
             }
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
