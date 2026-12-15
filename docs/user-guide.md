@@ -123,6 +123,10 @@ completed empty scan presents an empty Library and offers Send books over Wi-Fi 
 Choose folders. Update and crash-report indicators remain available through the clock
 and their existing Settings destinations.
 
+When a Library scan needs attention, open **Library options → Scan diagnostics**
+to read all retained folder and access errors. Check the named locations and use
+**Rescan library** after correcting them. Known books remain available.
+
 ### Reading stats
 
 The **Reading stats** top-bar action opens **Statistics**. Time counts only
@@ -423,6 +427,15 @@ failed save; a changed profile requires review. If the save outcome is unknown,
 exit and restart Verso before editing again. Readable settings are not proof that
 the write completed safely. Connection failures appear one at a time, while
 Connections retains unresolved failures for each service.
+
+If updating the book fails while a page remains visible, **Keep reading** keeps
+that page and **Retry layout** repeats the current layout with your text choices.
+The alert remains reachable until a new valid page resolves the failure. A failed
+note or link reports its cause without leaving the current page.
+
+Setup saving failures leave the Setup step visible beneath the recovery sheet.
+**Back to setup** returns to that step with saved choices intact. **Retry saving**
+completes Setup only after the required saves succeed.
 
 ### Turning pages and menus
 

@@ -329,7 +329,10 @@ impl Reader {
             }
             Ok(Some(link)) => self.jump_away(None, link.target, cx),
             Ok(None) => {}
-            Err(message) => log::warn!("link: {message}"),
+            Err(message) => {
+                log::warn!("link: {message}");
+                cx.contextual_toast(format!("Couldn’t open note or link: {message}"), None);
+            }
         }
     }
     /// Asks the book thread for the picture held at `p` on the displayed

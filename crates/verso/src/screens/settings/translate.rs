@@ -14,7 +14,7 @@ use crate::store::{Settings, Store, TranslateProvider};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use crate::ui::widgets::{Button, ButtonKind};
 
 use super::PageId;
 use super::input_panel::{InputPanel, PanelEvent};
@@ -38,36 +38,27 @@ fn message(deepl: bool, key: Option<DeepLTier>) -> &'static str {
     }
 }
 struct Removal {
-    sheet: Sheet,
-    cancel: Button,
-    remove: Button,
-    body: Rect,
+    view: crate::screens::dictionaries::confirm::Confirmation<()>,
     revision: u64,
 }
 impl Removal {
     fn new(t: &Theme, screen: Rect, revision: u64) -> Self {
-        let sheet = Sheet::docked(t.px(220.), screen, crate::ui::layout::ReferenceViewport::new(screen), true)
-            .expect("credential confirmation fits");
-        let r = sheet.rect().inset_xy(t.px(16.), t.px(12.));
-        let gap = t.px(8.);
-        let w = (r.w - gap) / 2;
-        let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
-        let mut remove = Button::control("Remove key", ButtonKind::Primary);
-        cancel.place(Rect::new(r.x, r.bottom() - t.px(44.), w, t.px(44.)), t);
-        remove.place(Rect::new(r.right() - w, r.bottom() - t.px(44.), w, t.px(44.)), t);
-        Self { sheet, cancel, remove, body: Rect { h: r.h - t.px(52.), ..r }, revision }
-    }
-    fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        cx.paragraph("Remove the saved DeepL API key? Your selected provider stays unchanged. DeepL without a key temporarily uses Google Translate.", cx.theme.body.gray(INK2), self.body, HAlign::Left);
-        self.cancel.draw(cx);
-        self.remove.draw(cx);
-    }
-    fn gesture(&mut self, g: &Gesture) -> Option<bool> {
-        if self.sheet.on_gesture(g) || self.cancel.on_gesture(g) {
-            return Some(false);
+        Self {
+            revision,
+            view: crate::screens::dictionaries::confirm::Confirmation::new(
+                t,
+                screen,
+                (),
+                "Remove saved DeepL key?",
+                "Your selected provider stays unchanged. DeepL without a key temporarily uses Google Translate.".into(),
+            ),
         }
-        self.remove.on_gesture(g).then_some(true)
+    }
+    fn draw(&mut self, cx: &mut DrawCx) {
+        self.view.draw_reference(cx);
+    }
+    fn gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> Option<bool> {
+        self.view.reference_gesture(g, cx, mode)
     }
 }
 struct Pending {
@@ -331,7 +322,7 @@ impl Page for TranslatePage {
         if self.panel.open {
             self.panel.draw(cx);
         }
-        if let Some(removal) = &self.removal {
+        if let Some(removal) = &mut self.removal {
             removal.draw(cx);
         }
         if let Some(f) = &mut self.failure {
@@ -365,7 +356,7 @@ impl Page for TranslatePage {
             return Action::None;
         }
         if let Some(removal) = &mut self.removal {
-            if let Some(confirmed) = removal.gesture(g) {
+            if let Some(confirmed) = removal.gesture(g, cx, self.store.settings().pagination_swipe) {
                 let revision = removal.revision;
                 self.removal = None;
                 if confirmed {
@@ -382,7 +373,29 @@ impl Page for TranslatePage {
         }
         Action::None
     }
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.removal.as_ref().and_then(|r| r.view.deadline())
+    }
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(r) = &mut self.removal {
+            r.view.tick(cx);
+        }
+        Action::None
+    }
+    fn overlay_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        if let Some(r) = &mut self.removal {
+            r.view.key(key, cx);
+        }
+    }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if let Some(r) = &mut self.removal {
+            if r.view.input(input, cx) {
+                self.removal = None;
+                cx.redraw();
+            }
+            return true;
+        }
+
         if self.owns_save_recovery() {
             return true;
         }

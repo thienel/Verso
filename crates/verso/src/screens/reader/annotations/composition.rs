@@ -271,7 +271,8 @@ impl View {
                 _ => "No highlights or bookmarks yet",
             };
             cx.paragraph(
-                state.load_error.as_deref().unwrap_or(if state.ready { empty } else { "Loading notes…" }),
+                &state.load_error.as_ref().map_or_else(|| if state.ready { empty.into() } else { "Loading notes…".into() },
+                    |cause| format!("Couldn’t load notes: {cause}\nClose and reopen this book to retry. Existing annotation files are retained; editing stays unavailable.")),
                 self.style(14., false),
                 self.list_rect.inset(t.px(16.)),
                 HAlign::Left,

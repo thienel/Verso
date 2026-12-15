@@ -404,3 +404,26 @@ fn asynchronous_trust_completion_never_tests_a_fresh_or_changed_profile() {
         assert!(page.page.testing.id.is_none());
     }
 }
+
+#[test]
+fn sleeping_invalidates_the_exact_history_decision_before_another_account_is_reviewed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen, mut host) = page(&store);
+    let (mut profile, auth, _) = store.sync_authorized_snapshot();
+    profile.username = "reviewed-account-A".into();
+    host.page.history = Some((profile, auth));
+    draw(&mut host, &t, screen);
+    assert!(
+        host.page.history_view.as_ref().unwrap().capture()["message"].as_str().unwrap().contains("reviewed-account-A")
+    );
+    host.page.on_sleep();
+    assert!(host.page.history.is_none() && host.page.history_view.is_none());
+    let (mut next, auth, _) = store.sync_authorized_snapshot();
+    next.username = "reviewed-account-B".into();
+    host.page.history = Some((next, auth));
+    draw(&mut host, &t, screen);
+    let captured = host.page.history_view.as_ref().unwrap().capture();
+    assert!(captured["message"].as_str().unwrap().contains("reviewed-account-B"));
+    assert!(!captured["message"].as_str().unwrap().contains("reviewed-account-A"));
+}

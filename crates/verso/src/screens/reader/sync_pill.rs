@@ -145,8 +145,19 @@ impl Reader {
         if !self.pill_visible() {
             return;
         }
-        let pill = Toast::new(self.pill_label(), None, Instant::now());
-        self.sync.rect = pill.draw_above(cx, bottom);
+        let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+        let label = self.pill_label();
+        let width = (cx.text.width(&label, t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(11.))).ceil()
+            as i32
+            + t.px(30.))
+        .max(t.px(88.));
+        let target = Rect::new(
+            self.screen.x + (self.screen.w - width) / 2,
+            self.screen.bottom() - bottom - t.px(44.),
+            width,
+            t.px(44.),
+        );
+        self.sync.rect = crate::ui::widgets::recovery::persistent_label(cx, target, Some(&label));
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if let Some(pill) = &mut self.sync.pill {
             pill.over = pill.over.or(here);

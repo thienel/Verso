@@ -17,14 +17,17 @@ impl Reader {
             return Action::None;
         }
         if matches!(g, Gesture::Down(_)) {
-            self.unsaved_touch = self.unsaved() && self.unsaved_hit.is_some_and(|r| r.contains(g.pos()));
+            self.unsaved_touch =
+                (self.unsaved() || self.error.is_some()) && self.unsaved_hit.is_some_and(|r| r.contains(g.pos()));
         }
         if self.unsaved_touch {
             if matches!(g, Gesture::Tap(_)) && self.unsaved_hit.is_some_and(|r| r.contains(g.pos())) {
                 self.show_save_recovery(if self.annotations.save_error.is_some() {
                     recovery::Intent::Annotations
-                } else {
+                } else if self.unsaved() {
                     recovery::Intent::Reading
+                } else {
+                    recovery::Intent::Render
                 });
                 cx.redraw();
             }
@@ -586,7 +589,7 @@ impl Reader {
             }
             Overlay::RemoveBookmark(confirm) => {
                 cx.redraw();
-                if let Some(remove) = confirm.on_gesture(&g) {
+                if let Some(remove) = confirm.reference_gesture(&g, cx, self.store.settings().pagination_swipe) {
                     let from_menu = confirm.target;
                     if from_menu {
                         self.menu(cx);

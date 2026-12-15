@@ -20,6 +20,7 @@ pub(super) struct NameSheet {
     pub(super) cancel: Button,
     pub(super) error: String,
     pub(super) error_rect: Rect,
+    error_details: Option<Details>,
     title: String,
     title_rect: Rect,
     path_rect: Rect,
@@ -72,7 +73,7 @@ impl NameSheet {
         let mut keyboard = Keyboard::reference_action(layouts, None);
         keyboard.visible = true;
         keyboard.place(screen, &t);
-        let top = (keyboard.rect().y - t.px(190.)).max(screen.y);
+        let top = (keyboard.rect().y - t.px(202.)).max(screen.y);
         let sheet = Sheet::contextual(Rect::new(screen.x, top, screen.w, screen.bottom() - top), screen, true).unwrap();
         let title_rect = Rect::new(screen.x + t.px(16.), top + t.px(13.), screen.w - 2 * t.px(16.), t.px(24.));
         let mut field = TextField::new("Folder name");
@@ -80,7 +81,7 @@ impl NameSheet {
         field.focused = true;
         field.place(Rect::new(title_rect.x, title_rect.bottom() + t.px(16.), title_rect.w, t.px(44.)));
         let path_rect = Rect::new(title_rect.x, field.rect().bottom() + t.px(7.), title_rect.w, t.px(16.));
-        let error_rect = Rect { y: path_rect.bottom(), h: t.px(16.), ..path_rect };
+        let error_rect = Rect { y: path_rect.bottom(), h: t.px(28.), ..path_rect };
         let y = error_rect.bottom() + t.px(4.);
         let width = t.px(84.);
         let mut submit = Button::control(label, ButtonKind::Primary);
@@ -100,6 +101,7 @@ impl NameSheet {
             cancel,
             error: String::new(),
             error_rect,
+            error_details: None,
             title: title.into(),
             title_rect,
             path_rect,
@@ -116,7 +118,7 @@ impl NameSheet {
     }
     fn layout_visibility(&mut self, t: &Theme) {
         let top =
-            if self.keyboard.visible { self.keyboard.rect().y - t.px(190.) } else { self.screen.bottom() - t.px(190.) }
+            if self.keyboard.visible { self.keyboard.rect().y - t.px(202.) } else { self.screen.bottom() - t.px(202.) }
                 .max(self.screen.y);
         let delta = top - self.sheet.rect().y;
         if delta == 0 {
@@ -157,12 +159,45 @@ impl NameSheet {
             NameOperation::Rename(p) => p.parent().unwrap_or(p),
         };
         cx.line(&path.display().to_string(), cx.theme.small.gray(INK2), self.path_rect, HAlign::Left);
-        cx.line(&self.error, cx.theme.caption, self.error_rect, HAlign::Left);
+        let long = cx.text.width(&self.error, cx.theme.caption) > self.error_rect.w as f32;
+        cx.line(
+            if long { "Couldn’t finish. Tap for details." } else { &self.error },
+            cx.theme.caption,
+            self.error_rect,
+            HAlign::Left,
+        );
         self.submit.draw(cx);
         self.cancel.draw(cx);
         self.keyboard.draw(cx);
+        if let Some(d) = &mut self.error_details {
+            d.draw(cx);
+        }
+    }
+    pub(super) fn error_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        if let Some(d) = &mut self.error_details {
+            d.on_key(key, cx);
+        }
+    }
+    pub(super) fn error_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
+        if let Some(d) = &mut self.error_details {
+            if d.on_gesture(g, cx) {
+                self.error_details = None;
+            }
+            cx.redraw();
+            return true;
+        }
+        let hit = Rect::new(self.path_rect.x, self.path_rect.y, self.path_rect.w, cx.theme.px(44.));
+        if !self.error.is_empty() && matches!(g, Gesture::Tap(p) if hit.contains(*p)) {
+            self.error_details = Some(Details::from_text(cx.theme, self.screen, "Folder change", self.error.clone()));
+            cx.redraw();
+            return true;
+        }
+        false
     }
     pub(super) fn edit(&mut self, input: &TextInput) -> Option<NameEvent> {
+        if self.error_details.is_some() {
+            return None;
+        }
         if self.working || self.pending_save {
             return None;
         }

@@ -520,6 +520,7 @@ impl Screen for Books {
         }
         match &mut self.overlay {
             Some(Overlay::Details(details)) => details.on_key(key, cx),
+            Some(Overlay::Name(sheet)) => sheet.error_key(key, cx),
             Some(Overlay::Synopsis(synopsis)) => {
                 if synopsis.on_key(key) {
                     refresh_sheet_page(synopsis.sheet.rect(), cx);
@@ -818,7 +819,7 @@ impl Screen for Books {
             for error in &status.errors {
                 if !self.errors.contains(error) && !shown.is_some_and(|shown| shown.contains(error)) {
                     log::warn!("{error}");
-                    cx.toast(error.clone(), None);
+                    cx.toast("Library scan needs attention. Open Library options → Scan diagnostics.", None);
                 }
             }
             if !status.scanning && self.wake_rescan.as_ref().is_some_and(|&(asked, _)| status.rescan >= asked) {

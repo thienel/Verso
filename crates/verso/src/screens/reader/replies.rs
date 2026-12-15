@@ -393,7 +393,10 @@ impl Reader {
                     cx.refresh(self.screen, RefreshMode::Ui);
                 }
                 self.offer_navigation_failed(cx);
-                self.report_error(message, cx);
+                if self.shown.is_some() && self.recovery.is_none() {
+                    self.show_save_recovery(recovery::Intent::Render);
+                }
+                cx.redraw();
             }
             _ => {}
         }
@@ -434,6 +437,7 @@ impl Reader {
                 self.bars.stepping = false;
                 // Drawn again (a polarity change, say): the engine works again.
                 if self.error.take().is_some() {
+                    self.clear_render_recovery();
                     cx.redraw();
                 }
             }
@@ -520,6 +524,7 @@ impl Reader {
         }
         self.save_pending = true;
         self.error = None;
+        self.clear_render_recovery();
         // Each part of a PDF page is a turn of its own; its chapter starts
         // on the first part.
         let chapter_start = page.part == 0 && self.toc.iter().any(|c| c.page == page.number);
@@ -580,6 +585,7 @@ impl Reader {
         self.layout.landed(false);
         self.bars.pages_stale = true;
         self.error = None;
+        self.clear_render_recovery();
         self.shown = Some(page);
         cx.refresh(self.screen, RefreshMode::Ui);
     }

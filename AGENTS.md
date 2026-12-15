@@ -1,3 +1,14 @@
+## I4.F-C — local implementation, owner review pending
+
+B acceptance is separately recorded at native `a6adb889` / specifications
+`0c059de`. [C implementation and final reconciliation](<../Verso Reader Redesign/specs/feedback-implementation-c.md>)
+records shared measured decisions, owner-local contextual feedback and approved
+Setup docked Recovery. The 292-record index is unchanged: A24 (including three
+accepted supersessions), B125, C18, already compliant15, intentional75, gated13,
+future15 and verification limitations7; zero confirmed unresolved I4.F defects.
+Exactly166 IDs and every prior gate remain. C/I4.F are not owner-accepted;
+no I4.10.B, push, PR, deployment, packaging or release. Stop for owner review.
+
 ## I4.F-B local owner acceptance — 15 December 2026
 
 The owner accepts and freezes I4.F-B at native `06020bb0` / specifications

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
-use crate::screens::books::ConfirmDelete;
+use crate::screens::dictionaries::confirm::Confirmation as ConfirmDelete;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
@@ -479,8 +479,8 @@ impl Screen for FolderPicker {
             );
         }
         self.add.draw(cx);
-        if let Some(confirm) = &self.confirmation {
-            confirm.draw(cx);
+        if let Some(confirm) = &mut self.confirmation {
+            confirm.draw_reference(cx);
         }
     }
 
@@ -490,6 +490,14 @@ impl Screen for FolderPicker {
         serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if let Some(v) = &mut self.confirmation {
+            if v.input(input, cx) {
+                self.confirmation = None;
+                cx.redraw();
+            }
+            return true;
+        }
+
         if self.reference.is_none() || !self.collection.expanded {
             return false;
         }
@@ -509,7 +517,21 @@ impl Screen for FolderPicker {
         cx.redraw();
         true
     }
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.confirmation.as_ref().and_then(|v| v.deadline())
+    }
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(v) = &mut self.confirmation {
+            v.tick(cx);
+        }
+        Action::None
+    }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if let Some(v) = &mut self.confirmation {
+            v.key(key, cx);
+            return Action::None;
+        }
+
         if let Some(page) = self.pager.on_key(key) {
             self.list.page = page;
             cx.redraw();
@@ -520,7 +542,7 @@ impl Screen for FolderPicker {
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if let Some(confirm) = &mut self.confirmation {
-            if let Some(accepted) = confirm.on_gesture(&g) {
+            if let Some(accepted) = confirm.reference_gesture(&g, cx, crate::store::PaginationSwipe::Both) {
                 let confirm = self.confirmation.take().unwrap();
                 if accepted {
                     if let Err(e) = confirm.target.1.validate() {
@@ -601,14 +623,12 @@ impl Screen for FolderPicker {
             if let Some(message) = self.target.confirmation(&self.current) {
                 match crate::library::files::Identity::read(&self.current) {
                     Ok(identity) => {
-                        self.confirmation = Some(ConfirmDelete::with_action(
+                        self.confirmation = Some(ConfirmDelete::new(
                             cx.theme,
                             cx.screen,
                             (self.current.clone(), identity),
                             "Replace watched folder",
                             message,
-                            "Replace",
-                            crate::gfx::Icon::Folder,
                         ))
                     }
                     Err(e) => cx.contextual_toast(format!("Cannot replace: {e:#}"), None),
