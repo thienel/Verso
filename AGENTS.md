@@ -1,3 +1,13 @@
+## I4.F-A-R01 — minor refinement, owner review pending
+
+Suppress same-owner Settings status drawing only while Recovery is active, retaining
+its allocation/draft/keyboard. Restore status after Keep here. Connectivity copy
+preserves cause-specific correction and exact failure ownership; Connections uses
+the existing corrective Settings route.18.5 prefers visible bar, sufficient existing
+margin, then approved22px corner fallback; no viewport/reflow change.
+See the current [R01 receipt](<../Verso Reader Redesign/specs/feedback-implementation-a.md>).
+No B/C/I4.10.B, push or release. All prior gates remain; R01 is not owner-accepted.
+
 ## I4.F-A — recovery and priority implementation, owner review pending
 
 Owner authorizes RC-03/04/08 after the completed Phase1 audit. Existing Reader,

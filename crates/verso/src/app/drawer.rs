@@ -1676,15 +1676,12 @@ impl App {
             return;
         }
         if let Some(failure) = failures.iter().find(|f| !f.acknowledged) {
-            let body = format!(
-                "{}. Review Connections for the current service state, then retry when available.",
-                failure.message
-            );
+            let (title, body) = failure.recovery_copy();
             if let Some(mut view) = crate::ui::widgets::recovery::Recovery::new(
                 self.canvas.bounds(),
                 &self.theme,
                 &mut self.text,
-                "Connection failed",
+                &title,
                 &body,
                 0,
                 "Later",

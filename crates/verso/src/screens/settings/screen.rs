@@ -447,6 +447,9 @@ impl<P: Page> Screen for SettingsPage<P> {
             if row.service_icon.is_some() && !matches!(row.kind, Kind::Link { .. }) {
                 draw_service_label(row, placed, cx, false);
             }
+            if row.id == "save_failure" && self.page.owns_save_recovery() {
+                continue;
+            }
             match row.kind {
                 Kind::Switch { .. } if row.service_icon.is_some() => {}
                 Kind::Choice { .. } => cx.section_label(&row.label, placed.label),
