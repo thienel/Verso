@@ -1,7 +1,7 @@
 //! The responder process: the socket, timers and lifecycle around
 //! [`Responder`].
 //!
-//! Event-driven: it sleeps in `poll` on the socket and on a pidfd for the
+//! Event-driven: it sleeps in `ppoll` on the socket and on a pidfd for the
 //! process it serves (falling back to `/proc` polling on Linux < 5.3), waking
 //! for packets, for probe and announce timers, and every 10 s to check the
 //! address. When the watched process exits, or on SIGTERM, it withdraws its
@@ -108,6 +108,7 @@ fn serve(
     interface: Option<&str>,
     responder: &mut Responder,
 ) -> &'static str {
+    let unblocked = block_signals();
     let mut next_check = Instant::now();
     let mut written: Option<String> = None;
     let mut probing = responder.label().to_owned();
@@ -153,13 +154,13 @@ fn serve(
             deadline = deadline.min(Instant::now() + interval);
         }
         let wait = deadline.saturating_duration_since(Instant::now());
-        let timeout = wait.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
+        let timeout = libc::timespec { tv_sec: wait.as_secs() as _, tv_nsec: wait.subsec_nanos() as _ };
         let mut fds = vec![libc::pollfd { fd: socket.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
         if let Some(fd) = watch.and_then(Watcher::pidfd) {
             fds.push(libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
         }
         // SAFETY: `fds` is a valid array of pollfd for the length given.
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+        let ready = unsafe { libc::ppoll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, &timeout, &unblocked) };
         if ready < 0 {
             let e = io::Error::last_os_error();
             if e.kind() == io::ErrorKind::Interrupted {
@@ -335,6 +336,24 @@ extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
+/// Keep stop signals pending until ppoll atomically unmasks them.
+fn block_signals() -> libc::sigset_t {
+    // SAFETY: signal-set operations on valid local storage in this process.
+    unsafe {
+        let mut blocked = std::mem::zeroed();
+        libc::sigemptyset(&mut blocked);
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaddset(&mut blocked, signal);
+        }
+        let mut unblocked = std::mem::zeroed();
+        libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut unblocked);
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigdelset(&mut unblocked, signal);
+        }
+        unblocked
+    }
+}
+
 fn install_signal_handlers() {
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         // SAFETY: the handler only stores to an atomic, which is
@@ -455,6 +474,35 @@ fn firewall(interface: &str, open: bool) {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
+
+    /// Re-exec isolates process-wide signal dispositions from other tests.
+    #[test]
+    fn stop_pending_before_poll_is_delivered_without_waiting() {
+        const CHILD: &str = "VERSO_MDNS_SIGNAL_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "run::tests::stop_pending_before_poll_is_delivered_without_waiting"])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        install_signal_handlers();
+        let unblocked = block_signals();
+        // Reproduce the lost-signal window deterministically: signal arrives
+        // after STOP check and before ppoll, with no packet or watcher wakeup.
+        assert!(!STOP.load(Ordering::Relaxed));
+        let start = Instant::now();
+        // SAFETY: this disposable process owns its signal handlers and mask.
+        unsafe {
+            libc::raise(libc::SIGTERM);
+            let timeout = libc::timespec { tv_sec: 10, tv_nsec: 0 };
+            assert_eq!(libc::ppoll(std::ptr::null_mut(), 0, &timeout, &unblocked), -1);
+        }
+        assert!(STOP.load(Ordering::Relaxed));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn parse_proc_stat_handles_spaces_and_parens() {

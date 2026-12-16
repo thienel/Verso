@@ -55,7 +55,8 @@ mod kobo_sleep;
 #[cfg(any(feature = "kobo", test))]
 #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
 mod kobo_wifi;
-#[cfg(any(feature = "kindle", feature = "kobo"))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 pub mod mdns;
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod motion;
