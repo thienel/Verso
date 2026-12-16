@@ -1,3 +1,15 @@
+## I4.10.B4 local owner acceptance — 16 December 2026
+
+The owner accepts B4 at native `a398cc71` / specifications `a84288e`.
+This separate record supersedes historical pending wording only. Existing source,
+fixture, privacy, provider, filesystem and physical-evidence limits remain.
+Full report-content parity, outside-fork discovery and deferred B3 credential/SSH
+restoration remain obligations. This acceptance does not broaden disclosure or
+confer device or release acceptance. Preserve all accepted B1–B4/U3.1.A behavior,
+166 canonical IDs, 292 immutable feedback records, NETWORK_UPDATES=false and fork
+isolation. Whole-B acceptance is recorded separately before C implementation.
+No push, PR, deployment, packaging or release.
+
 ## I4.10.B4 — Reports & final Transfer integration, owner review pending
 
 B3 is owner-accepted at `932197cf` / `276469b`, separately recorded before B4
