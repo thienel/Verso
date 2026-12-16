@@ -210,11 +210,11 @@ impl Books {
         if let Some(snapshot) = &self.pending
             && !snapshot.cached
             && let Some(Overlay::Details(details)) = &mut self.overlay
-            && let Some(selected) = &details.book
+            && let Some(selected) = &mut details.book
         {
             let current = snapshot.index.books.iter().find(|b| b.id == selected.book.id);
             if let Some(book) = current.filter(|b| b.available && !b.metadata_pending && b.path == selected.book.path) {
-                if book != &selected.book {
+                if book.metadata != selected.book.metadata || book.error != selected.book.error {
                     // The exact same selection is rebuilt with new metadata;
                     // old pagination/press tickets cannot act on replaced rows.
                     let state = self.store.book_checked(&book.id);
@@ -223,6 +223,11 @@ impl Books {
                     } else {
                         self.overlay = None;
                     }
+                    cx.redraw();
+                } else if book != &selected.book {
+                    // Cover/fingerprint work does not change the Details rows.
+                    // Keep the displayed page and its pagination owner intact.
+                    selected.book = book.clone();
                     cx.redraw();
                 }
             } else if current.is_some() || !snapshot.partial {
