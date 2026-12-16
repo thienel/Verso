@@ -1,3 +1,25 @@
+## I5.1.B — Application integration, owner review pending
+
+I5.1.A acceptance was separately recorded before B at native `197d45ba` /
+specifications `d019a6a`. Final Rust source `3ac49f24` corrects paused Library
+request admission, current Book Details identity/metadata and cache-only page
+retention, cancelled Move persistence recovery, removed Reader save/Retry and
+preserving external Finished reads. Existing owners/defaults/schema stay intact.
+[Coverage matrix, concurrency assessment, native journeys/captures, review and
+verification](<../Verso Reader Redesign/specs/application-integration-b/README.md>) distinguish 60 actual release-binary scenarios from
+controlled owner fixtures. Final workspace: 2,072 pass / zero fail / seven ignored;
+334 application / six focused tests overlap it. fmt, strict workspace Clippy,
+desktop/Kindle release and read-only ELF guard pass; nine ARM warnings remain.
+Specifications handoff: `886aa486d3a4521d2992ba6147dfa468a262a512`.
+Five native captures include four controlled owner fixtures and one actual App
+journey. Source review identifies an explicit I5.2 Finished/journal replay gap;
+not every Statistics failure/restart case is closed. D4/D7/D8 and all inherited
+compatibility/security/provider/device gates remain; D7 is mandatory before PPW5.
+Exactly 166 IDs, 292 immutable records, NETWORK_UPDATES=false, fork/KOReader and
+Sync identity/consent/default Off remain. Owner changes and historical receipts
+are preserved. **I5.1.B is not accepted.** No I5.1.C/I5.2 start, upstream
+merge/rebase, push, PR, deployment, packaging or release. Stop for owner review.
+
 ## I5.1.A local owner acceptance — 16 December 2026
 
 The owner accepts and freezes I5.1.A at native
