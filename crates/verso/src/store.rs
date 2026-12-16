@@ -679,15 +679,21 @@ impl Store {
         let mut error = None;
         let now = crate::update::unix_now();
         let lock = self.lock_books();
-        // Includes checked/edit reads that can quarantine corrupt records,
-        // plus every committed member of the existing atomic batch.
+        // Checked reads preserve unreadable authority rather than turning it
+        // into a default record. Committed batch members also change provenance.
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let saved = (!finished).then(|| self.saved_book_ids());
         for id in ids {
             if saved.as_ref().is_some_and(|saved| !saved.contains(id)) {
                 continue;
             }
-            let mut state = match self.book_to_edit(id) {
+            if !verso_update::identity::writable(&self.book_path(id)) {
+                error = Some(anyhow::anyhow!("unsafe record path"));
+                break;
+            }
+            #[cfg(test)]
+            BOOK_EDIT_READS.with(|n| n.set(n.get() + 1));
+            let mut state = match self.book_checked(id) {
                 Ok(state) => state,
                 Err(e) => {
                     error = Some(e);
@@ -1989,6 +1995,29 @@ mod tests {
         assert_eq!((written, err.is_none()), (2, true));
         assert_eq!((store.book("m1").position.0.as_str(), store.book("m2").position.0.as_str()), ("/m1", "/m2"));
         assert!(tmp_files().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn library_finished_batch_preserves_unreadable_authority_and_reports_partial_commit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let original = BookState { position: crate::document::Position("kept-anchor".into()), ..Default::default() };
+        store.save_book("valid", &original)?;
+        let damaged = store.book_path("damaged");
+        let bytes = b"{broken authoritative position";
+        std::fs::write(&damaged, bytes)?;
+        let (changed, error) = store.set_finished(&["valid".into(), "damaged".into(), "later".into()], true, &|_| None);
+        assert!(error.is_some());
+        assert_eq!(changed.len(), 1, "only acknowledged members enter the result");
+        assert!(store.book("valid").finished);
+        assert_eq!(store.book("valid").position, original.position);
+        assert_eq!(std::fs::read(&damaged)?, bytes);
+        assert!(!damaged.with_extension("json.bad").exists());
+        assert!(!store.book_path("later").exists());
+        let (changed, error) = store.set_finished(&["damaged".into()], false, &|_| None);
+        assert!(changed.is_empty() && error.is_some());
+        assert_eq!(std::fs::read(&damaged)?, bytes);
         Ok(())
     }
 

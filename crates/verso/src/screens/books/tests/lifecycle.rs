@@ -235,6 +235,66 @@ fn returning_over_a_book_closes_it_only_when_its_file_was_removed() -> anyhow::R
 }
 
 #[test]
+fn removed_reader_retains_failed_save_owner_and_retries_the_original_return() -> anyhow::Result<()> {
+    for in_library in [false, true] {
+        let (store, root) =
+            collection_fixture(if in_library { "removed-recovery-library" } else { "removed-recovery-home" })?;
+        let file = root.join("open.epub");
+        std::fs::write(&file, b"source owned by the recording worker")?;
+        let mut book = store.library().books[0].clone();
+        book.path = file.clone();
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1236, 1648);
+        let mut books =
+            Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+        books.home_active = !in_library;
+        books.open_book(book.clone(), &t);
+        let reader = books.reader.as_mut().unwrap();
+        reader.restore_text(Some(&crate::screens::text_sheet::ReaderResume::default()), &t);
+        let v = crate::ui::layout::ReferenceViewport::new(screen);
+        with_cx(&t, screen, |cx| {
+            // Real Text toggle creates a pending Reader-owned settings write.
+            let point = v.rect(80., 280., 1., 1.).center();
+            reader.on_gesture(Gesture::Down(point), cx);
+            reader.on_gesture(Gesture::Tap(point), cx);
+        });
+        let block = store.root().join("settings.json.tmp");
+        std::fs::create_dir(&block)?;
+        std::fs::remove_file(file)?;
+        with_cx(&t, screen, |cx| {
+            books.on_return(cx);
+            assert_eq!(books.reader.as_ref().unwrap().book_id(), book.id);
+            assert!(books.owns_save_recovery(), "failed removal close retains its exact retry owner");
+            assert!(cx.toast.is_none(), "no false removed/closed success notice");
+        });
+        let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
+        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        if let Ok(dir) = std::env::var("VERSO_I51B_EVIDENCE") {
+            crate::gfx::save_gray_png(
+                &std::path::Path::new(&dir).join(if in_library {
+                    "removed-reader-library-recovery.png"
+                } else {
+                    "removed-reader-home-recovery.png"
+                }),
+                screen.w as u32,
+                screen.h as u32,
+                canvas.gray_data(),
+            )?;
+        }
+        std::fs::remove_dir(block)?;
+        with_cx(&t, screen, |cx| {
+            tap(&mut books, v.rect(270., 454., 1., 1.).center(), cx);
+            assert!(books.reader.is_none(), "Retry completes through Books, after the durable gate");
+            assert_eq!(books.is_in_library(), in_library, "removal retains the original Back destination");
+        });
+        assert!(!store.settings().typography.hyphenate);
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn home_reader_uses_authoritative_position_and_returns_to_home() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("home-return")?;
     let mut index = store.library();

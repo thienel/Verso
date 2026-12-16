@@ -140,7 +140,7 @@ impl Reader {
         }
         self.close_for_destination(leave, cx)
     }
-    pub(super) fn close_for_destination(&mut self, leave: Leave, cx: &mut EventCx) -> Action {
+    pub(crate) fn close_for_destination(&mut self, leave: Leave, cx: &mut EventCx) -> Action {
         match self.close() {
             Ok(()) => {
                 self.cancel_finished();
