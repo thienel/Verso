@@ -26,7 +26,11 @@ impl Updates {
     /// the previous files are kept and the launcher can switch them back.
     /// One small file read.
     pub fn previous(&self) -> Option<(Version, Version)> {
-        if !can_install() {
+        self.previous_for_protocol(launcher::protocol())
+    }
+
+    fn previous_for_protocol(&self, protocol: u32) -> Option<(Version, Version)> {
+        if protocol < 1 {
             return None;
         }
         let previous = launcher::previous(&self.paths.root)?;
@@ -220,4 +224,29 @@ fn read_seen(path: &Path) -> std::io::Result<Option<Version>> {
     };
     let text = String::from_utf8_lossy(&bytes);
     Ok(text.trim().parse().map_err(|_| log::warn!("ignoring {}: {:?}", path.display(), text.trim())).ok())
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    #[test]
+    fn local_recovery_does_not_require_network_distribution() {
+        let root = tempfile::tempdir().unwrap();
+        let updates = Updates::new(
+            Paths { root: root.path().to_owned() },
+            Source::configured(),
+            Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(true), false)),
+        );
+        // Paths is derived by the same incumbent owner as shipping.
+        let plan = updates.paths.root.join(launcher::PREVIOUS_PLAN);
+        std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+        std::fs::write(&plan, "verso-plan\t1\nidentity\tverso-redesign\nversion\t0.4.0\nfrom\t0.3.0\n").unwrap();
+        const {
+            assert!(!verso_update::identity::NETWORK_UPDATES);
+        }
+        assert!(updates.previous_for_protocol(0).is_none());
+        assert_eq!(updates.previous_for_protocol(4), Some(("0.4.0".parse().unwrap(), "0.3.0".parse().unwrap())));
+        std::fs::remove_file(plan).unwrap();
+        assert!(updates.previous_for_protocol(4).is_none());
+    }
 }

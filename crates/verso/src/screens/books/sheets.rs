@@ -635,7 +635,8 @@ pub(in crate::screens) fn fit_samples(
     let line = |style: crate::gfx::TextStyle| style.line_height().ceil() as i32;
     let name = NameSheet::new(t, screen, NameOperation::Rename("/books/A folder with a long name".into()), &[]);
     let error = text_h(text, "A folder with this name already exists.", t.caption, name.error_rect.w);
-    let crash = CrashSheet::new(t, screen, crate::report::CrashNotice { filename: "crash-20261122-123000.txt".into() });
+    let mut crash =
+        CrashSheet::new(t, screen, crate::report::CrashNotice { filename: "crash-20261122-123000.txt".into() });
     let details = Details::from_text(t, screen, "Book details", "A long line of details. ".repeat(200));
     let message = selection::selection_delete_message(&files::Contents { books: 12, folders: 2, other_files: 3 }, true);
     let confirm = ConfirmDelete::new(t, screen, (), "Delete 15 items?", message);
@@ -644,8 +645,7 @@ pub(in crate::screens) fn fit_samples(
             .reference(16., 16., 44.)
             .body(name.error_rect, error)
             .keyboard(name.keyboard.rect()),
-        Parts::new("CrashSheet", crash.sheet.rect(), [crash.ok.rect()])
-            .body(crash.body, text_h(text, &crash.message(), t.small, crash.body.w)),
+        crash.view.fit_parts(t, text, "CrashSheet"),
         Parts::new("Details", details.sheet.rect(), [details.pager.rect()]).body(details.text, line(t.body)),
         Parts::new("ConfirmDelete", confirm.sheet.rect(), [confirm.cancel.rect(), confirm.delete.rect()])
             .body(confirm.text, text_h(text, &confirm.message, t.body, confirm.text.w)),

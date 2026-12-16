@@ -1401,6 +1401,12 @@ Use **Settings → System & support → Create problem report**, the existing Dr
 Report action, or **KUAL → Verso → Create problem report** if Verso cannot start.
 Redesign writes `report-<date>-<time>.txt` under `/mnt/us/verso-redesign/reports/`;
 unexpected exits also create `crash-*.txt`. Original Verso uses `/mnt/us/verso/reports/`.
+Home shows **Crash report** in the clock area when an unseen local crash report
+exists. Open it and choose **Close report** to acknowledge it; a failed
+acknowledgement keeps the notice available for retry. **Later** leaves the notice
+unread. Acknowledging never removes
+the report. Creating a problem report is a separate action.
+
 Copy a standard report over USB and attach it through your existing support workflow.
 For a diagnostic copy over Wi-Fi, open **Wi-Fi transfer → Files → Reports**.
 Each download projects recognized events from the selected problem/crash report;

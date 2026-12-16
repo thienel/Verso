@@ -48,7 +48,10 @@ impl Books {
         if let Some(action) = self.home_controls(g, cx) {
             return action;
         }
-        if self.allows_top_drawer() && self.battery_press.on_gesture(g, self.battery_rect) == Some(PressEvent::Tap) {
+        if !(self.is_home() && self.crash_notice.is_some())
+            && self.allows_top_drawer()
+            && self.battery_press.on_gesture(g, self.battery_rect) == Some(PressEvent::Tap)
+        {
             self.flush_navigation();
             return Action::OpenTopDrawer;
         }
@@ -76,7 +79,10 @@ impl Books {
         if self.is_home()
             && self.selection.is_none()
             && (self.crash_notice.is_some() || self.notice.is_some())
-            && let Some(PressEvent::Tap) = self.home_view.notice_press.on_gesture(g, self.home_view.notice_rect)
+            && let Some(PressEvent::Tap) = self
+                .home_view
+                .notice_press
+                .on_gesture(g, if self.crash_notice.is_some() { self.battery_rect } else { self.home_view.notice_rect })
         {
             if let Some(crash) = self.crash_notice.clone() {
                 self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash)));
@@ -320,19 +326,24 @@ impl Books {
             return Action::None;
         }
         if let Some(Overlay::Crash(sheet)) = &mut self.overlay {
-            let before = (sheet.sheet.is_pressed(), sheet.ok.is_pressed());
-            let closed = sheet.on_gesture(&g);
-            if closed {
-                if let Some(Overlay::Crash(done)) = self.overlay.take()
-                    && let Err(e) = crate::report::dismiss_crash(&self.store.root(), &done.notice.filename)
-                {
-                    log::warn!("dismissing crash notice: {e:#}");
+            if let Some(acknowledge) = sheet.view.reference_gesture(&g, cx, self.store.settings().pagination_swipe) {
+                if !acknowledge {
+                    self.overlay = None;
+                    cx.redraw();
+                    return Action::None;
                 }
-                self.crash_notice = None;
-                cx.redraw();
-            } else if (sheet.sheet.is_pressed(), sheet.ok.is_pressed()) != before {
-                cx.redraw();
+                match crate::report::dismiss_crash(&self.store.root(), &sheet.notice.filename) {
+                    Ok(()) => {
+                        self.overlay = None;
+                        self.crash_notice = None;
+                    }
+                    Err(e) => {
+                        log::warn!("dismissing crash notice: {e:#}");
+                        cx.toast("Couldn't acknowledge crash report. Close report to retry.", None);
+                    }
+                }
             }
+            cx.redraw();
         } else if let Some(Overlay::Offer(offer)) = &mut self.overlay {
             let before = offer.visual_state();
             if let Some(event) = offer.on_gesture(&g, cx, self.store.settings().pagination_swipe) {
