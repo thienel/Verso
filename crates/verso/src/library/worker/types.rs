@@ -298,6 +298,9 @@ pub(super) enum SleepCoverRequest {
 
 #[derive(Default)]
 pub(super) struct Shared {
+    /// Observes actual Condvar parking under the same mutex in interleaving tests.
+    #[cfg(test)]
+    pub(super) waits: u64,
     #[cfg(test)]
     pub(super) finished_started_override: Option<Instant>,
     pub(super) finished_seq: u64,
@@ -422,6 +425,13 @@ impl Channel {
         self.shared.state.lock().unwrap()
     }
     pub(super) fn wait<'a>(&self, state: MutexGuard<'a, Shared>) -> MutexGuard<'a, Shared> {
+        #[cfg(test)]
+        let state = {
+            let mut state = state;
+            state.waits += 1;
+            self.shared.applied.notify_all();
+            state
+        };
         let started = Instant::now();
         let state = self.shared.wake.wait(state).unwrap();
         self.waited.set(self.waited.get() + started.elapsed());
@@ -444,6 +454,7 @@ impl Channel {
             && state.delete_requests.is_empty()
             && state.finished_request.is_none()
             && state.sleep_cover_request.is_none()
+            && !state.home_requested
             && state.roots.is_none()
             && state.text_files.is_none()
         {
@@ -454,6 +465,7 @@ impl Channel {
             || !state.delete_requests.is_empty()
             || state.finished_request.is_some()
             || state.sleep_cover_request.is_some()
+            || state.home_requested
             || state.roots.is_some()
             || state.text_files.is_some()
         {
@@ -467,6 +479,7 @@ impl Channel {
             || !state.delete_requests.is_empty()
             || state.finished_request.is_some()
             || state.sleep_cover_request.is_some()
+            || state.home_requested
             || state.roots.is_some()
             || state.text_files.is_some()
     }
@@ -482,6 +495,8 @@ impl Channel {
             && state.delete_requests.is_empty()
             && state.finished_request.is_none()
             && state.sleep_cover_request.is_none()
+            && !state.home_requested
+            && (state.paused || state.warm_request.is_none())
             && state.stretch_covers.is_none()
         {
             state = self.wait(state);
@@ -496,6 +511,8 @@ impl Channel {
             || !state.delete_requests.is_empty()
             || state.finished_request.is_some()
             || state.sleep_cover_request.is_some()
+            || state.home_requested
+            || (!state.paused && state.warm_request.is_some())
             || state.stretch_covers.is_some()
     }
     /// Cover and identity work stop for a new scan request or queued edits.
