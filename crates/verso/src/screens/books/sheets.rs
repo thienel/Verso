@@ -645,7 +645,7 @@ pub(in crate::screens) fn fit_samples(
             .reference(16., 16., 44.)
             .body(name.error_rect, error)
             .keyboard(name.keyboard.rect()),
-        crash.view.fit_parts(t, text, "CrashSheet"),
+        crash.view.fit_parts(&crate::screens::settings::shell::theme(t, screen), text, "CrashSheet"),
         Parts::new("Details", details.sheet.rect(), [details.pager.rect()]).body(details.text, line(t.body)),
         Parts::new("ConfirmDelete", confirm.sheet.rect(), [confirm.cancel.rect(), confirm.delete.rect()])
             .body(confirm.text, text_h(text, &confirm.message, t.body, confirm.text.w)),

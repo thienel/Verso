@@ -666,7 +666,7 @@ pub(super) struct CrashSheet {
 impl CrashSheet {
     pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice) -> Self {
         let message = format!(
-            "A local crash report is available:\n{}\n\nCopy the original over USB. Files → Reports in Wi-Fi transfer provides a diagnostic copy with some details omitted. To create a separate problem report, use Settings → Help. Review reports before sharing; nothing is uploaded automatically.",
+            "A local crash report is available:\n{}\n\nCopy the original over USB. Files → Reports in Wi-Fi transfer provides a diagnostic copy with some details omitted. Create a separate problem report in Settings → System & support. Review reports before sharing; nothing is uploaded automatically.",
             notice.display_path(),
         );
         let mut view = crate::screens::dictionaries::confirm::Confirmation::new(

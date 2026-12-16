@@ -237,7 +237,7 @@ mod lifecycle_tests {
             Source::configured(),
             Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(true), false)),
         );
-        // Paths is derived by the same incumbent owner as shipping.
+        // Use the incumbent launcher path under this disposable root.
         let plan = updates.paths.root.join(launcher::PREVIOUS_PLAN);
         std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
         std::fs::write(&plan, "verso-plan\t1\nidentity\tverso-redesign\nversion\t0.4.0\nfrom\t0.3.0\n").unwrap();

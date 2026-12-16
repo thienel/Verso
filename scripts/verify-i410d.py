@@ -46,9 +46,9 @@ def tap(rect):
     x, y, w, h = rect
     return ['--tap', f'{x+w//2},{y+h//2}']
 
-def run(name, data, steps=(), screen=None, keep=False):
+def run(name, data, steps=(), screen=None, keep=False, env=None):
     png = OUT / (name + '.png')
-    sim.run(png, [*steps, '--settle'], data, LIB, size=((1080, 1440), 300), screen=screen, log=OUT / (name + '.log'))
+    sim.run(png, [*steps, '--settle'], data, LIB, size=((1080, 1440), 300), screen=screen, env=env, log=OUT / (name + '.log'))
     result = json.loads(png.with_suffix('.state.json').read_text())
     receipt['cases'].append({'name': name, 'state': result})
     if not keep:
@@ -82,6 +82,19 @@ for wide in (False, True):
     assert restart['crash_notice'] is None
     assert report.read_text().endswith('Synthetic retained crash evidence\n')
     run('settings-wake-' + tag, data, ['--sleep', '--wake'], 'settings/updates')
+
+# Shipping source stays disabled while local previous-plan eligibility is independent.
+data = sim.state(WORK / 'local-rollback', LIB)
+plan = data / 'device/verso-redesign/update/previous/plan.txt'
+plan.parent.mkdir(parents=True)
+plan.write_text('verso-plan\t1\nidentity\tverso-redesign\nversion\t0.4.0\nfrom\t0.3.0\n')
+for protocol, expected in [('0', None), ('4', '0.3.0')]:
+    result = run('rollback-protocol-' + protocol, data, screen='settings/updates', env={'VERSO_LAUNCHER_PROTOCOL': protocol})
+    assert result['overlay']['rollback'] == expected
+    assert result['overlay']['service_available'] is False
+plan.unlink()
+result = run('rollback-no-candidate', data, screen='settings/updates', env={'VERSO_LAUNCHER_PROTOCOL': '4'})
+assert result['overlay']['rollback'] is None
 
 (OUT / 'runtime.json').write_text(json.dumps(receipt, indent=2) + '\n')
 print(f"{len(receipt['cases'])} lifecycle cases passed")
