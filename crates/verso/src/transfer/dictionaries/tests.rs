@@ -712,3 +712,116 @@ fn check_upload_matches_early_refusals() {
     assert_eq!(env.json("GET", &format!("/api/dictionaries/check?batch={id}&name=a.txt&size=512"), b"").0, 400);
     assert_eq!(env.json("GET", "/api/dictionaries/check?batch=missing&name=a.ifo&size=512", b"").0, 404);
 }
+
+#[test]
+fn install_sync_failure_preserves_prior_installs_and_restart_retry() {
+    for phase in [InstallSync::Staging, InstallSync::Published, InstallSync::Rollback] {
+        let mut env = Env::new();
+        let original = archive_of(Kind::Zip, "pack", &dict_files("Original", "ox", Syn::None));
+        assert_eq!(env.upload("original.zip", &original).0, 201);
+        let prior = fs::read(env.store.dictionary_dir().join("Original/ox.dict")).unwrap();
+        env.activity.events.lock().unwrap().clear();
+        env.changed.store(false, Ordering::SeqCst);
+        install_sync_faults().insert((env.store.root(), phase));
+        if phase == InstallSync::Rollback {
+            install_sync_faults().insert((env.store.root(), InstallSync::Published));
+        }
+        let bytes = archive_of(Kind::Zip, "pack", &dict_files("New", "new", Syn::None));
+        let (status, body) = env.upload("new.zip", &bytes);
+        assert_eq!(status, 500, "{body}");
+        assert!(env.activity.events.lock().unwrap().is_empty(), "no success Activity");
+        assert_eq!(fs::read(env.store.dictionary_dir().join("Original/ox.dict")).unwrap(), prior);
+        assert_eq!(env.installed(), ["Original"]);
+        if phase == InstallSync::Rollback {
+            assert!(body["error"].as_str().unwrap().contains("could not be confirmed"));
+            assert!(env.changed.load(Ordering::SeqCst));
+        }
+        env.assert_clean();
+        env.server.stop();
+        // A new owner over the same disk has no false completion or stale batch.
+        let reopened = Store::at(env.store.root());
+        assert_eq!(
+            discover_catalog(&reopened.dictionary_dir(), &reopened.dictionary_folders().folders, &[], &|| true)
+                .unwrap()
+                .dictionaries
+                .len(),
+            1
+        );
+        let dictionaries = Dictionaries::with_limits(
+            reopened.clone(),
+            Space::new(Arc::new(|_| Ok(PLENTY))),
+            env.activity.clone(),
+            env.changed.clone(),
+            Limits::default(),
+        );
+        let staging = tempfile::tempdir_in(reopened.root()).unwrap();
+        for (name, bytes) in dict_files("New", "new", Syn::None) {
+            fs::write(staging.path().join(name), bytes).unwrap();
+        }
+        let mut tracker = UnpackTracker::new(Limits::default(), &dictionaries.space, staging.path(), Stop::default());
+        assert_eq!(dictionaries.install_staged(staging.path(), &mut tracker, None).status, 201);
+        assert_eq!(
+            lookup(&reopened.dictionary_dir().join("New/new.ifo"), &reopened.dictionary_cache(), "apple"),
+            ["apple"]
+        );
+    }
+}
+
+#[test]
+fn tree_sync_honors_stop_between_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("first"), b"one").unwrap();
+    fs::write(dir.path().join("second"), b"two").unwrap();
+    let stop = Stop::default();
+    tree_stop_faults().insert(dir.path().to_path_buf(), stop.clone());
+    assert_eq!(sync_install_tree(dir.path(), &stop).unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert_eq!(fs::read(dir.path().join("first")).unwrap(), b"one");
+    assert_eq!(fs::read(dir.path().join("second")).unwrap(), b"two");
+}
+
+#[test]
+fn cancellation_during_staging_sync_never_publishes() {
+    let env = Env::new();
+    let dictionaries = Dictionaries::with_limits(
+        env.store.clone(),
+        Space::new(Arc::new(|_| Ok(PLENTY))),
+        env.activity.clone(),
+        env.changed.clone(),
+        Limits::default(),
+    );
+    let staged = tempfile::tempdir_in(env.store.root()).unwrap();
+    for (name, bytes) in dict_files("Cancelled", "new", Syn::None) {
+        fs::write(staged.path().join(name), bytes).unwrap();
+    }
+    let stop = Stop::default();
+    tree_stop_faults().insert(staged.path().to_path_buf(), stop.clone());
+    let mut tracker = UnpackTracker::new(Limits::default(), &dictionaries.space, staged.path(), stop);
+    assert_eq!(dictionaries.install_staged(staged.path(), &mut tracker, None).status, 503);
+    assert!(env.installed().is_empty());
+    assert!(env.activity.events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn concurrent_publication_failure_rolls_back_only_its_own_claims() {
+    let env = Env::new();
+    let bytes = archive_of(Kind::Zip, "pack", &dict_files("Shared", "ox", Syn::None));
+    publish_barriers().insert(env.store.root(), Arc::new(std::sync::Barrier::new(2)));
+    install_sync_faults().insert((env.store.root(), InstallSync::Published));
+    let (a, b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| env.upload("a.zip", &bytes));
+        let b = scope.spawn(|| env.upload("b.zip", &bytes));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    publish_barriers().remove(&env.store.root());
+    let (success, failure) = if a.0 == 201 { (a, b) } else { (b, a) };
+    assert_eq!(success.0, 201, "{success:?}");
+    assert_eq!(failure.0, 500, "{failure:?}");
+    let folder = success.1["installed"][0]["folder"].as_str().unwrap();
+    assert_eq!(env.installed(), [folder]);
+    assert_eq!(
+        lookup(&env.store.dictionary_dir().join(folder).join("ox.ifo"), &env.store.dictionary_cache(), "apple"),
+        ["apple"]
+    );
+    assert_eq!(env.activity.events.lock().unwrap().len(), 1);
+    env.assert_clean();
+}
