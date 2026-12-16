@@ -1,3 +1,7 @@
+## Whole I4 local owner acceptance — 16 December 2026
+
+The owner accepts the entire I4 implementation phase, including separately accepted I4.10.D (`051906a5` / `1b9b2da`). Historical pending wording is superseded only as to local acceptance. I5.1.A Reader integration is authorized, not accepted. Preserve 166 canonical IDs, 292 immutable feedback records, NETWORK_UPDATES=false, fork/KOReader isolation, credential/SSH restrictions, Sync identity/consent/default Off, report/history policy, B2 uncertainty and U3.1.A. Inherited failures and all physical gates remain open. I5.1.B/C and I5.2 are not authorized; D7 remains high priority before PPW5. No merge/rebase, push, PR, deployment, packaging or release. Stop for owner review after I5.1.A.
+
 ## I4.10.D local owner acceptance — 16 December 2026
 
 The owner accepts I4.10.D at native `051906a5` / specifications `1b9b2da`. This separate acceptance supersedes historical pending wording only. Inherited failures, deferred parity, hardware gates and physical verification remain open. Whole-I4 acceptance is recorded separately before I5 changes.
