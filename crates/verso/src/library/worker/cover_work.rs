@@ -262,6 +262,8 @@ impl Channel {
             && state.delete_requests.is_empty()
             && state.finished_request.is_none()
             && state.sleep_cover_request.is_none()
+            && !state.home_requested
+            && (state.paused || state.warm_request.is_none())
             && state.stretch_covers.is_none()
         {
             state = self.wait(state);
@@ -280,6 +282,8 @@ impl Channel {
             || !state.delete_requests.is_empty()
             || state.finished_request.is_some()
             || state.sleep_cover_request.is_some()
+            || state.home_requested
+            || (!state.paused && state.warm_request.is_some())
             || state.stretch_covers.is_some()
         {
             return Next::Interrupted;
@@ -296,6 +300,163 @@ impl Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_requests_interrupt_before_during_and_after_paused_waits() {
+        // The wait counter is incremented under the Condvar's mutex. Acquiring
+        // that mutex with a new count proves the worker released it to park;
+        // no timing sleep decides when to submit or supersede a request.
+        for wait in ["cover", "fingerprint", "scan"] {
+            for covers_only in [false, true] {
+                if wait == "scan" && covers_only {
+                    continue; // Scanning remains allowed during CoverPause.
+                }
+                for request in ["home", "finished", "warm", "edit", "stop"] {
+                    if request == "warm" && (wait == "scan" || !covers_only) {
+                        continue; // Reader pause deliberately defers warm work.
+                    }
+                    for arrival in ["before", "parked", "after wake"] {
+                        let shared = Arc::new(SyncState {
+                            state: Mutex::new(Shared {
+                                paused: !covers_only,
+                                covers_paused: usize::from(covers_only),
+                                ..Default::default()
+                            }),
+                            wake: Condvar::new(),
+                            applied: Condvar::new(),
+                        });
+                        let submit = |s: &mut Shared| match request {
+                            "home" => s.home_requested = true,
+                            "finished" => {
+                                s.finished_request = Some(FinishedRequest {
+                                    seq: 2,
+                                    current: crate::library::finished::sample_book("current"),
+                                    candidate: None,
+                                })
+                            }
+                            "warm" => {
+                                s.warm_request = Some(WarmRequest {
+                                    seq: 2,
+                                    navigation: Navigation::default(),
+                                    per_page: 1,
+                                    folder_preview: FolderPreview::Icon,
+                                    need_states: true,
+                                    known_ranks: None,
+                                    sort: Sort::Title,
+                                })
+                            }
+                            "edit" => s.changes.push((1, PathChange::Remove("/removed".into()), false)),
+                            "stop" => s.stop = true,
+                            _ => unreachable!(),
+                        };
+                        if arrival == "before" {
+                            submit(&mut shared.state.lock().unwrap());
+                        }
+                        let thread_shared = shared.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let join = std::thread::spawn(move || {
+                            let channel =
+                                Channel { shared: thread_shared, waker: Waker::new(|| {}), waited: Default::default() };
+                            let interrupted = match wait {
+                                "cover" => matches!(
+                                    channel.next_cover(&BTreeSet::from([0]), &HashMap::new(), &[]),
+                                    Next::Interrupted
+                                ),
+                                "fingerprint" => channel.fingerprint_yield(),
+                                "scan" => channel.yield_point(),
+                                _ => unreachable!(),
+                            };
+                            tx.send(interrupted).unwrap();
+                        });
+                        if arrival != "before" {
+                            let (mut s, timeout) = shared
+                                .applied
+                                .wait_timeout_while(shared.state.lock().unwrap(), Duration::from_secs(2), |s| {
+                                    s.waits == 0
+                                })
+                                .unwrap();
+                            assert!(!timeout.timed_out(), "{wait} never parked");
+                            if arrival == "after wake" {
+                                let count = s.waits;
+                                shared.wake.notify_all(); // Spurious notification, then re-park.
+                                let (again, timeout) = shared
+                                    .applied
+                                    .wait_timeout_while(s, Duration::from_secs(2), |s| s.waits == count)
+                                    .unwrap();
+                                assert!(!timeout.timed_out(), "{wait} never re-parked");
+                                s = again;
+                            }
+                            submit(&mut s);
+                            shared.wake.notify_all();
+                        }
+                        let result = rx.recv_timeout(Duration::from_secs(2));
+                        {
+                            let mut s = shared.state.lock().unwrap();
+                            assert_eq!(s.paused, !covers_only);
+                            assert_eq!(s.covers_paused, usize::from(covers_only));
+                            s.stop = true;
+                            shared.wake.notify_all();
+                        }
+                        join.join().unwrap();
+                        assert!(result.unwrap_or_else(|e| panic!("{wait}/{request}/{arrival}: {e}")));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reader_pause_keeps_superseded_warm_work_parked_until_resume() {
+        for cover in [false, true] {
+            let shared = Arc::new(SyncState {
+                state: Mutex::new(Shared { paused: true, ..Default::default() }),
+                wake: Condvar::new(),
+                applied: Condvar::new(),
+            });
+            let other = shared.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let join = std::thread::spawn(move || {
+                let channel = Channel { shared: other, waker: Waker::new(|| {}), waited: Default::default() };
+                let interrupted = if cover {
+                    matches!(channel.next_cover(&BTreeSet::from([0]), &HashMap::new(), &[]), Next::Interrupted)
+                } else {
+                    channel.fingerprint_yield()
+                };
+                tx.send(interrupted).unwrap();
+            });
+            let mut state = shared.state.lock().unwrap();
+            for seq in [1, 2] {
+                let count = state.waits;
+                state.warm_request = Some(WarmRequest {
+                    seq,
+                    navigation: Navigation::default(),
+                    per_page: 1,
+                    folder_preview: FolderPreview::Icon,
+                    need_states: true,
+                    known_ranks: None,
+                    sort: Sort::Title,
+                });
+                shared.wake.notify_all();
+                let (again, timeout) =
+                    shared.applied.wait_timeout_while(state, Duration::from_secs(2), |s| s.waits == count).unwrap();
+                assert!(!timeout.timed_out());
+                state = again;
+                assert!(matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+            }
+            assert_eq!(state.warm_request.as_ref().unwrap().seq, 2);
+            state.paused = false;
+            shared.wake.notify_all();
+            drop(state);
+            let result = rx.recv_timeout(Duration::from_secs(2));
+            {
+                let mut s = shared.state.lock().unwrap();
+                s.stop = true;
+                shared.wake.notify_all();
+            }
+            join.join().unwrap();
+            assert!(result.unwrap());
+        }
+    }
 
     #[test]
     fn finished_query_interrupts_paused_cover_wait_without_resuming_covers() {
