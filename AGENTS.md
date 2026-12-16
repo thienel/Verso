@@ -1,3 +1,16 @@
+## U3 checkpoint decisions — 16 December 2026
+
+The owner accepts B2/R01 at native `5e8edd49` / specifications `bc1eaa5`.
+This supersedes historical B2 acceptance-pending prose only; evidence limits remain.
+The owner approves U3.0 selective integration (audit `cea4fea`, branch
+`audit/u3-upstream-delta`), not a merge of upstream v0.6.0 `a5980758`.
+U3.1.A authorizes only D1/D2/D3/D5 adaptations and focused verification.
+Preserve 166 IDs, 292 immutable feedback records, all B1/B2/I4.9 contracts,
+NETWORK_UPDATES=false and isolation. D7 remains prioritized before PPW5 owner
+testing for potential reading-position loss; D4/D6/D8 retain I5 owners.
+Stop for owner review; U3.1.A is not accepted. No B3/B4/C/D, push, PR,
+deployment, packaging or release.
+
 ## I4.10.B2-R01 — feedback refinement, owner review pending
 
 [B2-R01 feedback and focused evidence](<../Verso Reader Redesign/specs/file-transfer-b2.md#i410b2-r01--web-transfer-feedback-refinement>)
