@@ -22,6 +22,49 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 use verso_update::launcher::{self, EXIT_RESTART};
 
+/// Measured allocations, shared by rendering and focused geometry evidence.
+#[derive(Clone, Copy)]
+struct FailureGroup {
+    icon: Rect,
+    heading: Rect,
+    note: Rect,
+    action: Rect,
+    bounds: Rect,
+}
+fn failure_group(
+    t: &Theme,
+    text: &mut crate::gfx::TextRenderer,
+    area: Rect,
+    heading: &str,
+    note: &str,
+    action: bool,
+) -> FailureGroup {
+    let width = (area.w - t.px(32.)).min(t.px(320.));
+    let heading_h =
+        text.measure(heading, t.heading.family(Family::Serif).size(t.px_f32(21.)), Some(width as f32)).1.ceil() as i32;
+    let note_h = text.measure(note, t.body.size(t.px_f32(12.)).gray(INK2), Some(width as f32)).1.ceil() as i32;
+    let height = t.px(28. + 16. + 12.) + heading_h + note_h + if action { t.px(24. + 40.) } else { 0 };
+    let bounds = area.center_box(width, height);
+    let icon = Rect::new(area.x + area.w / 2 - t.px(14.), bounds.y, t.px(28.), t.px(28.));
+    let heading = Rect::new(bounds.x, icon.bottom() + t.px(16.), width, heading_h);
+    let note = Rect::new(bounds.x, heading.bottom() + t.px(12.), width, note_h);
+    let action = Rect::new(
+        area.x + area.w / 2 - t.px(64.),
+        note.bottom() + t.px(24.),
+        t.px(128.),
+        if action { t.px(40.) } else { 0 },
+    );
+    FailureGroup { icon, heading, note, action, bounds }
+}
+fn activity_row_height(t: &Theme, text: &mut crate::gfx::TextRenderer, landscape: bool) -> i32 {
+    if !landscape {
+        return t.px(58.);
+    }
+    let name = text.measure("Ag", t.body.size(t.px_f32(10.)).weight(Weight::SemiBold), None).1.ceil() as i32;
+    let status = text.measure("Ag", t.small.size(t.px_f32(9.)), None).1.ceil() as i32;
+    (t.px(7. + 3. + 7.) + name + status).max(t.px(46.))
+}
+
 pub struct TransferScreen {
     screen: Rect,
     pages: Pages,
@@ -388,37 +431,29 @@ impl TransferScreen {
     }
     fn draw_message(&mut self, cx: &mut DrawCx, heading: &str, note: &str) {
         let t = cx.theme;
-        let b = if self.snapshot.activity.is_empty() { self.screen.split_top(t.px(48.)).1 } else { self.info };
-        let y = b.y + b.h / 2 - t.px(90.);
-        cx.icon(Icon::PanelAlert, Rect::new(b.x + b.w / 2 - t.px(14.), y, t.px(28.), t.px(28.)), t.px(28.), INK);
-        cx.paragraph(
-            heading,
-            t.heading.family(Family::Serif).size(t.px_f32(21.)),
-            Rect::new(b.x, y + t.px(45.), b.w, t.px(58.)),
-            HAlign::Center,
-        );
-        cx.paragraph(
-            note,
-            t.body.size(t.px_f32(12.)).gray(INK2),
-            Rect::new(b.x + t.px(12.), y + t.px(105.), b.w - t.px(24.), t.px(50.)),
-            HAlign::Center,
-        );
+        let area = if self.snapshot.activity.is_empty() { self.screen.split_top(t.px(48.)).1 } else { self.info };
+        let group = failure_group(t, cx.text, area, heading, note, self.has_again());
+        debug_assert!(area.contains_rect(&group.bounds), "Transfer failure content exceeds its allocation");
+        cx.icon(Icon::PanelAlert, group.icon, t.px(28.), INK);
+        cx.paragraph(heading, t.heading.family(Family::Serif).size(t.px_f32(21.)), group.heading, HAlign::Center);
+        cx.paragraph(note, t.body.size(t.px_f32(12.)).gray(INK2), group.note, HAlign::Center);
         if self.has_again() {
-            self.again.place(
-                Rect::new(
-                    b.x + b.w / 2 - t.px(64.),
-                    (y + t.px(166.)).min(b.bottom() - t.px(40.)),
-                    t.px(128.),
-                    t.px(40.),
-                ),
-                t,
-            );
+            self.again.place(group.action, t);
             self.again.draw(cx);
         }
     }
+    fn inactivity_footer(&self) -> bool {
+        !self.closing
+            && matches!(self.snapshot.phase, Phase::Ready | Phase::Waiting | Phase::NoNetwork)
+            && self.session.idle_deadline().is_some()
+    }
     fn draw_activity(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let l = self.list;
+        let landscape = self.screen.w > self.screen.h;
+        // The lower-right allocation is free: the session footnote belongs to the left column.
+        let l =
+            if landscape { Rect { h: self.screen.bottom() - t.px(12.) - self.list.y, ..self.list } } else { self.list };
+        let header = t.px(if landscape { 28. } else { 39. });
         if self.screen.w > self.screen.h {
             cx.fill(Rect::new(l.x - t.px(13.), l.y, t.hairline, l.h), LINE);
         } else {
@@ -427,13 +462,13 @@ impl TransferScreen {
         cx.line(
             "Activity",
             t.body.size(t.px_f32(13.)).weight(Weight::SemiBold),
-            Rect::new(l.x, l.y, l.w / 2, t.px(39.)),
+            Rect::new(l.x, l.y, l.w / 2, header),
             HAlign::Left,
         );
         cx.line(
             "This session",
             t.small.size(t.px_f32(10.)).gray(INK2),
-            Rect::new(l.x + l.w / 2, l.y, l.w / 2, t.px(39.)),
+            Rect::new(l.x + l.w / 2, l.y, l.w / 2, header),
             HAlign::Right,
         );
         if self.snapshot.activity.is_empty() {
@@ -445,8 +480,8 @@ impl TransferScreen {
             );
             return;
         }
-        let area = Rect::new(l.x, l.y + t.px(39.), l.w, l.h - t.px(39.));
-        let row_h = t.px(58.);
+        let area = Rect::new(l.x, l.y + header, l.w, l.h - header);
+        let row_h = activity_row_height(t, cx.text, landscape);
         let capacity = ((area.h - t.px(44.)) / row_h).max(1) as usize;
         self.pages.count_keep_page(area, self.snapshot.activity.len().div_ceil(capacity), self.revision, t);
         let start = (self.pages.collection.displayed - 1) * capacity;
@@ -471,10 +506,17 @@ impl TransferScreen {
                 Rect::new(row.x + t.px(23.), row.y + t.px(7.), row.w - t.px(23.), t.px(20.)),
                 HAlign::Left,
             );
+            let status_y = if landscape {
+                row.y
+                    + t.px(10.)
+                    + cx.text.measure("Ag", t.body.size(t.px_f32(10.)).weight(Weight::SemiBold), None).1.ceil() as i32
+            } else {
+                row.y + t.px(29.)
+            };
             cx.line(
                 &status,
                 t.small.size(t.px_f32(9.)).gray(INK2),
-                Rect::new(row.x + t.px(23.), row.y + t.px(29.), row.w - t.px(23.), t.px(18.)),
+                Rect::new(row.x + t.px(23.), status_y, row.w - t.px(23.), t.px(18.)),
                 HAlign::Left,
             );
             cx.hline(row.bottom(), row.x, row.right(), t.hairline, LINE);
@@ -545,12 +587,19 @@ impl Screen for TransferScreen {
         if self.snapshot.phase == Phase::Ready || !self.snapshot.activity.is_empty() {
             self.draw_activity(cx);
         }
-        cx.line(
-            "Transfer stops after 10 minutes without activity.",
-            cx.theme.small.size(cx.theme.px_f32(10.)).gray(INK2),
-            v.rect(16., v.logical_height as f32 - 32., v.logical_width as f32 - 32., 26.),
-            HAlign::Left,
-        );
+        if self.inactivity_footer() {
+            cx.line(
+                "Transfer stops after 10 minutes without activity.",
+                cx.theme.small.size(cx.theme.px_f32(10.)).gray(INK2),
+                v.rect(
+                    16.,
+                    v.logical_height as f32 - 32.,
+                    if self.screen.w > self.screen.h { 231. } else { v.logical_width as f32 - 32. },
+                    26.,
+                ),
+                HAlign::Left,
+            );
+        }
         self.done.draw(cx);
         if let Some(sheet) = &mut self.confirm_stop {
             sheet.draw(cx);
@@ -866,6 +915,19 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(10));
         }
+        screen.refresh();
+        assert!(screen.inactivity_footer(), "real serving session has an idle deadline");
+        for phase in [
+            Phase::Starting,
+            Phase::Failed(Failure::Server),
+            Phase::Failed(Failure::Shutdown),
+            Phase::Stopping(Stop::Done),
+            Phase::Stopped(Stop::Idle),
+        ] {
+            screen.snapshot.phase = phase;
+            assert!(!screen.inactivity_footer(), "no active countdown claim in {phase:?}");
+        }
+        screen.snapshot.phase = Phase::Ready;
         let code = screen.session.snapshot().code;
 
         // Sign in and start an upload that stalls mid-body.
@@ -932,6 +994,7 @@ mod tests {
         assert!(part.exists());
 
         // Keep waiting dismisses the sheet and leaves the upload running.
+        assert!(!screen.inactivity_footer(), "in-flight request suspends the idle deadline");
         let keep_pt = screen.confirm_stop.as_ref().unwrap().cancel.rect().center();
         tap(&mut screen, keep_pt, &mut cx);
         assert!(screen.confirm_stop.is_none());
@@ -1232,6 +1295,144 @@ mod tests {
                     .unwrap();
                 }
             }
+        }
+    }
+
+    #[test]
+    fn r01_measured_geometry_fonts_incoming_events_and_footer() {
+        let base = Theme::for_dpi(300);
+        let mut receipts = vec![];
+        for serif in [false, true] {
+            for (w, h) in [(360, 480), (480, 360), (1648, 1236)] {
+                let (_dir, _store, mut view) = idle_screen(false, true);
+                view.screen = Rect::new(0, 0, w, h);
+                let v = ReferenceViewport::new(view.screen);
+                let t = crate::screens::settings::shell::theme(&base, view.screen);
+                view.info = if w > h { v.rect(14., 70., 231., 260.) } else { v.rect(16., 70., 328., 216.) };
+                view.list = if w > h { v.rect(272., 60., 196., 270.) } else { v.rect(16., 286., 328., 150.) };
+                view.done.place(v.rect(v.logical_width as f32 - 76., 2., 60., 44.), &t);
+                view.snapshot.phase = Phase::Ready;
+                view.snapshot.hostname = Some("verso-redesign".into());
+                view.snapshot.address = Some(Ipv4Addr::new(192, 0, 2, 24));
+                view.snapshot.code = "4827".into();
+                view.snapshot.port = 80;
+                view.sync();
+                let mut text = crate::gfx::TextRenderer::new();
+                if serif {
+                    assert!(
+                        text.set_ui_font(Some((
+                            "Literata",
+                            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                .join("../../assets/fonts/Literata-Regular.ttf")
+                        )))
+                    );
+                }
+                let mut icons = crate::gfx::IconRenderer::default();
+                let row = activity_row_height(&t, &mut text, w > h);
+                for phase in [
+                    Phase::Starting,
+                    Phase::Waiting,
+                    Phase::NoNetwork,
+                    Phase::Failed(Failure::Wifi),
+                    Phase::Failed(Failure::PortInUse),
+                    Phase::Failed(Failure::Server),
+                    Phase::Failed(Failure::Shutdown),
+                    Phase::Stopped(Stop::RadioOff),
+                ] {
+                    view.snapshot.phase = phase;
+                    let (title, note) = view.message().unwrap();
+                    for area in [view.info, view.screen.split_top(t.px(48.)).1] {
+                        let group = failure_group(&t, &mut text, area, title, &note, view.has_again());
+                        assert!(area.contains_rect(&group.bounds), "actual cause {title} must fit {w}x{h}");
+                    }
+                }
+
+                for failure in [false, true] {
+                    view.snapshot.phase = if failure { Phase::NoNetwork } else { Phase::Ready };
+                    view.snapshot.activity = if failure {
+                        vec![]
+                    } else {
+                        (0..50)
+                            .map(|i| {
+                                if i == 0 {
+                                    Activity::Receiving { name: "The Waves.epub".into() }
+                                } else {
+                                    Activity::Received { name: format!("Book {i}.epub"), folder: "Books".into() }
+                                }
+                            })
+                            .collect()
+                    };
+                    let mut canvas = Canvas::new(w as u32, h as u32);
+                    canvas.fill(PAPER);
+                    view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
+                    let rect = |r: Rect| serde_json::json!([r.x, r.y, r.w, r.h]);
+                    let mut item = serde_json::json!({"font":if serif {"Literata"} else {"Inter"},"viewport":[w,h],"failure":failure,"footer":view.inactivity_footer()});
+                    // Forced fixture has no server/deadline even when its snapshot says Ready.
+                    assert!(!view.inactivity_footer());
+                    if !failure {
+                        let capacity = (view.pages.list.h / row) as usize;
+                        if w > h {
+                            assert_eq!(capacity, 4);
+                            assert_eq!(view.pages.list.bottom() + t.px(44.), view.screen.bottom() - t.px(12.));
+                        } else {
+                            assert_eq!(row, t.px(58.));
+                            assert_eq!(view.pages.list.y, view.list.y + t.px(39.));
+                        }
+                        item["row_height"] = row.into();
+                        item["capacity"] = capacity.into();
+                        item["pagination"] = view.pages.capture();
+                        view.pages.key(crate::platform::KeyAction::PageNext);
+                        view.snapshot.activity.insert(0, Activity::Receiving { name: "Incoming.epub".into() });
+                        view.snapshot.activity.truncate(50);
+                        view.revision += 1;
+                        view.draw(&mut DrawCx::new(
+                            &mut Canvas::new(w as u32, h as u32),
+                            &mut text,
+                            &mut icons,
+                            &base,
+                            &mut vec![],
+                        ));
+                        assert_eq!(
+                            view.pages.collection.displayed, 2,
+                            "preserve B1 page-number policy during incoming events"
+                        );
+                        assert!(
+                            matches!(&view.snapshot.activity[0],Activity::Receiving{name} if name=="Incoming.epub")
+                        );
+                        view.pages.show_first(0);
+                    } else {
+                        let (heading, note) = view.message().unwrap();
+                        let area = view.screen.split_top(t.px(48.)).1;
+                        for note in [note,"The saved network could not be reached. Check the connection in Kindle settings, confirm that the computer uses the same Wi-Fi network, then return here and try again.".into()] {
+                            let g=failure_group(&t,&mut text,area,heading,&note,true);
+                            assert!(area.contains_rect(&g.bounds));
+                            assert!((g.bounds.y*2+g.bounds.h-(area.y*2+area.h)).abs()<=1);
+                            assert_eq!(g.heading.y-g.icon.bottom(),t.px(16.));assert_eq!(g.note.y-g.heading.bottom(),t.px(12.));assert_eq!(g.action.y-g.note.bottom(),t.px(24.));
+                            if note.len()<120 {item["group"]=serde_json::json!({"bounds":rect(g.bounds),"icon":rect(g.icon),"heading":rect(g.heading),"description":rect(g.note),"action":rect(g.action)});}
+                        }
+                    }
+                    if let Ok(out) = std::env::var("I410B1R01_EVIDENCE")
+                        && w < 1000
+                    {
+                        crate::gfx::save_gray_png(
+                            &std::path::Path::new(&out)
+                                .join(format!("{}-{w}-{serif}.png", if failure { "failure" } else { "activity" })),
+                            w as u32,
+                            h as u32,
+                            canvas.gray_data(),
+                        )
+                        .unwrap();
+                    }
+                    receipts.push(item);
+                }
+            }
+        }
+        if let Ok(out) = std::env::var("I410B1R01_EVIDENCE") {
+            std::fs::write(
+                std::path::Path::new(&out).join("geometry.json"),
+                serde_json::to_vec_pretty(&receipts).unwrap(),
+            )
+            .unwrap();
         }
     }
 
