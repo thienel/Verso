@@ -520,19 +520,15 @@ fn cleanup_dependencies(
         return ops.ssh_status();
     }
     let mut failure = None;
-    let status = ops.ssh_status();
-    if status.running || !status.known {
-        if let Err(error) = ops.ssh_stop() {
-            log::warn!("SSH shutdown not acknowledged: {error:#}");
-            failure = Some("SSH didn't stop. Stop SSH, then retry Wi-Fi Off.");
-        }
-        let status = ops.ssh_status();
-        if status.running || !status.known {
-            failure = Some("SSH didn't stop. Stop SSH, then retry Wi-Fi Off.");
-        }
+    // A stopped listener can still have unacknowledged discovery cleanup.
+    // Stop is idempotent and excludes a live app-watched Transfer responder.
+    if let Err(error) = ops.ssh_stop() {
+        log::warn!("SSH shutdown not acknowledged: {error:#}");
+        failure = Some("SSH didn't stop. Stop SSH, then retry Wi-Fi Off.");
     }
     let ssh = ops.ssh_status();
     if ssh.running || !ssh.known {
+        failure = Some("SSH didn't stop. Stop SSH, then retry Wi-Fi Off.");
         wifi.suppress_service(ssh::SSH_HOLD);
     }
     if ssh.known {

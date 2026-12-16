@@ -418,3 +418,40 @@ fn activity_completion_keeps_original_newest_first_and_bounded_semantics() {
     assert!(matches!(&events[49],Activity::Setting{label} if label=="5"));
     close(&mut session);
 }
+
+/// Production Session with controlled SSH discovery ownership changes; this
+/// exercises Session's retry/borrowing, not Linux process or radio hardware.
+#[test]
+fn ssh_discovery_handoff_reacquires_after_ssh_stop_and_preserves_remaining_hold() {
+    for ssh_first in [false, true] {
+        let f = Fixture::new(Net {
+            address: Some(IP),
+            other_responder: ssh_first.then(|| "ssh-name".into()),
+            ..Net::default()
+        });
+        if ssh_first {
+            f.wifi.keep(crate::platform::ssh::SSH_HOLD, true);
+        }
+        let mut session = f.start(f.device());
+        wait_for(&session, "initial discovery", |s| s.phase == Phase::Ready && s.hostname.is_some());
+        if !ssh_first {
+            f.wifi.keep(crate::platform::ssh::SSH_HOLD, true);
+            let mut net = f.net.lock().unwrap();
+            net.ours = None; // SSH replaces app-watched responder under mDNS lock.
+            net.other_responder = Some("ssh-name".into());
+        }
+        wait_for(&session, "borrowed SSH discovery", |s| s.hostname.as_deref() == Some("ssh-name"));
+        close(&mut session);
+        assert_eq!(f.net.lock().unwrap().other_responder.as_deref(), Some("ssh-name"));
+        assert!(f.net.lock().unwrap().wifi, "remaining SSH hold owns the radio");
+        restart(&mut session);
+        wait_for(&session, "new borrowed session", |s| s.phase == Phase::Ready && s.hostname.is_some());
+        f.net.lock().unwrap().other_responder = None; // SSH stop acknowledged.
+        f.wifi.keep(crate::platform::ssh::SSH_HOLD, false);
+        wait_for(&session, "Transfer reacquires discovery", |s| s.hostname.as_deref() == Some("verso"));
+        assert!(f.net.lock().unwrap().wifi, "Transfer retains the radio");
+        close(&mut session);
+        assert!(f.calls().contains(&"stop responder 4242".into()));
+        assert!(f.net.lock().unwrap().ours.is_none());
+    }
+}

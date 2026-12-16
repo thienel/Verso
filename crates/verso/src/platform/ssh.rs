@@ -12,6 +12,13 @@
 
 use anyhow::Result;
 
+/// A replacement listener cannot start until its previous discovery owner stops.
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+fn restart_after_discovery(stopped: bool, start: impl FnOnce() -> Result<()>) -> Result<()> {
+    anyhow::ensure!(stopped, "mDNS responder did not stop");
+    start()
+}
+
 pub const PORT: u16 = 2222;
 
 /// The reason a running server holds Wi-Fi (`wifi::Keeper::keep`).
@@ -112,7 +119,7 @@ fn process_state(stat: &str) -> Result<(char, u64)> {
 mod imp {
     use super::super::process::{alive, runs_replaced, spawn_detached, wait_until};
     use super::super::{firewall, mdns};
-    use super::{PORT, Status, local_address, process_state};
+    use super::{PORT, Status, local_address, process_state, restart_after_discovery};
     use crate::lock::MutexExt;
     use anyhow::{Context, Result, bail};
     use std::fs;
@@ -235,8 +242,7 @@ mod imp {
             bail!("the old server didn't stop");
         }
         let _ = fs::remove_file(PIDFILE);
-        mdns::wait_stopped();
-        start_owned(hostname)
+        restart_after_discovery(mdns::wait_stopped(), || start_owned(hostname))
     }
 
     fn unavailable() -> Option<&'static str> {
@@ -596,5 +602,22 @@ mod tests {
         assert!(import_koreader_keys(&dst_keys3, &dst_host3, &koreader).is_err());
         assert!(!dst_keys3.exists());
         assert!(!verso3.join("authorized_keys.tmp").exists());
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+    #[test]
+    fn failed_discovery_stop_blocks_replacement_listener_until_acknowledged() {
+        let starts = std::cell::Cell::new(0);
+        for stopped in [false, false, true] {
+            let result = restart_after_discovery(stopped, || {
+                starts.set(starts.get() + 1);
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), stopped);
+            assert_eq!(starts.get(), u32::from(stopped));
+        }
     }
 }
