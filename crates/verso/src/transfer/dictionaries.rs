@@ -592,6 +592,13 @@ impl Dictionaries {
         tracker: &mut UnpackTracker<'_>,
         guard: Option<UploadGuard<'_>>,
     ) -> Response {
+        let save_error = |e: io::Error| {
+            if e.kind() == io::ErrorKind::Interrupted {
+                read_error(e)
+            } else {
+                write_error("Couldn't save dictionary files", e)
+            }
+        };
         let ifos = match find_staged_ifos(staged_root) {
             Ok(ifos) => ifos,
             Err(e) => return write_error("Couldn't inspect uploaded dictionary", e),
@@ -635,6 +642,12 @@ impl Dictionaries {
             ready.push(Ready { base, info });
         }
 
+        // Adapted from upstream b28778ce. Use checked file/directory syncs:
+        // sync_storage's void sync(2) fallback cannot prove durable success.
+        if let Err(e) = install_sync(staged_root, &self.store.root(), InstallSync::Staging, &tracker.stop) {
+            return save_error(e);
+        }
+
         // Second pass: install each validated dictionary into its own safe,
         // clash-free folder under `data/dictionaries/`.
         let dict_root = self.store.dictionary_dir();
@@ -648,29 +661,40 @@ impl Dictionaries {
         let mut guard = guard;
         // All or nothing: a failure removes the dictionaries already installed
         // from this upload, so a retry doesn't duplicate them.
-        let roll_back = |dirs: &[PathBuf]| {
-            for dir in dirs {
-                let _ = fs::remove_dir_all(dir);
+        let roll_back = |dirs: &[PathBuf], failure: Response| {
+            let rollback = (|| -> io::Result<()> {
+                for dir in dirs {
+                    fs::remove_dir_all(dir)?;
+                }
+                install_sync(&dict_root, &self.store.root(), InstallSync::Rollback, &Stop::default())
+            })();
+            if rollback.is_err() {
+                // Some names may remain (or reappear after power loss). Rescan,
+                // without claiming either a completed install or clean rollback.
+                self.changed.store(true, Ordering::SeqCst);
+                err(
+                    500,
+                    "Dictionary installation and cleanup could not be confirmed. Restart Transfer and check installed dictionaries before retrying.",
+                )
+            } else {
+                failure
             }
         };
 
         for item in ready {
             if let Err(e) = tracker.stop.check() {
-                roll_back(&installed_dirs);
-                return read_error(e);
+                return roll_back(&installed_dirs, read_error(e));
             }
             let safe_name = safe_folder_name(&item.info.name);
             let (dest_dir, folder_name) = match claim_unique_folder(&dict_root, &safe_name) {
                 Ok(pair) => pair,
                 Err(e) => {
-                    roll_back(&installed_dirs);
-                    return write_error("Couldn't create dictionary folder", e);
+                    return roll_back(&installed_dirs, write_error("Couldn't create dictionary folder", e));
                 }
             };
             installed_dirs.push(dest_dir.clone());
             if let Err(response) = move_dictionary_files(&item.base, &dest_dir, &dir_counts, tracker) {
-                roll_back(&installed_dirs);
-                return response;
+                return roll_back(&installed_dirs, response);
             }
             installed_names.push(item.info.name.clone());
             installed.push(json!({
@@ -680,6 +704,18 @@ impl Dictionaries {
             }));
         }
 
+        // Sync copied shared resources, renamed files, final directories and
+        // their parent before recording any success Activity.
+        let published = installed_dirs
+            .iter()
+            .try_for_each(|dir| sync_install_tree(dir, &tracker.stop))
+            .and_then(|()| install_sync(&dict_root, &self.store.root(), InstallSync::Published, &tracker.stop));
+        if let Err(e) = published {
+            return roll_back(&installed_dirs, save_error(e));
+        }
+        if let Err(e) = tracker.stop.check() {
+            return roll_back(&installed_dirs, read_error(e));
+        }
         self.changed.store(true, Ordering::SeqCst);
         for name in installed_names {
             if let Some(g) = guard.take() {
@@ -1224,3 +1260,82 @@ fn prune_empty_dirs(start: &Path, stop_at: &Path) {
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum InstallSync {
+    Staging,
+    Published,
+    Rollback,
+}
+
+fn install_sync(path: &Path, owner: &Path, phase: InstallSync, stop: &Stop) -> io::Result<()> {
+    #[cfg(test)]
+    if phase == InstallSync::Published {
+        let barrier = publish_barriers().get(owner).cloned();
+        if let Some(barrier) = barrier {
+            barrier.wait();
+        }
+    }
+    #[cfg(test)]
+    if install_sync_faults().remove(&(owner.to_path_buf(), phase)) {
+        return Err(io::Error::other("injected dictionary sync failure"));
+    }
+    let _ = (owner, phase);
+    if phase == InstallSync::Staging {
+        sync_install_tree(path, stop)?;
+    } else {
+        stop.check()?;
+        fs::File::open(path)?.sync_all()?;
+    }
+    stop.check()?;
+    if let Some(parent) = path.parent() {
+        fs::File::open(parent)?.sync_all()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn install_sync_faults() -> std::sync::MutexGuard<'static, std::collections::HashSet<(PathBuf, InstallSync)>> {
+    use crate::lock::MutexExt;
+    static FAULTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(PathBuf, InstallSync)>>> =
+        std::sync::OnceLock::new();
+    FAULTS.get_or_init(std::sync::Mutex::default).lock_unpoisoned()
+}
+
+fn sync_install_tree(path: &Path, stop: &Stop) -> io::Result<()> {
+    stop.check()?;
+    for entry in fs::read_dir(path)? {
+        stop.check()?;
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            sync_install_tree(&entry.path(), stop)?;
+        } else if kind.is_file() {
+            fs::File::open(entry.path())?.sync_all()?;
+        } else {
+            return Err(io::Error::other("unexpected dictionary file type"));
+        }
+        #[cfg(test)]
+        if let Some(flag) = tree_stop_faults().remove(path) {
+            flag.request_stop();
+        }
+    }
+    stop.check()?;
+    // Unsupported directory sync is an unknown durability result, not success.
+    fs::File::open(path)?.sync_all()
+}
+
+#[cfg(test)]
+fn tree_stop_faults() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Stop>> {
+    use crate::lock::MutexExt;
+    static FAULTS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Stop>>> = std::sync::OnceLock::new();
+    FAULTS.get_or_init(std::sync::Mutex::default).lock_unpoisoned()
+}
+
+#[cfg(test)]
+fn publish_barriers() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Arc<std::sync::Barrier>>> {
+    use crate::lock::MutexExt;
+    static BARRIERS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Arc<std::sync::Barrier>>>> =
+        std::sync::OnceLock::new();
+    BARRIERS.get_or_init(std::sync::Mutex::default).lock_unpoisoned()
+}
