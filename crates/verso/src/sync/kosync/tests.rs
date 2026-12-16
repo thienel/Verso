@@ -125,6 +125,7 @@ fn statuses_map_to_errors() {
         ("busy", Err(SyncError::TooManyRequests { retry_after: Some(30) })),
         ("busy-date", Err(SyncError::TooManyRequests { retry_after: None })),
         ("broken", Err(SyncError::Status(500))),
+        ("garbled", Err(SyncError::Unreadable)),
     ] {
         let mut settings = config(Preset::Other, &server.base);
         settings.username = user.into();
@@ -179,7 +180,7 @@ fn native_presets_ports_prefixes_hostnames_and_ip_forms_reach_the_exact_protocol
         for preset in [Preset::BookOrbit, Preset::Other] {
             let server = Server::answering_at(bind, |request| {
                 if request.path.ends_with("/users/auth") {
-                    json(200, "{}")
+                    json(200, r#"{"authorized":"OK"}"#)
                 } else if request.method == "PUT" {
                     json(200, r#"{"timestamp":77}"#)
                 } else {
@@ -221,5 +222,15 @@ fn native_presets_ports_prefixes_hostnames_and_ip_forms_reach_the_exact_protocol
         "http://[::1]:8080/root",
     ] {
         assert!(super::super::parse_address(address).is_ok());
+    }
+}
+
+#[test]
+fn auth_requires_the_protocol_authorization_result() {
+    for body in ["{}", "[]", "null", "true", r#"{"authorized":true}"#, r#"{"authorized":"NO"}"#, r#"{"message":"OK"}"#]
+    {
+        let body = body.to_owned();
+        let server = Server::answering(move |_| json(200, &body));
+        assert_eq!(kosync(&server).check(), Err(SyncError::Unreadable));
     }
 }

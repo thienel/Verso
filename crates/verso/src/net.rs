@@ -294,7 +294,16 @@ impl Client {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        read(request.send_form(form.iter().copied()), limit).map_err(private_error)
+        let response = request.send_form(form.iter().copied());
+        // Upstream 3e698bd2: an unfollowed credentialed POST redirect is
+        // a status result, never an apparently successful empty response.
+        if !headers.is_empty()
+            && let Ok(response) = &response
+            && response.status().is_redirection()
+        {
+            return Err(FetchError::Status(response.status().as_u16()));
+        }
+        read(response, limit).map_err(private_error)
     }
 
     /// GETs `url` with extra request headers and returns the answer
@@ -696,6 +705,29 @@ pub(crate) mod tests {
 
     fn client(total_ms: u64) -> Client {
         Client::new(Duration::from_millis(500), Duration::from_millis(total_ms), false)
+    }
+
+    #[test]
+    fn credentialed_post_reports_unfollowed_redirect_statuses() {
+        for code in [301, 302, 303, 307, 308] {
+            let target = Server::answering(|_| Reply::Ok(b"ok".to_vec()));
+            let location = format!("Location: {}\r\n", target.base);
+            let redirect = Server::answering(move |_| Reply::Answer(code, location.clone(), Vec::new()));
+            assert_eq!(
+                client(2000).post_form_headers(
+                    &redirect.base,
+                    &[("Authorization", "synthetic")],
+                    &[("text", "hi")],
+                    100
+                ),
+                Err(FetchError::Status(code))
+            );
+            assert!(target.requests.lock().unwrap().is_empty());
+            assert_eq!(redirect.request(0).header("authorization"), Some("synthetic"));
+        }
+        let server =
+            Server::start(vec![("/plain", Reply::Redirect("/end".into())), ("/end", Reply::Ok(b"ok".to_vec()))]);
+        assert_eq!(client(2000).post_form(&server.url("/plain"), &[("text", "hi")], 100).unwrap(), b"ok");
     }
 
     #[test]
