@@ -122,7 +122,11 @@ impl Api {
         if !self.auth().signed_in(request.cookie(auth::COOKIE)) {
             return Response::json(401, &json!({ "error": "signin" }));
         }
-        match (method, path) {
+        let auth = self.auth.clone();
+        let token = request.cookie(auth::COOKIE).unwrap_or_default().to_owned();
+        let current = super::http::StreamGuard(Arc::new(move || auth.lock_unpoisoned().signed_in(Some(&token))));
+        body.guard(current.clone());
+        let mut response = match (method, path) {
             (Method::Get, "/api/status") => Response::json(200, &(self.cx.status)()),
             (Method::Get, "/api/books") => self.books().map_or_else(not_found, |b| b.list(request)),
             (Method::Get, "/api/books/check") => self.books().map_or_else(not_found, |b| b.check_upload(request)),
@@ -167,17 +171,9 @@ impl Api {
                 self.dictionaries().map_or_else(not_found, |d| d.commit_batch(id, &body.stop()))
             }
             (Method::Get, "/api/files") => self.files().map_or_else(not_found, |f| f.list(request)),
-            (Method::Get, "/api/files/download") => self.files().map_or_else(not_found, |f| {
-                let auth = self.auth.clone();
-                let token = request.cookie(auth::COOKIE).unwrap_or_default().to_owned();
-                let current =
-                    super::http::StreamGuard(Arc::new(move || auth.lock_unpoisoned().signed_in(Some(&token))));
-                let mut response = f.download(request, &body.stop(), &current);
-                if response.headers.iter().any(|(name, _)| *name == "X-Verso-Report-Projection") {
-                    response.guard = Some(current);
-                }
-                response
-            }),
+            (Method::Get, "/api/files/download") => {
+                self.files().map_or_else(not_found, |f| f.download(request, &body.stop(), &current))
+            }
             (Method::Get, "/api/files/info") => self.files().map_or_else(not_found, |f| f.info(request, &body.stop())),
             (Method::Get, "/api/files/check") => self.files().map_or_else(not_found, |f| f.check_upload(request)),
             (Method::Put, "/api/files") => self.files().map_or_else(not_found, |f| f.upload(request, body)),
@@ -190,7 +186,12 @@ impl Api {
             (Method::Get, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.get()),
             (Method::Put, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.update(body)),
             _ => not_found(),
+        };
+        if !(current.0)() {
+            return Response::json(401, &json!({ "error": "signin" }));
         }
+        response.guard = Some(current);
+        response
     }
 
     fn files(&self) -> Option<&Files> {
@@ -382,6 +383,47 @@ mod tests {
         let line = head.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).unwrap();
         assert!(line.ends_with("; Path=/; HttpOnly; SameSite=Strict"), "{line}");
         line.split(';').next().unwrap().to_owned()
+    }
+
+    #[test]
+    fn admitted_browser_token_fences_response_and_post_body_work_after_eviction() {
+        use crate::transfer::http::{Conn, MIN_RATE, STALL};
+        use std::net::TcpListener;
+        use std::sync::atomic::AtomicBool;
+        let c = client();
+        let Login::Ok(token) = c.api.auth().login("127.0.0.1".parse().unwrap(), "4827", Instant::now()) else {
+            panic!()
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        browser
+            .write_all(
+                format!("GET /api/status HTTP/1.1\r\nHost: verso.local\r\nCookie: {}={token}\r\n\r\n", auth::COOKIE)
+                    .as_bytes(),
+            )
+            .unwrap();
+        let mut conn = Conn::new(stream, Arc::new(AtomicBool::new(false)), STALL, MIN_RATE);
+        let request = conn.read_head(Duration::from_secs(1)).unwrap();
+        let mut body = conn.body(0, false);
+        let mut response = c.api.route(&request, &mut body);
+        assert_eq!(response.status, 200);
+        let stop = body.stop();
+        assert!(stop.check().is_ok());
+        // Actual bounded-session eviction, without replacing the request's identity.
+        for _ in 0..32 {
+            assert!(matches!(c.api.auth().login("127.0.0.1".parse().unwrap(), "4827", Instant::now()), Login::Ok(_)));
+        }
+        assert!(!c.api.auth().signed_in(Some(&token)));
+        assert_eq!(stop.check().unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        // Even a fully buffered/empty body must not turn expiry into successful EOF.
+        assert_eq!(body.read(&mut [0; 1]).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(body.failed());
+        assert_eq!(conn.respond(&mut response, false).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        drop(conn);
+        let mut received = Vec::new();
+        browser.read_to_end(&mut received).unwrap();
+        assert!(received.is_empty(), "an evicted session receives no success headers");
     }
 
     #[test]

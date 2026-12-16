@@ -1026,6 +1026,9 @@ impl Files {
         if let Err(response) = receive(body, &mut part, &mut vec![0u8; BUFFER], "the file", &mut reserved, |_| {}) {
             return response;
         }
+        if let Err(e) = body.stop().check() {
+            return super::upload::read_error(e);
+        }
         let finished = if overwrite {
             // The overwrite was asked for; rename replaces in one step.
             match fs::symlink_metadata(&target) {
