@@ -1,3 +1,17 @@
+## I4.10.B3 local owner acceptance — 16 December 2026
+
+The owner accepts and freezes B3 at native `932197cf` / specifications `276469b`.
+This separate acceptance supersedes historical pending wording only; source,
+fixture, provider, filesystem and physical-evidence limits remain unchanged.
+I4.10.B4 Reports & Final File Transfer Integration is authorized, not accepted.
+Preserve accepted B1/B2/B3/U3.1.A, 166 canonical IDs, 292 immutable feedback
+records, NETWORK_UPDATES=false and fork/KOReader isolation. Credential/SSH
+restoration remains after PPW5 owner acceptance; B4 does not depend on it.
+D7 stays prioritized before PPW5 testing, D3 directory fsync remains a physical
+gate, D4/D6/D8 remain I5, and mDNS lifecycle correction stays I4.10.D.
+Do not begin I4.10.C/D, push, PR, deploy, package or release. Stop after B4
+for owner review; neither B4 nor whole I4.10.B is accepted.
+
 ## I4.10.B3 — compatibility audit, owner review pending
 
 U3.1.A is owner-accepted at native `1d2c0ca9` / specifications `8b0784a`,
