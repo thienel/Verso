@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::process::{alive, runs_replaced, spawn_detached, wait_until};
+use super::process::{alive, runs_replaced, wait_until};
+use crate::lock::MutexExt;
+use std::os::unix::process::CommandExt;
+static LIFECYCLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn binary() -> PathBuf {
     super::storage::paths().app().join("bin/vrd-mdns")
@@ -21,15 +24,22 @@ const LOG: &str = "/tmp/verso-redesign/mdns.log";
 /// Starts the responder for the process `pid` called `name` (the SSH
 /// server), unless it's already running the current build.
 pub fn ensure(label: &str, pid: i32, name: &str) {
+    let _owner = LIFECYCLE.lock_unpoisoned();
+    ensure_owned(label, pid, name);
+}
+
+fn ensure_owned(label: &str, watched: i32, name: &str) {
     if let Some(pid) = verso_mdns::running_pid() {
-        if !runs_replaced(pid, &binary().to_string_lossy()) {
+        if !runs_replaced(pid, &binary().to_string_lossy()) && watches(pid, watched) {
             return;
         }
         // deploy.sh renames the new binary into place, and an update moves
         // the old one aside; the old process keeps running the old code
         // until restarted.
-        log::info!("mDNS: restarting the responder to run the updated binary");
-        terminate(pid);
+        log::info!("mDNS: replacing an obsolete responder or watcher");
+        if !terminate(pid) {
+            return;
+        }
     }
     let binary = binary();
     if !binary.exists() {
@@ -40,15 +50,61 @@ pub fn ensure(label: &str, pid: i32, name: &str) {
     let label = if fork_label && verso_mdns::valid_label(label) { label } else { verso_mdns::DEFAULT_LABEL };
     let log = open_log().map_or_else(Stdio::null, Stdio::from);
     let mut command = Command::new(binary);
-    command.args(["--watch", &pid.to_string(), "--watch-name", name]);
+    command.args(["--watch", &watched.to_string(), "--watch-name", name]);
+    #[cfg(any(feature = "kindle", feature = "kobo"))]
     if super::firewall::needed() {
         command.args(["--firewall", super::wifi::interface()]);
     }
     command.arg(label).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
-    match spawn_detached(&mut command) {
-        Ok(true) => log::info!("mDNS: advertising the device name"),
-        Ok(false) => log::warn!("mDNS: couldn't start the responder"),
-        Err(e) => log::warn!("mDNS: couldn't start the responder: {e}"),
+    spawn_responder(&mut command, PIDFILE_GRACE, |child_pid| {
+        verso_mdns::running_pid() == Some(child_pid) && watches(child_pid, watched)
+    });
+}
+
+fn spawn_responder(command: &mut Command, grace: Duration, acknowledged: impl Fn(i32) -> bool) -> bool {
+    // A direct child gives this owner an exact identity until startup is
+    // acknowledged. A detached double-fork loses that identity on timeout.
+    // SAFETY: setsid is async-signal-safe; no allocation in pre_exec.
+    unsafe {
+        command.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+    match command.spawn() {
+        Ok(mut child) => {
+            let child_pid = child.id() as i32;
+            let started = wait_until(grace, || acknowledged(child_pid));
+            if !started {
+                // Only this exact child is killed/reaped; a concurrent external
+                // responder that won the flock is never claimed or signalled.
+                let _ = child.kill();
+                let _ = child.wait();
+                log::warn!("mDNS: responder startup not acknowledged");
+                return false;
+            }
+            let owned = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+            let reaper = owned.clone();
+            if std::thread::Builder::new()
+                .name("mdns-reap".into())
+                .spawn(move || {
+                    if let Some(mut child) = reaper.lock_unpoisoned().take() {
+                        let _ = child.wait();
+                    }
+                })
+                .is_err()
+            {
+                if let Some(mut child) = owned.lock_unpoisoned().take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                log::warn!("mDNS: couldn't start child reaper");
+                return false;
+            }
+            log::info!("mDNS: advertising the device name");
+            true
+        }
+        Err(e) => {
+            log::warn!("mDNS: couldn't start the responder: {e}");
+            false
+        }
     }
 }
 
@@ -80,10 +136,14 @@ fn watches(pid: i32, watched: i32) -> bool {
 /// started, once it's running; `None` if another spawner's responder won
 /// the pidfile instead.
 pub fn start_for_verso(label: &str) -> Option<i32> {
-    if verso_mdns::running_pid().is_some() {
+    let _owner = LIFECYCLE.lock_unpoisoned();
+    if let Some(pid) = verso_mdns::running_pid()
+        && watched_process(pid).is_some_and(alive)
+        && !runs_replaced(pid, &binary().to_string_lossy())
+    {
         return None;
     }
-    ensure(label, std::process::id() as i32, verso_update::identity::PREFIX);
+    ensure_owned(label, std::process::id() as i32, verso_update::identity::PREFIX);
     if !wait_until(PIDFILE_GRACE, || verso_mdns::running_pid().is_some()) {
         log::warn!("mDNS: the responder didn't start; is /tmp full? (see {LOG})");
         return None;
@@ -98,6 +158,7 @@ pub fn running(pid: i32) -> bool {
 
 /// Stops the responder `start_for_verso` started, if it still runs.
 pub fn stop(pid: i32) {
+    let _owner = LIFECYCLE.lock_unpoisoned();
     if running(pid) {
         terminate(pid);
     }
@@ -110,12 +171,21 @@ pub fn hostname() -> Option<String> {
 
 /// After the SSH server stops, waits for the responder to follow (it
 /// notices at once), so its goodbye goes out before Wi-Fi turns off.
-pub fn wait_stopped() {
-    if let Some(pid) = verso_mdns::running_pid()
-        && !wait_until(Duration::from_secs(1), || !alive(pid))
-    {
-        terminate(pid);
+pub fn wait_stopped() -> bool {
+    let _owner = LIFECYCLE.lock_unpoisoned();
+    let Some(pid) = verso_mdns::running_pid() else { return true };
+    // A live Transfer responder belongs to the app, not the stopped SSH server.
+    if watches(pid, std::process::id() as i32) {
+        return true;
     }
+    terminate(pid)
+}
+
+fn watched_process(pid: i32) -> Option<i32> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut args = cmdline.split(|b| *b == 0);
+    args.find(|a| *a == b"--watch")?;
+    std::str::from_utf8(args.next()?).ok()?.parse().ok().filter(|p| *p > 1)
 }
 
 /// Waits up to `limit` for the responder to win a name, so Settings can
@@ -134,10 +204,34 @@ pub fn wait_for_name(limit: Duration) {
 /// How long a just-started responder gets to write its pidfile.
 const PIDFILE_GRACE: Duration = Duration::from_millis(500);
 
-fn terminate(pid: i32) {
+fn terminate(pid: i32) -> bool {
     // SAFETY: plain kill(2) on a PID just checked to be the responder.
     unsafe { libc::kill(pid, libc::SIGTERM) };
-    if !wait_until(Duration::from_secs(1), || !alive(pid)) {
+    let stopped = wait_until(Duration::from_secs(2), || !alive(pid));
+    if !stopped {
         log::warn!("mDNS: the responder didn't stop");
+    }
+    stopped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unacknowledged_child_is_reaped_before_a_new_owner_starts() {
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        let pid = std::cell::Cell::new(0);
+        assert!(!spawn_responder(&mut command, Duration::from_millis(20), |child| {
+            pid.set(child);
+            false
+        }));
+        // waitpid(ECHILD) proves completion/reaping for this disposable child.
+        let mut status = 0;
+        // SAFETY: exact child PID just returned to the injected acknowledgement.
+        assert_eq!(unsafe { libc::waitpid(pid.get(), &mut status, libc::WNOHANG) }, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+        let mut next = Command::new("true");
+        assert!(spawn_responder(&mut next, Duration::from_millis(20), |_| true));
     }
 }

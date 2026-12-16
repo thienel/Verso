@@ -493,16 +493,14 @@ mod imp {
             let _ = fs::remove_file(PIDFILE);
             let _ = fs::remove_dir_all(RUN_DIR);
             firewall::set(PORT, false);
-            mdns::wait_stopped();
-            anyhow::ensure!(verso_mdns::running_pid().is_none(), "SSH name responder didn't stop");
+            anyhow::ensure!(mdns::wait_stopped(), "SSH name responder didn't stop");
             return Ok(());
         };
         stop_listener_and_sessions(pid)?;
         let _ = fs::remove_file(PIDFILE);
         let _ = fs::remove_dir_all(RUN_DIR);
         firewall::set(PORT, false);
-        mdns::wait_stopped();
-        anyhow::ensure!(verso_mdns::running_pid().is_none(), "SSH name responder didn't stop");
+        anyhow::ensure!(mdns::wait_stopped(), "SSH name responder didn't stop");
         log::info!("SSH server stopped");
         Ok(())
     }
