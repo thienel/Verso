@@ -1,3 +1,17 @@
+## I4.10.D — local corrections, owner review pending
+
+C acceptance was separately recorded before D at native `835bd46f` / specs
+`cb695da`, accepting `57896ca0` / `8b1c1dc`. D selectively corrects mDNS
+signal/watcher/shared ownership, wake battery rereads, padded framebuffer byte
+counting, L07 durable crash notice and source-independent local rollback.
+[Matrix, source/review/evidence, legacy assertions and retained gates](<../Verso Reader Redesign/specs/system-lifecycle-d/README.md>).
+D and the whole I4 phase are not accepted. Linux responder runtime, startup
+rotation, physical Wi-Fi/SSH/USB/sleep, I5/PPW5/live-provider and all inherited
+B3/U3/storage/update gates remain open. Preserve166 IDs,292 immutable records,
+NETWORK_UPDATES=false, Sync default Off, fork isolation and owner work. No I5,
+PPW5 testing, merge/rebase, push, PR, deployment, packaging or release. Stop for
+owner review. Historical acceptance/evidence scopes below remain distinct.
+
 ## I4.10.C local owner acceptance — 16 December 2026
 
 The owner accepts I4.10.C at native `57896ca0` / specifications `8b1c1dc`.

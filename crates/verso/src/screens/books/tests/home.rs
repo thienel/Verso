@@ -560,6 +560,17 @@ fn crash_notice_routes_before_drawer_and_failed_ack_remains_recoverable() -> any
             assert!(matches!(books.on_gesture(Gesture::Tap(point), cx), Action::None));
             assert!(matches!(books.overlay, Some(Overlay::Crash(_))));
             assert!(!books.can_relayout(), "active recovery survives rotation requests");
+            let later = match &books.overlay {
+                Some(Overlay::Crash(s)) => s.view.cancel.rect().center(),
+                _ => unreachable!(),
+            };
+            books.on_gesture(Gesture::Down(later), cx);
+            books.on_gesture(Gesture::Tap(later), cx);
+            assert!(books.overlay.is_none() && books.crash_notice.is_some());
+            assert!(!store.root().join("crash-seen.txt").exists());
+            books.on_gesture(Gesture::Down(point), cx);
+            books.on_gesture(Gesture::Tap(point), cx);
+            assert!(matches!(books.overlay, Some(Overlay::Crash(_))));
             let ack = match &books.overlay {
                 Some(Overlay::Crash(s)) => s.view.delete.rect().center(),
                 _ => unreachable!(),
