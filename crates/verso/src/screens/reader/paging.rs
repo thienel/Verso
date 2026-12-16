@@ -93,7 +93,9 @@ impl Reader {
     /// Sends the status the presented page or sheet set; called from
     /// `after_present` after its position.
     pub(super) fn send_page_status(&mut self) {
-        if !self.presentation_ready() {
+        if !self.presentation_ready()
+            || (self.page_status == Some(PageStatus::End) && (self.recovery.is_some() || self.covered))
+        {
             return;
         }
         match self.page_status.take() {
