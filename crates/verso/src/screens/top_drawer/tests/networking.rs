@@ -115,6 +115,7 @@ fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
     assert_eq!(worker.take_errors(), ["SSH didn't stop. Stop SSH, then retry Wi-Fi Off."]);
     assert!(worker.take_errors().is_empty(), "each failure is shown once");
     ops.fail_wifi.store(true, Ordering::SeqCst);
+    ops.fail_stop.store(false, Ordering::SeqCst);
     *ops.ssh.lock().unwrap() = false;
     worker.set_wifi(false);
     settle(&worker);
@@ -200,7 +201,7 @@ fn shared_direct_wifi_preserves_automatic_and_new_ssh_demand_joins_before_start(
     settle(&worker);
     assert!(worker.state().ssh.running);
     assert_eq!(worker.state().wifi_joined, Some(true));
-    assert_eq!(ops.calls(), ["wifi true", "wifi false", "wifi true", "ssh start reader"]);
+    assert_eq!(ops.calls(), ["wifi true", "ssh stop", "wifi false", "wifi true", "ssh start reader"]);
     assert!(worker.set_connection(Connection::Ssh, false, "reader".into()));
     settle(&worker);
     assert!(!keeper.held());
@@ -422,7 +423,7 @@ fn shutdown_cannot_switch_radio_before_service_acknowledgement_or_accept_racing_
     assert!(worker.set_wifi(false));
     waiting.recv_timeout(Duration::from_secs(5)).unwrap();
     let identity = worker.state().wifi_operation;
-    assert!(ops.calls().is_empty(), "radio waits for actual service acknowledgement");
+    assert_eq!(ops.calls(), ["ssh stop"], "radio waits for actual service acknowledgement");
     assert_eq!(worker.state().wifi, Some(true));
     assert_eq!(worker.state().wifi_pending, Some(false));
     assert!(!worker.set_wifi(false));
@@ -434,7 +435,7 @@ fn shutdown_cannot_switch_radio_before_service_acknowledgement_or_accept_racing_
     assert_eq!(worker.state().wifi_operation, identity);
     let new = keeper.request("new demand after shutdown", keeper.generation(), true).unwrap();
     assert_eq!(new.wait_connected(Duration::from_secs(5)), Ok(()));
-    assert_eq!(ops.calls(), ["wifi false", "wifi true"]);
+    assert_eq!(ops.calls(), ["ssh stop", "wifi false", "wifi true"]);
 }
 
 fn connectivity_receipt(name: &str, state: NetState) {
@@ -603,6 +604,7 @@ fn airplane_off_and_independent_bluetooth_work_have_atomic_conflict_guards() {
         }),
     );
     assert!(worker.set_wifi(false));
+    gate.send(()).unwrap(); // Idempotent SSH discovery cleanup precedes dependencies.
     ready.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(!worker.set_bluetooth(false), "a newer BT intent is not accepted into an unsafe airplane operation");
     release.send(()).unwrap();
@@ -766,4 +768,26 @@ fn source_owned_recovery_pending_retains_services_and_actual_off_reading() {
     settle(&worker);
     assert!(worker.state().ssh.running);
     assert!(!ops.calls().iter().any(|call| call == "ssh stop"));
+}
+
+/// A previous stop can remove the listener before discovery acknowledges stop.
+#[test]
+fn known_off_listener_does_not_bypass_failed_discovery_cleanup_on_radio_retry() {
+    let ops = Arc::new(FakeNet::new(true, false));
+    let keeper = Arc::new(wifi::Keeper::new(ops.clone(), false));
+    keeper.refresh();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    ops.fail_stop.store(true, Ordering::SeqCst);
+    let first = keeper.begin_shutdown().unwrap();
+    let status = super::super::worker::shutdown_dependencies(&*ops, &keeper, first, Duration::ZERO);
+    assert!(!status.running && status.known);
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(keeper.confirmed_enabled(), Some(true));
+    assert_eq!(ops.calls(), ["ssh stop"]);
+    ops.fail_stop.store(false, Ordering::SeqCst);
+    let second = keeper.begin_shutdown().unwrap();
+    super::super::worker::shutdown_dependencies(&*ops, &keeper, second, Duration::ZERO);
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(keeper.confirmed_enabled(), Some(false));
+    assert_eq!(ops.calls(), ["ssh stop", "ssh stop", "wifi false"]);
 }
