@@ -10,7 +10,7 @@ const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '..');
 const design = path.resolve(root, '../Verso Reader Redesign');
 const {chromium} = createRequire(path.join(design, 'package.json'))('playwright');
-const out = path.join(design, process.argv.includes('--feedback') ? 'artifacts/i410b2r01' : 'artifacts/i410b2');
+const out = process.env.VERSO_TRANSFER_EVIDENCE || path.join(design, process.argv.includes('--reports') ? 'specs/file-transfer-b4/browser' : process.argv.includes('--feedback') ? 'artifacts/i410b2r01' : 'artifacts/i410b2');
 const binary = process.env.VERSO_B2_TEST_BIN;
 assert(binary || process.argv.includes('--shipping'), 'set VERSO_B2_TEST_BIN to the compiled test executable');
 fs.mkdirSync(out, {recursive:true});
@@ -42,7 +42,7 @@ async function select(page,name){if(await page.locator('#sections-toggle').isVis
 async function login(page,cfg){await page.goto(cfg.url);await page.locator('#code').fill(cfg.code);await page.locator('#go').click();await page.locator('#app').waitFor({state:'visible'});await page.locator('#books-list .book-row').first().waitFor();}
 async function upload(page,id,files,predicate) {const response=page.waitForResponse(r=>r.request().method()==='PUT'&&predicate(r.url()));await page.locator(id).setInputFiles(files);return await response;}
 async function attachment(page,link,filename){const download=page.waitForEvent('download');await link.click();const d=await download;await d.saveAs(path.join(out,filename));assert.equal(await d.failure(),null);return d.suggestedFilename();}
-async function screenshot(page,name){await page.screenshot({path:path.join(out,name)});}
+async function screenshot(page,name){if(!process.env.VERSO_TRANSFER_NO_CAPTURE)await page.screenshot({path:path.join(out,name)});}
 async function noScratch(app){await until(()=>!fs.readdirSync(path.join(app,'data')).some(n=>n.startsWith('.verso-scratch-')),'scratch cleanup');}
 async function feedbackScenarios(browser) {
  let h;
@@ -114,6 +114,7 @@ async function edgeScenarios(browser) {
  const browser=await chromium.launch({channel:'chrome',headless:true});
  let h;
  try {
+  if (process.argv.includes("--reports")) {await require("./verify-i410b4.cjs")({browser,harness,observe,login,select,attachment,screenshot,noScratch,record,report,until,upload,payload,out}); return;}
   if (process.argv.includes("--feedback")) {await feedbackScenarios(browser); return;}
   if (process.argv.includes("--shipping")) {await shippingScenarios(browser); return;}
   if (process.argv.includes("--edges")) {await edgeScenarios(browser); return;}

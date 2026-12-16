@@ -124,6 +124,12 @@ impl Space {
         }
     }
 
+    /// Operation-local recovery survives dismissing a browser notice or reload.
+    /// This reads the incumbent latch; only Session teardown clears it.
+    pub(super) fn upload_pause(&self) -> Option<String> {
+        self.uncertain.lock_unpoisoned().as_ref()?.get("error")?.as_str().map(str::to_owned)
+    }
+
     pub(super) fn publication_uncertain(&self, path: &str, folder: &str) -> Response {
         // Keep the API's exact destination for reconciliation, but ordinary
         // feedback names only the published filename and authorized relative folder.

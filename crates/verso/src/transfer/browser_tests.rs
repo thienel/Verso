@@ -70,11 +70,28 @@ fn browser_production_owners() {
         std::thread::sleep(Duration::from_millis(10));
     }
     fs::write(out.join("ready.json"), json!({"url":url,"code":"4827","books":books,"app":app}).to_string()).unwrap();
+    let mut report_release = None;
+    let mut report_started = None;
     let deadline = Instant::now() + Duration::from_secs(1800);
     while Instant::now() < deadline {
         if let Ok(command) = fs::read_to_string(out.join("command")) {
             fs::remove_file(out.join("command")).unwrap();
             let command = command.trim();
+            if let Some(name) = command.strip_prefix("fail-report:").or_else(|| command.strip_prefix("hold-report:")) {
+                assert!(crate::report::export::kind(name).is_some());
+                let fail = command.starts_with("fail-report:");
+                let (started, release) = crate::report::export::intercept(&app.join("reports").join(name), fail);
+                if fail {
+                    release.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                report_started = Some(started);
+                report_release = Some(release);
+            }
+            if command == "release-report"
+                && let Some(release) = report_release.take()
+            {
+                release.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             if command == "stop" {
                 break;
             }
@@ -105,6 +122,10 @@ fn browser_production_owners() {
                 server::fail_post_publish_sync(path);
             }
             fs::write(out.join("ack"), command).unwrap();
+        }
+        if report_started.as_ref().is_some_and(|started| started.load(std::sync::atomic::Ordering::SeqCst)) {
+            fs::write(out.join("report-started"), "ready").unwrap();
+            report_started = None;
         }
         std::thread::sleep(Duration::from_millis(20));
     }

@@ -450,9 +450,16 @@ impl Session {
                 names
             }
         };
+        // One Space owns admission and visible recovery for all three upload tabs.
+        let space = Space::new(self.device.free_space.clone());
+        let status_space = space.clone();
         let status = {
             let (device, weak, developer, store) = (device.clone(), weak.clone(), self.developer, self.store.clone());
-            move || status(&device, &weak, developer, &store)
+            move || {
+                let mut value = status(&device, &weak, developer, &store);
+                value["upload_pause"] = serde_json::json!(status_space.upload_pause());
+                value
+            }
         };
         let changed = {
             let (weak, waker) = (weak.clone(), self.waker.clone());
@@ -465,7 +472,6 @@ impl Session {
         };
         let activity: Arc<dyn ActivitySink> = Arc::new(SessionActivity { shared: weak, waker: self.waker.clone() });
         // One for all three tabs, so their uploads see each other's.
-        let space = Space::new(self.device.free_space.clone());
         let books = Books::new(self.store.clone(), self.library.clone(), space.clone(), activity.clone());
         let dictionaries =
             Dictionaries::new(self.store.clone(), space.clone(), activity.clone(), self.dictionaries_changed.clone());

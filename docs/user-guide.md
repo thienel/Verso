@@ -1387,6 +1387,11 @@ Report action, or **KUAL → Verso → Create problem report** if Verso cannot s
 Redesign writes `report-<date>-<time>.txt` under `/mnt/us/verso-redesign/reports/`;
 unexpected exits also create `crash-*.txt`. Original Verso uses `/mnt/us/verso/reports/`.
 Copy a standard report over USB and attach it through your existing support workflow.
+For a diagnostic copy over Wi-Fi, open **Wi-Fi transfer → Files → Reports**.
+Each download projects recognized events from the selected problem/crash report;
+legacy text, unknown explanations and optional attachments may be omitted.
+The browser receives the complete copy before starting its download. Original
+reports stay unchanged, including when preparation or downloading fails.
 No additional raw-log/privacy-review step is required for an ordinary standard report.
 
 Reports retain bounded ordered timestamps, session/performance information, actionable
@@ -1400,8 +1405,9 @@ storage, and missing historical evidence cannot be recreated.
 
 Report generation preserves existing historical reports without automatic pruning;
 frequent crashes/reports can consume space. See the [retention and retrieval
-limits](diagnostics.md#storage-and-retrieval-limits). All Transfer report downloads
-remain gated; USB access does not close the secure authenticated retrieval requirement.
+limits](diagnostics.md#storage-and-retrieval-limits). Unrecognized formats,
+raw logs and optional diagnostic attachments still require USB/offline local
+review. Reports outside the isolated fork remain a storage-discovery parity gate.
 
 ---
 

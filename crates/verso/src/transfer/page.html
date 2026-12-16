@@ -323,6 +323,7 @@ footer { font-size: 10px; min-height: 60px; border-top: 1px solid var(--line); }
     <button role="tab" id="tab-sync" aria-controls="sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a8 8 0 0 1 14-3l2 2 M20 2v5h-5 M20 16a8 8 0 0 1-14 3l-2-2 M4 22v-5h5"/></svg>Sync</button>
   </nav>
   <main>
+    <p id="upload-pause" class="notice err" role="status" hidden></p>
     <section role="tabpanel" id="books" aria-labelledby="tab-books">
       <div class="page-heading"><h2>Books</h2><p>Add books to your library. Name conflicts keep both files.</p></div>
       <p id="books-readonly" class="readonly-note" hidden></p>
@@ -584,6 +585,8 @@ let transferGeneration = 0;
 function show(view) {
   if (view !== "app") {
     transferGeneration++;
+    if (reportRequest) reportRequest.abort();
+    if (reportUrl) { URL.revokeObjectURL(reportUrl); reportUrl = null; }
     uploadQueue = []; filesQueue = []; dictQueue = [];
     for (const xhr of [activeXhr, activeFilesXhr, activeDictXhr]) {
       if (xhr && xhr.abort) xhr.abort();
@@ -653,6 +656,8 @@ async function loadStatus() {
   if (typeof status.free === "number") facts.push(size(status.free) + " free");
   if (status.battery) facts.push(status.battery.percent + "% battery" + (status.battery.charging ? ", charging" : ""));
   $("facts").textContent = facts.length ? " · " + facts.join(" · ") : "";
+  $("upload-pause").hidden = !status.upload_pause;
+  $("upload-pause").textContent = status.upload_pause || "";
   setBooksLocked(!!status.restart);
   show("app");
   return true;
@@ -1658,7 +1663,10 @@ async function runNextDictUpload() {
       if (!current()) { cancelDictBatch(batchData.id); return; }
       if (!batchResp.ok || !batchData.id) {
         addDictNotice(batchData.error || "Couldn't start dictionary upload.", true);
-        if (current()) runNextDictUpload();
+        if (current()) {
+    await loadStatus().catch(() => {});
+    if (current()) runNextDictUpload();
+  }
         return;
       }
       const batchId = batchData.id;
@@ -1828,6 +1836,59 @@ document.addEventListener("keydown", (ev) => {
 
 // ---- Files tab ----
 
+// Report result belongs to this operation, with no notification history.
+let reportRequest = null;
+let reportUrl = null;
+function reportFeedback(text, error) {
+  for (const notice of $("files-notices").querySelectorAll("[data-report-result]")) notice.remove();
+  addFilesNotice(text, error);
+  $("files-notices").firstElementChild.dataset.reportResult = "1";
+}
+async function downloadReport(link, entry) {
+  if (reportRequest) return;
+  const controller = new AbortController();
+  reportRequest = controller;
+  link.setAttribute("aria-disabled", "true");
+  const generation = transferGeneration;
+  const current = () => generation === transferGeneration && !$("app").hidden;
+  reportFeedback("Preparing a projected diagnostic copy of " + entry.name + "…", false);
+  try {
+    const response = await call(link.href, { signal: controller.signal });
+    if (!current()) return;
+    if (response.status === 401) { show("signin"); $("code").focus(); return; }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      if (current()) reportFeedback(data.error || "Report copy could not be prepared. Retry or copy the original over USB.", true);
+      return;
+    }
+    const expected = Number(response.headers.get("Content-Length"));
+    const blob = await response.blob();
+    if (!current()) return;
+    if (!Number.isSafeInteger(expected) || expected <= 0 || blob.size !== expected
+        || response.headers.get("X-Verso-Report-Projection") !== "diagnostic-events") throw new Error("incomplete report");
+    const state = await probeDevice();
+    if (!current()) return;
+    if (state !== "ok") { show(state); return; }
+    if (reportUrl) URL.revokeObjectURL(reportUrl);
+    reportUrl = URL.createObjectURL(blob);
+    const url = reportUrl;
+    const download = document.createElement("a");
+    download.href = url; download.download = "projected-" + entry.name; download.click();
+    setTimeout(() => { URL.revokeObjectURL(url); if (reportUrl === url) reportUrl = null; }, 60000);
+    reportFeedback("Report copy received; browser download started for projected-" + entry.name + ". The original report is unchanged.", false);
+  } catch (_) {
+    if (current()) {
+      const state = await probeDevice();
+      if (!current()) return;
+      if (state !== "ok") { show(state); return; }
+    }
+    if (current()) reportFeedback("Report download did not finish. No complete report copy was received. Check the connection and retry; the original report is unchanged.", true);
+  } finally {
+    if (reportRequest === controller) reportRequest = null;
+    link.removeAttribute("aria-disabled");
+  }
+}
+
 let filesPath = "";
 let filesData = null;
 let filesRequestId = 0;
@@ -1909,7 +1970,7 @@ function renderFiles() {
   $("files-drop").hidden = !data.writable;
   const note = $("files-readonly");
   note.hidden = data.writable;
-  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode("This folder is read-only."));
+  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode(data.reports ? "Download a projected diagnostic copy. Original reports stay unchanged. Legacy text, unrecognized details and optional attachments may be omitted; use USB for local review of the original." : "This folder is read-only."));
   $("files-live").hidden = !(data.live && data.writable);
 
   const entries = data.entries || [];
@@ -1925,7 +1986,7 @@ function renderFiles() {
   if (entries.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "This folder is empty.";
+    p.textContent = data.reports ? "No report exists here yet. Create a problem report in Settings → Help on the device, then reopen Reports." : "This folder is empty.";
     list.appendChild(p);
     return;
   }
@@ -1951,6 +2012,11 @@ function renderFiles() {
 
     const meta = document.createElement("div");
     meta.className = "book-meta";
+    if (entry.report) {
+      const type = document.createElement("span");
+      type.textContent = entry.report_type + (entry.report_type === "Requires local review" ? "" : " · diagnostic copy on download");
+      meta.appendChild(type);
+    }
     if (typeof entry.size === "number") {
       const sz = document.createElement("span");
       sz.textContent = entry.size < 1000 ? entry.size + " B" : size(entry.size);
@@ -1969,7 +2035,11 @@ function renderFiles() {
       a.title = "Download";
       a.setAttribute("aria-label", "Download " + entry.name);
       a.appendChild(svgIcon("icon-download"));
-      guardDownload(a);
+      if (entry.report) {
+        a.title = entry.report_type === "Requires local review" ? "Check report availability" : "Download projected copy";
+        a.setAttribute("aria-label", (entry.report_type === "Requires local review" ? "Check report availability for " : "Download projected copy of ") + entry.name);
+        a.addEventListener("click", (event) => { event.preventDefault(); downloadReport(a, entry); });
+      } else guardDownload(a);
       meta.appendChild(a);
     }
     if (entry.writable) {
