@@ -660,6 +660,7 @@ pub(super) fn stats_subtitle(
 pub(super) struct CrashSheet {
     pub notice: crate::report::CrashNotice,
     pub view: crate::screens::dictionaries::confirm::Confirmation<()>,
+    #[cfg(feature = "desktop")]
     pub message: String,
 }
 
@@ -679,7 +680,12 @@ impl CrashSheet {
         .recovery();
         view.cancel.label = "Later".into();
         view.delete.label = "Close report".into();
-        Self { notice, view, message }
+        Self {
+            notice,
+            view,
+            #[cfg(feature = "desktop")]
+            message,
+        }
     }
     pub(super) fn draw(&mut self, cx: &mut DrawCx) {
         self.view.draw_reference(cx);
