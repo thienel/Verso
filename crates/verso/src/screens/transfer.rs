@@ -7,27 +7,24 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::gfx::{Family, HAlign, Icon, Weight};
 use crate::library::worker::{CoverPause, Worker as LibraryWorker};
 use crate::platform::Waker;
+use crate::screens::dictionaries::confirm::Confirmation;
+use crate::screens::settings::pagination::Pages;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
 use crate::transfer::{Activity, Device, Failure, Phase, Session, Snapshot, Stop};
 use crate::ui::gesture::Gesture;
+use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{INK, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
+use crate::ui::widgets::{Button, ButtonKind};
 use verso_update::launcher::{self, EXIT_RESTART};
-
-/// The ready block's height in portrait: the address lines (3 + 8 + 12 + 10 mm)
-/// above the QR code (34 mm), and 1 mm of air. The paragraph beside the QR code
-/// is two lines at most, so it ends inside this.
-/// `draw_ready` lays out to these numbers; keep them together.
-const READY_MM: f32 = 3.0 + 8.0 + 12.0 + 10.0 + 34.0 + 1.0;
 
 pub struct TransferScreen {
     screen: Rect,
-    top: TopBar,
+    pages: Pages,
     session: Session,
     /// Pauses library cover work while this screen is open; released on Done/Drop.
     cover_pause: Option<CoverPause>,
@@ -71,51 +68,39 @@ pub struct TransferScreen {
 const STOP_MESSAGE: &str = "A file is still being received. Stopping now will cancel it.";
 
 struct ConfirmStop {
-    sheet: Sheet,
-    text: Rect,
-    keep: Button,
-    stop: Button,
+    decision: Confirmation<()>,
 }
-
+impl std::ops::Deref for ConfirmStop {
+    type Target = Confirmation<()>;
+    fn deref(&self) -> &Self::Target {
+        &self.decision
+    }
+}
 impl ConfirmStop {
     fn new(t: &Theme, screen: Rect) -> Self {
-        let sheet = Sheet::open("Stop Wi-Fi transfer?", t.mm(58.0).min(screen.h - t.top_bar), screen, t);
-        let c = sheet.content(t);
-        let buttons_y = c.bottom() - t.margin - t.button_h;
-        let text = Rect { h: buttons_y - c.y - t.mm(3.0), ..c };
-        let w = (c.w - t.mm(3.0)) / 2;
-        let mut keep = Button::new("Keep waiting", ButtonKind::Secondary);
-        keep.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut stop = Button::new("Stop", ButtonKind::Primary);
-        stop.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
-        Self { sheet, text, keep, stop }
+        let mut decision = Confirmation::new(t, screen, (), "Stop Wi-Fi transfer?", STOP_MESSAGE.into());
+        decision.cancel.label = "Keep waiting".into();
+        decision.delete.label = "Stop".into();
+        Self { decision }
     }
-
-    fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        let height = cx.text.measure(STOP_MESSAGE, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
-        cx.paragraph(STOP_MESSAGE, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
-        self.keep.draw(cx);
-        self.stop.draw(cx);
+    fn draw(&mut self, cx: &mut DrawCx) {
+        self.decision.draw(cx);
     }
-
-    /// `Some(true)` to stop and cancel the upload, `Some(false)` to keep waiting.
     fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
-        if self.sheet.on_gesture(g) || self.keep.on_gesture(g) {
-            return Some(false);
-        }
-        self.stop.on_gesture(g).then_some(true)
+        self.decision.on_gesture(g)
     }
 }
 
 /// "Restart Verso to apply changes": Done after a developer wrote into
 /// Verso's live data, which Verso holds in memory and saves over on exit.
 struct RestartSheet {
-    sheet: Sheet,
-    text: Rect,
-    later: Button,
-    restart: Button,
-    can_restart: bool,
+    decision: Confirmation<()>,
+}
+impl std::ops::Deref for RestartSheet {
+    type Target = Confirmation<()>;
+    fn deref(&self) -> &Self::Target {
+        &self.decision
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,45 +113,29 @@ enum RestartChoice {
 
 impl RestartSheet {
     fn new(t: &Theme, screen: Rect, can_restart: bool) -> Self {
-        let sheet = Sheet::open("Restart Verso to apply changes", t.mm(52.0).min(screen.h - t.top_bar), screen, t);
-        let c = sheet.content(t);
-        let buttons_y = c.bottom() - t.margin - t.button_h;
-        let text = Rect { h: buttons_y - c.y - t.mm(3.0), ..c };
-        let w = (c.w - t.mm(3.0)) / 2;
-        let mut later = Button::new("Later", ButtonKind::Secondary);
-        later.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut restart = Button::new(if can_restart { "Restart" } else { "Exit" }, ButtonKind::Primary);
-        restart.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
-        Self { sheet, text, later, restart, can_restart }
-    }
-
-    fn message(&self) -> &'static str {
-        if self.can_restart {
-            "You changed Verso’s data over Wi-Fi. Verso reads it when it starts, and until then it may save over \
-             your changes. Restart now to apply them."
+        let message = if can_restart {
+            "You changed Verso’s data over Wi-Fi. Verso reads it when it starts, and until then it may save over your changes. Restart now to apply them."
         } else {
-            "You changed Verso’s data over Wi-Fi. Exit Verso and open it again to apply your changes; until then \
-             it may save over them. Exit doesn’t save."
-        }
+            "You changed Verso’s data over Wi-Fi. Exit Verso and open it again to apply your changes; until then it may save over them. Exit doesn’t save."
+        };
+        let mut decision = Confirmation::new(t, screen, (), "Restart Verso to apply changes", message.into());
+        decision.cancel.label = "Later".into();
+        decision.delete.label = if can_restart { "Restart" } else { "Exit" }.into();
+        Self { decision }
     }
 
-    fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        let message = self.message();
-        let height = cx.text.measure(message, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
-        cx.paragraph(message, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
-        self.later.draw(cx);
-        self.restart.draw(cx);
+    fn draw(&mut self, cx: &mut DrawCx) {
+        self.decision.draw(cx);
     }
-
     fn on_gesture(&mut self, g: &Gesture) -> Option<RestartChoice> {
-        if self.sheet.on_gesture(g) {
-            return Some(RestartChoice::Dismiss);
+        // Outside returns to serving; Later is a distinct explicit choice.
+        if self.decision.delete.on_gesture(g) {
+            return Some(RestartChoice::Restart);
         }
-        if self.later.on_gesture(g) {
+        if self.decision.cancel.on_gesture(g) {
             return Some(RestartChoice::Later);
         }
-        self.restart.on_gesture(g).then_some(RestartChoice::Restart)
+        self.decision.on_gesture(g).map(|_| RestartChoice::Dismiss)
     }
 }
 
@@ -177,38 +146,18 @@ impl TransferScreen {
     }
 
     pub(crate) fn with_device(t: &Theme, screen: Rect, store: Store, device: Device, waker: Waker) -> Self {
-        let mut top = TopBar::new("Wi-Fi transfer", true);
-        top.place(screen, t);
-        let content = screen.split_top(t.top_bar).1.inset(t.margin);
-        let bottom = content.bottom() - t.button_h;
-        let (info, list, done_rect) = if screen.w > screen.h {
-            let gap = t.mm(10.0);
-            // The address and code take a little more than half.
-            let info_w = (content.w - gap) * 58 / 100;
-            let w = content.w - gap - info_w;
-            let right = content.right() - w;
-            (
-                Rect::new(content.x, content.y, info_w, content.h),
-                Rect::new(right, content.y + t.mm(4.0), w, bottom - t.mm(4.0) - content.y - t.mm(4.0)),
-                Rect::new(right, bottom, w, t.button_h),
-            )
+        let v = ReferenceViewport::new(screen);
+        let theme = crate::screens::settings::shell::theme(t, screen);
+        let t = &theme;
+        let (info, list) = if screen.w > screen.h {
+            (v.rect(14., 70., 231., 260.), v.rect(272., 60., 196., 270.))
         } else {
-            let w = content.w.min(t.mm(110.0));
-            let x = content.x + (content.w - w) / 2;
-            // The ready block needs its full height; the list takes what is left.
-            let info_h = t.mm(READY_MM).min(bottom - content.y);
-            let list_y = content.y + info_h;
-            (
-                Rect::new(x, content.y, w, info_h),
-                Rect::new(x, list_y, w, bottom - t.mm(2.0) - list_y),
-                Rect::new(x, bottom, w, t.button_h),
-            )
+            (v.rect(16., 70., 328., 216.), v.rect(16., 286., 328., 150.))
         };
-        let mut done = Button::new("Done", ButtonKind::Secondary);
-        done.place(done_rect, t);
-        let mut again = Button::new("Try again", ButtonKind::Primary);
-        let again_w = t.mm(45.0).min(info.w);
-        again.place(Rect::new(info.x + (info.w - again_w) / 2, info.y + t.mm(52.0), again_w, t.button_h), t);
+        let mut done = Button::control("Done", ButtonKind::Text);
+        done.place(v.rect(v.logical_width as f32 - 76., 2., 60., 44.), t);
+        let mut again = Button::control("Try again", ButtonKind::Primary);
+        again.place(v.rect(v.logical_width as f32 / 2. - 64., v.logical_height as f32 / 2. + 48., 128., 40.), t);
         let settings = store.settings();
         let forced = device.forced.is_some();
         if device.edited {
@@ -228,7 +177,7 @@ impl TransferScreen {
         let revision = session.revision();
         let mut this = Self {
             screen,
-            top,
+            pages: Pages::new(0x77),
             session,
             cover_pause,
             library,
@@ -313,6 +262,9 @@ impl TransferScreen {
     }
 
     fn sync(&mut self) {
+        if self.snapshot.activity.is_empty() {
+            self.pages = Pages::new(0x77);
+        }
         self.again.label = match self.snapshot.phase {
             Phase::Stopped(_) => "Start again",
             _ => "Try again",
@@ -385,94 +337,149 @@ impl TransferScreen {
     fn draw_ready(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let b = self.info;
-        let mut y = b.y + t.mm(3.0);
-        let line = |cx: &mut DrawCx, text: &str, style: TextStyle, y: i32, h: i32| {
-            cx.line(text, style, Rect::new(b.x, y, b.w, h), HAlign::Center);
-        };
-        line(cx, "On your phone or computer, open", t.body.gray(INK2), y, t.mm(7.0));
-        y += t.mm(8.0);
+        let landscape = self.screen.w > self.screen.h;
+        let style =
+            |size, strong| t.body.size(t.px_f32(size)).weight(if strong { Weight::SemiBold } else { Weight::Regular });
+        cx.line(
+            "On your phone or computer, open",
+            style(if landscape { 10. } else { 12. }, false).gray(INK2),
+            Rect::new(b.x, b.y, b.w, t.px(18.)),
+            HAlign::Center,
+        );
         let (first, second) = match (self.snapshot.name_url(), self.snapshot.ip_url()) {
             (Some(name), ip) => (name, ip.map(|ip| format!("or {ip}"))),
             (None, Some(ip)) => (ip, None),
-            (None, None) => return,
+            _ => return,
         };
-        let large = TextStyle::new(t.pt(16.0), Weight::SemiBold, Family::Sans);
-        line(cx, &first, large, y, t.mm(11.0));
-        y += t.mm(12.0);
-        if let Some(second) = second {
-            line(cx, &second, t.body.gray(INK2), y, t.mm(7.0));
+        cx.line(
+            &first,
+            style(if landscape { 12. } else { 17. }, true),
+            Rect::new(b.x, b.y + t.px(25.), b.w, t.px(24.)),
+            HAlign::Center,
+        );
+        if let Some(ip) = second {
+            cx.line(&ip, style(12., false).gray(INK2), Rect::new(b.x, b.y + t.px(52.), b.w, t.px(18.)), HAlign::Center);
         }
-        y += t.mm(10.0);
-
-        // The QR code, with the code beside it.
-        // The code needs about 36 mm; the QR code shrinks first.
-        let gap = t.mm(5.0);
-        let code_w = t.mm(42.0).min(b.w - gap - t.mm(24.0)).max(t.mm(36.0));
-        let side = t.mm(34.0).min(b.w - gap - code_w);
-        let x = b.x + (b.w - side - gap - code_w) / 2;
+        let side = t.px(if landscape { 76. } else { 100. });
+        let y = b.y + t.px(if landscape { 83. } else { 91. });
+        let x = if landscape { b.x + (b.w - side) / 2 } else { b.x + t.px(23.) };
         if let Some((_, qr)) = &self.qr {
             draw_qr(cx, Rect::new(x, y, side, side), qr);
         }
-        let c = Rect::new(x + side + gap, y, code_w, side);
-        cx.section_label("Code", Rect::new(c.x, c.y + t.mm(2.0), c.w, t.mm(8.0)));
-        let digits = TextStyle::new(t.pt(28.0), Weight::SemiBold, Family::Sans).tracking(0.25);
-        cx.line(&self.snapshot.code, digits, Rect::new(c.x, c.y + t.mm(10.0), c.w, t.mm(14.0)), HAlign::Left);
+        let c = if landscape {
+            Rect::new(b.x, y + side + t.px(8.), b.w, t.px(90.))
+        } else {
+            Rect::new(x + side + t.px(23.), y, b.w - side - t.px(46.), side)
+        };
+        let align = if landscape { HAlign::Center } else { HAlign::Left };
+        cx.line("Pairing code", style(11., false).gray(INK2), Rect::new(c.x, c.y, c.w, t.px(16.)), align);
+        cx.line(
+            &self.snapshot.code,
+            style(24., true).tracking(0.02),
+            Rect::new(c.x, c.y + t.px(19.), c.w, t.px(32.)),
+            align,
+        );
         cx.paragraph(
-            "Same Wi-Fi network only. The QR code includes the code.",
-            t.small.gray(INK2),
-            Rect::new(c.x, c.y + t.mm(25.0), c.w, t.mm(12.0)),
-            HAlign::Left,
+            "Use the same Wi-Fi network.\nThe QR code includes the code.",
+            style(if landscape { 9. } else { 10. }, false).gray(INK2),
+            Rect::new(c.x, c.y + t.px(58.), c.w, t.px(35.)),
+            align,
         );
     }
-
-    fn draw_message(&self, cx: &mut DrawCx, heading: &str, note: &str) {
+    fn draw_message(&mut self, cx: &mut DrawCx, heading: &str, note: &str) {
         let t = cx.theme;
-        let b = self.info;
-        cx.line(heading, t.heading, Rect::new(b.x, b.y + t.mm(22.0), b.w, t.mm(10.0)), HAlign::Center);
-        cx.paragraph(note, t.body.gray(INK2), Rect::new(b.x, b.y + t.mm(33.0), b.w, t.mm(16.0)), HAlign::Center);
+        let b = if self.snapshot.activity.is_empty() { self.screen.split_top(t.px(48.)).1 } else { self.info };
+        let y = b.y + b.h / 2 - t.px(90.);
+        cx.icon(Icon::PanelAlert, Rect::new(b.x + b.w / 2 - t.px(14.), y, t.px(28.), t.px(28.)), t.px(28.), INK);
+        cx.paragraph(
+            heading,
+            t.heading.family(Family::Serif).size(t.px_f32(21.)),
+            Rect::new(b.x, y + t.px(45.), b.w, t.px(58.)),
+            HAlign::Center,
+        );
+        cx.paragraph(
+            note,
+            t.body.size(t.px_f32(12.)).gray(INK2),
+            Rect::new(b.x + t.px(12.), y + t.px(105.), b.w - t.px(24.), t.px(50.)),
+            HAlign::Center,
+        );
         if self.has_again() {
+            self.again.place(
+                Rect::new(
+                    b.x + b.w / 2 - t.px(64.),
+                    (y + t.px(166.)).min(b.bottom() - t.px(40.)),
+                    t.px(128.),
+                    t.px(40.),
+                ),
+                t,
+            );
             self.again.draw(cx);
         }
     }
-
-    fn draw_activity(&self, cx: &mut DrawCx) {
+    fn draw_activity(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let l = self.list;
-        cx.hline(l.y, l.x, l.right(), t.hairline, LINE);
-        cx.section_label("Received", Rect::new(l.x, l.y + t.mm(3.0), l.w, t.mm(8.0)));
-        let top = l.y + t.mm(10.0);
+        if self.screen.w > self.screen.h {
+            cx.fill(Rect::new(l.x - t.px(13.), l.y, t.hairline, l.h), LINE);
+        } else {
+            cx.hline(l.y, l.x, l.right(), t.hairline, LINE);
+        }
+        cx.line(
+            "Activity",
+            t.body.size(t.px_f32(13.)).weight(Weight::SemiBold),
+            Rect::new(l.x, l.y, l.w / 2, t.px(39.)),
+            HAlign::Left,
+        );
+        cx.line(
+            "This session",
+            t.small.size(t.px_f32(10.)).gray(INK2),
+            Rect::new(l.x + l.w / 2, l.y, l.w / 2, t.px(39.)),
+            HAlign::Right,
+        );
         if self.snapshot.activity.is_empty() {
             cx.paragraph(
-                "Books and dictionaries you send show up here.",
-                t.small.gray(INK2),
-                Rect::new(l.x, top, l.w, t.mm(12.0)),
+                "Books and dictionaries you send\nwill appear here.",
+                t.body.size(t.px_f32(12.)).gray(INK2),
+                Rect::new(l.x, l.y + t.px(47.), l.w, t.px(60.)),
                 HAlign::Left,
             );
             return;
         }
-        let row_h = t.mm(8.0);
-        let rows = ((l.bottom() - top) / row_h).max(0) as usize;
-        for (i, activity) in self.snapshot.activity.iter().take(rows).enumerate() {
-            let row = Rect::new(l.x, top + i as i32 * row_h, l.w, row_h);
-            let (icon, label, value) = match activity {
-                Activity::Receiving { name } => (None, name.clone(), "receiving…".to_owned()),
-                Activity::Received { name, folder } => (Some(Icon::Check), name.clone(), folder.clone()),
-                Activity::Deleted { name } => (None, format!("Deleted: {name}"), String::new()),
-                Activity::Dictionary { name } => (Some(Icon::Check), format!("Dictionary: {name}"), String::new()),
-                Activity::Setting { label } => (Some(Icon::Check), label.clone(), String::new()),
+        let area = Rect::new(l.x, l.y + t.px(39.), l.w, l.h - t.px(39.));
+        let row_h = t.px(58.);
+        let capacity = ((area.h - t.px(44.)) / row_h).max(1) as usize;
+        self.pages.count_keep_page(area, self.snapshot.activity.len().div_ceil(capacity), self.revision, t);
+        let start = (self.pages.collection.displayed - 1) * capacity;
+        for (i, activity) in self.snapshot.activity.iter().skip(start).take(capacity).enumerate() {
+            let row = Rect::new(area.x, area.y + i as i32 * row_h, area.w, row_h);
+            let (name, status) = match activity {
+                Activity::Receiving { name } => (name.clone(), "Receiving…".into()),
+                Activity::Received { name, folder } => (name.clone(), format!("Received · {folder}")),
+                Activity::Dictionary { name } => (name.clone(), "Installed".into()),
+                Activity::Deleted { name } => (name.clone(), "Deleted".into()),
+                Activity::Setting { label } => (label.clone(), "Saved".into()),
             };
-            let icon_w = t.icon_small + t.mm(2.0);
-            if let Some(icon) = icon {
-                cx.icon(icon, Rect { w: t.icon_small, ..row }, t.icon_small, INK);
-            }
-            let value_w = if value.is_empty() { 0 } else { (row.w / 3).min(t.mm(32.0)) };
-            let label_rect = Rect::new(row.x + icon_w, row.y, row.w - icon_w - value_w - t.mm(2.0), row.h);
-            cx.line(&label, t.body, label_rect, HAlign::Left);
-            if !value.is_empty() {
-                let value_rect = Rect::new(row.right() - value_w, row.y, value_w, row.h);
-                cx.line(&value, t.small.gray(INK2), value_rect, HAlign::Right);
-            }
+            cx.icon(
+                if matches!(activity, Activity::Receiving { .. }) { Icon::BookOpen } else { Icon::Check },
+                Rect::new(row.x, row.y + t.px(10.), t.px(16.), t.px(16.)),
+                t.px(15.),
+                INK,
+            );
+            cx.line(
+                &name,
+                t.body.size(t.px_f32(10.)).weight(Weight::SemiBold),
+                Rect::new(row.x + t.px(23.), row.y + t.px(7.), row.w - t.px(23.), t.px(20.)),
+                HAlign::Left,
+            );
+            cx.line(
+                &status,
+                t.small.size(t.px_f32(9.)).gray(INK2),
+                Rect::new(row.x + t.px(23.), row.y + t.px(29.), row.w - t.px(23.), t.px(18.)),
+                HAlign::Left,
+            );
+            cx.hline(row.bottom(), row.x, row.right(), t.hairline, LINE);
         }
+        self.pages.draw(self.screen, cx);
     }
 }
 
@@ -518,28 +525,67 @@ impl Screen for TransferScreen {
     fn owns_transfer(&self) -> bool {
         true
     }
-    fn draw(&mut self, cx: &mut DrawCx) {
-        self.top.draw(cx);
+    fn draw(&mut self, original: &mut DrawCx) {
+        let theme = crate::screens::settings::shell::theme(original.theme, self.screen);
+        let mut hints = Vec::new();
+        let mut local = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        let cx = &mut local;
+        let v = ReferenceViewport::new(self.screen);
+        cx.line(
+            "Wi-Fi transfer",
+            cx.theme.heading.family(Family::Serif).size(cx.theme.px_f32(19.)),
+            v.rect(16., 0., v.logical_width as f32 - 90., 48.),
+            HAlign::Left,
+        );
+        cx.hline(v.rect(0., 48., 1., 1.).y, self.screen.x, self.screen.right(), cx.theme.hairline, LINE);
         match self.message() {
             None => self.draw_ready(cx),
             Some((heading, note)) => self.draw_message(cx, heading, &note),
         }
-        self.draw_activity(cx);
+        if self.snapshot.phase == Phase::Ready || !self.snapshot.activity.is_empty() {
+            self.draw_activity(cx);
+        }
+        cx.line(
+            "Transfer stops after 10 minutes without activity.",
+            cx.theme.small.size(cx.theme.px_f32(10.)).gray(INK2),
+            v.rect(16., v.logical_height as f32 - 32., v.logical_width as f32 - 32., 26.),
+            HAlign::Left,
+        );
         self.done.draw(cx);
-        if let Some(sheet) = &self.confirm_stop {
+        if let Some(sheet) = &mut self.confirm_stop {
             sheet.draw(cx);
         }
-        if let Some(sheet) = &self.restart_sheet {
+        if let Some(sheet) = &mut self.restart_sheet {
             sheet.draw(cx);
+        }
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
         }
     }
 
-    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+    fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
+        let theme = crate::screens::settings::shell::theme(original.theme, self.screen);
+        let mut local = EventCx {
+            theme: &theme,
+            screen: original.screen,
+            now: original.now,
+            battery: original.battery,
+            toast: original.toast,
+            forced: original.forced,
+            needs_redraw: original.needs_redraw,
+            swipe: original.swipe,
+            dark: original.dark,
+        };
+        let cx = &mut local;
         if self.closing {
             return Action::None;
         }
         cx.redraw();
         if let Some(sheet) = &mut self.restart_sheet {
+            if sheet.decision.gesture_active() {
+                sheet.decision.gesture(&g, cx, self.store.settings().pagination_swipe);
+                return Action::None;
+            }
             match sheet.on_gesture(&g) {
                 Some(RestartChoice::Dismiss) => self.restart_sheet = None,
                 Some(RestartChoice::Later) => {
@@ -552,22 +598,34 @@ impl Screen for TransferScreen {
                     self.restarting = true;
                     self.begin_closing();
                 }
-                None => {}
+                None => {
+                    sheet.decision.gesture(&g, cx, self.store.settings().pagination_swipe);
+                }
             }
             return Action::None;
         }
         if let Some(sheet) = &mut self.confirm_stop {
+            if sheet.decision.gesture_active() {
+                sheet.decision.gesture(&g, cx, self.store.settings().pagination_swipe);
+                return Action::None;
+            }
             match sheet.on_gesture(&g) {
                 Some(true) => {
                     self.confirm_stop = None;
                     self.leave(cx);
                 }
                 Some(false) => self.confirm_stop = None,
-                None => {}
+                None => {
+                    sheet.decision.gesture(&g, cx, self.store.settings().pagination_swipe);
+                }
             }
             return Action::None;
         }
-        if self.top.on_gesture(&g) || self.done.on_gesture(&g) {
+        if self.pages.active() {
+            self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, cx);
+            return Action::None;
+        }
+        if self.done.on_gesture(&g) {
             if self.session.receiving() {
                 self.confirm_stop = Some(ConfirmStop::new(cx.theme, self.screen));
             } else {
@@ -586,7 +644,51 @@ impl Screen for TransferScreen {
             }
             self.refresh();
         }
+        let theme = crate::screens::settings::shell::theme(cx.theme, self.screen);
+        let mut local = EventCx {
+            theme: &theme,
+            screen: cx.screen,
+            now: cx.now,
+            battery: cx.battery,
+            toast: cx.toast,
+            forced: cx.forced,
+            needs_redraw: cx.needs_redraw,
+            swipe: cx.swipe,
+            dark: cx.dark,
+        };
+        self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, &mut local);
         Action::None
+    }
+
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if !self.closing {
+            if let Some(s) = &mut self.confirm_stop {
+                s.decision.key(key, cx);
+            } else if let Some(s) = &mut self.restart_sheet {
+                s.decision.key(key, cx);
+            } else {
+                self.pages.key(key);
+                cx.redraw();
+            }
+        }
+        Action::None
+    }
+    fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if self.closing {
+            return true;
+        }
+        if let Some(sheet) = &mut self.confirm_stop {
+            if sheet.decision.input(input, cx) {
+                self.confirm_stop = None;
+            }
+        } else if let Some(sheet) = &mut self.restart_sheet {
+            if sheet.decision.input(input, cx) {
+                self.restart_sheet = None;
+            }
+        } else {
+            self.pages.text(input, cx);
+        }
+        true
     }
 
     fn on_background(&mut self, cx: &mut EventCx) {
@@ -598,7 +700,15 @@ impl Screen for TransferScreen {
 
     /// The idle stop, IDLE after the last request.
     fn deadline(&self) -> Option<Instant> {
-        if self.closing { self.close_deadline } else { self.session.idle_deadline() }
+        [
+            if self.closing { self.close_deadline } else { self.session.idle_deadline() },
+            self.pages.deadline(),
+            self.confirm_stop.as_ref().and_then(|s| s.decision.deadline()),
+            self.restart_sheet.as_ref().and_then(|s| s.decision.deadline()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
@@ -612,6 +722,15 @@ impl Screen for TransferScreen {
             self.restart_sheet = None;
             self.session.stop(Stop::Idle);
             self.refresh();
+            cx.redraw();
+        }
+        if let Some(s) = &mut self.confirm_stop {
+            s.decision.tick(cx);
+        }
+        if let Some(s) = &mut self.restart_sheet {
+            s.decision.tick(cx);
+        }
+        if self.pages.tick(cx.now) {
             cx.redraw();
         }
         Action::None
@@ -692,21 +811,14 @@ impl Screen for TransferScreen {
 /// The stop and restart sheets, for `screens/fit_tests.rs`.
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
-    use crate::ui::fit::{Parts, text_h};
-    let stop = ConfirmStop::new(t, screen);
-    let mut samples = vec![
-        Parts::new("ConfirmStop", stop.sheet.rect(), [stop.keep.rect(), stop.stop.rect()])
-            .body(stop.text, text_h(text, STOP_MESSAGE, t.body, stop.text.w)),
-    ];
+    let theme = crate::screens::settings::shell::theme(t, screen);
+    let mut stop = ConfirmStop::new(&theme, screen);
+    let mut result = vec![stop.decision.fit_parts(&theme, text, "ConfirmStop")];
     for can_restart in [true, false] {
-        let restart = RestartSheet::new(t, screen, can_restart);
-        let needed = text_h(text, restart.message(), t.body, restart.text.w);
-        samples.push(
-            Parts::new("RestartSheet", restart.sheet.rect(), [restart.later.rect(), restart.restart.rect()])
-                .body(restart.text, needed),
-        );
+        let mut sheet = RestartSheet::new(&theme, screen, can_restart);
+        result.push(sheet.decision.fit_parts(&theme, text, "RestartSheet"));
     }
-    samples
+    result
 }
 
 #[cfg(test)]
@@ -820,7 +932,7 @@ mod tests {
         assert!(part.exists());
 
         // Keep waiting dismisses the sheet and leaves the upload running.
-        let keep_pt = screen.confirm_stop.as_ref().unwrap().keep.rect().center();
+        let keep_pt = screen.confirm_stop.as_ref().unwrap().cancel.rect().center();
         tap(&mut screen, keep_pt, &mut cx);
         assert!(screen.confirm_stop.is_none());
         assert!(!screen.closing);
@@ -828,7 +940,7 @@ mod tests {
 
         // Done → Stop cancels the upload, deletes its part file, and pops.
         tap(&mut screen, done_pt, &mut cx);
-        let stop_pt = screen.confirm_stop.as_ref().unwrap().stop.rect().center();
+        let stop_pt = screen.confirm_stop.as_ref().unwrap().delete.rect().center();
         tap(&mut screen, stop_pt, &mut cx);
         assert!(screen.closing);
         assert!(matches!(pending(&mut screen, &mut cx), Action::Pop));
@@ -914,13 +1026,13 @@ mod tests {
         assert!(store.live_data_edited());
         tap(&mut screen, done, &mut cx);
         let sheet = screen.restart_sheet.as_ref().expect("the Restart sheet");
-        assert_eq!(sheet.restart.label, "Restart");
+        assert_eq!(sheet.delete.label, "Restart");
         tap(&mut screen, Point::new(bounds.w / 2, 40), &mut cx);
         assert!(screen.restart_sheet.is_none() && !screen.closing, "dismissed");
 
         // Restart: nothing more is saved, and the launcher starts Verso again.
         tap(&mut screen, done, &mut cx);
-        let restart = screen.restart_sheet.as_ref().unwrap().restart.rect().center();
+        let restart = screen.restart_sheet.as_ref().unwrap().delete.rect().center();
         tap(&mut screen, restart, &mut cx);
         assert!(screen.closing && screen.restarting);
         assert_eq!(screen.done.label, "Restarting…");
@@ -943,22 +1055,22 @@ mod tests {
         store.note_live_data_edit();
         assert!(matches!(pending(&mut late, &mut cx), Action::None));
         assert!(!late.closing);
-        let restart = late.restart_sheet.as_ref().expect("the Restart sheet").restart.rect().center();
+        let restart = late.restart_sheet.as_ref().expect("the Restart sheet").delete.rect().center();
         tap(&mut late, restart, &mut cx);
         assert!(matches!(pending(&mut late, &mut cx), Action::ExitWith(EXIT_RESTART)));
 
         // Under an older launcher: Exit, with code 0.
         let (_dir, _store, mut old) = idle_screen(true, false);
         tap(&mut old, done, &mut cx);
-        assert_eq!(old.restart_sheet.as_ref().unwrap().restart.label, "Exit");
-        let exit = old.restart_sheet.as_ref().unwrap().restart.rect().center();
+        assert_eq!(old.restart_sheet.as_ref().unwrap().delete.label, "Exit");
+        let exit = old.restart_sheet.as_ref().unwrap().delete.rect().center();
         tap(&mut old, exit, &mut cx);
         assert!(matches!(pending(&mut old, &mut cx), Action::ExitWith(0)));
 
         // Later: closes as usual, with a warning, and saves still happen.
         let (dir, store, mut later) = idle_screen(true, true);
         tap(&mut later, done, &mut cx);
-        let button = later.restart_sheet.as_ref().unwrap().later.rect().center();
+        let button = later.restart_sheet.as_ref().unwrap().cancel.rect().center();
         tap(&mut later, button, &mut cx);
         assert!(later.closing && !later.restarting);
         assert!(matches!(pending(&mut later, &mut cx), Action::Pop));
@@ -1055,6 +1167,71 @@ mod tests {
         while !screen.library.current().books.iter().any(|b| b.path == books_dir.join("New.epub")) {
             assert!(started.elapsed() < Duration::from_secs(10), "Done didn't rescan the library");
             std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    #[test]
+    fn reference_transfer_evidence_and_activity_navigation() {
+        let base = Theme::for_dpi(300);
+        for (w, h) in [(360, 480), (480, 360)] {
+            let (_dir, _store, mut screen) = idle_screen(false, true);
+            screen.screen = Rect::new(0, 0, w, h);
+            let v = ReferenceViewport::new(screen.screen);
+            let theme = crate::screens::settings::shell::theme(&base, screen.screen);
+            screen.info = if w > h { v.rect(14., 70., 231., 260.) } else { v.rect(16., 70., 328., 216.) };
+            screen.list = if w > h { v.rect(272., 60., 196., 270.) } else { v.rect(16., 286., 328., 150.) };
+            screen.done.place(v.rect(w as f32 - 76., 2., 60., 44.), &theme);
+            screen.snapshot.phase = Phase::Ready;
+            screen.snapshot.address = Some(Ipv4Addr::new(192, 0, 2, 24));
+            screen.snapshot.hostname = Some("verso-redesign".into());
+            screen.snapshot.port = 80;
+            screen.snapshot.code = "4827".into();
+            screen.sync();
+            for state in ["ready", "receiving", "failure", "stop", "restart"] {
+                screen.confirm_stop = None;
+                screen.restart_sheet = None;
+                screen.snapshot.phase = if state == "failure" { Phase::NoNetwork } else { Phase::Ready };
+                screen.snapshot.activity = if state == "ready" || state == "failure" {
+                    vec![]
+                } else {
+                    (0..50)
+                        .map(|i| {
+                            if i == 0 {
+                                Activity::Receiving { name: "The Waves.epub".into() }
+                            } else {
+                                Activity::Received { name: format!("Book {i}.epub"), folder: "Books".into() }
+                            }
+                        })
+                        .collect()
+                };
+                if state == "stop" {
+                    screen.confirm_stop = Some(ConfirmStop::new(&theme, screen.screen));
+                }
+                if state == "restart" {
+                    screen.restart_sheet = Some(RestartSheet::new(&theme, screen.screen, true));
+                }
+                let mut canvas = Canvas::new(w as u32, h as u32);
+                canvas.fill(PAPER);
+                let mut text = crate::gfx::TextRenderer::new();
+                let mut icons = crate::gfx::IconRenderer::default();
+                screen.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
+                assert!(screen.screen.contains_rect(&screen.done.hit_rect()));
+                if state == "receiving" {
+                    assert!(screen.pages.collection.bounds.total().unwrap() > 1);
+                    screen.pages.key(crate::platform::KeyAction::PageNext);
+                    assert_eq!(screen.pages.collection.displayed, 2);
+                    screen.pages.show_first(0);
+                }
+                if let Ok(out) = std::env::var("I410B1_EVIDENCE") {
+                    crate::gfx::save_gray_png(
+                        &std::path::Path::new(&out).join(format!("{state}-{w}.png")),
+                        w as u32,
+                        h as u32,
+                        canvas.gray_data(),
+                    )
+                    .unwrap();
+                }
+            }
         }
     }
 

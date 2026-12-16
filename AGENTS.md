@@ -1,3 +1,15 @@
+## I4.10.B owner scope revision and B1 — owner review pending
+
+The owner prioritizes original HTTP/browser workflows and UI/UX. Prior tunnel/TLS,
+separate security modes and new auth/crypto proposals are withdrawn. Accepted I4.9
+protections remain; credential/SSH conflicts stay explicit for focused B3 review.
+[B1 native Transfer receipt](<../Verso Reader Redesign/specs/file-transfer-b1.md>) records frozen77A–C adoption through existing
+Session/Server/Auth/Keeper owners and shared feedback/pagination. No B2/B3/B4,
+canonical design changes, push, deployment, packaging or release. Stop for review.
+Preserve166 IDs,292 immutable feedback records, accepted I4.9/I4.F, Sync available
+and default Off, NETWORK_UPDATES=false, fork/KOReader isolation, I5.2.A, C/D/L07,
+all I5 investigations, nine inherited ARM warnings and PPW5-first physical gates.
+
 ## I4.10.B Phase 0 — targeted plan, owner review pending
 
 I4.F-C/R01 is locally accepted at `c5983cbf` / `e938847`, separately recorded in
