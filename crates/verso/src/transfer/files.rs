@@ -899,6 +899,7 @@ impl Files {
         }
         self.check_new_name(&folder, &name)?;
         let target = folder.canon.join(&name);
+        self.space.upload_allowed()?;
         match fs::symlink_metadata(&target) {
             Ok(meta) if meta.is_dir() => return Err(err(409, "A folder with that name is already there.")),
             Ok(meta) if !meta.is_file() => return Err(err(409, "Something with that name is already there.")),
@@ -953,15 +954,24 @@ impl Files {
         } else {
             part.try_finish_noreplace(&target)
         };
+        // A successful rename changes live data/resources even when the
+        // following sync fails. Preserve the destination and reconcile on Done.
+        if part.published().is_some() {
+            self.wrote(&[self.child_class(&folder, &name)]);
+            self.changed(self.affects(&[&target]));
+        }
         match finished {
             Ok(()) => {}
+            Err(_) if part.published().is_some() => {
+                let mut rel = folder.rel.clone();
+                rel.push(name);
+                return self.space.publication_uncertain(&join(&rel));
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                 return conflict("A file with that name is already there.");
             }
             Err(e) => return write_error("Couldn't save the file", e),
         }
-        self.wrote(&[self.child_class(&folder, &name)]);
-        self.changed(self.affects(&[&target]));
         let folder_name = folder.rel.last().cloned().unwrap_or_else(|| crate::platform::device_name().into());
         guard.finish(Activity::Received { name: name.clone(), folder: folder_name });
         log::info!("web app: received {} (files)", target.display());

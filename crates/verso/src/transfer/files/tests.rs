@@ -1121,8 +1121,9 @@ fn downloading_a_fifo_returns_400_without_blocking() {
 fn deep_folders_delete_on_a_small_stack() {
     // Connection threads have a small stack; a recursive walk ran out.
     let dir = tempfile::tempdir().unwrap();
-    let top = dir.path().join("top");
-    // Darwin's PATH_MAX is shorter than Linux's. Keep the same small stack
+    let top = dir.path().canonicalize().unwrap().join("top");
+    // Resolve /var -> /private/var before budgeting PATH_MAX; the host
+    // expands that prefix during create_dir_all. Keep the same small stack
     // and use the deepest representable tree, up to the original 1000 levels.
     let depth = 1000.min((libc::PATH_MAX as usize).saturating_sub(top.as_os_str().len() + 3) / 2);
     assert!(depth >= 256, "the temporary root is too long for the deep-tree check");
@@ -1245,4 +1246,37 @@ fn canonical_and_lexical_class_composition_never_broadens_visibility_or_writes()
             }
         }
     }
+}
+
+#[test]
+fn published_file_sync_failure_marks_resources_and_blocks_even_explicit_replace_retry() {
+    for overwrite in [false, true] {
+        let env = Env::new();
+        let path = "documents/uncertain.md";
+        let target = env.root.join(path);
+        if overwrite {
+            fs::write(&target, b"old").unwrap();
+        }
+        super::server::fail_post_publish_sync(target.clone());
+        let (status, response) = env.put(path, overwrite, b"published");
+        assert_eq!(status, 500, "{response}");
+        assert_eq!(response["outcome"], "published-uncertain");
+        assert_eq!(fs::read(&target).unwrap(), b"published");
+        assert!(env.library_changed.load(Ordering::SeqCst));
+        assert!(env.activity.events.lock().unwrap().is_empty(), "no confirmed success event");
+        fs::write(&target, b"unrelated").unwrap();
+        for replace in [false, true] {
+            assert_eq!(env.put(path, replace, b"retry").0, 409);
+            let url = format!("/api/files/check?path={path}&size=5&overwrite={}", u8::from(replace));
+            assert_eq!(env.json("GET", &url, b"").0, 409);
+            assert_eq!(fs::read(&target).unwrap(), b"unrelated");
+        }
+        env.no_part_files();
+    }
+    // Published developer edits must retain the native no-save/restart barrier.
+    let env = Env::with_developer(true);
+    let target = env.root.join("verso-redesign/data/books/uncertain.json");
+    super::server::fail_post_publish_sync(target);
+    assert_eq!(env.put("verso-redesign/data/books/uncertain.json", false, b"{}").0, 500);
+    assert!(env.store.live_data_edited());
 }

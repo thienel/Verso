@@ -102,6 +102,12 @@ impl Api {
         if !path.starts_with("/api/") {
             return match (method, path) {
                 (Method::Get, "/") => page(),
+                (Method::Get, "/fonts/inter.ttf") => Response::new(200)
+                    .body("font/ttf", include_bytes!("../../../../assets/fonts/Inter-Regular.ttf").as_slice()),
+                (Method::Get, "/fonts/inter-semibold.ttf") => Response::new(200)
+                    .body("font/ttf", include_bytes!("../../../../assets/fonts/Inter-SemiBold.ttf").as_slice()),
+                (Method::Get, "/fonts/literata.ttf") => Response::new(200)
+                    .body("font/ttf", include_bytes!("../../../../assets/fonts/Literata-SemiBold.ttf").as_slice()),
                 _ => Response::text(404, "Not found."),
             };
         }
@@ -277,7 +283,7 @@ fn page_policy() -> &'static str {
             format!("'sha256-{}'", STANDARD.encode(Sha256::digest(&page.as_bytes()[start..end])))
         };
         format!(
-            "default-src 'none'; script-src {}; style-src {}; img-src data:; connect-src 'self'; \
+            "default-src 'none'; script-src {}; style-src {}; img-src data:; font-src 'self'; connect-src 'self'; \
              base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             hash("script"),
             hash("style")
@@ -305,7 +311,7 @@ mod tests {
         let source = "href=\"https://github.com/ShaderCompilation/Verso\"";
         assert!(page_html().contains(source), "the page offers its source");
         let page = page_html().replace("href=\"https://verso-reader.app\"", "").replace(source, "");
-        for outside in ["http://", "https://", "//fonts", "src=\"/", "@import", "url("] {
+        for outside in ["http://", "https://", "//fonts", "src=\"/", "@import"] {
             assert!(!page.contains(outside), "the page refers to {outside}");
         }
         assert!(!PAGE_SOURCE.contains("innerHTML"), "lists are built with textContent");

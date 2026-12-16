@@ -1026,14 +1026,19 @@ when you exit to connect over USB, or after 10 minutes without activity.
   most books is chosen for you to start with. A plain FB2 or a text file can
   be at most 64 MB, and a text file the Library would hide (see **Text files**
   above) is refused with the reason. You can also search books
-  (accents don't matter), download them or delete them. **Highlights**
-  downloads one book's highlights as Markdown, or all of them with **Download
-  all (.zip)**.
+  (accents don't matter), download them or delete them. Uploading the same name
+  keeps both books, giving the new file a free numbered name.
+- **Highlights:** download one book's saved highlights, bookmarks and notes as
+  Markdown, or use **Download all (.zip)**. If some collections cannot be read,
+  the download is named `verso-highlights-partial.zip` and the page reports how
+  many books were exported and skipped. Source annotations stay unchanged.
+  An archive that cannot be built is not offered as a download.
 - **Dictionaries:** upload StarDict archives or loose files, and remove
   installed dictionaries. Verso rescans its dictionaries when you tap **Done**.
-- **Files:** browse `/mnt/us`, with shortcuts to *Books*, *Fonts*,
+- **Files:** browse the folders available to this build, with available shortcuts to *Books*, *Fonts*,
   *Dictionaries*, *Exports*, *Sleep pictures*, *Reports* and *Everything*. You
-  can upload, download, rename, move and delete files. System folders are
+  can upload, download, rename, move and delete files. Replacing an existing
+  file requires **Replace**; rename and move never replace another file. System folders are
   hidden. Verso's own app and live data, and common jailbreak tools (KUAL,
   MRInstaller, usbnet and others), are read-only unless developer mode is on.
   Deleting a library folder or a KOReader folder asks you to confirm twice.
@@ -1046,6 +1051,18 @@ when you exit to connect over USB, or after 10 minutes without activity.
   including in Developer mode. All report downloads are currently unavailable;
   use USB for standard reports and optional reviewed additional context. Convenient
   authenticated report retrieval remains required; see [diagnostics](diagnostics.md).
+
+The computer layout has a sidebar; on phones, open **Sections** to choose
+among the six destinations. **Cancel current upload** stops the current request
+and lets the remaining queue continue. Sending 100% of the bytes still requires
+the device to finish processing before the page reports success.
+
+If an upload says it was published but storage sync failed, the destination file
+is kept and its durability is uncertain. New uploads pause for that Transfer
+session. Inspect or download the destination before deciding whether another
+upload is needed, then tap **Done** and reopen Transfer. A retry in the same
+session is refused even after reloading the page. If the connection drops without
+a result, inspect the destination before trying again.
 
 ---
 

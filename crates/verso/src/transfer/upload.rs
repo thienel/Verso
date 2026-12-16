@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::Activity;
 use super::device::FreeSpace;
@@ -87,11 +87,16 @@ pub struct Space {
     free: FreeSpace,
     /// Bytes reserved and not yet written, across every upload.
     pending: Arc<Mutex<u64>>,
+    /// No durable upload identity exists. After publication uncertainty, a new
+    /// request cannot safely be called a retry (especially Books suffixing and
+    /// Files Replace). Pause this session's new uploads until the user inspects
+    /// the destination and explicitly starts a fresh Transfer session.
+    uncertain: Arc<Mutex<Option<Value>>>,
 }
 
 impl Space {
     pub fn new(free: FreeSpace) -> Self {
-        Self { free, pending: Arc::new(Mutex::new(0)) }
+        Self { free, pending: Arc::new(Mutex::new(0)), uncertain: Arc::default() }
     }
 
     /// `Ok` if `dir`'s storage has room for `size` more bytes and the
@@ -105,10 +110,28 @@ impl Space {
     /// written them (`Reservation::wrote`) or drops the reservation.
     pub(super) fn reserve(&self, dir: &Path, size: u64) -> Result<Reservation, Response> {
         // Held across the reading, so two uploads can't both pass on it.
+        self.upload_allowed()?;
         let mut pending = self.pending.lock_unpoisoned();
         self.fits(dir, size, *pending)?;
         *pending = pending.saturating_add(size);
         Ok(Reservation { pending: self.pending.clone(), left: size })
+    }
+
+    pub(super) fn upload_allowed(&self) -> Result<(), Response> {
+        match &*self.uncertain.lock_unpoisoned() {
+            Some(data) => Err(Response::json(409, data)),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn publication_uncertain(&self, path: &str) -> Response {
+        let data = json!({
+            "error": format!("Published {path}, but storage sync failed. Durability is uncertain. Uploads are paused for this session. Inspect or download the destination file before deciding whether another upload is needed. Then tap Done and reopen Wi-Fi transfer on the device. Do not blindly retry or replace the file."),
+            "outcome": "published-uncertain",
+            "path": path,
+        });
+        *self.uncertain.lock_unpoisoned() = Some(data.clone());
+        Response::json(500, &data)
     }
 
     fn fits(&self, dir: &Path, size: u64, pending: u64) -> Result<(), Response> {

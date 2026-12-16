@@ -193,25 +193,31 @@ impl Books {
 
         let display_stem = crate::library::format::split_name(&name).0.to_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
-        let (target, metadata, fingerprint) =
+        let (target, metadata, fingerprint, uncertain) =
             match receive_book(body, &mut buf, first_len, &mut reserved, &dest_dir, &name, format) {
                 Ok(received) => received,
                 Err(response) => return response,
             };
+        // Record uncertainty before any further fallible indexing work. Retry
+        // cannot duplicate the published file or replace a later unrelated file.
+        let uncertain = uncertain.then(|| self.space.publication_uncertain(&target.to_string_lossy()));
         // Live data can be edited (another browser's Files tab) while the
         // body streams in; adding the book would save over that edit. The
         // file stays, and the scan after Restart finds it.
         if let Some(locked) = self.locked() {
-            return locked;
+            return uncertain.unwrap_or(locked);
         }
         let book = match library_book(&target, metadata, fingerprint) {
             Ok(book) => book,
-            Err(response) => return response,
+            Err(response) => return uncertain.unwrap_or(response),
         };
         let Some(book) = self.library.add_book(book) else {
-            return err(503, "Wi-Fi transfer is stopping.");
+            return uncertain.unwrap_or_else(|| err(503, "Wi-Fi transfer is stopping."));
         };
 
+        if let Some(response) = uncertain {
+            return response;
+        }
         let activity_folder = activity_folder_label(&dest_dir, &roots);
         guard.finish(Activity::Received { name: book.metadata.title.clone(), folder: activity_folder });
 
@@ -360,13 +366,14 @@ impl Books {
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let mut used_names = HashSet::new();
         let mut count = 0usize;
+        let mut skipped = 0usize;
 
         for book in books {
             let ann_id = annotation_id_of(book);
             let collection = match Collection::load(&self.store, ann_id) {
                 Ok(c) => c,
-                Err(e) => {
-                    log::warn!("web app: skipping unreadable highlights for {}: {e:#}", book.id);
+                Err(_) => {
+                    skipped += 1;
                     continue;
                 }
             };
@@ -396,6 +403,10 @@ impl Books {
                     n += 1;
                 }
             }
+            #[cfg(test)]
+            if count > 0 && export_write_faults().remove(&dir) {
+                return err(500, "Couldn't build the highlights archive. Source files were left unchanged.");
+            }
             if let Err(e) = writer
                 .start_file(&entry_name, options)
                 .and_then(|()| writer.write_all(md.as_bytes()).map_err(Into::into))
@@ -406,7 +417,11 @@ impl Books {
             count += 1;
         }
         if count == 0 {
-            return err(404, "No highlights to download.");
+            return if skipped > 0 {
+                err(500, "No readable highlights could be exported. Source files were left unchanged.")
+            } else {
+                err(404, "No highlights to download.")
+            };
         }
         let finished = writer.finish().map_err(io::Error::other).and_then(|mut file| {
             let len = file.seek(SeekFrom::End(0))?;
@@ -414,10 +429,27 @@ impl Books {
             Ok((file, len))
         });
         match finished {
-            Ok((file, len)) => Response::scratch_file(file, len, Some(scratch), "verso-highlights.zip"),
+            Ok((file, len)) => {
+                let name = if skipped > 0 { "verso-highlights-partial.zip" } else { "verso-highlights.zip" };
+                Response::scratch_file(file, len, Some(scratch), name)
+                    .header("X-Verso-Export-Completed", count.to_string())
+                    .header("X-Verso-Export-Skipped", skipped.to_string())
+            }
             Err(e) => write_error("Couldn't build the highlights archive", e),
         }
     }
+}
+
+#[cfg(test)]
+fn export_write_faults() -> std::sync::MutexGuard<'static, HashSet<PathBuf>> {
+    use crate::lock::MutexExt;
+    static FAULTS: std::sync::OnceLock<std::sync::Mutex<HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    FAULTS.get_or_init(std::sync::Mutex::default).lock_unpoisoned()
+}
+
+#[cfg(test)]
+pub(super) fn fail_export_write(root: PathBuf) {
+    export_write_faults().insert(root);
 }
 
 const SCRATCH_PREFIX: &str = ".verso-scratch-";
@@ -526,7 +558,7 @@ fn receive_book(
     dir: &Path,
     name: &str,
     format: BookFormat,
-) -> Result<(PathBuf, library::Metadata, String), Response> {
+) -> Result<(PathBuf, library::Metadata, String, bool), Response> {
     // A hidden `.verso-upload*.part` name, so a part file left by a crash
     // or power loss is recognized and swept like the Files tab's.
     super::files::sweep_stale_parts(dir);
@@ -558,8 +590,12 @@ fn receive_book(
         }
     }?;
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
-    let target = finish_book_part(&mut part, dir, name).map_err(|e| write_error("Couldn't save the book", e))?;
-    Ok((target, metadata, format!("{:x}", hasher.finalize())))
+    let (target, uncertain) = match finish_book_part(&mut part, dir, name) {
+        Ok(target) => (target, false),
+        Err(_) if part.published().is_some() => (part.published().unwrap().to_owned(), true),
+        Err(e) => return Err(write_error("Couldn't save the book", e)),
+    };
+    Ok((target, metadata, format!("{:x}", hasher.finalize()), uncertain))
 }
 
 /// The library's entry for a book just saved at `target`.
@@ -650,7 +686,7 @@ fn finish_book_part(part: &mut PartFile, dir: &Path, name: &str) -> io::Result<P
         };
         match part.try_finish_noreplace(&candidate) {
             Ok(()) => return Ok(candidate),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) if part.published().is_none() && e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
     }

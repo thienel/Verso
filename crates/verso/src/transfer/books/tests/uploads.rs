@@ -429,3 +429,37 @@ fn check_upload_matches_early_refusals() {
     let (status, body) = env.json("GET", &query("Book.epub", 512), b"");
     assert_eq!((status, body["restart"].clone()), (409, json!(true)));
 }
+
+#[test]
+fn published_book_sync_failure_is_indexed_but_not_success_and_retry_cannot_suffix() {
+    let env = Env::new();
+    let bytes = epub_bytes("Uncertain", "Nobody", &[]);
+    let target = env.library_dir.join("Uncertain.epub");
+    crate::transfer::server::fail_post_publish_sync(target.clone());
+    let (status, response) = env.upload(&env.library_dir, "Uncertain.epub", &bytes);
+    assert_eq!(status, 500, "{response}");
+    assert_eq!(response["outcome"], "published-uncertain");
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    assert!(env.worker.current().books.iter().any(|b| b.path == target), "reconciled despite uncertainty");
+    assert_eq!(env.activity.receiving.load(Ordering::SeqCst), 0);
+    assert!(!env.activity.events.lock().unwrap().iter().any(|e| e.contains("Some(Received")));
+    // Another local actor can replace it. No retry may overwrite or suffix it.
+    std::fs::write(&target, b"unrelated").unwrap();
+    let (status, response) = env.upload(&env.library_dir, "Uncertain.epub", &bytes);
+    assert_eq!(status, 409, "{response}");
+    assert_eq!(response["outcome"], "published-uncertain");
+    assert_eq!(std::fs::read(&target).unwrap(), b"unrelated");
+    assert!(!env.library_dir.join("Uncertain (2).epub").exists());
+    let check = format!(
+        "/api/books/check?folder={}&name=Uncertain.epub&size={}",
+        encode(env.library_dir.to_str().unwrap()),
+        bytes.len()
+    );
+    assert_eq!(env.json("GET", &check, b"").0, 409);
+    assert!(
+        std::fs::read_dir(&env.library_dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().ends_with(".part"))
+    );
+}

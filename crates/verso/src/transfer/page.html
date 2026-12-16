@@ -7,22 +7,25 @@
 <link rel="icon" href="data:,">
 <title>Verso</title>
 <style>
+@font-face { font-family: Inter; src: url('/fonts/inter.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+@font-face { font-family: Inter; src: url('/fonts/inter-semibold.ttf') format('truetype'); font-weight: 500 700; font-display: swap; }
+@font-face { font-family: Literata; src: url('/fonts/literata.ttf') format('truetype'); font-weight: 600; font-display: swap; }
 :root {
-  --ink: #1d1d1b; --ink2: #6b6964; --line: #dcd9d2; --paper: #fbfaf7; --wash: #f1efe9; --accent: #1d1d1b;
-  --danger: #8a1c1c;
+  --ink: #202020; --ink2: #707070; --line: #dedede; --paper: #fff; --wash: #f5f5f5; --accent: #202020;
+  --danger: #303030;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
 body {
   margin: 0; background: var(--paper); color: var(--ink);
-  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 13px/1.5 Inter, sans-serif;
 }
 [hidden] { display: none !important; }
 header {
   display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: baseline; justify-content: space-between;
   padding: 1rem 1.25rem .75rem; border-bottom: 1px solid var(--line);
 }
-header h1 { margin: 0; font: 600 1.15rem/1.2 Georgia, "Times New Roman", serif; }
+header h1 { margin: 0; font: 600 1.15rem/1.2 Literata, serif; }
 header h1 span { color: var(--ink2); font-weight: 400; }
 #facts { color: var(--ink2); font-size: .9rem; }
 nav { display: flex; gap: .25rem; padding: 0 1rem; border-bottom: 1px solid var(--line); overflow-x: auto; }
@@ -42,7 +45,7 @@ main { max-width: 52rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; }
   max-width: 24rem; margin: 12vh auto 0; padding: 1.75rem 1.5rem; background: #fff;
   border: 1px solid var(--line); border-radius: .75rem;
 }
-.card h2 { margin: 0 0 .5rem; font: 600 1.25rem/1.3 Georgia, "Times New Roman", serif; }
+.card h2 { margin: 0 0 .5rem; font: 600 1.25rem/1.3 Literata, serif; }
 .card p { margin: 0 0 1rem; color: var(--ink2); }
 .signin-form { display: flex; gap: .5rem; }
 .code-input {
@@ -98,7 +101,7 @@ select:focus, input:focus { outline: 2px solid var(--ink); outline-offset: 1px; 
   padding: .55rem .8rem; border-radius: .45rem; font-size: .92rem;
   border: 1px solid var(--line); background: #fff;
 }
-.notice.err { border-color: #dfbdbd; background: #fdf5f5; color: var(--danger); }
+.notice.err { border-color: #707070; background: #f5f5f5; color: var(--danger); }
 .toolbar {
   margin: 1.25rem 0 .85rem; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between;
 }
@@ -158,14 +161,14 @@ details.group[open] summary::before { content: "▾"; }
 .row-err { display: block; color: var(--danger); font-size: .85rem; margin-top: .2rem; }
 .drop-hint { margin: .55rem 0 0; color: var(--ink2); font-size: .88rem; }
 .modal-backdrop {
-  position: fixed; inset: 0; background: rgba(29, 29, 27, .35);
+  position: fixed; inset: 0; background: rgba(0, 0, 0, .35);
   display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 10;
 }
 .modal {
   max-width: 26rem; width: 100%; background: #fff; border: 1px solid var(--line);
   border-radius: .75rem; padding: 1.25rem 1.35rem;
 }
-.modal h3 { margin: 0 0 .5rem; font: 600 1.1rem/1.3 Georgia, "Times New Roman", serif; }
+.modal h3 { margin: 0 0 .5rem; font: 600 1.1rem/1.3 Literata, serif; }
 .modal p { margin: 0 0 1.15rem; color: var(--ink2); }
 .modal-actions { display: flex; gap: .5rem; justify-content: flex-end; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem; margin: 0 0 .85rem; font-size: .95rem; }
@@ -212,18 +215,91 @@ details.group[open] summary::before { content: "▾"; }
 #sync-form .primary { margin-top: 1rem; }
 footer { padding: 1.5rem 1.25rem; text-align: center; color: var(--ink2); font-size: .85rem; }
 footer a { color: inherit; }
+
+/* Frozen Web references 80A–F: browser scrolling, desktop sidebar and mobile Sections. */
+::selection { background: var(--ink); color: #fff; }
+input { caret-color: var(--ink); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+#app { display: grid; grid-template-columns: 187px minmax(0, 1fr); min-height: calc(100vh - 60px); }
+#app > header { grid-column: 1 / -1; min-height: 76px; padding: 18px 31px; align-items: center; }
+header h1 { font-size: 27px; letter-spacing: -.035em; }
+header h1 .brand-sub { font: 400 12px Inter, sans-serif; letter-spacing: 0; margin-left: 17px; }
+#facts { font-size: 12px; }
+#sections-toggle { display: none; }
+#sections { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 4px; overflow: visible; padding: 26px 12px; border: 0; border-right: 1px solid var(--line); }
+#sections button { min-height: 44px; justify-content: flex-start; border: 0; border-radius: 3px; padding: 0 15px; text-align: left; }
+#sections button[aria-selected="true"] { background: var(--ink); color: #fff; }
+#sections svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; margin-right: 8px; }
+main { grid-column: 2; grid-row: 2; width: 100%; max-width: none; padding: 29px 32px; min-width: 0; }
+.page-heading { margin: 0 0 25px; }
+.page-heading h2 { margin: 0; font: 600 31px/1.2 Literata, serif; letter-spacing: -.03em; }
+.page-heading p { margin: 8px 0 0; color: var(--ink2); font-size: 12px; }
+button, .btn, input[type="search"], input[type="text"], input[type="password"], select { min-height: 40px; border-radius: 3px; }
+.icon-btn { width: 36px; height: 40px; }
+.drop, .upload-box, .settings-card, .card-list, details.group, .notice { border-radius: 3px; }
+.drop { background: var(--wash); padding: 24px 20px; }
+details.group { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+details.group summary { padding: 12px 0; background: #fff; }
+.book-row { padding: 10px 0; min-height: 54px; }
+.card-list { border: 0; }
+.book-info { flex-basis: 12rem; }
+.book-meta { font-size: 11px; }
+.toolbar { margin-top: 24px; }
+.settings-card { max-width: 650px; padding: 0; border: 0; }
+.queue-list { padding: 0; margin: 12px 0 0; list-style: none; }
+.queue-list li { border-top: 1px solid var(--line); padding: 8px 0; color: var(--ink2); overflow-wrap: anywhere; }
+.upload-box { border-left: 3px solid var(--ink); }
+progress { accent-color: var(--ink); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--ink); }
+progress::-moz-progress-bar { background: var(--ink); }
+.pair-brand { font: 600 30px Literata, serif; margin-bottom: 38px; text-align: left; }
+.pair-brand span { display: block; font: 400 11px Inter, sans-serif; margin-top: 8px; color: var(--ink2); }
+#signin > label { display: block; text-align: left; margin-top: 28px; font-size: 11px; }
+#signin.card, #gone.card { max-width: 390px; padding: 40px 38px; margin: 8vh auto; border: 0; text-align: center; }
+.card h2 { font: 600 32px/1.25 Literata, serif; margin-bottom: 18px; }
+.signin-form { flex-direction: column; }
+.code-input { text-align: center; min-height: 59px; margin: 15px 0 8px; }
+.signin-form button { min-height: 45px; }
+.modal { max-height: calc(100dvh - 32px); overflow: auto; }
+footer { font-size: 10px; min-height: 60px; border-top: 1px solid var(--line); }
+@media (max-width: 700px) {
+  #app { display: block; }
+  #app > header { min-height: 68px; padding: 16px 19px; }
+  header h1 { font-size: 24px; }
+  header h1 .brand-sub { display: block; font-size: 9px; margin: 7px 0 0; }
+  #facts { display: none; }
+  #sections-toggle { display: flex; width: 100%; min-height: 52px; justify-content: space-between; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 0 19px; }
+  #sections { display: none; border-right: 0; border-bottom: 1px solid var(--ink); padding: 8px 12px 12px; }
+  #app[data-sections-open] #sections { display: flex; }
+  main { padding: 25px 18px 20px; }
+  .page-heading h2 { font-size: 27px; }
+  button, .btn, select, input[type="search"], input[type="text"], input[type="password"], .icon-btn { min-height: 44px; }
+  .icon-btn { min-width: 37px; }
+  .book-row { padding: 12px 0; }
+  .book-info { flex-basis: 9rem; }
+  .book-meta { white-space: normal; gap: 6px; flex-wrap: wrap; }
+  .drop-main > span { display: none; }
+  .drop-dest { justify-content: flex-start; }
+  .drop-dest select { flex: 1; max-width: 100%; }
+  .signin-form button { min-height: 45px; }
+  .notice { align-items: flex-start; }
+}
 </style>
 </head>
 <body>
 <section id="signin" class="card" hidden>
-  <h2>Verso</h2>
-  <p>Enter the code shown on your {{DEVICE}}.</p>
+  <div class="pair-brand">Verso <span>Wi-Fi transfer</span></div>
+  <h2>Connect to<br>your {{DEVICE}}</h2>
+  <p>Enter the four-digit code shown on the Wi-Fi transfer screen.</p>
+  <label for="code">Pairing code</label>
   <form id="form" class="signin-form">
     <input id="code" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code"
            aria-label="Code" required>
     <button class="primary" id="go">Connect</button>
   </form>
   <p class="error" id="error" role="alert"></p>
+  <p>Keep your phone or computer on the same Wi-Fi network as your {{DEVICE}}.</p>
   <p>This page isn’t encrypted: use Wi-Fi transfer only on a network you trust.</p>
 </section>
 
@@ -234,18 +310,21 @@ footer a { color: inherit; }
 
 <div id="app" hidden>
   <header>
-    <h1>Verso <span id="name"></span></h1>
-    <div id="facts"></div>
+    <h1>Verso <span class="brand-sub">Wi-Fi transfer</span></h1>
+    <div><span id="name"></span><span id="facts"></span></div>
   </header>
-  <nav role="tablist">
-    <button role="tab" id="tab-books" aria-controls="books">Books</button>
-    <button role="tab" id="tab-dictionaries" aria-controls="dictionaries">Dictionaries</button>
-    <button role="tab" id="tab-files" aria-controls="files">Files</button>
-    <button role="tab" id="tab-translate" aria-controls="translate">Translate</button>
-    <button role="tab" id="tab-sync" aria-controls="sync">Sync</button>
+  <button id="sections-toggle" type="button" aria-expanded="false" aria-controls="sections"><strong id="section-current">Books</strong><span>Sections ▾</span></button>
+  <nav role="tablist" id="sections" aria-label="Transfer sections">
+    <button role="tab" id="tab-books" aria-controls="books"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 2 2-2h7v15h-7l-2 2-2-2H3z M12 7v15"/></svg>Books</button>
+    <button role="tab" id="tab-highlights" aria-controls="highlights"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18l-1 4 4-1 11-11-3-3z M14 9l3 3"/></svg>Highlights</button>
+    <button role="tab" id="tab-dictionaries" aria-controls="dictionaries"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4z M8 3v18 M11 8h6 M11 12h6"/></svg>Dictionaries</button>
+    <button role="tab" id="tab-files" aria-controls="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h8l2 3h10v12H2z"/></svg>Files</button>
+    <button role="tab" id="tab-translate" aria-controls="translate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12 M9 2v3 M5 8c1 5 4 8 9 10 M13 5c0 6-4 11-9 13 M15 22l4-12 4 12 M17 18h4"/></svg>Translate</button>
+    <button role="tab" id="tab-sync" aria-controls="sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a8 8 0 0 1 14-3l2 2 M20 2v5h-5 M20 16a8 8 0 0 1-14 3l-2-2 M4 22v-5h5"/></svg>Sync</button>
   </nav>
   <main>
     <section role="tabpanel" id="books" aria-labelledby="tab-books">
+      <div class="page-heading"><h2>Books</h2><p>Add books to your library. Name conflicts keep both files.</p></div>
       <p id="books-readonly" class="readonly-note" hidden></p>
       <div id="book-drop" class="drop">
         <div class="drop-main">
@@ -275,10 +354,11 @@ footer a { color: inherit; }
           </div>
           <div>
             <span id="upload-queued" class="upload-meta"></span>
-            <button type="button" class="ghost" id="upload-cancel">Cancel</button>
+            <button type="button" class="ghost" id="upload-cancel">Cancel current upload</button>
           </div>
         </div>
         <progress id="upload-bar" max="100" value="0"></progress>
+        <ul id="upload-queue" class="queue-list" aria-label="Queued uploads"></ul>
       </div>
 
       <div id="book-notices" class="notices" aria-live="polite"></div>
@@ -287,14 +367,16 @@ footer a { color: inherit; }
         <div class="search-wrap">
           <input type="search" id="book-search" placeholder="Search books…" aria-label="Search books">
         </div>
-        <div class="seg" role="group" aria-label="Books view">
-          <button type="button" id="sub-books" aria-pressed="true">Books</button>
-          <button type="button" id="sub-highlights" aria-pressed="false">Highlights</button>
-        </div>
+
       </div>
 
       <div id="books-list"></div>
-      <div id="highlights-view" hidden>
+    </section>
+    <section role="tabpanel" id="highlights" aria-labelledby="tab-highlights" hidden>
+      <div class="page-heading"><h2>Highlights</h2><p>Download saved highlights, bookmarks and notes. Source files stay on your device.</p></div>
+      <input type="search" id="hl-search" placeholder="Search highlights…" aria-label="Search highlights">
+      <div id="hl-notices" class="notices" aria-live="polite"></div>
+      <div id="highlights-view">
         <div id="hl-head" class="hl-head" hidden>
           <span id="hl-summary" class="hl-summary"></span>
           <a class="btn" id="hl-zip" href="/api/highlights.zip" download="verso-highlights.zip">Download all (.zip)</a>
@@ -304,6 +386,7 @@ footer a { color: inherit; }
     </section>
 
     <section role="tabpanel" id="dictionaries" aria-labelledby="tab-dictionaries" hidden>
+      <div class="page-heading"><h2>Dictionaries</h2><p>Upload a StarDict archive or its loose companion files.</p></div>
       <div id="dict-drop" class="drop">
         <div class="drop-main">
           <span>Drop a StarDict archive or loose files here, or</span>
@@ -322,10 +405,11 @@ footer a { color: inherit; }
           </div>
           <div>
             <span id="dict-upload-queued" class="upload-meta"></span>
-            <button type="button" class="ghost" id="dict-upload-cancel">Cancel</button>
+            <button type="button" class="ghost" id="dict-upload-cancel">Cancel current upload</button>
           </div>
         </div>
         <progress id="dict-upload-bar" max="100" value="0"></progress>
+        <ul id="dict-upload-queue" class="queue-list" aria-label="Queued uploads"></ul>
       </div>
 
       <div id="dict-notices" class="notices" aria-live="polite"></div>
@@ -337,6 +421,7 @@ footer a { color: inherit; }
       <div id="dict-list"></div>
     </section>
     <section role="tabpanel" id="files" aria-labelledby="tab-files" hidden>
+      <div class="page-heading"><h2>Files</h2><p>Manage files in the available folders on your device.</p></div>
       <div id="files-shortcuts" class="shortcuts"></div>
       <div id="files-crumbs" class="crumbs"></div>
       <p id="files-readonly" class="readonly-note" hidden></p>
@@ -364,10 +449,11 @@ footer a { color: inherit; }
           </div>
           <div>
             <span id="files-upload-queued" class="upload-meta"></span>
-            <button type="button" class="ghost" id="files-upload-cancel">Cancel</button>
+            <button type="button" class="ghost" id="files-upload-cancel">Cancel current upload</button>
           </div>
         </div>
         <progress id="files-upload-bar" max="100" value="0"></progress>
+        <ul id="files-upload-queue" class="queue-list" aria-label="Queued uploads"></ul>
       </div>
 
       <div id="files-notices" class="notices" aria-live="polite"></div>
@@ -380,6 +466,7 @@ footer a { color: inherit; }
       <div id="files-list"></div>
     </section>
     <section role="tabpanel" id="translate" aria-labelledby="tab-translate" hidden>
+      <div class="page-heading"><h2>Translate</h2><p>Translation provider and saved credential status.</p></div>
       <p id="translate-readonly" class="readonly-note" hidden></p>
       <div id="translate-notices" class="notices" aria-live="polite"></div>
       <div class="settings-card">
@@ -409,6 +496,7 @@ footer a { color: inherit; }
       </div>
     </section>
     <section role="tabpanel" id="sync" aria-labelledby="tab-sync" hidden>
+      <div class="page-heading"><h2>Progress sync login</h2><p>Server login only. Sync controls remain on your device.</p></div>
       <p id="sync-readonly" class="readonly-note" hidden></p>
       <div id="sync-notices" class="notices" aria-live="polite"></div>
       <form id="sync-form" class="settings-card">
@@ -492,8 +580,16 @@ footer a { color: inherit; }
 "use strict";
 const $ = (id) => document.getElementById(id);
 const views = ["signin", "gone", "app"];
+let transferGeneration = 0;
 function show(view) {
   if (view !== "app") {
+    transferGeneration++;
+    uploadQueue = []; filesQueue = []; dictQueue = [];
+    for (const xhr of [activeXhr, activeFilesXhr, activeDictXhr]) {
+      if (xhr && xhr.abort) xhr.abort();
+    }
+    activeXhr = activeFilesXhr = activeDictXhr = null;
+    updateQueueUi(); updateFilesQueueUi(); updateDictQueueUi();
     closeConfirm();
     closeDialog(false);
     translateGeneration++;
@@ -504,13 +600,20 @@ function show(view) {
 
 // Every call carries X-Verso-Request: another site's page can't send it.
 async function call(path, options = {}) {
+  const generation = transferGeneration;
   const headers = Object.assign({ "X-Verso-Request": "1" }, options.headers || {});
   try {
     return await fetch(path, Object.assign({ credentials: "same-origin", cache: "no-store" }, options, { headers }));
   } catch (e) {
-    show("gone");
+    if (generation === transferGeneration) show("gone");
     throw e;
   }
+}
+
+function renderQueue(id, names) {
+  $(id).replaceChildren(...names.map((name) => {
+    const row = document.createElement("li"); row.textContent = name + " · Queued"; return row;
+  }));
 }
 
 function size(bytes) {
@@ -519,12 +622,24 @@ function size(bytes) {
   return Math.max(1, Math.round(bytes / 1e3)) + " KB";
 }
 
+function guardDownload(link) {
+  link.addEventListener("click", async (event) => {
+    event.preventDefault();
+    const state = await probeDevice();
+    if (state !== "ok") { show(state); return; }
+    const download = document.createElement("a");
+    download.href = link.href; download.download = link.download; download.click();
+  });
+}
+
 function svgIcon(id) {
   return $(id).content.firstElementChild.cloneNode(true);
 }
 
 async function loadStatus() {
+  const generation = transferGeneration;
   const response = await call("/api/status");
+  if (generation !== transferGeneration) return false;
   if (response.status === 401) {
     show("signin");
     $("code").focus();
@@ -532,11 +647,12 @@ async function loadStatus() {
   }
   if (!response.ok) return false;
   const status = await response.json();
-  $("name").textContent = status.name ? "· " + status.name : "";
+  if (generation !== transferGeneration) return false;
+  $("name").textContent = status.name || "{{DEVICE}}";
   const facts = [];
   if (typeof status.free === "number") facts.push(size(status.free) + " free");
   if (status.battery) facts.push(status.battery.percent + "% battery" + (status.battery.charging ? ", charging" : ""));
-  $("facts").textContent = facts.join(" · ");
+  $("facts").textContent = facts.length ? " · " + facts.join(" · ") : "";
   setBooksLocked(!!status.restart);
   show("app");
   return true;
@@ -564,6 +680,7 @@ async function signIn(code, retries = 2) {
     }
     if (response.status === 429 && retries > 0) {
       const wait = 1000 * (Number(response.headers.get("Retry-After")) || 1);
+      $("error").textContent = "Please wait " + Math.ceil(wait / 1000) + " seconds before trying again.";
       await new Promise((resolve) => setTimeout(resolve, wait));
       return await signIn(code, retries - 1);
     }
@@ -590,13 +707,19 @@ for (const tab of document.querySelectorAll("[role=tab]")) {
 function select(name) {
   if (name !== "translate") { $("deepl-key").value = ""; translateGeneration++; }
   $("sync-password").value = "";
+  const returnToSections = $("app").hasAttribute("data-sections-open") && matchMedia("(max-width: 700px)").matches;
   activeTab = name;
+  $("section-current").textContent = name === "sync" ? "Sync" : name[0].toUpperCase() + name.slice(1);
+  $("app").removeAttribute("data-sections-open");
+  $("sections-toggle").setAttribute("aria-expanded", "false");
+  if (returnToSections) $("sections-toggle").focus();
   for (const tab of document.querySelectorAll("[role=tab]")) {
     const on = tab.id === "tab-" + name;
     tab.setAttribute("aria-selected", on);
     $(tab.getAttribute("aria-controls")).hidden = !on;
   }
-  if (!$("app").hidden && name === "books") {
+  if (!$("app").hidden && (name === "books" || name === "highlights")) {
+    loadBooks().catch(() => {});
     loadStatus().catch(() => {});
   }
   if (!$("app").hidden && name === "dictionaries") {
@@ -612,6 +735,27 @@ function select(name) {
     loadSync().catch(() => {});
   }
 }
+$("sections-toggle").addEventListener("click", () => {
+  const open = $("app").toggleAttribute("data-sections-open");
+  $("sections-toggle").setAttribute("aria-expanded", String(open));
+});
+$("sections").addEventListener("keydown", (event) => {
+  if (["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    event.preventDefault();
+    const tabs = Array.from($("sections").querySelectorAll("[role=tab]"));
+    const index = tabs.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+      : (index + (["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].click();
+    if (matchMedia("(max-width: 700px)").matches) $("sections-toggle").focus();
+    else tabs[next].focus();
+  }
+  if (event.key === "Escape") {
+    $("app").removeAttribute("data-sections-open");
+    $("sections-toggle").setAttribute("aria-expanded", "false");
+    $("sections-toggle").focus();
+  }
+});
 select("books");
 
 // ---- Books tab ----
@@ -660,13 +804,17 @@ function addNotice(text, isError) {
 }
 
 async function loadBooks() {
+  const generation = transferGeneration;
   const response = await call("/api/books");
+  if (generation !== transferGeneration) return;
   if (response.status === 401) {
     show("signin");
     return;
   }
   if (!response.ok) return;
-  libraryData = await response.json();
+  const data = await response.json();
+  if (generation !== transferGeneration) return;
+  libraryData = data;
   renderFolders();
   renderBooks();
   renderHighlights();
@@ -809,6 +957,7 @@ function renderBooks() {
       dl.title = "Download " + (b.filename || "book");
       dl.setAttribute("aria-label", "Download " + (b.title || b.filename));
       dl.appendChild(svgIcon("icon-download"));
+      guardDownload(dl);
 
       const del = document.createElement("button");
       del.type = "button";
@@ -832,7 +981,7 @@ function renderHighlights() {
   const list = $("hl-list");
   list.replaceChildren();
   const all = libraryData.books.filter((b) => b.has_highlights);
-  const q = fold($("book-search").value.trim());
+  const q = fold($("hl-search").value.trim());
   const filtered = q ? all.filter((b) => matchesQuery(b, q)) : all;
 
   $("hl-head").hidden = all.length === 0;
@@ -842,7 +991,7 @@ function renderHighlights() {
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = q
-      ? "No highlighted books match \"" + $("book-search").value.trim() + "\"."
+      ? "No highlighted books match \"" + $("hl-search").value.trim() + "\"."
       : "No highlights yet.";
     list.appendChild(p);
     return;
@@ -883,6 +1032,7 @@ function renderHighlights() {
     dl.title = "Download Markdown highlights";
     dl.setAttribute("aria-label", "Download highlights for " + (b.title || b.filename));
     dl.appendChild(svgIcon("icon-download"));
+    guardDownload(dl);
     meta.appendChild(dl);
 
     li.append(info, meta);
@@ -896,15 +1046,37 @@ $("book-search").addEventListener("input", () => {
   renderHighlights();
 });
 
-function setSubView(which) {
-  const isBooks = which === "books";
-  $("sub-books").setAttribute("aria-pressed", String(isBooks));
-  $("sub-highlights").setAttribute("aria-pressed", String(!isBooks));
-  $("books-list").hidden = !isBooks;
-  $("highlights-view").hidden = isBooks;
-}
-$("sub-books").addEventListener("click", () => setSubView("books"));
-$("sub-highlights").addEventListener("click", () => setSubView("highlights"));
+$("hl-search").addEventListener("input", () => {
+  renderHighlights();
+});
+
+// Fetch first: error responses must not download as ZIP files. The native
+// archive owner names partial archives explicitly and reports completed/skipped.
+$("hl-zip").addEventListener("click", async (event) => {
+  event.preventDefault();
+  try {
+    const response = await call("/api/highlights.zip");
+    if (response.status === 401) { show("signin"); return; }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      addNoticeTo("hl-notices", data.error || "Export failed. Source files were left unchanged.", true);
+      return;
+    }
+    const completed = Number(response.headers.get("X-Verso-Export-Completed"));
+    const skipped = Number(response.headers.get("X-Verso-Export-Skipped"));
+    const name = skipped > 0 ? "verso-highlights-partial.zip" : "verso-highlights.zip";
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = name; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    addNoticeTo("hl-notices", skipped > 0
+      ? "Partial export: " + completed + " completed, " + skipped + " skipped because their highlights could not be read. Downloaded " + name + ". Source files were left unchanged. Export readable books individually or retry after repairing the unreadable source."
+      : "Export complete: " + completed + " books. Downloaded " + name + ".", skipped > 0);
+  } catch (_) {
+    addNoticeTo("hl-notices", "Export download did not finish. No complete archive was downloaded. Source files were left unchanged; check the connection and retry.", true);
+  }
+});
 
 // New folder inline form
 $("mkdir-toggle").addEventListener("click", () => {
@@ -982,6 +1154,7 @@ function queueFiles(fileList) {
 }
 
 function updateQueueUi() {
+  renderQueue("upload-queue", uploadQueue.map((item) => item.file.name));
   if (!activeXhr && uploadQueue.length === 0) {
     $("upload-box").hidden = true;
     return;
@@ -1046,6 +1219,10 @@ function sendBookPut(url, file) {
         $("upload-pct").textContent = " " + pct + "%";
       }
     };
+    xhr.upload.onload = () => {
+      $("upload-bar").removeAttribute("value");
+      $("upload-pct").textContent = " Processing on device…";
+    };
     xhr.onload = () => {
       let data = {};
       try { data = JSON.parse(xhr.responseText || "{}"); } catch (_) {}
@@ -1058,6 +1235,8 @@ function sendBookPut(url, file) {
 }
 
 async function runNextUpload() {
+  const generation = transferGeneration;
+  const current = () => generation === transferGeneration && !$("app").hidden;
   if (uploadQueue.length === 0) {
     activeXhr = null;
     updateQueueUi();
@@ -1065,15 +1244,17 @@ async function runNextUpload() {
   }
   const item = uploadQueue.shift();
   $("upload-name").textContent = item.file.name;
-  $("upload-pct").textContent = " 0%";
-  $("upload-bar").value = 0;
+  $("upload-pct").textContent = " Waiting…";
+  $("upload-bar").removeAttribute("value");
   activeXhr = true;
   updateQueueUi();
 
   let result;
   try {
     result = await checkBooksUpload(item.folder, item.file);
+    if (!current()) return;
   } catch (_) {
+    if (!current()) return;
     stopBooksQueue("gone");
     return;
   }
@@ -1082,26 +1263,30 @@ async function runNextUpload() {
     const header = HEADERS[format];
     if (header && !(await hasHeader(item.file, header))) {
       addNotice(item.file.name + ": This file isn't a valid " + (header.label || format.toUpperCase()) + ". Use the Files tab for other files.", true);
-      runNextUpload();
+      if (current()) runNextUpload();
       return;
     }
+    if (!current()) return;
     const params = new URLSearchParams({ folder: item.folder, name: item.file.name });
     try {
       result = await sendBookPut("/api/books?" + params.toString(), item.file);
+      if (!current()) return;
     } catch (e) {
+      if (!current()) return;
       if (e && e.message === "aborted") {
         addNotice("Cancelled " + item.file.name + ".", false);
-        runNextUpload();
+        if (current()) runNextUpload();
         return;
       }
       const state = await probeDevice();
+      if (!current()) return;
       if (state === "signin") {
         stopBooksQueue("signin");
         return;
       }
       if (state === "ok") {
-        addNotice(item.file.name + ": the upload didn't finish. Try it again.", true);
-        runNextUpload();
+        addNotice(item.file.name + ": The upload outcome is unknown. Inspect or download the destination before uploading again; a retry may duplicate or replace a file.", true);
+        if (current()) runNextUpload();
         return;
       }
       stopBooksQueue("gone");
@@ -1118,9 +1303,10 @@ async function runNextUpload() {
     await Promise.all([loadBooks(), loadStatus()]).catch(() => {});
   } else {
     addNotice(item.file.name + ": " + (result.data.error || "Upload failed (" + result.status + ")."), true);
+    if (result.data.outcome === "published-uncertain") await Promise.all([loadBooks(), loadStatus()]).catch(() => {});
     if (result.data.restart) loadStatus().catch(() => {});
   }
-  runNextUpload();
+  if (current()) runNextUpload();
 }
 
 $("upload-cancel").addEventListener("click", () => {
@@ -1224,13 +1410,17 @@ function addDictNotice(text, isError) {
 }
 
 async function loadDictionaries() {
+  const generation = transferGeneration;
   const response = await call("/api/dictionaries");
+  if (generation !== transferGeneration) return;
   if (response.status === 401) {
     show("signin");
     return;
   }
   if (!response.ok) return;
-  dictData = await response.json();
+  const data = await response.json();
+  if (generation !== transferGeneration) return;
+  dictData = data;
   renderDictionaries();
 }
 
@@ -1328,6 +1518,7 @@ function queueDictFiles(fileList) {
 }
 
 function updateDictQueueUi() {
+  renderQueue("dict-upload-queue", dictQueue.map((item) => item.file ? item.file.name : "Dictionary companion batch"));
   if (!activeDictXhr && dictQueue.length === 0) {
     $("dict-upload-box").hidden = true;
     $("dict-upload-cancel").disabled = false;
@@ -1383,6 +1574,8 @@ function sendXhrPut(url, file, onProgress, onUploadDone) {
 }
 
 async function runNextDictUpload() {
+  const generation = transferGeneration;
+  const current = () => generation === transferGeneration && !$("app").hidden;
   if (dictQueue.length === 0) {
     activeDictXhr = null;
     updateDictQueueUi();
@@ -1399,6 +1592,7 @@ async function runNextDictUpload() {
       $("dict-upload-cancel").disabled = false;
       updateDictQueueUi();
       let res = await checkDictUpload(job.file, null);
+      if (!current()) return;
       if (res.status === 200) {
         const params = new URLSearchParams({ name: job.file.name });
         const markUnpacking = () => {
@@ -1418,6 +1612,7 @@ async function runNextDictUpload() {
           }
         }, markUnpacking);
       }
+      if (!current()) return;
       if (res.status === 401) {
         stopDictQueue("signin");
         return;
@@ -1434,17 +1629,19 @@ async function runNextDictUpload() {
       updateDictQueueUi();
       const batchResp = await call("/api/dictionaries/batch", { method: "POST" });
       if (batchResp.status === 401) {
-        stopDictQueue("signin");
+        if (current()) stopDictQueue("signin");
         return;
       }
       const batchData = await batchResp.json().catch(() => ({}));
+      if (!current()) { cancelDictBatch(batchData.id); return; }
       if (!batchResp.ok || !batchData.id) {
         addDictNotice(batchData.error || "Couldn't start dictionary upload.", true);
-        runNextDictUpload();
+        if (current()) runNextDictUpload();
         return;
       }
       const batchId = batchData.id;
       activeBatchId = batchId;
+      if (!current()) { cancelDictBatch(activeBatchId); return; }
       let failed = false;
       for (let i = 0; i < job.files.length; i++) {
         const file = job.files[i];
@@ -1455,6 +1652,7 @@ async function runNextDictUpload() {
         activeDictXhr = true;
         updateDictQueueUi();
         let res = await checkDictUpload(file, batchId);
+        if (!current()) { cancelDictBatch(activeBatchId); return; }
         if (res.status === 200) {
           const params = new URLSearchParams({ name: file.name });
           res = await sendXhrPut("/api/dictionaries/batch/" + encodeURIComponent(batchId) + "?" + params.toString(), file, (ev) => {
@@ -1465,6 +1663,7 @@ async function runNextDictUpload() {
             }
           });
         }
+        if (!current()) { cancelDictBatch(activeBatchId); return; }
         if (res.status === 401) {
           cancelDictBatch(activeBatchId);
           activeBatchId = null;
@@ -1477,17 +1676,20 @@ async function runNextDictUpload() {
           break;
         }
       }
+      if (!current()) { cancelDictBatch(activeBatchId); return; }
       if (failed) {
         cancelDictBatch(activeBatchId);
         activeBatchId = null;
       } else {
         activeBatchId = null;
         const commitResp = await call("/api/dictionaries/batch/" + encodeURIComponent(batchId) + "/commit", { method: "POST" });
+        if (!current()) return;
         if (commitResp.status === 401) {
           stopDictQueue("signin");
           return;
         }
         const commitData = await commitResp.json().catch(() => ({}));
+        if (!current()) return;
         if (commitResp.ok) {
           const names = (commitData.installed || []).map((d) => d.name).join(", ");
           addDictNotice("Installed " + (names || "dictionary") + ".", false);
@@ -1502,10 +1704,12 @@ async function runNextDictUpload() {
       cancelDictBatch(activeBatchId);
       activeBatchId = null;
     }
+    if (!current()) return;
     if (e && e.message === "aborted") {
       addDictNotice("Cancelled dictionary upload.", false);
     } else if (e && e.message === "network") {
       const state = await probeDevice();
+      if (!current()) return;
       if (state === "signin") {
         stopDictQueue("signin");
         return;
@@ -1521,7 +1725,7 @@ async function runNextDictUpload() {
       return;
     }
   }
-  runNextDictUpload();
+  if (current()) runNextDictUpload();
 }
 
 $("dict-upload-cancel").addEventListener("click", () => {
@@ -1617,17 +1821,18 @@ function quoted(name) {
 }
 
 async function loadFiles(path = filesPath) {
+  const generation = transferGeneration;
   const reqId = ++filesRequestId;
   const params = new URLSearchParams({ path });
   if ($("files-hidden").checked) params.set("hidden", "1");
   const response = await call("/api/files?" + params.toString());
-  if (reqId !== filesRequestId) return;
+  if (reqId !== filesRequestId || generation !== transferGeneration) return;
   if (response.status === 401) {
     show("signin");
     return;
   }
   const data = await response.json().catch(() => ({}));
-  if (reqId !== filesRequestId) return;
+  if (reqId !== filesRequestId || generation !== transferGeneration) return;
   if (!response.ok) {
     addFilesNotice(data.error || "Couldn't open that folder.", true);
     if (path !== "") await loadFiles("");
@@ -1742,6 +1947,7 @@ function renderFiles() {
       a.title = "Download";
       a.setAttribute("aria-label", "Download " + entry.name);
       a.appendChild(svgIcon("icon-download"));
+      guardDownload(a);
       meta.appendChild(a);
     }
     if (entry.writable) {
@@ -1933,6 +2139,7 @@ async function deleteEntry(entry) {
 }
 
 function updateFilesQueueUi() {
+  renderQueue("files-upload-queue", filesQueue.map((item) => item.file.name));
   $("files-upload-box").hidden = !activeFilesXhr && filesQueue.length === 0;
   $("files-upload-queued").textContent = filesQueue.length > 0 ? filesQueue.length + " more queued" : "";
 }
@@ -1950,6 +2157,10 @@ function sendFilesPut(url, file) {
         $("files-upload-bar").value = pct;
         $("files-upload-pct").textContent = " " + pct + "%";
       }
+    };
+    xhr.upload.onload = () => {
+      $("files-upload-bar").removeAttribute("value");
+      $("files-upload-pct").textContent = " Processing on device…";
     };
     xhr.onload = () => {
       let data = {};
@@ -2003,6 +2214,8 @@ function queueFilesUpload(fileList) {
 }
 
 async function runNextFilesUpload() {
+  const generation = transferGeneration;
+  const current = () => generation === transferGeneration && !$("app").hidden;
   const item = filesQueue.shift();
   if (!item) {
     activeFilesXhr = null;
@@ -2013,14 +2226,16 @@ async function runNextFilesUpload() {
   let overwrite = false;
   for (;;) {
     $("files-upload-name").textContent = item.file.name;
-    $("files-upload-pct").textContent = " 0%";
-    $("files-upload-bar").value = 0;
+    $("files-upload-pct").textContent = " Waiting…";
+    $("files-upload-bar").removeAttribute("value");
     activeFilesXhr = true;
     updateFilesQueueUi();
     let result;
     try {
       result = await checkFilesUpload(path, item.file, overwrite);
+      if (!current()) return;
     } catch (_) {
+      if (!current()) return;
       stopFilesQueue("gone");
       return;
     }
@@ -2029,19 +2244,22 @@ async function runNextFilesUpload() {
       if (overwrite) params.set("overwrite", "1");
       try {
         result = await sendFilesPut("/api/files?" + params.toString(), item.file);
+        if (!current()) return;
       } catch (e) {
+      if (!current()) return;
         if (e && e.message === "aborted") {
           addFilesNotice("Cancelled " + item.file.name + ".", false);
           break;
         }
         // Something changed after the check, or the connection dropped.
         const state = await probeDevice();
+      if (!current()) return;
         if (state === "signin") {
           stopFilesQueue("signin");
           return;
         }
         if (state === "ok") {
-          addFilesNotice(item.file.name + ": the upload didn't finish. Try it again.", true);
+          addFilesNotice(item.file.name + ": The upload outcome is unknown. Inspect or download the destination before uploading again; a retry may duplicate or replace a file.", true);
           break;
         }
         stopFilesQueue("gone");
@@ -2055,6 +2273,7 @@ async function runNextFilesUpload() {
     if (result.status === 409 && result.data.exists && !overwrite) {
       const replace = await ask("Replace " + quoted(item.file.name) + "?",
         "A file with this name is already in this folder.", "Replace", true);
+      if (!current()) return;
       if (replace) {
         overwrite = true;
         continue;
@@ -2069,7 +2288,7 @@ async function runNextFilesUpload() {
   }
   if (item.folder === filesPath) await loadFiles().catch(() => {});
   loadStatus().catch(() => {});
-  runNextFilesUpload();
+  if (current()) runNextFilesUpload();
 }
 
 $("files-upload-cancel").addEventListener("click", () => {

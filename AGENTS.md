@@ -1,3 +1,15 @@
+## I4.10.B2 — Web App & File Operations, owner review pending
+
+B1/R01 acceptance is separately recorded at native `cd1d1f12` / specifications
+`f0ad090`, accepting `ad0806f8` / `ae6d2b7`. [B2 parity and evidence](<../Verso Reader Redesign/specs/file-transfer-b2.md>)
+records the six Web references through original HTTP/API/resource owners, truthful
+published-uncertain upload recovery/retry, partial export and canonical-temp deep-tree
+fixture correction. Native B1 pairing/Activity/Done/Stop/Restart/cleanup remain.
+Preserve166 IDs,292 immutable records, NETWORK_UPDATES=false, isolation, accepted
+I4.9/I4.F, all I5 and PPW5-first gates. B2 is not owner-accepted. B3 credentials/SSH
+and B4 reports/housekeeping remain unstarted. No push, PR, deployment, packaging or
+release. Stop for B2 owner review.
+
 ## I4.10.B1/R01 local owner acceptance — 16 December 2026
 
 The owner accepts B1/R01 at native **`ad0806f8`** and specifications

@@ -967,3 +967,6 @@ fn marker_path(dir: &Path) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod browser_tests;
