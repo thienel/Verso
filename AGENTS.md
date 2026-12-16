@@ -1,3 +1,24 @@
+## I5.2.B — bounded persistence handoff, incomplete / not accepted
+
+A acceptance was separately committed before B at native `29273737` /
+specifications `c301a61`. Final production source is
+`6a10b963addf204969716f9a6cc8458dd959e19e`; specifications/evidence
+`0f1c3da0bb5982a31b53b39f0286ab0bba5eee34`.
+[Ownership, failure matrices, decisions, regressions, independent read-only review,
+preserved bytes and binary hashes](<../Verso Reader Redesign/specs/persistence-b/README.md>).
+Corrections protect checked Open/prior sessions, FIFO authority, immutable annotation
+semantics, acknowledged removal/moves, source-before-state cleanup and unsupported
+PageLayout edits. Workspace 2,095 pass /0 fail /7 ignored; fmt, strict workspace
+Clippy, desktop/Kindle release and read-only ELF pass. Nine ARM warnings remain.
+Full D7 (external concurrency/direct desktop identity), Finished/Statistics durable
+replay, whole D8 restart cleanup and legacy migration/reconciliation remain open.
+This is NOT PPW5 readiness or physical durability proof. Keep Linux mDNS A–J before
+I5.2.C acceptance/readiness and all physical/provider/restoration/distribution gates.
+Preserve 166 IDs,292 immutable records, owner work, NETWORK_UPDATES=false, isolation,
+Sync account/consent/default Off, B2 uncertainty and all accepted I4/I5.1/A behavior.
+Stop for owner review. Do not accept B, start C/PPW5, merge/rebase, push, PR, deploy,
+package or release. This handoff changes documentation only after validated source.
+
 ## I5.2.A local owner acceptance — 17 December 2026
 
 The owner accepts and freezes I5.2.A at native
