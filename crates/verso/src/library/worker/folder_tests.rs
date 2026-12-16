@@ -579,3 +579,22 @@ fn set_stretch_covers_regenerates_thumbnails_and_replaces_old_files() -> Result<
     assert!(!store.cover_path(&fit_key).exists(), "old unstretched cover removed");
     Ok(())
 }
+
+#[test]
+fn storage_scan_excludes_fork_install_but_keeps_nested_user_folders() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let internal = root.join("VeRsO-ReDeSiGn/reports/internal.epub");
+    let user = root.join("Books/verso-redesign/user.epub");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub");
+    for path in [&internal, &user] {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::copy(&fixture, path)?;
+    }
+    let result =
+        scan_roots(&[root.into()], Some(root), &TextFiles::default(), &Default::default(), false, &|| false, |_| {})
+            .unwrap();
+    assert_eq!(result.index.books.len(), 1);
+    assert_eq!(result.index.books[0].path, user);
+    Ok(())
+}

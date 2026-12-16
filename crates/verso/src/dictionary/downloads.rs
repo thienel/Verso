@@ -164,18 +164,14 @@ impl Installed {
         }
     }
 
-    /// For a rewrite: only a missing or damaged file (set aside as
-    /// `.bad`) starts from nothing. One that can't be read, or that a newer
-    /// Verso wrote, is an error, so no other pack's record is dropped.
+    /// Only a missing file starts from nothing. Damaged, unreadable or newer
+    /// metadata stays in place and blocks the rewrite, preserving pack ownership.
     fn read_to_edit(folder: &Folder) -> anyhow::Result<Self> {
         let path = folder.installed();
         match Self::load(&path)? {
             Recorded::Found(installed) => Ok(installed),
             Recorded::Missing => Ok(Self::default()),
-            Recorded::Damaged(e) => {
-                crate::store::set_aside(&path, &format!("{e:#}"))?;
-                Ok(Self::default())
-            }
+            Recorded::Damaged(e) => Err(e),
         }
     }
 

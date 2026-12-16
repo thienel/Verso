@@ -343,10 +343,17 @@ fn records_are_never_rewritten_from_a_failed_read() {
     fs::write(folder.installed(), r#"{"format":2,"records":[]}"#).unwrap();
     remove(&folder, "a", &cache).unwrap();
     assert_eq!(fs::read_to_string(folder.installed()).unwrap(), r#"{"format":2,"records":[]}"#);
-    // Damaged: set aside, and the install recorded.
+    // Damaged: retain both source and prior recovery record; do not reset ownership.
     fs::write(folder.installed(), "{broken").unwrap();
+    let backup = dir.path().join("downloads/installed.json.bad");
+    fs::write(&backup, "prior recovery").unwrap();
     install(&a);
-    assert!(dir.path().join("downloads/installed.json.bad").exists());
+    assert_eq!(fs::read(folder.installed()).unwrap(), b"{broken");
+    assert_eq!(fs::read(&backup).unwrap(), b"prior recovery");
+    assert!(Installed::read_to_edit(&folder).is_err());
+    // Explicit fixture recovery, not production automatic replacement.
+    fs::remove_file(folder.installed()).unwrap();
+    install(&a);
     assert!(Installed::read(&folder).pack("a").is_some());
     // A pack.json that can't be read keeps its record; a pack gone drops it.
     let mut b = a.clone();

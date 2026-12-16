@@ -10,6 +10,8 @@
 //! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
 //! writes before `EXIT_RESTART` after developer live-data edits.
 mod atomic;
+#[cfg(test)]
+mod compatibility;
 pub mod credentials;
 mod dictionary_folders;
 mod drawer;
@@ -29,9 +31,7 @@ use atomic::atomic_batch_with_progress;
 pub(crate) use atomic::frozen;
 #[cfg(test)]
 pub(crate) use atomic::{Fault as AtomicFault, batch_sync_count, inject as inject_atomic_fault};
-pub(crate) use atomic::{
-    IndeterminateWrite, atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside,
-};
+pub(crate) use atomic::{IndeterminateWrite, atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
@@ -531,6 +531,7 @@ impl Store {
         let after = serde_json::to_value(s)?;
         let mut value = match read_checked::<serde_json::Value>(&path)? {
             Some(mut raw) => {
+                anyhow::ensure!(raw.is_object(), "invalid stored settings object");
                 settings::merge_edit(&mut raw, &serde_json::to_value(before)?, &after);
                 raw
             }
@@ -849,8 +850,8 @@ impl Store {
         index
     }
     /// The index the library worker scans from and saves over. A missing or
-    /// older file is empty, and an invalid one is set aside as
-    /// `library.json.bad` and empty. One that can't be read, or that a newer
+    /// older file is empty. Invalid records stay in place and block scanning.
+    /// One that can't be read, or that a newer
     /// Verso wrote, is an error: the book ids a scan assigns without it would
     /// orphan renamed and edited books' reading state, so it must never be
     /// replaced by that scan.
@@ -879,8 +880,7 @@ impl Store {
                 {
                     return Err(newer(version));
                 }
-                set_aside(&path, &e)?;
-                LibraryIndex::default()
+                return Err(e.into());
             }
         };
         log_cached_index(&index, started);
@@ -1447,19 +1447,20 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn edits_set_aside_invalid_records_and_stop_at_unreadable_ones() -> Result<()> {
+    fn edits_preserve_invalid_records_and_stop_at_unreadable_ones() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
         std::fs::create_dir_all(dir.path().join("books"))?;
         assert!(store.book_to_edit("missing")?.position.0.is_empty());
         std::fs::write(dir.path().join("books/bad.json"), "{not json")?;
-        assert!(store.book_to_edit("bad")?.position.0.is_empty());
-        assert_eq!(std::fs::read(dir.path().join("books/bad.json.bad"))?, b"{not json");
+        assert!(store.book_to_edit("bad").is_err());
+        assert_eq!(std::fs::read(dir.path().join("books/bad.json"))?, b"{not json");
+        assert!(!dir.path().join("books/bad.json.bad").exists());
         // Not a passing failure to read as a new book, and overwrite.
         std::fs::create_dir(dir.path().join("books/locked.json"))?;
         assert!(store.book_to_edit("locked").is_err());
         // Settings too: an unreadable file shows the defaults and isn't
-        // overwritten by them; an invalid one is set aside.
+        // overwritten by them; an invalid one stays in place.
         std::fs::create_dir(dir.path().join("settings.json"))?;
         assert_eq!(store.settings().page_flash, Settings::default().page_flash);
         assert!(store.update_settings(|s| s.page_flash = 3).is_err());
@@ -1489,13 +1490,13 @@ mod tests {
         let files = vec![("first.json".into(), b"{}".to_vec()), ("settings.json".into(), b"{}".to_vec())];
         assert!(atomic_batch(&data, &files).1.is_some());
         assert!(!data.join("first.json").exists());
-        // New set_aside callers must retain both source and .bad confinement.
+        // Invalid edit reads must leave source and recovery copies untouched.
         let invalid = data.join("broken.json");
         std::fs::write(&invalid, b"invalid")?;
         std::os::unix::fs::symlink(&record, data.join("broken.json.bad"))?;
-        assert!(set_aside(&invalid, &"invalid record").is_err());
+        assert!(read_to_edit::<serde_json::Value>(&invalid).is_err());
         assert_eq!(std::fs::read(&invalid)?, b"invalid");
-        assert!(set_aside(&record, &"foreign record").is_err());
+        assert!(read_to_edit::<serde_json::Value>(&record).is_err());
         assert_eq!(std::fs::read(record)?, b"authoritative");
         Ok(())
     }

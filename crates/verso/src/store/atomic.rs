@@ -25,38 +25,12 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
         }
     }
 }
-/// Reads a file about to be rewritten. Unlike `read`, only a missing file
-/// is None: one that can't be read is an error, so a passing I/O failure
-/// never turns a whole history into the default. A file that doesn't parse
-/// is set aside as `<name>.bad` (it's lost either way) and read as missing;
-/// in a frozen data folder it stays where it is.
+/// Reads a record for editing without changing its source or recovery copies.
+/// Only absence permits initialization; malformed or incompatible data blocks
+/// the caller's write, including when a newer schema no longer deserializes.
 pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     anyhow::ensure!(verso_update::identity::writable(path), "unsafe record path: {}", path.display());
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(value) => Ok(Some(value)),
-        Err(e) => {
-            set_aside(path, &e)?;
-            Ok(None)
-        }
-    }
-}
-/// Moves an invalid record aside as `<name>.bad`; in a frozen data folder it
-/// stays where it is.
-pub(crate) fn set_aside(path: &Path, error: &impl std::fmt::Display) -> Result<()> {
-    anyhow::ensure!(verso_update::identity::writable(path), "unsafe record path: {}", path.display());
-    if frozen(path) {
-        return Ok(());
-    }
-    let mut bad = path.as_os_str().to_owned();
-    bad.push(".bad");
-    anyhow::ensure!(verso_update::identity::writable(Path::new(&bad)), "redirected invalid record backup");
-    log::warn!("setting aside invalid {}: {error}", path.display());
-    std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))
+    read_checked(path)
 }
 /// Reads a record that a caller decides a write from, leaving the file as it
 /// is: only a missing file is None. One that can't be read (an `io::Error`

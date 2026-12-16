@@ -86,9 +86,16 @@ impl DrawerConfiguration {
         let mut tiles = vec![];
         let mut original_entries = vec![];
         let mut legacy_projection = false;
-        match raw.get("drawer_tiles").and_then(Value::as_array) {
+        match raw.get("drawer_tiles") {
             None => tiles.extend(LEGACY_DRAWER_TILES.into_iter().filter(|t| *t != Tile::Settings)),
-            Some(entries) => {
+            Some(value) if !value.is_array() => {
+                tiles.extend(LEGACY_DRAWER_TILES.into_iter().filter(|t| *t != Tile::Settings));
+                original_entries.push(value.to_string());
+                legacy_projection = true;
+                issue = Some("Legacy malformed choices are preserved. Editing is deferred.".into());
+            }
+            Some(value) => {
+                let entries = value.as_array().expect("array checked above");
                 let mut seen = vec![];
                 for value in entries {
                     match serde_json::from_value::<Tile>(value.clone()) {
@@ -234,7 +241,8 @@ mod tests {
         assert_eq!(c.tiles.len(), 9);
         assert_eq!(c.tiles[1], Tile::Bluetooth);
         assert_eq!(c.tiles[8], Tile::Report);
-        for raw in [json!({}), json!({"drawer_tiles":true})] {
+        {
+            let raw = json!({});
             let c = DrawerConfiguration::read(&raw);
             assert_eq!(c.tiles, LEGACY_DRAWER_TILES[..7]);
             assert!(c.compatibility.is_none());
