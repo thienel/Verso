@@ -42,6 +42,38 @@ fn details_reconcile_only_the_selected_book_without_repainting_the_collection() 
                 )
                 .unwrap();
             }
+            // Late identity/cover work must not reset a Details page that the
+            // user already chose. Exercise the real paginated long-path host.
+            let mut long = index.books[0].clone();
+            long.path = format!("/books/{}/source.epub", "long-folder/".repeat(100)).into();
+            books.overlay = Some(Overlay::Details(Details::new(&t, screen, &long, &BookState::default())));
+            let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
+            books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+            let Some(Overlay::Details(view)) = &mut books.overlay else { unreachable!() };
+            let detail = view.book.as_mut().unwrap();
+            let ticket =
+                detail.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(2)).unwrap();
+            detail.collection.accept(ticket);
+            for cover_only in [false, true] {
+                if cover_only {
+                    long.cover = Cover::Unavailable("new-cover-key".into());
+                } else {
+                    long.fingerprint = "late-fingerprint".into();
+                    long.fingerprint_attempted = true;
+                }
+                books.receive(
+                    Snapshot {
+                        index: LibraryIndex { books: vec![long.clone()], ..Default::default() },
+                        revision: 2,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                let selected = books.details().unwrap().book.as_ref().unwrap();
+                assert_eq!(selected.book, long);
+                assert_eq!(selected.collection.displayed, 2, "cache work preserves the Details page");
+            }
+            books.overlay = Some(Overlay::Details(Details::new(&t, screen, &index.books[0], &BookState::default())));
             // A delayed old publication must not replace a newer selection.
             books.index_revision = 2;
             let mut old = index.clone();
