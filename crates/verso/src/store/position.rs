@@ -128,10 +128,11 @@ struct StoreBackend {
     id: String,
     fresh_open: bool,
     home_dirty: bool,
-    /// Last durable `BookState` written by this worker and the external
-    /// `Store::book_saves` generation it came from, so routine page turns
-    /// avoid re-reading `books/<id>.json`.
+    /// Last acknowledged state, retained to recognize deletion. Disk remains
+    /// authoritative even when this handle's generation has not changed.
     cached: Option<(BookState, u64)>,
+    /// Last position authorized by this Reader's Open or acknowledged save.
+    expected_position: Option<Position>,
     /// `Store::book_saves` when the book opened: a removal after it (the
     /// book was deleted, from the web app say) is one to respect.
     opened_at: u64,
@@ -144,7 +145,17 @@ impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let stats = Recorder::new(store.root(), id.clone());
         let opened_at = store.book_saves();
-        Self { store, id, fresh_open: true, home_dirty: false, cached: None, opened_at, removed: false, stats }
+        Self {
+            store,
+            id,
+            fresh_open: true,
+            home_dirty: false,
+            cached: None,
+            expected_position: None,
+            opened_at,
+            removed: false,
+            stats,
+        }
     }
     /// The book's state to change and write back while the returned lock is
     /// held, so no external write lands in between (`Store::lock_books`).
@@ -155,26 +166,40 @@ impl StoreBackend {
         }
         let lock = self.store.lock_books();
         let generation = self.store.book_saves();
-        let state = match self.cached.take() {
-            Some((state, cached_gen)) if cached_gen == generation => state,
-            cached => match self.store.book_state_to_edit(&self.id)? {
-                Some(state) => state,
-                // It was there when this worker last wrote it, or was deleted
-                // before the first save (a book never saved has no record).
-                None if cached.is_some() || self.store.book_removed_since(&self.id, self.opened_at) => {
-                    log::info!("not saving the state of {}: it was removed", self.id);
-                    self.removed = true;
-                    return Ok(None);
-                }
-                None => BookState::default(),
-            },
+        // Re-read even when this handle's generation is unchanged: another
+        // Store handle or an external repair need not share its counters.
+        let cached = self.cached.as_ref();
+        let state = match self.store.book_state_to_edit(&self.id)? {
+            Some(state) => state,
+            None if cached.is_some() || self.store.book_removed_since(&self.id, self.opened_at) => {
+                log::info!("not saving the state of {}: it was removed", self.id);
+                self.removed = true;
+                return Ok(None);
+            }
+            None => BookState::default(),
         };
+        if let Some(expected) = &self.expected_position {
+            anyhow::ensure!(
+                state.position == *expected,
+                "saved position changed since Open; refusing stale Reader write"
+            );
+        }
         Ok(Some((state, generation, lock)))
     }
     /// Writes a state from `take_state` and lets go of the lock.
     fn write(&mut self, state: BookState, generation: u64, lock: BookWrite) -> Result<()> {
-        self.store.write_book(&lock, &self.id, &state)?;
+        if let Err(error) = self.store.write_book(&lock, &self.id, &state) {
+            // Publication may have happened. Keep the failure, but allow the
+            // same pending position to retry its durability acknowledgement.
+            if error.downcast_ref::<super::IndeterminateWrite>().is_some() && self.expected_position.is_some() {
+                self.expected_position = Some(state.position.clone());
+            }
+            return Err(error);
+        }
         drop(lock);
+        if self.expected_position.is_some() {
+            self.expected_position = Some(state.position.clone());
+        }
         self.cached = Some((state, generation));
         Ok(())
     }
@@ -266,6 +291,9 @@ impl Backend for StoreBackend {
             Ok(Some((state, generation, lock))) => {
                 drop(lock);
                 self.store.sync_home(&self.id, &state);
+                if self.expected_position.is_some() {
+                    self.expected_position = Some(state.position.clone());
+                }
                 self.cached = Some((state, generation));
             }
             Ok(None) => {}
@@ -328,6 +356,9 @@ impl Backend for StoreBackend {
         };
         if !changed {
             drop(lock);
+            if self.expected_position.is_some() {
+                self.expected_position = Some(state.position.clone());
+            }
             self.cached = Some((state, generation));
             return Ok(());
         }
@@ -415,9 +446,18 @@ pub struct Writer {
     reader_owner: Option<(Store, String)>,
 }
 impl Writer {
+    #[cfg(test)]
     pub fn new(store: Store, id: String, waker: Waker) -> Self {
+        Self::with_position(store, id, waker, None)
+    }
+    pub(crate) fn at_position(store: Store, id: String, waker: Waker, position: Position) -> Self {
+        Self::with_position(store, id, waker, Some(position))
+    }
+    fn with_position(store: Store, id: String, waker: Waker, position: Option<Position>) -> Self {
         *store.active_readers.lock_unpoisoned().entry(id.clone()).or_default() += 1;
-        let mut writer = Self::start_backend(waker, StoreBackend::new(store.clone(), id.clone()));
+        let mut backend = StoreBackend::new(store.clone(), id.clone());
+        backend.expected_position = position;
+        let mut writer = Self::start_backend(waker, backend);
         writer.reader_owner = Some((store, id));
         writer
     }
@@ -683,6 +723,42 @@ mod tests {
             at: 42,
         }
     }
+    #[test]
+    fn open_position_conflict_blocks_stale_save_and_indeterminate_retry_keeps_intent() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let original = BookState { position: Position("original".into()), ..Default::default() };
+        store.save_book("book", &original)?;
+        let mut backend = StoreBackend::new(store.clone(), "book".into());
+        backend.expected_position = Some(original.position.clone());
+        let path = dir.path().join("books/book.json");
+        let newer = br#"{"position":"other-reader","future":7}"#;
+        std::fs::write(&path, newer)?;
+        assert!(backend.save(&presented(1)).is_err());
+        super::super::preservation_evidence("conflicting-position", newer, &std::fs::read(&path)?);
+        store.save_book("book", &original)?;
+        super::super::inject_atomic_fault(path.clone(), super::super::AtomicFault::PostRename);
+        assert!(backend.save(&presented(1)).is_err());
+        assert_eq!(store.book_checked("book")?.position, presented(1).position);
+        backend.save(&presented(1))?;
+        assert_eq!(store.book_checked("book")?.position, presented(1).position);
+        Ok(())
+    }
+
+    #[test]
+    fn reader_cached_state_never_overwrites_a_later_unreadable_record() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let mut backend = StoreBackend::new(store.clone(), "book".into());
+        backend.save(&presented(1))?;
+        let path = dir.path().join("books/book.json");
+        let damaged = b"{broken-after-save";
+        std::fs::write(&path, damaged)?;
+        assert!(backend.save(&presented(2)).is_err());
+        super::super::preservation_evidence("cached-malformed-state", damaged, &std::fs::read(&path)?);
+        Ok(())
+    }
+
     #[test]
     fn slow_writes_leave_submission_free_and_barrier_waits_for_every_save_in_order() {
         let (entered, started) = mpsc::channel();

@@ -1193,3 +1193,35 @@ fn rotation_restores_menu_return_anchor_and_requires_fresh_screen_entry() -> any
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn unreadable_open_never_starts_default_layout_and_retry_rereads_authority() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("state-open-gate")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let (worker, commands) = Worker::recording_stub();
+    let mut books = browsing_books(&t, screen, Rc::new(worker), store.clone());
+    let book = store.library().books[0].clone();
+    let record = store.root().join("books").join(format!("{}.json", book.id));
+    std::fs::create_dir_all(record.parent().unwrap())?;
+    let damaged = b"{broken-position";
+    std::fs::write(&record, damaged)?;
+    books.open_book(book.clone(), &t);
+    assert!(
+        !commands.try_iter().any(|c| matches!(c, Command::Open { .. })),
+        "failed state read cannot start a default layout"
+    );
+    books.reader.as_mut().unwrap().close()?;
+    crate::store::preservation_evidence("malformed-open-close", damaged, &std::fs::read(&record)?);
+    let repaired = br#"{"position":"retained-anchor","future":{"opaque":7}}"#;
+    std::fs::write(&record, repaired)?;
+    books.open_book(book, &t);
+    assert!(
+        commands.try_iter().any(|c| matches!(c, Command::Open { position, .. } if position.0 == "retained-anchor"))
+    );
+    books.reader.as_mut().unwrap().close()?;
+    crate::store::preservation_evidence("repaired-unpresented-open-close", repaired, &std::fs::read(&record)?);
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

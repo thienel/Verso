@@ -459,7 +459,7 @@ impl Reader {
         Self {
             settings_seen: store.settings_saves(),
             screen,
-            persistence: Writer::new(store.clone(), id.clone(), worker.waker()),
+            persistence: Writer::at_position(store.clone(), id.clone(), worker.waker(), anchor.clone()),
             worker,
             store,
             id,

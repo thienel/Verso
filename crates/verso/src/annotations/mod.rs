@@ -326,7 +326,9 @@ impl Collection {
                 a.version == 1 && a.id == *id && a.book == book,
                 "unsupported or inconsistent annotation record (left untouched)"
             );
-            raw.insert(id.clone(), file_bytes);
+            // Compare the loaded supported projection, while leaving immutable
+            // source bytes (including explicit defaults/unknown fields) untouched.
+            raw.insert(id.clone(), serde_json::to_vec(&a)?);
             records.push(a);
         }
         Ok((Self { manifest, records }, raw))
@@ -487,6 +489,33 @@ mod tests {
             note: Some("note".into()),
             provenance: Some(Provenance { source: "sample".into(), entry: id.into() }),
         }
+    }
+
+    #[test]
+    fn semantic_json_retry_preserves_original_bytes_and_unknown_content() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("verso-semantic-annotations-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::at(root.clone());
+        let mut c = Collection::load(&store, "book")?;
+        c.add(record("semantic"));
+        c.commit(&store, "book")?;
+        let path = store.annotation_dir().join("semantic.json");
+        let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        let pretty = serde_json::to_vec_pretty(&value)?;
+        std::fs::write(&path, &pretty)?;
+        Collection::load(&store, "book")?.commit(&store, "book")?;
+        crate::store::preservation_evidence("annotation-pretty", &pretty, &std::fs::read(&path)?);
+        let mut newer = value;
+        newer["future"] = serde_json::json!({"opaque": 7});
+        newer["kind"] = "highlight".into();
+        newer["style"] = "highlight".into();
+        newer["color"] = "yellow".into();
+        let bytes = serde_json::to_vec(&newer)?;
+        std::fs::write(&path, &bytes)?;
+        Collection::load(&store, "book")?.commit(&store, "book")?;
+        crate::store::preservation_evidence("annotation-unknown-defaults", &bytes, &std::fs::read(&path)?);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]

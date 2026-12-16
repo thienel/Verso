@@ -193,6 +193,30 @@ impl Books {
         advanced: Option<(crate::document::TextShaping, bool)>,
     ) {
         let id = book.id.clone();
+        // A failed read must never seed an engine layout from a default position.
+        // Keep the existing failed-Open screen; reopening rereads the authority.
+        let saved = match self.store.book_state_to_edit(&id) {
+            Ok(state) => state.unwrap_or_default(),
+            Err(error) => {
+                self.generation += 1;
+                let mut reader = Reader::new(
+                    self.screen,
+                    self.worker.clone(),
+                    self.store.clone(),
+                    id,
+                    self.generation,
+                    self.store.settings(),
+                    self.fonts.clone(),
+                    Default::default(),
+                );
+                reader.saved_state_failed(format!(
+                    "Could not read saved book state: {error:#}. Close and reopen after repairing the record."
+                ));
+                self.reader = Some(reader);
+                self.reader_path = Some(book.path);
+                return;
+            }
+        };
         let path = book.path.clone();
         let annotation_book = book.clone();
         self.store.select_home_book(&book);
@@ -210,7 +234,6 @@ impl Books {
         }
         self.worker.set_dark(settings.dark_mode);
         let (mut layout, typography, page) = self.open_settings(&settings, t);
-        let saved = self.store.book(&id);
         let language = crate::library::language::resolve(&book.metadata.language, saved.language.as_ref());
         layout.shaping = crate::document::effective_shaping(layout.shaping, &language, &book.metadata.title);
         self.generation += 1;

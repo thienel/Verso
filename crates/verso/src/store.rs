@@ -28,10 +28,10 @@ pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
 use atomic::atomic_batch_with_progress;
-pub(crate) use atomic::frozen;
 #[cfg(test)]
 pub(crate) use atomic::{Fault as AtomicFault, batch_sync_count, inject as inject_atomic_fault};
 pub(crate) use atomic::{IndeterminateWrite, atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit};
+pub(crate) use atomic::{acknowledge_directory, acknowledge_removal, frozen};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
@@ -46,6 +46,20 @@ pub use settings::{
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
 use settings::{normalize_settings, read_settings};
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+pub(crate) fn preservation_evidence(label: &str, before: &[u8], after: &[u8]) {
+    use sha2::Digest;
+    eprintln!(
+        "I52B_BYTES {}",
+        serde_json::json!({
+            "label": label, "before": before, "after": after,
+            "before_sha256": format!("{:x}", sha2::Sha256::digest(before)),
+            "after_sha256": format!("{:x}", sha2::Sha256::digest(after)),
+        })
+    );
+    assert_eq!(before, after);
+}
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
@@ -593,7 +607,7 @@ impl Store {
     /// position writer (`read_checked`): a record that can't be read or parsed
     /// is an error rather than a fresh book, and is left in place.
     pub(crate) fn book_checked(&self, id: &str) -> Result<BookState> {
-        Ok(read_checked(&self.book_path(id))?.unwrap_or_default())
+        Ok(self.book_state_to_edit(id)?.unwrap_or_default())
     }
     /// Bounded, non-mutating checked state read. None means genuinely absent;
     /// corrupt, unreadable, oversized or redirected records remain errors.
@@ -622,7 +636,14 @@ impl Store {
     }
     /// Like `book_to_edit`, but None when the book has no record.
     pub(crate) fn book_state_to_edit(&self, id: &str) -> Result<Option<BookState>> {
-        read_to_edit(&self.book_path(id))
+        let raw: Option<serde_json::Value> = read_to_edit(&self.book_path(id))?;
+        raw.map(|raw| {
+            // BookState is unversioned. A schema-marked record has no supported
+            // downgrade contract and must not be normalized into defaults.
+            anyhow::ensure!(raw.is_object() && raw.get("version").is_none(), "unsupported book state schema");
+            serde_json::from_value(raw).map_err(Into::into)
+        })
+        .transpose()
     }
     /// Changes whenever an external caller writes or removes a book record.
     pub(crate) fn book_saves(&self) -> u64 {
@@ -822,13 +843,14 @@ impl Store {
             return Ok(());
         }
         let _lock = self.lock_books();
+        anyhow::ensure!(verso_update::identity::writable(&self.book_path(id)), "unsafe record path");
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let result = match std::fs::remove_file(self.book_path(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
                 let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
                 self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
-                Ok(())
+                atomic::acknowledge_removal(&self.book_path(id))
             }
         };
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -1315,6 +1337,61 @@ fn folder_paths(settings: Settings, override_folders: Option<std::ffi::OsString>
 mod tests {
     use super::*;
     use crate::document::Typography;
+    #[test]
+    fn finished_journal_failure_survives_restart_without_replay_authority() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let blocked = dir.path().join("stats/books.json.tmp");
+        std::fs::create_dir_all(&blocked)?;
+        let ids = vec!["book".into()];
+        let (changed, error) = store.set_finished(&ids, true, &|_| None);
+        assert!(error.is_none() && changed.len() == 1, "book save is independently acknowledged");
+        assert!(store.book_checked("book")?.finished);
+        assert!(!dir.path().join("stats/books.json").exists());
+        std::fs::remove_dir(blocked)?;
+        let restarted = Store::at(dir.path().to_owned());
+        let (changed, error) = restarted.set_finished(&ids, true, &|_| None);
+        assert!(changed.is_empty() && error.is_none());
+        assert!(
+            !dir.path().join("stats/books.json").exists(),
+            "known unresolved replay gap; no event details may be invented"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn version_marked_book_state_is_not_an_unversioned_edit_authority() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let path = dir.path().join("books/book.json");
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let bytes = br#"{"version":99,"position":"retained","future_position":{"anchor":7}}"#;
+        std::fs::write(&path, bytes)?;
+        assert!(store.book_state_to_edit("book").is_err());
+        assert!(store.book_checked("book").is_err());
+        let (changed, error) = store.set_finished(&["book".into()], true, &|_| None);
+        assert!(changed.is_empty() && error.is_some());
+        preservation_evidence("newer-book-state", bytes, &std::fs::read(&path)?);
+        Ok(())
+    }
+
+    #[test]
+    fn removal_retry_requires_directory_ack_even_when_record_is_already_absent() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        store.save_book("book", &BookState::default())?;
+        let path = dir.path().join("books/book.json");
+        let since = store.book_saves();
+        inject_atomic_fault(path.clone(), AtomicFault::DirectorySync);
+        assert!(store.remove_book("book").is_err());
+        assert!(!path.exists());
+        assert!(store.book_removed_since("book", since));
+        inject_atomic_fault(path, AtomicFault::DirectorySync);
+        assert!(store.remove_book("book").is_err(), "absence is not a durability acknowledgement");
+        store.remove_book("book")?;
+        Ok(())
+    }
+
     #[test]
     fn koreader_seen_and_pdf_view_round_trip_and_are_left_out_when_unset() -> Result<()> {
         let plain = serde_json::to_string(&BookState::default())?;

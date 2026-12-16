@@ -24,16 +24,10 @@ fn notes_text_map() -> Arc<TextMap> {
 
 fn open_reader(name: &str, settings: Settings) -> Reader {
     let (worker, _commands) = Worker::recording_stub();
-    let mut r = Reader::new(
-        Rect::new(0, 0, 600, 800),
-        Rc::new(worker),
-        Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id()))),
-        "book".into(),
-        1,
-        settings,
-        vec![],
-        Position::default(),
-    );
+    let store = Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
+    let anchor = store.book_checked("book").unwrap().position;
+    let mut r =
+        Reader::new(Rect::new(0, 0, 600, 800), Rc::new(worker), store, "book".into(), 1, settings, vec![], anchor);
     // Exercise retained infrastructure explicitly; shipping readers keep the U2 gate closed.
     r.section_exclusions = true;
     r.pages = 10;
@@ -647,13 +641,14 @@ fn the_contents_menu_leaves_an_entry_out_and_counts_it_in_again_except_in_pdfs()
 fn deferred_exclusions_keep_saved_choices_but_do_not_change_reading() {
     let name = "hidden-u2-gate";
     remove_store(name);
-    let mut r = open_reader(name, Settings { hide_notes: true, skip_hidden: true, ..with_bars(false, true) });
-    // Use the shipping policy, unlike the infrastructure cases above.
-    r.section_exclusions = false;
+    let store = Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
     let section = HiddenSection { position: "missing-section".into(), level: 1 };
     let mut saved = BookState { hide_notes: Some(true), hidden_sections: vec![section.clone()], ..Default::default() };
     saved.position = Position("page-4".into());
-    r.store.save_book("book", &saved).unwrap();
+    store.save_book("book", &saved).unwrap();
+    let mut r = open_reader(name, Settings { hide_notes: true, skip_hidden: true, ..with_bars(false, true) });
+    // Use the shipping policy, unlike the infrastructure cases above.
+    r.section_exclusions = false;
     r.hide_notes(saved.hide_notes);
     r.hidden_sections(saved.hidden_sections.clone());
     let t = Theme::for_dpi(300);
