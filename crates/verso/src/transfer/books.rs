@@ -200,7 +200,10 @@ impl Books {
             };
         // Record uncertainty before any further fallible indexing work. Retry
         // cannot duplicate the published file or replace a later unrelated file.
-        let uncertain = uncertain.then(|| self.space.publication_uncertain(&target.to_string_lossy()));
+        let uncertain = uncertain.then(|| {
+            let folder = format!("Library / {}", group_label(&dest_dir, &roots));
+            self.space.publication_uncertain(&target.to_string_lossy(), &folder)
+        });
         // Live data can be edited (another browser's Files tab) while the
         // body streams in; adding the book would save over that edit. The
         // file stays, and the scan after Restart finds it.

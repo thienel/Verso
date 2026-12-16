@@ -1261,6 +1261,11 @@ fn published_file_sync_failure_marks_resources_and_blocks_even_explicit_replace_
         let (status, response) = env.put(path, overwrite, b"published");
         assert_eq!(status, 500, "{response}");
         assert_eq!(response["outcome"], "published-uncertain");
+        assert_eq!(response["path"], path);
+        let feedback = response["error"].as_str().unwrap();
+        assert!(feedback.contains("uncertain.md in Files / documents"));
+        assert!(!feedback.contains(env.root.to_str().unwrap()));
+        assert!(feedback.contains("does not prove physical durability"));
         assert_eq!(fs::read(&target).unwrap(), b"published");
         assert!(env.library_changed.load(Ordering::SeqCst));
         assert!(env.activity.events.lock().unwrap().is_empty(), "no confirmed success event");

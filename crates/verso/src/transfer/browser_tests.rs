@@ -78,6 +78,18 @@ fn browser_production_owners() {
             if command == "stop" {
                 break;
             }
+            if command == "reopen" {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !session.close() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(session.restart());
+                while session.snapshot().phase != Phase::Ready {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
             if command == "corrupt-export" {
                 fs::write(&manifest, b"{broken").unwrap();
             }
