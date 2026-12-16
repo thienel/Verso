@@ -1,3 +1,17 @@
+## I5.2.A local owner acceptance — 17 December 2026
+
+The owner accepts and freezes I5.2.A at native
+`90baabb9e56da58fe65aafa3c45d5fb7acbcbdf6` / specifications
+`247d50d613b25c33c4231c1922eab317a49a2579`, including production
+`e4a91d01`. This separate acceptance supersedes historical pending wording only.
+I5.2.B Persistence & Crash Consistency is authorized, not accepted. D4, full D7
+before PPW5, D8, Finished/Statistics consistency, Linux mDNS, migration and physical
+durability remain open. Preserve owner work, historical evidence, 166 canonical
+IDs, 292 immutable feedback records, NETWORK_UPDATES=false and all accepted
+isolation, consent, recovery and I4/I5.1 contracts. No I5.2.C/PPW5 testing,
+upstream merge/rebase, push, PR, deployment, packaging or release. Stop after B
+for owner review.
+
 ## I5.2.A — Legacy and storage compatibility, owner review pending
 
 C and whole-I5.1 acceptance were separately committed before implementation.
