@@ -1,3 +1,13 @@
+## I4.10.B1-R01 — focused refinement, owner review pending
+
+[Measured native Transfer refinement](<../Verso Reader Redesign/specs/file-transfer-b1.md#i410b1-r01--focused-refinement>) adopts owner-approved landscape
+density/bottom pagination, centered measured failure groups and deadline-based
+inactivity footer eligibility. Original HTTP/auth/API/session/event owners and
+shared Decisions remain. B1/R01 are not accepted. Preserve166 IDs,292 audit
+records, all accepted I4.9/I4.F behavior and every inherited gate. Deep-tree host
+fixture investigation remains B2; no weakened test or B2 implementation. No push,
+deployment, packaging or release. Stop for owner review.
+
 ## I4.10.B owner scope revision and B1 — owner review pending
 
 The owner prioritizes original HTTP/browser workflows and UI/UX. Prior tunnel/TLS,

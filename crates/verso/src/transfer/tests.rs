@@ -393,3 +393,28 @@ fn retained_weak_stop_callback_distinguishes_acknowledged_owner_loss_from_failed
         assert_eq!(retained().is_err(), failed, "expired weak owner requires its actual cleanup proof");
     }
 }
+
+#[test]
+fn activity_completion_keeps_original_newest_first_and_bounded_semantics() {
+    let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
+    let mut session = f.start(f.device());
+    wait_for(&session, "ready", |s| s.phase == Phase::Ready);
+    let activity = SessionActivity { shared: Arc::downgrade(&session.shared), waker: Waker::new(|| {}) };
+    let first = activity.begin_receiving("First.epub".into());
+    let second = activity.begin_receiving("Second.epub".into());
+    assert!(matches!(&session.snapshot().activity[0],Activity::Receiving{name} if name=="Second.epub"));
+    activity.finish_receiving(first, Some(Activity::Received { name: "First.epub".into(), folder: "Books".into() }));
+    let events = session.snapshot().activity;
+    assert!(matches!(&events[0],Activity::Received{name,..} if name=="First.epub"));
+    assert!(matches!(&events[1],Activity::Receiving{name} if name=="Second.epub"));
+    activity.finish_receiving(second, None);
+    assert_eq!(session.snapshot().activity.len(), 1, "cancelled receive is removed, no invented failure event");
+    for i in 0..55 {
+        activity.push(Activity::Setting { label: i.to_string() });
+    }
+    let events = session.snapshot().activity;
+    assert_eq!(events.len(), 50);
+    assert!(matches!(&events[0],Activity::Setting{label} if label=="54"));
+    assert!(matches!(&events[49],Activity::Setting{label} if label=="5"));
+    close(&mut session);
+}
