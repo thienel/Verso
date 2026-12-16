@@ -146,7 +146,7 @@ impl Background {
             if pending.is_empty() {
                 break;
             }
-            let next = match self.next_cover(&pending, &id_indices, &home) {
+            let next = match self.channel.next_cover(&pending, &id_indices, &home) {
                 Next::Interrupted => return true,
                 Next::Repairs => continue,
                 Next::Cover(i) => i,
@@ -194,44 +194,6 @@ impl Background {
         let took = working_time(covers_started, self.channel.waited.get() - waited);
         log::info!("library covers: {confirmed} confirmed, {changed} changed in {took}");
         false
-    }
-
-    fn next_cover(&self, pending: &BTreeSet<usize>, id_indices: &HashMap<String, usize>, home: &[usize]) -> Next {
-        let mut state = self.channel.lock();
-        while (state.paused || state.covers_paused > 0)
-            && !state.stop
-            && !state.requested
-            && state.changes.is_empty()
-            && state.mark_finished_requests.is_empty()
-            && state.delete_requests.is_empty()
-            && state.sleep_cover_request.is_none()
-            && state.stretch_covers.is_none()
-        {
-            state = self.channel.wait(state);
-        }
-        // Removing or adding shifts book indices, so stop this cover pass. Only
-        // edits that asked for a scan pass trigger one.
-        if !state.changes.is_empty() {
-            if state.changes.iter().any(|(_, _, rescan)| *rescan) {
-                state.requested = true;
-            }
-            return Next::Interrupted;
-        }
-        if state.stop
-            || state.requested
-            || !state.mark_finished_requests.is_empty()
-            || !state.delete_requests.is_empty()
-            || state.sleep_cover_request.is_some()
-            || state.stretch_covers.is_some()
-        {
-            return Next::Interrupted;
-        }
-        if !state.repairs.is_empty() {
-            return Next::Repairs;
-        }
-        let visible = state.priority.iter().filter_map(|id| id_indices.get(id).copied());
-        let first = visible.chain(home.iter().copied()).find(|i| pending.contains(i));
-        Next::Cover(first.unwrap_or_else(|| *pending.first().unwrap()))
     }
 
     /// Returns the books processed and whether any cover changed.
@@ -287,4 +249,90 @@ fn repair_covers(
         repaired.push(i);
     }
     (repaired, changed)
+}
+
+impl Channel {
+    fn next_cover(&self, pending: &BTreeSet<usize>, id_indices: &HashMap<String, usize>, home: &[usize]) -> Next {
+        let mut state = self.lock();
+        while (state.paused || state.covers_paused > 0)
+            && !state.stop
+            && !state.requested
+            && state.changes.is_empty()
+            && state.mark_finished_requests.is_empty()
+            && state.delete_requests.is_empty()
+            && state.finished_request.is_none()
+            && state.sleep_cover_request.is_none()
+            && state.stretch_covers.is_none()
+        {
+            state = self.wait(state);
+        }
+        // Removing or adding shifts book indices, so stop this cover pass. Only
+        // edits that asked for a scan pass trigger one.
+        if !state.changes.is_empty() {
+            if state.changes.iter().any(|(_, _, rescan)| *rescan) {
+                state.requested = true;
+            }
+            return Next::Interrupted;
+        }
+        if state.stop
+            || state.requested
+            || !state.mark_finished_requests.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.finished_request.is_some()
+            || state.sleep_cover_request.is_some()
+            || state.stretch_covers.is_some()
+        {
+            return Next::Interrupted;
+        }
+        if !state.repairs.is_empty() {
+            return Next::Repairs;
+        }
+        let visible = state.priority.iter().filter_map(|id| id_indices.get(id).copied());
+        let first = visible.chain(home.iter().copied()).find(|i| pending.contains(i));
+        Next::Cover(first.unwrap_or_else(|| *pending.first().unwrap()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_query_interrupts_paused_cover_wait_without_resuming_covers() {
+        for covers_only in [false, true] {
+            let shared = Arc::new(SyncState {
+                state: Mutex::new(Shared {
+                    paused: !covers_only,
+                    covers_paused: usize::from(covers_only),
+                    finished_request: Some(FinishedRequest {
+                        seq: 1,
+                        current: crate::library::finished::sample_book("current"),
+                        candidate: None,
+                    }),
+                    ..Default::default()
+                }),
+                wake: Condvar::new(),
+                applied: Condvar::new(),
+            });
+            let thread_shared = shared.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let join = std::thread::spawn(move || {
+                let channel = Channel { shared: thread_shared, waker: Waker::new(|| {}), waited: Default::default() };
+                let interrupted =
+                    matches!(channel.next_cover(&BTreeSet::from([0]), &HashMap::new(), &[]), Next::Interrupted);
+                tx.send(interrupted).unwrap();
+            });
+            let result = rx.recv_timeout(Duration::from_secs(1));
+            // Always release/join the actual wait, even on the regressed path.
+            {
+                let mut state = shared.state.lock().unwrap();
+                assert_eq!(state.paused, !covers_only);
+                assert_eq!(state.covers_paused, usize::from(covers_only));
+                state.stop = true;
+                shared.wake.notify_all();
+            }
+            join.join().unwrap();
+            assert!(result.unwrap());
+        }
+    }
 }
