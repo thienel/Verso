@@ -587,6 +587,34 @@ mod tests {
     }
 
     #[test]
+    fn incompatible_newer_and_malformed_stats_never_become_empty_history() {
+        for bytes in [br#"{"version":99,"sessions":{},"books":[],"date":{}}"#.as_slice(), b"{truncated", b""] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::create_dir_all(super::dir(root)).unwrap();
+            for name in ["2026.json", "books.json", "summary.json"] {
+                let path = super::dir(root).join(name);
+                std::fs::write(&path, bytes).unwrap();
+                std::fs::write(path.with_extension("json.bad"), b"prior recovery").unwrap();
+            }
+            for _restart in 0..2 {
+                let mut r = recorder(root);
+                assert!(r.write_sessions(&[sitting(0, "2026-11-25", 100, 160, 60)]).is_err());
+                assert!(
+                    record_finished(root, &[(Finish { id: "book".into(), finished: true, day: None }, None)]).is_err()
+                );
+                r.derived_due = true;
+                assert!(r.write_derived().is_err());
+                for name in ["2026.json", "books.json", "summary.json"] {
+                    let path = super::dir(root).join(name);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    assert_eq!(std::fs::read(path.with_extension("json.bad")).unwrap(), b"prior recovery");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn summary_counts_what_another_book_wrote_since() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

@@ -25,11 +25,12 @@ pub const COUNT_CAP: usize = 1000;
 /// lowercase. The library scan skips them too when a library folder is the
 /// storage root itself ([`is_app_folder`]); below the root, such names are
 /// the user's own folders (`documents/KOReader`).
-const SKIPPED: [&str; 11] = [
+const SKIPPED: [&str; 12] = [
     "system",
     "extensions",
     "koreader",
     "verso",
+    verso_update::identity::PREFIX,
     "fonts",
     "audible",
     "voice",
@@ -325,7 +326,7 @@ mod tests {
         epubs(&root.join("Books/Fiction/Tolkien/0.sdr"), 1)?;
         std::fs::write(root.join("Books/.dot.epub"), b"")?;
         std::fs::write(root.join("Books/.dot.md"), b"")?;
-        for skipped in ["koreader", "System", "extensions", "lost+found", ".trash"] {
+        for skipped in ["koreader", "verso-redesign", "System", "extensions", "lost+found", ".trash"] {
             epubs(&root.join(skipped), 1)?;
         }
         std::fs::create_dir_all(root.join("Empty"))?;
@@ -363,8 +364,9 @@ mod tests {
         // Counting the storage root skips app folders at depth 0, not inside
         // library folders (`documents/KOReader`).
         epubs(&root.join("documents/KOReader"), 1)?;
+        epubs(&root.join("documents/verso-redesign"), 1)?;
         epubs(&root.join("verso"), 2)?;
-        assert_eq!(count_books(root, true, COUNT_CAP, &off, &|| false), 8);
+        assert_eq!(count_books(root, true, COUNT_CAP, &off, &|| false), 9);
         // VERSO_BOOKS: the fixed folders only.
         let sources = Sources { root: None, ..sources };
         assert_eq!(found(&sources).len(), 2);

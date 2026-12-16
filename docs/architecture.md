@@ -298,7 +298,10 @@ or `VERSO_DATA` on desktop. `store::atomic_bytes` writes `<path>.tmp`, syncs,
 renames, syncs the renamed file and parent (tolerating FAT/FUSE directory-sync
 `EINVAL`/`ENOSYS`, cached per folder).
 Writes reject stock paths and symlinks. Settings merge changed fields into raw
-JSON; book records retain unknown fields.
+JSON; book records retain unknown fields. Malformed edit reads fail without
+quarantining or defaulting BookState, Statistics, Library or installed-pack metadata;
+existing recovery copies remain untouched. A non-object Settings source blocks writes
+even after the settings cache was populated. Missing records alone allow initialization.
 
 ```
 <data>/

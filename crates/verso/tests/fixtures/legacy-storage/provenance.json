@@ -1,0 +1,18 @@
+[
+  {
+    "fixture": "5ac4cd7e-settings.json",
+    "kind": "historical embedded source test literal; not owner device data or complete schema",
+    "commit": "5ac4cd7e21c8f1251622fe0e056491910842912b",
+    "source": "crates/verso/src/store/settings.rs",
+    "line": 637,
+    "sha256": "f2a3d7002a43e198c45419eb8a2416acd9ef5c0e265099ebc64ba2beb80ca32f"
+  },
+  {
+    "fixture": "141e247a-settings.json",
+    "kind": "historical embedded source test literal; not owner device data or complete schema",
+    "commit": "141e247a2cd8bed6d2260cfac90ed0e9a99e8100",
+    "source": "crates/verso/src/store/settings.rs",
+    "line": 659,
+    "sha256": "f2a3d7002a43e198c45419eb8a2416acd9ef5c0e265099ebc64ba2beb80ca32f"
+  }
+]
