@@ -167,9 +167,21 @@ pub(crate) fn acknowledge_directory(dir: &Path) -> Result<()> {
 /// Acknowledge a removal, including a retry whose unlink already happened.
 /// Absence of the entry alone says nothing about the preceding directory sync.
 pub(crate) fn acknowledge_removal(path: &Path) -> Result<()> {
-    let parent = path.parent().context("record has no parent directory")?;
-    if !parent.try_exists()? {
-        return Ok(());
+    let mut parent = path.parent().context("record has no parent directory")?;
+    loop {
+        match std::fs::symlink_metadata(parent) {
+            Ok(metadata) => {
+                anyhow::ensure!(
+                    metadata.is_dir() && !metadata.file_type().is_symlink(),
+                    "removal ancestor is not a directory"
+                );
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                parent = parent.parent().context("no existing removal ancestor")?;
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
     fault(path, Fault::DirectorySync)
         .and_then(|()| sync_dir(parent, None).map_err(std::io::Error::other))

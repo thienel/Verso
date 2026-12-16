@@ -629,7 +629,7 @@ impl Background {
             match change {
                 PathChange::Remove(path) => {
                     for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
-                        if let Err(e) = self.store.remove_book(&book.id) {
+                        if let Err(e) = crate::library::files::remove_deleted_state(&self.store, &book.id, &book.path) {
                             log::warn!("removing deleted reading state: {e}");
                         }
                         covers::remove(
