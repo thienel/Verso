@@ -1026,3 +1026,32 @@ fn dismissing_unpresented_end_never_marks_the_bare_or_failed_back_page() {
         remove_store(name);
     }
 }
+
+#[test]
+fn recovery_covering_unpresented_end_defers_completion_until_the_sheet_shows() -> anyhow::Result<()> {
+    let name = "end-unseen-recovery";
+    let (mut r, _) = end_reader(name, 5, 4, BookState::default());
+    let theme = Theme::for_dpi(150);
+    r.after_present();
+    test_cx(&theme, |cx| r.step(1, cx));
+    let block = settings_path(&r).with_extension("json.tmp");
+    std::fs::create_dir_all(&block)?;
+    r.settings_save_pending = true;
+    assert!(r.on_quit().is_err());
+    draw_reader(&mut r, &theme);
+    r.after_present();
+    assert!(!r.finished && !saved_state(&mut r).finished);
+    let stay = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[0].rect().center();
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(stay), cx);
+        r.on_gesture(Gesture::Tap(stay), cx);
+    });
+    assert!(r.recovery.is_none() && matches!(r.overlay, Overlay::End(_)));
+    draw_reader(&mut r, &theme);
+    r.after_present();
+    assert!(r.finished && saved_state(&mut r).finished);
+    std::fs::remove_dir(block)?;
+    drop(r);
+    remove_store(name);
+    Ok(())
+}
