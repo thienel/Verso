@@ -1,3 +1,17 @@
+## I5.1.B local owner acceptance — 17 December 2026
+
+The owner accepts and freezes I5.1.B at native
+`0a908269bb47483aa6299823f56ef50ddc7acb8d` / specifications
+`886aa486d3a4521d2992ba6147dfa468a262a512`. This separate record supersedes
+historical pending wording only; historical receipts retain their evidence limits.
+I5.1.C Network & Services integration is authorized, not accepted. Preserve owner
+changes, 166 canonical IDs, 292 immutable feedback records, NETWORK_UPDATES=false,
+fork/KOReader isolation, credential/SSH restrictions, Sync default Off and account/
+consent rules, Transfer publication uncertainty and all inherited gates. I5.2,
+D4/D7/D8, Finished/Statistics reconciliation, physical fsync, live providers and
+PPW5 remain open; D7 precedes PPW5 testing. No upstream merge/rebase, push, PR,
+deployment, packaging or release. Stop after C for owner review; do not accept C.
+
 ## I5.1.B — Application integration, owner review pending
 
 I5.1.A acceptance was separately recorded before B at native `197d45ba` /
