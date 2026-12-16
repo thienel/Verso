@@ -1,3 +1,15 @@
+## U3.1.A local owner acceptance — 16 December 2026
+
+The owner accepts U3.1.A at native `1d2c0ca9` / specifications `8b0784a`.
+This separate acceptance supersedes historical pending wording only; all source,
+fixture, provider, filesystem and physical-verification limits remain.
+I4.10.B3 credentials/SSH compatibility audit and confirmed necessary corrections
+are authorized; B3 is not accepted. Preserve B1/B2/I4.9, 166 IDs, 292 immutable
+feedback records, NETWORK_UPDATES=false and fork isolation. D4/D6/D8 remain I5;
+D7 is prioritized before PPW5 owner testing; D3 directory fsync needs actual PPW5
+filesystem validation. No B4/C/D implementation, push, PR, deployment, packaging
+or release. Stop after B3 for owner review.
+
 ## U3 checkpoint decisions — 16 December 2026
 
 The owner accepts B2/R01 at native `5e8edd49` / specifications `bc1eaa5`.
