@@ -1,3 +1,19 @@
+## I5.1.A local owner acceptance — 16 December 2026
+
+The owner accepts and freezes I5.1.A at native
+`e9715df331ec779e6d49e64b51dc52b8ed6ba1c7` / specifications
+`fcf54f59d46a8b3e8fb0700d5443efe8d1413fa6`, including final tested Rust
+`d6a4b933` and Finished scheduling correction `1bddfb03`. This separate record
+supersedes historical pending wording only; historical receipts retain their
+exact verification limits. I5.1.B Application Cross-feature Integration is now
+authorized, not accepted. Preserve owner changes, 166 canonical IDs, 292 immutable
+feedback records, accepted I4/I5.1.A behavior, NETWORK_UPDATES=false, fork/KOReader
+isolation, Sync identity/consent/default Off and all credential/SSH restrictions.
+D4/D7/D8 and broad persistence remain I5.2; D7 is mandatory before PPW5 testing.
+I5.1.C Linux mDNS/network and all physical/provider/compatibility/security gates
+remain open. No upstream merge/rebase, push, PR, deployment, packaging or release.
+Commit B locally and stop for owner review; do not mark B accepted or begin C/I5.2.
+
 ## I5.1.A — Reader integration, owner review pending
 
 D and whole-I4 local acceptance are separately recorded before I5 changes.
