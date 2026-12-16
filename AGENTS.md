@@ -1,3 +1,34 @@
+## I5.1.C — Network & Services integration, owner review pending
+
+B owner acceptance was separately recorded before C at native `05feb856` /
+specifications `9cf0d54`, accepting `0a908269` / `886aa48`. Final Rust source is
+`94b4e212a61ba2693dfeb953dc6158ae7fb88192`; specifications/evidence:
+`c62f30f03e7cf39814e75f82a3885291bfa72b73`.
+[Ownership matrix, source fixes, independent read-only review and verification](<../Verso Reader Redesign/specs/network-integration-c/README.md>)
+record admitted-token fencing for Transfer body/API streams, discovery Stop
+acknowledgement before explicit/replacement SSH listener admission, and idempotent
+SSH cleanup before Wi-Fi Off even when the listener is known Off. Existing owners,
+180s Automatic grace, 250ms mDNS fallback, port2222 and credential/key restrictions
+remain. No new service/transport/manager/schema/persistent service state.
+
+Final source:401 targeted and2076 workspace pass/0 fail/7 ignored (overlapping),
+47 controlled browser scenarios,97+16 actual final-release Sync scenarios and
+release Transfer/native Done pass. fmt, strict workspace Clippy, desktop/Kindle
+release and read-only ELF pass; nine ARM warnings remain. Exact fingerprints and
+initial failures are retained. Main caught the helper's stale-debug default,
+excluded those runs and repeated actual runtime journeys with explicit release
+binding. Raw command logs retain their original trailing blank lines.
+
+Linux signal/watch/ownership fixtures and namespace runner are prepared but
+**UNEXECUTED**, including Linux-only fixture typechecking; Darwin/ARM builds do
+not verify Linux runtime. PPW5/live-provider/hardware remain unexecuted. Preserve
+166 IDs,292 immutable records, NETWORK_UPDATES=false, fork/KOReader isolation,
+Sync Off/account/consent, Transfer uncertainty, owner work and historical receipts.
+I5.2.A–C, D4/D7/D8, Finished/Statistics reconciliation, dictionary physical fsync,
+startup rotation, B3 restoration/full report parity and all inherited gates stay;
+D7 before PPW5. **C and whole I5.1 are not accepted.** Stop for owner review.
+No I5.2/PPW5 testing, upstream merge/rebase, push, PR, deployment, packaging or release.
+
 ## I5.1.B local owner acceptance — 17 December 2026
 
 The owner accepts and freezes I5.1.B at native
