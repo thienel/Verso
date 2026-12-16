@@ -1,3 +1,16 @@
+## I5.1.C local owner acceptance — 17 December 2026
+
+The owner accepts I5.1.C at native `e37a3fcafbc356c824d00c2ea73e73951a29ff37` / specifications `c62f30f03e7cf39814e75f82a3885291bfa72b73`.
+This local acceptance supersedes historical pending wording only. Historical
+evidence and unrelated owner changes remain intact. Linux mDNS A–J runtime,
+PPW5 physical verification, deferred original-behavior restoration, persistence
+and migration obligations remain open. Preserve 166 IDs, 292 immutable feedback
+records, NETWORK_UPDATES=false, fork/KOReader and credential/SSH isolation, Sync
+account/consent/default Off, B2 uncertainty and all accepted I4/I5.1 fixes.
+D4/D7/D8 and Finished/Statistics reconciliation remain I5.2.B; D7 precedes PPW5.
+No I5.2.B/C or PPW5 start, upstream merge/rebase, push, PR, deployment, packaging
+or release. Stop after I5.2.A for owner review; do not mark I5.2.A accepted.
+
 ## I5.1.C — Network & Services integration, owner review pending
 
 B owner acceptance was separately recorded before C at native `05feb856` /
