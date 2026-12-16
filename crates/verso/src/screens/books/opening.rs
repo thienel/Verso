@@ -6,10 +6,15 @@ impl Books {
     /// Full worker metadata, matched to the visible identity and path.
     pub(super) fn full_book(&self, id: &str) -> Option<&Book> {
         let shown = self.book(id)?;
-        self.pending
-            .as_ref()
-            .and_then(|s| s.index.books.iter().find(|b| b.id == id && b.path == shown.path && !b.metadata_pending))
-            .or_else(|| self.index.books.iter().find(|b| b.id == id && b.path == shown.path && !b.metadata_pending))
+        if let Some(snapshot) = &self.pending {
+            if let Some(book) = snapshot.index.books.iter().find(|b| b.id == id) {
+                return (book.available && book.path == shown.path && !book.metadata_pending).then_some(book);
+            }
+            if !snapshot.partial {
+                return None;
+            }
+        }
+        self.index.books.iter().find(|b| b.id == id && b.available && b.path == shown.path && !b.metadata_pending)
     }
 
     pub(super) fn book(&self, id: &str) -> Option<&Book> {

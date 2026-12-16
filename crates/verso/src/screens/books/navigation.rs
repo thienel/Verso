@@ -202,7 +202,35 @@ impl Books {
         self.overlay.is_some()
     }
     pub(super) fn apply_pending(&mut self, cx: &mut EventCx) {
-        if self.touching || self.overlay_open() || self.reader.is_some() || self.library_pager_active() {
+        if self.touching {
+            return;
+        }
+        // Freeze the collection under an overlay, but never freeze a Details
+        // record after its source changed. Partial scans cannot prove absence.
+        if let Some(snapshot) = &self.pending
+            && !snapshot.cached
+            && let Some(Overlay::Details(details)) = &mut self.overlay
+            && let Some(selected) = &details.book
+        {
+            let current = snapshot.index.books.iter().find(|b| b.id == selected.book.id);
+            if let Some(book) = current.filter(|b| b.available && !b.metadata_pending && b.path == selected.book.path) {
+                if book != &selected.book {
+                    // The exact same selection is rebuilt with new metadata;
+                    // old pagination/press tickets cannot act on replaced rows.
+                    let state = self.store.book_checked(&book.id);
+                    if let Ok(state) = state {
+                        *details = Details::new(cx.theme, self.screen, book, &state);
+                    } else {
+                        self.overlay = None;
+                    }
+                    cx.redraw();
+                }
+            } else if current.is_some() || !snapshot.partial {
+                self.overlay = None;
+                cx.redraw();
+            }
+        }
+        if self.overlay_open() || self.reader.is_some() || self.library_pager_active() {
             return;
         }
         self.apply_update_status(cx);
