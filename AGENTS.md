@@ -1,3 +1,15 @@
+## I4.10.C local owner acceptance — 16 December 2026
+
+The owner accepts I4.10.C at native `57896ca0` / specifications `8b1c1dc`.
+This separate acceptance precedes D changes and supersedes historical pending
+wording only; C receipts retain their exact source, synthetic and physical limits.
+I4.10.D System Lifecycle & Support is authorized, not accepted. Preserve owner
+modifications, 166 canonical IDs, 292 immutable feedback records, NETWORK_UPDATES=false,
+fork/KOReader isolation, Sync available/default Off, account/consent rules and all
+retained B3/U3/I5/PPW5/live-provider/ARM-warning gates. No I5 or PPW5 testing,
+upstream merge/rebase, push, PR, deployment, packaging or release. Stop after D
+for owner review; neither D nor the whole I4 phase is accepted.
+
 ## I4.10.C — bounded implementation, owner review pending
 
 B4 and whole-B acceptance were separately recorded before C at native
