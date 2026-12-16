@@ -53,11 +53,25 @@ impl Notice {
         }
     }
 
-    /// True when dismissed.
-    fn on_gesture(&mut self, g: &Gesture) -> bool {
+    fn deadline(&self) -> Option<Instant> {
         match self {
-            Self::Rollback(sheet) => sheet.on_gesture(g),
-            Self::WhatsNew(sheet) => sheet.on_gesture(g),
+            Self::Rollback(s) => s.deadline(),
+            Self::WhatsNew(s) => s.deadline(),
+            _ => None,
+        }
+    }
+    fn tick(&mut self, cx: &mut EventCx) {
+        match self {
+            Self::Rollback(s) => s.tick(cx),
+            Self::WhatsNew(s) => s.tick(cx),
+            _ => {}
+        }
+    }
+    /// True when dismissed.
+    fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> bool {
+        match self {
+            Self::Rollback(sheet) => sheet.on_gesture(g, cx, mode),
+            Self::WhatsNew(sheet) => sheet.gesture(g, cx, mode),
             Self::Untested(sheet) => sheet.on_gesture(g),
         }
     }
@@ -914,13 +928,20 @@ impl App {
             }
             return;
         }
-        if let Some(notice) = self.notices.front_mut() {
+        if let Some(mut notice) = self.notices.pop_front() {
             if g.ends_touch() || matches!(g, Gesture::Down(_)) {
                 self.needs_redraw = true;
             }
-            if notice.on_gesture(&g) {
-                self.notices.pop_front();
+            let mode = self.services.as_ref().map(|s| s.store.settings().pagination_swipe).unwrap_or_default();
+            let mut closed = false;
+            self.with_screen(|_, cx| {
+                closed = notice.on_gesture(&g, cx, mode);
+                Action::None
+            });
+            if closed {
                 self.on_background();
+            } else {
+                self.notices.push_front(notice);
             }
             return;
         }
@@ -1036,6 +1057,18 @@ impl App {
             self.needs_redraw = true;
             return true;
         }
+        if let Some(mut notice) = self.notices.pop_front() {
+            self.with_screen(|_, cx| {
+                match &mut notice {
+                    Notice::WhatsNew(sheet) => sheet.input(input, cx),
+                    Notice::Rollback(sheet) => sheet.input(input, cx),
+                    Notice::Untested(_) => {}
+                }
+                Action::None
+            });
+            self.notices.push_front(notice);
+            return true;
+        }
         if let Some(drawer) = &mut self.drawer {
             if matches!(input, TextInput::Dismiss) {
                 if drawer.dismiss_child() {
@@ -1077,6 +1110,7 @@ impl App {
             self.wake_cleanup,
             dark,
             self.sync_confirmation.as_ref().and_then(|s| s.deadline()),
+            self.notices.front().and_then(Notice::deadline),
         ]
         .into_iter()
         .flatten()
@@ -1093,6 +1127,13 @@ impl App {
                 Action::None
             });
             self.sync_confirmation = Some(sheet);
+        }
+        if let Some(mut notice) = self.notices.pop_front() {
+            self.with_screen(|_, cx| {
+                notice.tick(cx);
+                Action::None
+            });
+            self.notices.push_front(notice);
         }
         // A pending redraw (usually input) is presented before more layout.
         if !self.needs_redraw

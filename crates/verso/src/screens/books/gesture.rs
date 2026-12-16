@@ -335,7 +335,7 @@ impl Books {
             }
         } else if let Some(Overlay::Offer(offer)) = &mut self.overlay {
             let before = offer.visual_state();
-            if let Some(event) = offer.on_gesture(&g) {
+            if let Some(event) = offer.on_gesture(&g, cx, self.store.settings().pagination_swipe) {
                 let Some(Overlay::Offer(offer)) = self.overlay.take() else { unreachable!() };
                 offer.apply(&event, &self.updates);
                 cx.redraw();

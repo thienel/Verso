@@ -206,6 +206,8 @@ pub enum CheckError {
     Refused(Refusal),
     /// `installed.json` or `state.json` couldn't be read.
     Unread,
+    /// A local update choice or check result could not be saved.
+    Save,
 }
 
 impl CheckError {
@@ -242,6 +244,7 @@ impl CheckError {
             CheckError::Refused(Refusal::Stale { .. }) => {
                 "The server offered an older release than before, so it was ignored."
             }
+            CheckError::Save => "Couldn’t save the update records. Your choices may not survive a restart. Try again.",
             CheckError::Unread => "Couldn’t read Verso’s update records. Try again in a minute.",
         };
         text.to_owned()
@@ -281,6 +284,8 @@ pub struct Status {
     /// The download asked for in this session: where it is, or how it
     /// ended. None until one is started.
     pub download: Option<DownloadState>,
+    /// Ephemeral operation identity; never persisted.
+    pub operation: u64,
     /// Cancel was pressed and the download is stopping.
     pub cancelling: bool,
     /// Changes whenever anything above does.
@@ -319,6 +324,7 @@ struct Inner {
     /// The worker is a download.
     downloading: bool,
     download: Option<DownloadState>,
+    operation: u64,
     /// Settings asked for a check (the worker skips the automatic rules).
     manual: bool,
     checking: bool,
@@ -406,10 +412,11 @@ pub struct Updates {
     inner: Mutex<Inner>,
     /// Changes whenever `status()` would: bumped under `inner`'s lock
     /// after each change, read without it.
-    revision: AtomicU64,
+    revision: Arc<AtomicU64>,
     /// The last of `Inner::saves` written to `state.json`; shared with the
     /// threads `save_later` starts.
-    written: Arc<Mutex<u64>>,
+    written: Arc<Mutex<state::Saved>>,
+    save_failed: Arc<AtomicBool>,
 }
 
 impl Updates {
@@ -425,6 +432,7 @@ impl Updates {
             running: false,
             downloading: false,
             download: None,
+            operation: 0,
             manual: false,
             checking: false,
             wake_until: None,
@@ -432,10 +440,23 @@ impl Updates {
             saves: 0,
         };
         let (cancel, awake) = (AtomicBool::new(false), AtomicBool::new(false));
-        let (inner, written) = (Mutex::new(inner), Arc::new(Mutex::new(0)));
-        let (awake_holders, revision) = (Mutex::new((0, false)), AtomicU64::new(0));
+        let (inner, written) = (Mutex::new(inner), Arc::new(Mutex::new(state::Saved::default())));
+        let (awake_holders, revision) = (Mutex::new((0, false)), Arc::new(AtomicU64::new(0)));
         let timeouts = Timeouts::default();
-        Self { paths, source, app, timeouts, device, cancel, awake, awake_holders, inner, revision, written }
+        Self {
+            paths,
+            source,
+            app,
+            timeouts,
+            device,
+            cancel,
+            awake,
+            awake_holders,
+            inner,
+            revision,
+            written,
+            save_failed: Arc::new(AtomicBool::new(false)),
+        }
     }
 }
 

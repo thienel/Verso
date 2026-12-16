@@ -1,3 +1,18 @@
+## I4.10.C — bounded implementation, owner review pending
+
+B4 and whole-B acceptance were separately recorded before C at native
+`8954fb33` / `ad79aaf4`, specifications `d6fb2a9` / `4f8dcde`.
+[C capability matrix, implemented scope, upstream reconciliation and evidence](<../Verso Reader Redesign/specs/downloads-updates-c/README.md>) distinguish disabled
+shipping capabilities from synthetic worker/launcher verification. C preserves
+NETWORK_UPDATES=false, fork identity, accepted B1–B4/U3.1.A, 166 IDs and all
+292 immutable feedback records. Existing records and prior staged/trial/recovery
+work stay owned; cleanup uncertainty is explicit. No offline ZIP, KPM repository,
+OPDS/Calibre or new installation/signing/transport path is introduced.
+C is not accepted. Deferred B3 restoration/full report-content parity, D4/D6/D8,
+D7 before PPW5, D3 physical fsync, I5 migration/reliability, D/mDNS/L07, PPW5-first
+acceptance and nine ARM warnings remain. Do not start D/I5 or enable distribution.
+No merge/rebase, push, PR, deployment, packaging or release. Stop for owner review.
+
 ## Whole I4.10.B local owner acceptance — 16 December 2026
 
 The owner accepts and freezes all of I4.10.B, including accepted B1–B4, at native

@@ -11,13 +11,15 @@ impl Updates {
     }
 
     /// OK on the rollback sheet: it isn't shown again.
-    pub fn dismiss_rollback(&self) {
+    pub fn dismiss_rollback(&self) -> bool {
         let path = self.paths.root.join(launcher::ROLLBACK_PATH);
         if let Err(e) = std::fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
             log::error!("removing {}: {e}", path.display());
+            return false;
         }
+        true
     }
 
     /// The installed version and the one "Go back" would restore, while
@@ -74,11 +76,13 @@ impl Updates {
     }
 
     /// "What's new" for this version was seen (or isn't for showing).
-    pub fn saw_whats_new(&self) {
+    pub fn saw_whats_new(&self) -> bool {
         let path = self.paths.root.join(whats_new::SEEN_PATH);
         if let Err(e) = crate::store::atomic_bytes(&path, format!("{}\n", self.app).as_bytes()) {
             log::error!("writing {}: {e:#}", path.display());
+            return false;
         }
+        true
     }
 
     /// At startup: if the launcher went back from a version (it didn't

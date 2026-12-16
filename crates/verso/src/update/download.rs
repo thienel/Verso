@@ -4,7 +4,7 @@
 //! `staged.json`, written last. A module removal stages only the record.
 //! Nothing outside `update/` is touched; installing is the launcher's job.
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Seek};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -102,12 +102,28 @@ pub enum DownloadError {
     /// Reading or writing the storage failed.
     Storage(String),
     Cancelled,
+    /// Existing staging/trial/journal belongs to an earlier operation.
+    Pending,
+    /// The configured development source cannot run this operation.
+    Unavailable,
+    Superseded,
+    /// Staging failed and removal/durability of the owned stage is unconfirmed.
+    Uncertain,
 }
 
 impl DownloadError {
     /// Whether Try again could end differently.
     pub fn retry_helps(&self) -> bool {
-        !matches!(self, DownloadError::UpToDate | DownloadError::Module(_) | DownloadError::NotInstalled)
+        !matches!(
+            self,
+            DownloadError::UpToDate
+                | DownloadError::Module(_)
+                | DownloadError::NotInstalled
+                | DownloadError::Pending
+                | DownloadError::Unavailable
+                | DownloadError::Superseded
+                | DownloadError::Uncertain
+        )
     }
 
     /// The update screen's heading for this failure.
@@ -123,6 +139,11 @@ impl DownloadError {
                 "The update failed verification"
             }
             DownloadError::Check(CheckError::Refused(_)) => "This update can’t be installed",
+            DownloadError::Uncertain => "Update recovery needs attention",
+            DownloadError::Superseded => "This operation has ended",
+            DownloadError::Unavailable => "Updates unavailable",
+            DownloadError::Pending => "An earlier update needs attention",
+            DownloadError::Check(CheckError::Save) => "Couldn’t save the update records",
             DownloadError::Check(CheckError::Unread) => "Couldn’t read the update records",
             DownloadError::LowBattery(_) => "The battery is low",
             DownloadError::NotEnoughSpace { .. } | DownloadError::DiskFull => "Not enough space",
@@ -183,7 +204,11 @@ impl DownloadError {
             DownloadError::Storage(_) => {
                 format!("Couldn’t save the update on the {}’s storage.", crate::platform::device_name())
             }
-            DownloadError::Cancelled => "Update cancelled.".into(),
+            DownloadError::Cancelled => "Update cancelled. The installed application was not changed.".into(),
+            DownloadError::Uncertain => "Staging stopped, but cleanup could not be confirmed. An update may still be pending. Do not restart until the staged files have been reviewed locally. No installation or rollback has been confirmed.".into(),
+            DownloadError::Superseded => "A different update operation now owns the result. Close this screen to review the current state.".into(),
+            DownloadError::Unavailable => "Update and module changes are disabled in this development build.".into(),
+            DownloadError::Pending => "Existing staged, trial or recovery files were kept. Close this screen and let the launcher finish recovery. If it cannot, review the files locally before retrying.".into(),
         }
     }
 }
@@ -211,33 +236,92 @@ pub(crate) struct Job<'a> {
 
 /// Downloads, verifies and stages `job`. `report` hears each step (often,
 /// while downloading) and returns false to cancel. On failure the staging
-/// folder is removed; downloaded archives are kept for a retry unless they
-/// were damaged or the storage filled up.
+/// folder is removed only after ownership is confirmed. A failed cleanup is
+/// explicitly uncertain. Download parts remain for retry; damaged owned parts
+/// are removed only while their identities still match.
 pub(crate) fn run(job: &Job, report: &mut dyn FnMut(Step) -> bool) -> Result<(), DownloadError> {
     let download = job.root.join(DOWNLOAD_DIR);
-    let staged = job.root.join(STAGED_DIR);
-    let result = stage(job, &download, &staged, report);
-    let remove = |dir: &Path| {
-        if let Err(e) = fs::remove_dir_all(dir)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            log::error!("removing {}: {e}", dir.display());
-        }
-    };
-    match &result {
-        Ok(_) => remove(&download),
-        Err(e) => {
-            log::warn!("update download failed: {e:?}");
-            remove(&staged);
-            if *e == DownloadError::DiskFull {
-                remove(&download);
-            }
-        }
-    }
-    result
+    step(report, Step::Preparing)?;
+    let owned = StageOwner::claim(job.root)?;
+    let result = stage(job, &download, &owned, report);
+    owned.finish(result)
 }
 
-fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step) -> bool) -> Result<(), DownloadError> {
+/// Ephemeral ownership of a newly created incumbent staging directory. No new
+/// persistent schema. After process death a remaining directory is retained for
+/// launcher/local recovery; a later operation does not guess who created it.
+struct StageOwner {
+    path: PathBuf,
+    identity: (u64, u64),
+    keep: bool,
+}
+impl StageOwner {
+    fn claim(root: &Path) -> Result<Self, DownloadError> {
+        use std::os::unix::fs::MetadataExt;
+        let path = root.join(STAGED_DIR);
+        if !verso_update::identity::no_symlinks(&path) {
+            return Err(DownloadError::Pending);
+        }
+        for marker in verso_update::launcher::JOURNAL_PATHS.iter().copied().chain([verso_update::launcher::TRIAL_PATH])
+        {
+            match fs::symlink_metadata(root.join(marker)) {
+                Ok(_) => return Err(DownloadError::Pending),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(storage(e)),
+            }
+        }
+        fs::create_dir_all(path.parent().expect("staging parent")).map_err(storage)?;
+        fs::create_dir(&path)
+            .map_err(|e| if e.kind() == io::ErrorKind::AlreadyExists { DownloadError::Pending } else { storage(e) })?;
+        let metadata = fs::symlink_metadata(&path).map_err(storage)?;
+        Ok(Self { path, identity: (metadata.dev(), metadata.ino()), keep: false })
+    }
+    fn current(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_dir() && (m.dev(), m.ino()) == self.identity)
+    }
+    fn cleanup(&self) -> io::Result<()> {
+        if !self.current() {
+            return Err(io::Error::other("staging ownership changed"));
+        }
+        // First remove the launcher's publication marker. If either removal or
+        // its parent sync fails, the result must retain explicit uncertainty.
+        match fs::remove_file(self.path.join(stage::STAGED_FILE)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        fs::remove_dir_all(&self.path)?;
+        stage::sync_dir(self.path.parent().expect("staging parent"))
+    }
+    fn finish(mut self, result: Result<(), DownloadError>) -> Result<(), DownloadError> {
+        if result.is_err()
+            && let Err(e) = self.cleanup()
+        {
+            log::error!("owned update staging cleanup is uncertain: {e}; original result: {result:?}");
+            self.keep = true;
+            return Err(DownloadError::Uncertain);
+        }
+        self.keep = true;
+        result
+    }
+}
+impl Drop for StageOwner {
+    fn drop(&mut self) {
+        if !self.keep
+            && let Err(e) = self.cleanup()
+        {
+            log::warn!("removing owned update stage {}: {e}", self.path.display());
+        }
+    }
+}
+
+fn stage(
+    job: &Job,
+    download: &Path,
+    owned: &StageOwner,
+    report: &mut dyn FnMut(Step) -> bool,
+) -> Result<(), DownloadError> {
+    let staged = &owned.path;
     step(report, Step::Preparing)?;
     let components: Vec<&Component> = job
         .record
@@ -247,14 +331,11 @@ fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step)
             job.manifest.component(&c.id).ok_or_else(|| DownloadError::Damaged(format!("no component {:?}", c.id)))
         })
         .collect::<Result<_, _>>()?;
-    // A staged update from before is replaced, even if it was complete.
-    match fs::remove_dir_all(staged) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(storage(e)),
-        _ => {}
+    if !verso_update::identity::no_symlinks(download) {
+        return Err(DownloadError::Pending);
     }
     fs::create_dir_all(download).map_err(storage)?;
     let archives: Vec<PathBuf> = components.iter().map(|c| download.join(archive_file(c))).collect();
-    forget_other_downloads(download, &archives);
 
     // Space for the rest of the archives, all unpacked files and a margin.
     let have: Vec<u64> = archives
@@ -270,8 +351,12 @@ fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step)
         return Err(DownloadError::NotEnoughSpace { needed, free });
     }
 
+    let mut checked = Vec::new();
     let mut before = 0;
     for (c, path) in components.iter().zip(&archives) {
+        if !verso_update::identity::no_symlinks(path) {
+            return Err(DownloadError::Pending);
+        }
         let url = archive_url(job.manifest_url, &c.archive.url);
         let saved = job
             .client
@@ -283,25 +368,38 @@ fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step)
             Err(SaveError::Io(e)) => return Err(storage(e)),
         }
         step(report, Step::Downloading { done: before + c.archive.size, total })?;
-        if let Err(why) = check_archive(path, c) {
-            let _ = fs::remove_file(path);
+        let mut archive = Archive::open(path)?;
+        if let Err(why) = check_archive(archive.file.as_mut().expect("open archive"), c) {
+            archive.remove_if_unchanged();
             return Err(why);
         }
+        archive.file.as_mut().expect("open archive").rewind().map_err(storage)?;
+        checked.push(archive);
         before += c.archive.size;
     }
 
     fs::create_dir_all(staged).map_err(storage)?;
-    for (i, (c, path)) in components.iter().zip(&archives).enumerate() {
+    for (i, (c, archive)) in components.iter().zip(&mut checked).enumerate() {
         step(report, Step::Unpacking { done: i, total: components.len() })?;
-        let file = fs::File::open(path).map_err(storage)?;
+        if !archive.unchanged() {
+            return Err(DownloadError::Damaged("The downloaded archive changed during processing.".into()));
+        }
+        if !owned.current() {
+            return Err(DownloadError::Uncertain);
+        }
         let mut cancelled = || !report(Step::Unpacking { done: i, total: components.len() });
-        match stage::unpack(BufReader::new(file), c, &staged.join(&c.id), &mut cancelled) {
+        match stage::unpack(
+            BufReader::new(archive.file.as_mut().expect("open archive")),
+            c,
+            &staged.join(&c.id),
+            &mut cancelled,
+        ) {
             Ok(()) => {}
             Err(StageError::Cancelled) => return Err(DownloadError::Cancelled),
             Err(StageError::Damaged(why)) => {
                 // Signed and matching its hash, yet not what the manifest
                 // lists: a broken release. Don't keep it.
-                let _ = fs::remove_file(path);
+                archive.remove_if_unchanged();
                 return Err(DownloadError::Damaged(why));
             }
             Err(StageError::Io(e)) => return Err(storage(e)),
@@ -310,22 +408,21 @@ fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step)
     step(report, Step::Unpacking { done: components.len(), total: components.len() })?;
 
     step(report, Step::Finishing)?;
-    job.record.write(staged).map_err(storage)
+    if !owned.current() {
+        return Err(DownloadError::Uncertain);
+    }
+    job.record.write(staged).map_err(storage)?;
+    for archive in &mut checked {
+        archive.remove_if_unchanged();
+    }
+    Ok(())
 }
 
-/// Stages a record with nothing to download (a module removal), replacing
-/// any staged update.
+/// Stages a module removal only into a newly claimed staging directory.
 pub(crate) fn stage_plan(root: &Path, record: &Staged) -> Result<(), DownloadError> {
-    let staged = root.join(STAGED_DIR);
-    match fs::remove_dir_all(&staged) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(storage(e)),
-        _ => {}
-    }
-    fs::create_dir_all(&staged).map_err(storage)?;
-    record.write(&staged).map_err(|e| {
-        let _ = fs::remove_dir_all(&staged);
-        storage(e)
-    })
+    let owned = StageOwner::claim(root)?;
+    let result = record.write(&owned.path).map_err(storage);
+    owned.finish(result)
 }
 
 /// Reports a step; an error when the person cancelled.
@@ -353,11 +450,49 @@ pub(crate) fn forget_other_downloads(dir: &Path, keep: &[PathBuf]) {
     }
 }
 
+/// One opened network part, held through verification and unpacking. Cleanup
+/// refuses replaced/changed files; it never follows a new path for the payload.
+struct Archive {
+    path: PathBuf,
+    file: Option<fs::File>,
+    stamp: fs::Metadata,
+}
+impl Archive {
+    fn open(path: &Path) -> Result<Self, DownloadError> {
+        let file = fs::File::open(path).map_err(storage)?;
+        let stamp = file.metadata().map_err(storage)?;
+        Ok(Self { path: path.to_owned(), file: Some(file), stamp })
+    }
+    fn unchanged(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(&self.path).is_ok_and(|m| {
+            m.is_file()
+                && (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec())
+                    == (
+                        self.stamp.dev(),
+                        self.stamp.ino(),
+                        self.stamp.len(),
+                        self.stamp.mtime(),
+                        self.stamp.mtime_nsec(),
+                    )
+        })
+    }
+    fn remove_if_unchanged(&mut self) {
+        // Kindle FUSE may refuse unlink while an open handle is retained.
+        drop(self.file.take());
+        if self.unchanged()
+            && let Err(e) = fs::remove_file(&self.path)
+        {
+            log::warn!("removing owned archive {}: {e}", self.path.display());
+        }
+    }
+}
+
 /// Checks a downloaded archive's size and hash against the manifest.
-fn check_archive(path: &Path, c: &Component) -> Result<(), DownloadError> {
+fn check_archive(file: &mut fs::File, c: &Component) -> Result<(), DownloadError> {
     use sha2::{Digest, Sha256};
     // 64 KiB reads: `io::copy` alone reads 8 KiB at a time.
-    let mut file = io::BufReader::with_capacity(64 * 1024, fs::File::open(path).map_err(storage)?);
+    let mut file = io::BufReader::with_capacity(64 * 1024, file);
     let mut hasher = Sha256::new();
     let size = io::copy(&mut file, &mut hasher).map_err(storage)?;
     let hash: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();

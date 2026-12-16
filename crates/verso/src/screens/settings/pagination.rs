@@ -156,6 +156,10 @@ impl Pages {
             self.collection.accept(t);
         }
     }
+    #[cfg(test)]
+    pub(in crate::screens) fn editor_rect(&self) -> Rect {
+        self.widget.geometry.field_hit
+    }
     #[cfg(feature = "desktop")]
     pub fn capture(&self) -> serde_json::Value {
         serde_json::json!({"page":self.collection.displayed,"pages":self.ranges.len(),"first":self.collection.displayed.saturating_sub(1),"list":super::shell::rect_json(self.list),"expanded":self.collection.expanded,"counter":super::shell::rect_json(self.widget.geometry.counter),"fit_error":self.widget.fit_error,"row_fit_error":self.row_fit_error()})
