@@ -159,7 +159,9 @@ impl Bench {
 impl Updates {
     /// Reads the files again on next use.
     fn forget(&self) {
-        self.inner.lock().unwrap().installed = None;
+        let mut inner = self.inner.lock().unwrap();
+        inner.installed = None;
+        inner.read_failed = None;
     }
 }
 
@@ -947,4 +949,68 @@ fn configured_development_policy_cannot_be_enabled_by_a_server_override() {
     assert!(fetch_release(&b.updates.source, b.updates.timeouts, &|| false).is_err());
     assert!(b.server.paths().is_empty());
     assert!(!can_install());
+}
+
+/// Malformed or newer records must survive even local actions while networking
+/// is disabled. Repair is explicit; a fresh owner then reads the real state.
+#[test]
+fn damaged_and_newer_records_survive_disabled_local_actions_and_restart() {
+    for (relative, bytes) in [
+        (INSTALLED_PATH, b"not json".as_slice()),
+        (INSTALLED_PATH, br#"{"format":99,"version":"0.2.0","components":[]}"#.as_slice()),
+        (check::STATE_PATH, b"{broken".as_slice()),
+        (check::STATE_PATH, br#"{"format":99,"skipped":["0.3.0"]}"#.as_slice()),
+    ] {
+        let mut b = bench(serve_release());
+        b.install("0.2.0", false, &[("app", "old"), ("fonts", "old")]);
+        Arc::get_mut(&mut b.updates).unwrap().source.enabled = false;
+        let path = b.root.path().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        for _ in 0..2 {
+            b.updates.forget();
+            assert_eq!(b.updates.status().problem, Some(CheckError::Unread));
+            b.updates.skip(&v("0.4.0"));
+            b.updates.postpone();
+            assert!(!b.updates.start(Job::Update(v("0.3.0")), CHARGED, &Waker::new(|| {})));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert!(b.updates.whats_new().is_none());
+        }
+        assert!(b.server.paths().is_empty());
+        std::fs::remove_file(path).unwrap();
+        b.updates.forget();
+        assert!(b.updates.status().problem.is_none());
+    }
+}
+
+#[test]
+fn status_never_waits_for_the_update_persistence_lock() {
+    let b = bench(serve_release());
+    let _ = b.updates.status();
+    let held = b.updates.written.lock().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let updates = b.updates.clone();
+    let reader = std::thread::spawn(move || {
+        send.send(updates.status().problem).unwrap();
+    });
+    let answer = receive.recv_timeout(Duration::from_secs(1));
+    drop(held);
+    reader.join().unwrap();
+    assert_eq!(answer.unwrap(), None, "status must not acquire the writer's fsync lock");
+}
+
+#[test]
+fn finishing_is_a_noncancellable_publication_boundary() {
+    let b = bench(serve_release());
+    {
+        let mut inner = b.updates.inner.lock().unwrap();
+        inner.downloading = true;
+        inner.download = Some(DownloadState::Working(Step::Unpacking { done: 0, total: 1 }));
+    }
+    b.updates.cancel_download();
+    assert!(b.updates.cancel.load(Ordering::Relaxed));
+    b.updates.cancel.store(false, Ordering::Relaxed);
+    b.updates.inner.lock().unwrap().download = Some(DownloadState::Working(Step::Finishing));
+    b.updates.cancel_download();
+    assert!(!b.updates.cancel.load(Ordering::Relaxed), "publication does not promise cancellation");
 }

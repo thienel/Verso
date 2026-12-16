@@ -483,6 +483,10 @@ impl Screen for Reader {
             }
             return Action::None;
         }
+        if let Overlay::Install(v) = &mut self.overlay {
+            v.key(key, cx);
+            return Action::None;
+        }
         if let Overlay::RemoveBookmark(v) = &mut self.overlay {
             v.key(key, cx);
             return Action::None;
@@ -578,6 +582,7 @@ impl Screen for Reader {
             Overlay::Contents(view) => view.deadline(),
             Overlay::Search(view) => view.deadline(),
             Overlay::RemoveBookmark(view) => view.deadline(),
+            Overlay::Install(view) => view.deadline(),
             _ => None,
         };
         let opening_dots =
@@ -610,6 +615,9 @@ impl Screen for Reader {
         if let Overlay::Lookup(lookup) = &mut self.overlay { lookup.on_idle(text) } else { false }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Overlay::Install(v) = &mut self.overlay {
+            v.tick(cx);
+        }
         if let Overlay::RemoveBookmark(v) = &mut self.overlay {
             v.tick(cx);
         }
@@ -840,6 +848,14 @@ impl Screen for Reader {
             }
             return true;
         }
+        if let Overlay::Install(v) = &mut self.overlay {
+            if v.input(input, cx) {
+                self.overlay = Overlay::None;
+                cx.redraw();
+            }
+            return true;
+        }
+
         self.sync_menu_navigation(cx.now);
         if let Overlay::RemoveBookmark(v) = &mut self.overlay {
             if v.input(input, cx) {

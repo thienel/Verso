@@ -3,8 +3,15 @@
 
 use super::*;
 
-/// How long after a failed read of `installed.json` or `state.json` the
-/// next `lock` tries again: `status` locks every frame.
+#[derive(Default)]
+pub(super) struct Saved {
+    /// Highest attempted save, including failures: an older asynchronous save
+    /// must never overwrite a newer choice after a failed persistence attempt.
+    number: u64,
+    failed: bool,
+}
+
+/// How long a passive status read waits before retrying a failed record read.
 const REREAD: Duration = Duration::from_secs(30);
 
 impl Updates {
@@ -50,7 +57,7 @@ impl Updates {
             return;
         }
         let (state, number) = Self::numbered(inner);
-        write_state(&self.written, &self.paths.state(), &state, number);
+        write_state(&self.written, &self.save_failed, &self.revision, &self.paths.state(), &state, number);
     }
 
     /// `save` on a thread of its own, for taps on the UI thread. Its number
@@ -60,11 +67,12 @@ impl Updates {
             return;
         }
         let (state, number) = Self::numbered(inner);
-        let (written, path, copy) = (self.written.clone(), self.paths.state(), state.clone());
+        let (written, failed, revision, path, copy) =
+            (self.written.clone(), self.save_failed.clone(), self.revision.clone(), self.paths.state(), state.clone());
         let thread = std::thread::Builder::new().name("verso-update-save".into());
-        if let Err(e) = thread.spawn(move || write_state(&written, &path, &copy, number)) {
+        if let Err(e) = thread.spawn(move || write_state(&written, &failed, &revision, &path, &copy, number)) {
             log::warn!("saving the update check on its own thread: {e}");
-            write_state(&self.written, &self.paths.state(), &state, number);
+            write_state(&self.written, &self.save_failed, &self.revision, &self.paths.state(), &state, number);
         }
     }
 
@@ -77,40 +85,86 @@ impl Updates {
 
 /// Writes save `number` of `state.json` unless a later one is already
 /// written: saves on other threads may finish first.
-fn write_state(written: &Mutex<u64>, path: &Path, state: &State, number: u64) {
+fn write_state(
+    written: &Mutex<Saved>,
+    published_failure: &AtomicBool,
+    revision: &AtomicU64,
+    path: &Path,
+    state: &State,
+    number: u64,
+) {
     let mut written = written.lock_unpoisoned();
-    if *written >= number {
+    if written.number > number || written.number == number && !written.failed {
         return;
     }
-    if let Err(e) = crate::store::atomic(path, state) {
-        log::error!("saving the update check: {e:#}");
+    let failed = match crate::store::atomic(path, state) {
+        Ok(()) => false,
+        Err(e) => {
+            log::error!("saving the update check: {e:#}");
+            true
+        }
+    };
+    published_failure.store(failed, Ordering::Release);
+    if written.failed != failed {
+        revision.fetch_add(1, Ordering::Release);
     }
-    *written = number;
+    written.number = number;
+    written.failed = failed;
 }
 
-/// `installed.json`: None when missing. One that can't be read is an
-/// error, so an update isn't staged as if nothing were installed, which
-/// would drop the modules' records. One that doesn't parse counts as
-/// missing: its records are lost either way, and refusing every update
-/// over it would leave the device without one.
+/// Missing records are a fresh installation. Present but damaged/newer records
+/// remain owned by their writer: never replace them with defaults or stage from
+/// an invented empty installation. Explicit retry rereads repaired records.
 fn read_installed(path: &Path) -> Result<Option<Installed>, String> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Installed::parse(&bytes).map_err(|e| log::warn!("ignoring {}: {e}", path.display())).ok()),
+        Ok(bytes) => Installed::parse(&bytes).map(Some).map_err(|e| format!("reading {}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("reading {}: {e}", path.display())),
     }
 }
 
-/// `state.json`, or the default when missing or damaged. One that can't
-/// be read is an error, so the skipped versions and the replay guard
-/// aren't saved over with the default.
+/// Missing state starts empty; malformed state is retained for recovery.
 fn read_state(path: &Path) -> Result<State, String> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(State::parse(&bytes).unwrap_or_else(|e| {
-            log::warn!("ignoring {}: {e}", path.display());
-            State::default()
-        })),
+        Ok(bytes) => {
+            let value: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| format!("reading {}: {e}", path.display()))?;
+            // This incumbent state format is unversioned. An explicit format
+            // belongs to another writer; do not silently deserialize it away.
+            if value.get("format").is_some() {
+                return Err(format!("reading {}: unsupported record format", path.display()));
+            }
+            State::parse(&bytes).map_err(|e| format!("reading {}: {e}", path.display()))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
         Err(e) => Err(format!("reading {}: {e}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_newer_save_is_visible_and_an_older_completion_cannot_overwrite_it() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("blocked");
+        std::fs::write(&parent, b"not a directory").unwrap();
+        let path = parent.join("state.json");
+        let written = Mutex::new(Saved::default());
+        let revision = AtomicU64::new(0);
+        let failed = AtomicBool::new(false);
+        let mut state = State::default();
+        state.skip(&"0.3.0".parse().unwrap());
+        write_state(&written, &failed, &revision, &path, &state, 2);
+        assert!(written.lock().unwrap().failed);
+        assert_eq!(revision.load(Ordering::Relaxed), 1);
+        std::fs::remove_file(&parent).unwrap();
+        std::fs::create_dir(&parent).unwrap();
+        write_state(&written, &failed, &revision, &path, &State::default(), 1);
+        assert!(!path.exists(), "stale asynchronous completion was refused");
+        write_state(&written, &failed, &revision, &path, &state, 2);
+        assert!(!written.lock().unwrap().failed);
+        assert_eq!(revision.load(Ordering::Relaxed), 2);
+        assert_eq!(read_state(&path).unwrap(), state);
     }
 }

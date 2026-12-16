@@ -547,6 +547,14 @@ impl Screen for Books {
         if let Some(reader) = &mut self.reader {
             return reader.on_text_input(input, cx);
         }
+        if let Some(Overlay::Offer(sheet)) = &mut self.overlay {
+            if sheet.input(input, cx) {
+                let Some(Overlay::Offer(sheet)) = self.overlay.take() else { unreachable!() };
+                sheet.apply(&crate::screens::update::OfferEvent::Close, &self.updates);
+            }
+            cx.redraw();
+            return true;
+        }
         if let Some(Overlay::Name(sheet)) = &mut self.overlay {
             let event = sheet.edit(input);
             if matches!(event, Some(NameEvent::Submit)) {
@@ -626,6 +634,7 @@ impl Screen for Books {
             scanning_dots,
             self.browsing.main.collection.deadline(),
             self.browsing.empty.collection.deadline(),
+            self.overlay.as_ref().and_then(|o| if let Overlay::Offer(s) = o { s.deadline() } else { None }),
         ]
         .into_iter()
         .flatten()
@@ -638,6 +647,9 @@ impl Screen for Books {
         self.reader.as_mut().is_some_and(|r| r.on_idle(text))
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(Overlay::Offer(s)) = &mut self.overlay {
+            s.tick(cx);
+        }
         if let Some(error) = self.navigation_error.take() {
             cx.toast(error, None);
         }

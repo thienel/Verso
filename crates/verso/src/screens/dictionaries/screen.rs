@@ -123,7 +123,7 @@ impl Screen for Dictionaries {
         if let Some(confirm) = &mut self.confirm {
             confirm.draw(&mut cx);
         }
-        if let Some(install) = &self.install {
+        if let Some(install) = &mut self.install {
             install.draw(&mut cx);
         }
         for hint in hints {
@@ -135,7 +135,11 @@ impl Screen for Dictionaries {
             confirm.key(key, cx);
             return Action::None;
         }
-        if self.install.is_some() || self.editor.is_some() {
+        if let Some(s) = &mut self.install {
+            s.key(key, cx);
+            return Action::None;
+        }
+        if self.editor.is_some() {
             return Action::None;
         }
         if let Some(details) = &mut self.details {
@@ -149,7 +153,7 @@ impl Screen for Dictionaries {
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if let Some(install) = &mut self.install {
-            match install.on_gesture(&g) {
+            match install.on_gesture(&g, cx, self.store.settings().pagination_swipe) {
                 Some(true) => {
                     let job = install.job();
                     self.install = None;
@@ -317,6 +321,12 @@ impl Screen for Dictionaries {
         Action::None
     }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if let Some(s) = &mut self.install {
+            if s.input(input, cx) {
+                self.install = None;
+            }
+            return true;
+        }
         if self.details.is_some() {
             if *input == TextInput::Dismiss {
                 self.details = None;
@@ -356,9 +366,19 @@ impl Screen for Dictionaries {
         true
     }
     fn deadline(&self) -> Option<std::time::Instant> {
-        [self.navigation.deadline(), self.confirm.as_ref().and_then(|c| c.deadline())].into_iter().flatten().min()
+        [
+            self.navigation.deadline(),
+            self.confirm.as_ref().and_then(|c| c.deadline()),
+            self.install.as_ref().and_then(|s| s.deadline()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(s) = &mut self.install {
+            s.tick(cx);
+        }
         if let Some(confirm) = &mut self.confirm {
             confirm.tick(cx);
         }

@@ -356,9 +356,9 @@ pub fn unpack(
     Ok(())
 }
 
-/// Syncs a folder after a rename. The Kindle's storage behind FUSE may
-/// not support it, which is fine.
-fn sync_dir(dir: &Path) -> io::Result<()> {
+/// Syncs an incumbent staging directory, including cleanup of its publication.
+/// Unsupported directory sync retains the existing EINVAL/ENOSYS compatibility.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
     match File::open(dir)?.sync_all() {
         Err(e) if matches!(e.raw_os_error(), Some(22 | 38)) => Ok(()), // EINVAL, ENOSYS
         other => other,

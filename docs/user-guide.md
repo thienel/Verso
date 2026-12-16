@@ -1149,7 +1149,16 @@ installation. Settings shows that restriction and preserves your preferences.
 Downloads still shows locally recorded optional modules when their saved catalog
 metadata is available. An unavailable catalog does not mean those modules are
 uninstalled. The development-build restriction also prevents module removal.
+Present but damaged or unsupported update records are kept for local recovery.
+Verso does not treat them as a fresh installation. A failed notice acknowledgement
+stays open so you can try OK again.
+
 The release behavior below applies to builds with the native service available.
+Closing an update offer means Later. Only byte downloads show a percentage;
+verification and staging show their actual phase. Cancel waits for the worker to
+acknowledge it and is unavailable once the staged record is being committed.
+Downloaded or staged files are not confirmation of an installation. Verso saves
+reading state before requesting a restart, and stays open if saving fails.
 
 Verso checks for updates at `updates.verso-reader.app`, a mirror of the
 GitHub Releases, over HTTPS. It checks when it starts and when the Kindle
@@ -1168,8 +1177,9 @@ day, and not below 20% battery unless the Kindle is charging.
   free space. They keep the Kindle awake while they run, and pick up where they
   left off if you retry.
 - **Installing:** when an update is ready, the launcher replaces only the parts
-  that changed. It keeps a journal as it goes, so a crash or power loss midway
-  is safe. It keeps the previous version in `/mnt/us/verso/update/previous/`
+  that changed. It keeps a journal as it goes, to recover interrupted file moves. This is not a guarantee against storage
+  failure or power loss on every filesystem. It keeps the previous version in
+  `/mnt/us/verso-redesign/update/previous/`
   and starts the new one on a 2-minute trial. If the new version crashes,
   hangs, or fails to start twice in a row across a power loss, the launcher
   **rolls back automatically** and tells you why.
@@ -1184,13 +1194,19 @@ day, and not below 20% battery unless the Kindle is charging.
   one you had. **Settings → System & support → Updates → What’s new** shows the
   current version's notes again.
 - **Go back:** **Settings → System & support → Updates → Go back** undoes the last
-  update. After you install or remove a download, Go back is hidden until the
-  next update.
+  application update when eligible previous files and launcher support exist.
+  It does not restore an earlier copy of settings, annotations or reading data.
+  After a module change, Go back is hidden until the next application update.
 - **Highlight styles after going back:** if you go back to a version from
   before highlight styles and colours, its books show underlines,
   strikethroughs and coloured highlights as plain highlights. In a book
   with such a highlight, that version can't save new highlights, notes or
   bookmarks until you update again.
+
+An earlier staged, trial or recovery operation is kept rather than replaced by a
+new download. If cleanup cannot be confirmed, Verso explains that an update may
+still be pending and asks you to review the staged files locally before restarting.
+Other downloads and permanent reports are not part of that cleanup.
 
 ### Downloads
 
@@ -1201,8 +1217,7 @@ shared pack catalog; dictionary packs do not share the optional-module restart
 rule. Font and word-form entry points return to their caller.
 
 
-**Settings → System & support → Updates → Downloads** links to **Get dictionaries**,
-and lists optional extras that updates then keep up to date:
+When available, Downloads lists optional extras that updates then keep up to date:
 
 - Russian word forms
 - serif fonts: Charis, Source Serif 4, EB Garamond and Libron

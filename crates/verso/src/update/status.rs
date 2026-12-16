@@ -65,8 +65,15 @@ impl Updates {
             state: if self.source.enabled { inner.state.clone() } else { State::default() },
             current: installed.map_or_else(|| self.app.clone(), |i| i.version.clone()),
             dev: !self.source.enabled || installed.is_none_or(|i| i.dev),
-            problem: inner.problem.clone(),
+            problem: if inner.unread() {
+                Some(CheckError::Unread)
+            } else if self.save_failed.load(Ordering::Acquire) {
+                Some(CheckError::Save)
+            } else {
+                inner.problem.clone()
+            },
             download: inner.download.clone(),
+            operation: inner.operation,
             cancelling: inner.downloading && self.cancel.load(Ordering::Relaxed),
             revision: self.revision(),
         }

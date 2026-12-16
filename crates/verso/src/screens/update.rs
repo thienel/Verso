@@ -10,17 +10,92 @@ use verso_update::check::Offer;
 use verso_update::launcher::{EXIT_GO_BACK, EXIT_INSTALL, Reason, Rollback};
 
 use crate::geom::Rect;
-use crate::gfx::HAlign;
+use crate::gfx::{Family, HAlign, Weight};
 use crate::platform::Waker;
+use crate::screens::dictionaries::confirm::Confirmation;
 use crate::screens::paged_text::PagedText;
+use crate::screens::settings::shell;
 use crate::screens::{Action, EventCx, Screen, release_notes};
 use crate::ui::gesture::Gesture;
+use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{INK, INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
 use crate::update::download::{DownloadError, Step};
 use crate::update::whats_new::{self, WhatsNew};
 use crate::update::{self, DownloadState, Job, Status, Updates};
+
+/// Styled release notes keep the incumbent paginator; the accepted shared
+/// collection owns collapsed/expanded navigation. No duplicate note parser.
+struct NotePages {
+    text: PagedText,
+    pages: crate::screens::settings::pagination::Pages,
+    area: Rect,
+    screen: Rect,
+    configured: Option<(Rect, usize)>,
+}
+impl std::ops::Deref for NotePages {
+    type Target = PagedText;
+    fn deref(&self) -> &PagedText {
+        &self.text
+    }
+}
+impl std::ops::DerefMut for NotePages {
+    fn deref_mut(&mut self) -> &mut PagedText {
+        &mut self.text
+    }
+}
+impl NotePages {
+    fn new(notes: &str, screen: Rect, t: &Theme) -> Self {
+        Self {
+            text: release_notes::paged(notes, Rect::default(), t),
+            pages: crate::screens::settings::pagination::Pages::new(0x554e4f54),
+            area: Rect::default(),
+            screen,
+            configured: None,
+        }
+    }
+    fn place(&mut self, area: Rect, t: &Theme) {
+        self.area = area;
+        self.text.place(area, t);
+    }
+    fn lay_out(&mut self, text: &mut crate::gfx::TextRenderer) {
+        self.text.lay_out(text);
+    }
+    fn draw(&mut self, cx: &mut DrawCx) {
+        self.text.lay_out(cx.text);
+        if self.configured != Some((self.area, self.text.pager.pages)) {
+            self.pages.count_keep_page(self.area, self.text.pager.pages, 0, cx.theme);
+            self.configured = Some((self.area, self.text.pager.pages));
+        }
+        self.text.pager.page = self.pages.collection.displayed - 1;
+        self.text.draw_content(cx);
+        self.pages.draw(self.screen, cx);
+    }
+    fn gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) {
+        let theme = shell::theme(cx.theme, self.screen);
+        let mut local = EventCx {
+            theme: &theme,
+            screen: cx.screen,
+            now: cx.now,
+            battery: cx.battery,
+            toast: cx.toast,
+            forced: cx.forced,
+            needs_redraw: cx.needs_redraw,
+            swipe: cx.swipe,
+            dark: cx.dark,
+        };
+        self.pages.gesture(g, self.screen, mode, &mut local);
+        local.redraw();
+        self.text.pager.page = self.pages.collection.displayed - 1;
+    }
+    fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        let before = self.pages.collection.displayed;
+        self.pages.key(key);
+        self.text.pager.page = self.pages.collection.displayed - 1;
+        self.pages.collection.displayed != before
+    }
+}
 
 /// A sheet at the bottom in portrait, or at the right in landscape, where a
 /// bottom sheet tall enough for its text would cover nearly everything.
@@ -55,6 +130,20 @@ pub fn release_date(date: &str) -> String {
     }
 }
 
+pub(crate) fn install_blocked(remove: bool) -> Option<&'static str> {
+    if !verso_update::identity::NETWORK_UPDATES {
+        Some("Update and module changes are disabled in this development build.")
+    } else if !update::can_install() {
+        Some(if remove {
+            "Start Verso normally to remove downloads."
+        } else {
+            "Start Verso normally to install updates."
+        })
+    } else {
+        None
+    }
+}
+
 /// What the person chose on the offer sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OfferEvent {
@@ -75,7 +164,7 @@ pub struct OfferSheet {
     screen: Rect,
     pub offer: Offer,
     meta: Rect,
-    notes: PagedText,
+    notes: NotePages,
     /// Why Update is off: Verso wasn't started by a launcher that installs.
     blocked: Option<&'static str>,
     update: Button,
@@ -85,19 +174,22 @@ pub struct OfferSheet {
 
 impl OfferSheet {
     pub fn new(t: &Theme, screen: Rect, offer: Offer) -> Self {
-        let blocked = (!update::can_install()).then_some("Start Verso normally to install updates.");
-        let mut update = Button::new("Update", ButtonKind::Primary);
+        let t = &shell::theme(t, screen);
+        let blocked = install_blocked(false);
+
+        let mut update = Button::control("Update", ButtonKind::Primary);
         update.enabled = blocked.is_none();
         let mut this = Self {
-            sheet: sheet(format!("Verso {}", offer.version), t.mm(100.0), screen, t),
+            sheet: Sheet::docked(t.px(430.).min(screen.h), screen, ReferenceViewport::new(screen), true)
+                .expect("offer fits"),
             screen,
-            notes: release_notes::paged(&offer.notes, Rect::default(), t),
+            notes: NotePages::new(&offer.notes, screen, t),
             offer,
             meta: Rect::default(),
             blocked,
             update,
-            later: Button::new("Later", ButtonKind::Secondary),
-            skip: Button::new("Skip this version", ButtonKind::Secondary),
+            later: Button::control("Later", ButtonKind::Secondary),
+            skip: Button::control("Skip this version", ButtonKind::Secondary),
         };
         this.place(t);
         this
@@ -106,16 +198,21 @@ impl OfferSheet {
     /// Lays the sheet out at its size: the buttons along its bottom, the
     /// notes above them.
     fn place(&mut self, t: &Theme) {
-        let c = self.sheet.content(t);
-        let bottom = c.bottom() - t.margin - t.button_h;
-        let w = (c.w - t.mm(3.0)) / 2;
-        self.later.place(Rect::new(c.x, bottom, w, t.button_h), t);
-        self.skip.place(Rect::new(c.right() - w, bottom, w, t.button_h), t);
-        self.update.place(Rect::new(c.x, bottom - t.mm(3.0) - t.button_h, c.w, t.button_h), t);
-        // Room for two lines: the meta line splits on 800x600.
-        self.meta = Rect { h: t.mm(7.0), ..c };
-        let notes_top = c.y + t.mm(6.0) + t.mm(12.0);
-        let notes_bottom = self.update.rect().y - t.mm(if self.blocked.is_some() { 12.0 } else { 4.0 });
+        let r = self.sheet.rect();
+        let c = r.inset_xy(t.px(16.), 0);
+        let bottom = r.bottom() - t.px(52.);
+        let w = (c.w - t.px(8.)) / 2;
+        for (button, hit) in [
+            (&mut self.later, Rect::new(c.x, bottom, w, t.px(44.))),
+            (&mut self.skip, Rect::new(c.right() - w, bottom, w, t.px(44.))),
+            (&mut self.update, Rect::new(c.x, bottom - t.px(48.), c.w, t.px(44.))),
+        ] {
+            button.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        }
+        self.meta = Rect::new(c.x, r.y + t.px(82.), c.w, t.px(32.));
+        let notes_top = r.y + t.px(136.);
+        let notes_bottom = self.update.hit_rect().y - t.px(if self.blocked.is_some() { 42. } else { 8. });
+        self.notes.pager.reference = true;
         self.notes.place(Rect::new(c.x, notes_top, c.w, (notes_bottom - notes_top).max(1)), t);
     }
 
@@ -127,7 +224,9 @@ impl OfferSheet {
         }
         self.notes.lay_out(text);
         if let Some(height) = fitted_height(&self.sheet, &self.notes, self.screen) {
-            self.sheet = sheet(self.sheet.title.clone(), height, self.screen, t);
+            self.sheet =
+                Sheet::docked(height.min(self.screen.h), self.screen, ReferenceViewport::new(self.screen), true)
+                    .expect("offer fits");
             self.place(t);
             self.notes.lay_out(text);
         }
@@ -146,25 +245,46 @@ impl OfferSheet {
 
     /// Where Update is off, the line that says why, above it.
     fn blocked_rect(&self, t: &Theme) -> Rect {
-        let c = self.sheet.content(t);
-        Rect::new(c.x, self.update.rect().y - t.mm(9.0), c.w, t.mm(7.0))
+        let r = self.sheet.rect();
+        Rect::new(r.x + t.px(16.), self.update.hit_rect().y - t.px(38.), r.w - 2 * t.px(16.), t.px(32.))
     }
 
-    pub fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.lay_out(cx.text, t);
-        self.sheet.draw(cx);
+    pub fn draw(&mut self, original: &mut DrawCx) {
+        let theme = shell::theme(original.theme, self.screen);
+        let mut hints = Vec::new();
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        self.lay_out(cx.text, &theme);
+        self.sheet.draw(&mut cx);
+        let t = &theme;
+        let r = self.sheet.rect();
+        let width = r.w - 2 * t.px(16.);
+        cx.line(
+            "Update available",
+            t.small.size(t.px_f32(11.)).gray(INK2),
+            Rect::new(r.x + t.px(16.), r.y + t.px(18.), width, t.px(16.)),
+            HAlign::Left,
+        );
+        cx.line(
+            &format!("Verso {}", self.offer.version),
+            t.title.family(Family::Serif).size(t.px_f32(26.)).weight(Weight::SemiBold),
+            Rect::new(r.x + t.px(16.), r.y + t.px(40.), width, t.px(34.)),
+            HAlign::Left,
+        );
         let meta = self.meta_line(cx.text, t);
-        cx.paragraph(&meta, t.small.gray(INK2), self.meta, HAlign::Left);
+        cx.paragraph(&meta, t.small.size(t.px_f32(11.)).gray(INK2), self.meta, HAlign::Left);
         let notes = self.notes.body();
-        cx.section_label("What’s new", Rect::new(notes.x, notes.y - t.mm(8.0), notes.w, t.mm(8.0)));
-        self.notes.draw(cx);
+        cx.line("What’s new", t.section, Rect::new(notes.x, r.y + t.px(114.), notes.w, t.px(18.)), HAlign::Left);
+        self.notes.draw(&mut cx);
         if let Some(why) = self.blocked {
-            cx.paragraph(why, t.small.gray(INK2), self.blocked_rect(t), HAlign::Left);
+            cx.paragraph(why, t.small.size(t.px_f32(11.)).gray(INK2), self.blocked_rect(t), HAlign::Left);
         }
-        self.update.draw(cx);
-        self.later.draw(cx);
-        self.skip.draw(cx);
+        self.update.draw(&mut cx);
+        self.later.draw(&mut cx);
+        self.skip.draw(&mut cx);
+        self.sheet.draw_border(&mut cx);
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
+        }
     }
 
     pub fn visual_state(&self) -> ([bool; 4], (usize, usize, bool, bool, bool)) {
@@ -173,7 +293,16 @@ impl OfferSheet {
         (buttons, self.notes.visual_state())
     }
 
-    pub fn on_gesture(&mut self, g: &Gesture) -> Option<OfferEvent> {
+    pub fn on_gesture(
+        &mut self,
+        g: &Gesture,
+        cx: &mut EventCx,
+        mode: crate::store::PaginationSwipe,
+    ) -> Option<OfferEvent> {
+        if self.notes.pages.active() {
+            self.notes.gesture(g, cx, mode);
+            return None;
+        }
         if self.sheet.on_gesture(g) {
             Some(OfferEvent::Close)
         } else if self.update.on_gesture(g) {
@@ -183,11 +312,30 @@ impl OfferSheet {
         } else if self.skip.on_gesture(g) {
             Some(OfferEvent::Skip)
         } else {
-            self.notes.on_gesture(g);
+            self.notes.gesture(g, cx, mode);
             None
         }
     }
 
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.notes.pages.deadline()
+    }
+    pub fn tick(&mut self, cx: &mut EventCx) {
+        if self.notes.pages.tick(cx.now) {
+            cx.redraw();
+        }
+    }
+    pub fn input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if *input == crate::platform::TextInput::Dismiss && !self.notes.pages.active() {
+            return true;
+        }
+        self.notes.pages.text(input, cx);
+        false
+    }
+    #[cfg(test)]
+    pub(in crate::screens) fn test_notes(&self) -> (serde_json::Value, Rect) {
+        (self.notes.pages.capture(), self.notes.pages.editor_rect())
+    }
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
         self.notes.on_key(key)
     }
@@ -195,9 +343,9 @@ impl OfferSheet {
     /// Carries out Later or Skip.
     pub fn apply(&self, event: &OfferEvent, updates: &Updates) {
         match event {
-            OfferEvent::Later => updates.postpone(),
+            OfferEvent::Later | OfferEvent::Close => updates.postpone(),
             OfferEvent::Skip => updates.skip(&self.offer.version),
-            OfferEvent::Close | OfferEvent::Update => {}
+            OfferEvent::Update => {}
         }
     }
 }
@@ -223,12 +371,14 @@ fn fitted_height(sheet: &Sheet, notes: &PagedText, screen: Rect) -> Option<i32> 
 /// the download; a failure says why and offers to try again where that helps.
 pub struct UpdateScreen {
     top: TopBar,
+    screen: Rect,
     updates: Arc<Updates>,
     waker: Waker,
     job: Job,
     status: Status,
     /// The download was started (it waits while a check runs).
     started: bool,
+    operation: u64,
     battery: Option<crate::platform::Battery>,
     cancel: Button,
     retry: Button,
@@ -242,26 +392,28 @@ pub struct UpdateScreen {
 
 impl UpdateScreen {
     pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, waker: Waker, job: Job, cx: &EventCx) -> Self {
-        let mut top = TopBar::new(if matches!(job, Job::Update(_)) { "Update" } else { "Downloads" }, false);
-        top.place(screen, t);
-        let c = screen.split_top(t.top_bar).1.inset(t.margin);
-        let w = c.w.min(t.mm(110.0));
-        let body = Rect::new(c.x + (c.w - w) / 2, c.y + t.mm(8.0), w, c.h - t.mm(8.0));
-        let bottom = c.bottom() - t.button_h;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(body.x, bottom, body.w, t.button_h), t);
-        let mut close = Button::new("Close", ButtonKind::Secondary);
-        close.place(Rect::new(body.x, bottom, body.w, t.button_h), t);
-        let mut retry = Button::new("Try again", ButtonKind::Primary);
-        retry.place(Rect::new(body.x, bottom - t.mm(3.0) - t.button_h, body.w, t.button_h), t);
+        let t = &shell::theme(t, screen);
+        let mut top = TopBar::new(if matches!(job, Job::Update(_)) { "Updating Verso" } else { "Downloads" }, false);
+        top.place(Rect { h: t.px(48.), ..screen }, t);
+        let body = Rect::new(screen.x + t.px(24.), screen.y + t.px(76.), screen.w - t.px(48.), screen.h - t.px(144.));
+        let hit = Rect::new(screen.x + t.px(16.), screen.bottom() - t.px(52.), screen.w - t.px(32.), t.px(44.));
+        let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
+        cancel.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        let mut close = Button::control("Close", ButtonKind::Secondary);
+        close.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        let mut retry = Button::control("Try again", ButtonKind::Primary);
+        let retry_hit = Rect { y: hit.y - t.px(48.), ..hit };
+        retry.place_with_hit(retry_hit.center_box(hit.w, t.px(40.)), retry_hit);
         let status = updates.status();
         let mut this = Self {
             top,
+            screen,
             updates,
             waker,
             job,
             status,
             started: false,
+            operation: 0,
             battery: cx.battery,
             cancel,
             retry,
@@ -278,6 +430,12 @@ impl UpdateScreen {
     fn start(&mut self) {
         self.started = self.updates.start(self.job.clone(), self.battery, &self.waker);
         self.status = self.updates.status();
+        self.operation = self.status.operation;
+        if !self.updates.available() {
+            self.started = true;
+            self.status.download = Some(DownloadState::Failed(DownloadError::Unavailable));
+        }
+        self.sync_buttons();
     }
 
     fn failure(&self) -> Option<&DownloadError> {
@@ -305,21 +463,25 @@ impl UpdateScreen {
             return (heading, "Cancelling…".into(), None);
         }
         if self.refused {
-            return ("Couldn't restart".into(), "Verso couldn't save your reading state, so it stayed open. The update is downloaded and installs when you try again.".into(), None);
+            return ("Couldn't restart".into(), "Reading state couldn’t be saved. Validated files remain staged. Retry requests a restart; installation is unconfirmed.".into(), None);
         }
         match &self.status.download {
-            Some(DownloadState::Working(Step::Preparing)) | None => (heading, "Getting ready…".into(), Some(0)),
+            Some(DownloadState::Working(Step::Preparing)) | None => (heading, "Getting ready…".into(), None),
             Some(DownloadState::Working(Step::Downloading { done, total })) => (
                 heading,
                 format!("Downloading… {} of {}", megabytes_done(*done), update::file_size(*total)),
-                Some(done * 1000 / (*total).max(1)),
+                (*total > 0).then(|| done.saturating_mul(1000) / total),
             ),
             Some(DownloadState::Working(Step::Unpacking { .. } | Step::Finishing)) => {
-                (heading, "Checking the downloaded files…".into(), Some(1000))
+                (heading, "Verifying and staging the downloaded files…".into(), None)
             }
             Some(DownloadState::Ready(_)) => {
                 let heading = if matches!(self.job, Job::Update(_)) { "Updating…" } else { "Restarting…" };
-                (heading.into(), "Verso restarts in a moment.".into(), None)
+                (
+                    heading.into(),
+                    "Validated files are staged. Restart requested; installation is not yet confirmed.".into(),
+                    None,
+                )
             }
             Some(DownloadState::Failed(e)) => (e.title().into(), e.plain(), None),
         }
@@ -332,7 +494,8 @@ impl UpdateScreen {
     }
 
     fn sync_buttons(&mut self) {
-        self.cancel.enabled = !self.status.cancelling;
+        self.cancel.enabled =
+            !self.status.cancelling && !matches!(self.status.download, Some(DownloadState::Working(Step::Finishing)));
         // A newer release came out: Try again gets that one.
         if let Some(DownloadError::ReleaseChanged(newer)) = self.failure() {
             self.retry.label = format!("Update to {newer}");
@@ -343,6 +506,12 @@ impl UpdateScreen {
 
     fn refresh(&mut self) {
         self.status = self.updates.status();
+        if self.started && self.status.operation != self.operation {
+            self.finish = None;
+            self.status.download = Some(DownloadState::Failed(DownloadError::Superseded));
+        } else if !self.updates.available() {
+            self.status.download = Some(DownloadState::Failed(DownloadError::Unavailable));
+        }
         if !self.started && !self.updates.checking() {
             self.start();
         }
@@ -356,7 +525,7 @@ impl UpdateScreen {
             Some(DownloadState::Ready(_)) if self.started && !self.refused => {
                 self.finish = Some(Action::ExitWith(EXIT_INSTALL))
             }
-            Some(DownloadState::Failed(DownloadError::Cancelled)) if self.started => self.finish = Some(Action::Pop),
+
             _ => {}
         }
     }
@@ -368,45 +537,58 @@ fn megabytes_done(done: u64) -> String {
 }
 
 impl Screen for UpdateScreen {
-    fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.top.draw(cx);
+    fn draw(&mut self, original: &mut DrawCx) {
+        let theme = shell::theme(original.theme, self.screen);
+        let t = &theme;
+        let mut hints = Vec::new();
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, t, &mut hints);
+        self.top.draw(&mut cx);
         let (heading, line, progress) = self.progress();
         let b = self.body;
-        cx.line(&heading, t.title, Rect::new(b.x, b.y, b.w, t.mm(10.0)), HAlign::Left);
-        // The line under the heading, then the bar (kept in place while one
-        // line of progress changes), then the note.
-        let one_line = cx.text.measure("M", t.body, None).1.ceil() as i32;
-        let height = (cx.text.measure(&line, t.body, Some(b.w as f32)).1.ceil() as i32).clamp(one_line, t.mm(30.0));
-        let line_rect = Rect::new(b.x, b.y + t.mm(13.0), b.w, height);
-        cx.paragraph(&line, t.body, line_rect, HAlign::Left);
-        let bar = Rect::new(b.x, line_rect.bottom() + t.mm(6.0), b.w, t.mm(1.0));
+        let heading_style = t.title.family(Family::Serif).size(t.px_f32(25.)).weight(Weight::SemiBold);
+        let heading_h = cx.text.measure(&heading, heading_style, Some(b.w as f32)).1.ceil() as i32;
+        cx.paragraph(&heading, heading_style, Rect { h: heading_h, ..b }, HAlign::Left);
+        let style = t.body.size(t.px_f32(14.)).leading(1.4);
+        let height = cx.text.measure(&line, style, Some(b.w as f32)).1.ceil() as i32;
+        let line_rect = Rect::new(b.x, b.y + heading_h + t.px(12.), b.w, height);
+        cx.paragraph(&line, style, line_rect, HAlign::Left);
+        let bar = Rect::new(b.x, line_rect.bottom() + t.px(20.), b.w, t.px(6.));
         if let Some(permille) = progress {
             cx.fill(bar, LINE);
             cx.fill(Rect { w: (bar.w as i64 * permille.min(1000) as i64 / 1000) as i32, ..bar }, INK);
         }
         let failed = self.failure().is_some() || self.refused;
         let note = if failed {
-            format!("Nothing was changed: Verso {} is still installed.", self.status.current)
+            format!("Verso {} is still installed. No installation has been confirmed.", self.status.current)
         } else if matches!(self.status.download, Some(DownloadState::Ready(_))) {
-            "Your books, settings and reading positions stay as they are.".into()
+            "Application files only; no user-data snapshot is restored.".into()
         } else {
-            "Verso restarts by itself once the download is complete. Your books, settings and reading positions stay as they are.".into()
+            "Verso verifies and stages the update, then saves your reading state before requesting a restart. If saving fails, Verso stays open.".into()
         };
-        let note_y = if progress.is_some() { bar.bottom() + t.mm(6.0) } else { line_rect.bottom() + t.mm(5.0) };
-        cx.paragraph(&note, t.small.gray(INK2), Rect::new(b.x, note_y, b.w, t.mm(16.0)), HAlign::Left);
+        let note_y = if progress.is_some() { bar.bottom() + t.px(16.) } else { line_rect.bottom() + t.px(16.) };
+        let note_style = t.small.gray(INK2).leading(1.5);
+        let note_h = cx.text.measure(&note, note_style, Some(b.w as f32)).1.ceil() as i32;
+        cx.paragraph(&note, note_style, Rect::new(b.x, note_y, b.w, note_h), HAlign::Left);
         if failed {
-            if self.failure().is_none_or(DownloadError::retry_helps) {
-                self.retry.draw(cx);
+            if self.failure().is_none_or(|e| *e != DownloadError::Cancelled && e.retry_helps()) {
+                self.retry.draw(&mut cx);
             }
-            self.close.draw(cx);
-        } else if self.working() {
-            self.cancel.draw(cx);
+            self.close.draw(&mut cx);
+        } else if self.working() && !matches!(self.status.download, Some(DownloadState::Working(Step::Finishing))) {
+            self.cancel.draw(&mut cx);
+        }
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
         }
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
+        if self.updates.status().operation != self.operation {
+            self.finish = None;
+            self.started = true;
+            self.status.download = Some(DownloadState::Failed(DownloadError::Superseded));
+        }
         if self.refused {
             if self.close.on_gesture(&g) {
                 return Action::Pop;
@@ -419,7 +601,7 @@ impl Screen for UpdateScreen {
             if self.close.on_gesture(&g) {
                 return Action::Pop;
             }
-            let retry_helps = self.failure().is_some_and(DownloadError::retry_helps);
+            let retry_helps = self.failure().is_some_and(|e| *e != DownloadError::Cancelled && e.retry_helps());
             if retry_helps && self.retry.on_gesture(&g) {
                 if let Some(DownloadError::ReleaseChanged(newer)) = self.failure() {
                     self.job = Job::Update(newer.clone());
@@ -462,65 +644,57 @@ impl Screen for UpdateScreen {
     }
 
     fn run_pending_work(&mut self, _cx: &mut EventCx) -> Action {
+        if self.updates.status().operation != self.operation {
+            self.finish = None;
+        }
         self.finish.take().unwrap_or(Action::None)
     }
 }
 
 /// "Go back to Verso 0.2.1?" in Settings → Updates & downloads.
 pub struct GoBackSheet {
-    sheet: Sheet,
-    message: String,
-    text: Rect,
-    cancel: Button,
-    go_back: Button,
-    /// Chosen: "Going back…" is on screen, then Verso exits.
+    decision: Confirmation<()>,
     going: bool,
 }
-
 impl GoBackSheet {
     pub fn new(t: &Theme, screen: Rect, current: &Version, previous: &Version) -> Self {
-        let sheet =
-            Sheet::open(format!("Go back to Verso {previous}?"), t.mm(62.0).min(screen.h - t.top_bar), screen, t);
-        let c = sheet.content(t);
-        let buttons_y = c.bottom() - t.margin - t.button_h;
-        let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut go_back = Button::new("Go back", ButtonKind::Primary);
-        go_back.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
         let message = format!(
-            "Verso restarts with version {previous} and won’t offer {current} again. Your books, settings and reading positions stay as they are."
+            "Verso will restart with the previous application version and won’t offer {current} again.\n\nYour books stay on the device. This does not restore an earlier copy of your settings or reading data."
         );
-        Self { text: Rect { h: buttons_y - c.y - t.mm(3.0), ..c }, sheet, message, cancel, go_back, going: false }
+        let mut decision = Confirmation::new(t, screen, (), &format!("Go back to Verso {previous}?"), message);
+        decision.delete.label = "Go back".into();
+        Self { decision, going: false }
     }
-
-    pub fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        let message = if self.going { "Going back…" } else { &self.message };
-        let height = cx.text.measure(message, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
-        cx.paragraph(message, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
-        self.cancel.draw(cx);
-        self.go_back.draw(cx);
+    pub fn input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        !self.going && self.decision.input(input, cx)
     }
-
-    /// Some(true) to go back (shows "Going back…"), Some(false) to close.
-    pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
+    pub fn key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        if !self.going {
+            self.decision.key(key, cx);
+        }
+    }
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.decision.deadline()
+    }
+    pub fn tick(&mut self, cx: &mut EventCx) {
+        self.decision.tick(cx);
+    }
+    pub fn draw(&mut self, cx: &mut DrawCx) {
+        self.decision.draw_reference(cx);
+    }
+    pub fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> Option<bool> {
         if self.going {
             return None;
         }
-        if self.sheet.on_gesture(g) || self.cancel.on_gesture(g) {
-            return Some(false);
-        }
-        if self.go_back.on_gesture(g) {
+        let choice = self.decision.reference_gesture(g, cx, mode);
+        if choice == Some(true) {
             self.going = true;
-            self.cancel.enabled = false;
-            self.go_back.enabled = false;
-            return Some(true);
+            self.decision.cancel.enabled = false;
+            self.decision.delete.enabled = false;
+            self.decision.delete.label = "Going back…".into();
         }
-        None
+        choice
     }
-
-    /// Once "Going back…" is on screen: the exit that asks the launcher.
     pub fn exit(&self) -> Option<Action> {
         self.going.then_some(Action::ExitWith(EXIT_GO_BACK))
     }
@@ -530,12 +704,7 @@ impl GoBackSheet {
 /// start after a rollback, over whatever screen is open.
 pub struct RollbackSheet {
     updates: Arc<Updates>,
-    sheet: Sheet,
-    summary: String,
-    reason: Option<String>,
-    details: Vec<String>,
-    text: Rect,
-    ok: Button,
+    notice: WhatsNewSheet,
 }
 
 impl RollbackSheet {
@@ -565,44 +734,36 @@ impl RollbackSheet {
         };
         let reason = update::rollback_reason(&rollback.reason);
         let details = if reason.is_some() { update::rollback_details(&rollback.log, 8) } else { Vec::new() };
-        let height = if details.is_empty() { t.mm(62.0) } else { t.mm(95.0) };
-        let sheet = sheet(title, height, screen, t);
-        let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
-        ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
-        let text = Rect { h: ok.rect().y - c.y - t.mm(3.0), ..c };
-        Self { updates, sheet, summary, reason, details, text, ok }
-    }
-
-    pub fn draw(&self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.sheet.draw(cx);
-        let mut y = self.text.y;
-        let block = |cx: &mut DrawCx, text: &str, style: crate::gfx::TextStyle, y: &mut i32| {
-            let h = cx.text.measure(text, style, Some(self.text.w as f32)).1.ceil() as i32;
-            let h = h.min(self.text.bottom() - *y).max(0);
-            cx.paragraph(text, style, Rect { y: *y, h, ..self.text }, HAlign::Left);
-            *y += h + t.mm(3.0);
-        };
-        block(cx, &self.summary, t.body, &mut y);
-        if let Some(reason) = &self.reason {
-            block(cx, reason, t.body.gray(INK2), &mut y);
+        let mut message = summary;
+        if let Some(reason) = reason {
+            message.push_str(&format!("\n\n{reason}"));
         }
-        if !self.details.is_empty() && y + t.mm(12.0) < self.text.bottom() {
-            y += t.mm(2.0);
-            cx.section_label("Details", Rect { y, h: t.mm(8.0), ..self.text });
-            y += t.mm(8.0);
-            block(cx, &self.details.join("\n"), t.caption.gray(INK2), &mut y);
+        if !details.is_empty() {
+            message.push_str(&format!("\n\n## Details\n{}", details.join("\n")));
         }
-        self.ok.draw(cx);
+        let notice = WhatsNewSheet::new(t, screen, title, None, &message, None);
+        Self { updates, notice }
     }
-
-    /// True when OK was tapped (or the sheet closed): it isn't shown again.
-    pub fn on_gesture(&mut self, g: &Gesture) -> bool {
-        if self.sheet.on_gesture(g) || self.ok.on_gesture(g) {
-            self.updates.dismiss_rollback();
+    pub fn input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) {
+        self.notice.input(input, cx);
+    }
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.notice.deadline()
+    }
+    pub fn tick(&mut self, cx: &mut EventCx) {
+        self.notice.tick(cx);
+    }
+    pub fn draw(&mut self, cx: &mut DrawCx) {
+        self.notice.draw(cx);
+    }
+    pub fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> bool {
+        if !self.notice.gesture(g, cx, mode) {
+            return false;
+        }
+        if self.updates.dismiss_rollback() {
             return true;
         }
+        self.notice.from = Some("Couldn’t dismiss this notice. Try OK again.".into());
         false
     }
 }
@@ -615,11 +776,13 @@ impl RollbackSheet {
 /// portrait, the tallest sheet, as on the offer sheet.
 pub struct WhatsNewSheet {
     sheet: Sheet,
+    title: String,
+    heading: Rect,
     screen: Rect,
     /// "From Verso Y", small, above the notes.
     from: Option<String>,
     from_rect: Rect,
-    notes: PagedText,
+    notes: NotePages,
     ok: Button,
     /// After an update: told on close, so the sheet isn't shown again.
     updates: Option<Arc<Updates>>,
@@ -647,13 +810,17 @@ impl WhatsNewSheet {
         notes: &str,
         updates: Option<Arc<Updates>>,
     ) -> Self {
+        let t = &shell::theme(t, screen);
         let mut this = Self {
-            sheet: sheet(title, t.mm(100.0), screen, t),
+            sheet: Sheet::docked(t.px(400.).min(screen.h), screen, ReferenceViewport::new(screen), true)
+                .expect("notice fits"),
+            title,
+            heading: Rect::default(),
             screen,
             from,
             from_rect: Rect::default(),
-            notes: release_notes::paged(notes, Rect::default(), t),
-            ok: Button::new("OK", ButtonKind::Primary),
+            notes: NotePages::new(notes, screen, t),
+            ok: Button::control("OK", ButtonKind::Primary),
             updates,
         };
         this.place(t);
@@ -662,12 +829,14 @@ impl WhatsNewSheet {
 
     /// OK along the bottom, "From" at the top, the notes between.
     fn place(&mut self, t: &Theme) {
-        let c = self.sheet.content(t);
-        self.ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
-        self.from_rect = Rect { h: if self.from.is_some() { t.mm(7.0) } else { 0 }, ..c };
-        let top = self.from_rect.bottom() + if self.from.is_some() { t.mm(3.0) } else { 0 };
-        let bottom = self.ok.rect().y - t.mm(4.0);
-        self.notes.place(Rect::new(c.x, top, c.w, (bottom - top).max(1)), t);
+        let r = self.sheet.rect();
+        let hit = Rect::new(r.x + t.px(16.), r.bottom() - t.px(52.), r.w - 2 * t.px(16.), t.px(44.));
+        self.ok.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        self.heading = Rect::new(r.x + t.px(16.), r.y + t.px(16.), r.w - 2 * t.px(16.), t.px(58.));
+        self.from_rect = Rect::new(self.heading.x, self.heading.bottom() + t.px(4.), self.heading.w, t.px(36.));
+        let top = self.from_rect.bottom() + t.px(8.);
+        self.notes.pager.reference = true;
+        self.notes.place(Rect::new(self.heading.x, top, self.heading.w, (hit.y - t.px(8.) - top).max(1)), t);
     }
 
     /// Lays the notes out; notes that need pages get the tallest bottom
@@ -678,36 +847,75 @@ impl WhatsNewSheet {
         }
         self.notes.lay_out(text);
         if let Some(height) = fitted_height(&self.sheet, &self.notes, self.screen) {
-            self.sheet = sheet(self.sheet.title.clone(), height, self.screen, t);
+            self.sheet =
+                Sheet::docked(height.min(self.screen.h), self.screen, ReferenceViewport::new(self.screen), true)
+                    .expect("notice fits");
             self.place(t);
             self.notes.lay_out(text);
         }
     }
 
-    pub fn draw(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.lay_out(cx.text, t);
-        self.sheet.draw(cx);
+    pub fn draw(&mut self, original: &mut DrawCx) {
+        let theme = shell::theme(original.theme, self.screen);
+        let mut hints = Vec::new();
+        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        self.lay_out(cx.text, &theme);
+        self.sheet.draw(&mut cx);
+        cx.paragraph(
+            &self.title,
+            theme.title.family(Family::Serif).size(theme.px_f32(20.)),
+            self.heading,
+            HAlign::Left,
+        );
         if let Some(from) = &self.from {
-            cx.paragraph(from, t.small.gray(INK2), self.from_rect, HAlign::Left);
+            cx.paragraph(from, theme.small.gray(INK2), self.from_rect, HAlign::Left);
         }
-        self.notes.draw(cx);
-        self.ok.draw(cx);
+        self.notes.draw(&mut cx);
+        self.ok.draw(&mut cx);
+        self.sheet.draw_border(&mut cx);
+        for hint in hints {
+            original.hint(hint.rect, hint.mode);
+        }
     }
 
+    pub fn input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) {
+        self.notes.pages.text(input, cx);
+    }
+
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.notes.pages.deadline()
+    }
+    pub fn tick(&mut self, cx: &mut EventCx) {
+        if self.notes.pages.tick(cx.now) {
+            cx.redraw();
+        }
+    }
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
         self.notes.on_key(key)
     }
 
     /// True when OK was tapped (or the sheet closed). Swipes turn the pages.
+    pub fn gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> bool {
+        if self.notes.pages.active() {
+            self.notes.gesture(g, cx, mode);
+            return false;
+        }
+        if self.on_gesture(g) {
+            return true;
+        }
+        self.notes.gesture(g, cx, mode);
+        false
+    }
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
         if self.sheet.on_gesture(g) || self.ok.on_gesture(g) {
-            if let Some(updates) = &self.updates {
-                updates.saw_whats_new();
+            if let Some(updates) = &self.updates
+                && !updates.saw_whats_new()
+            {
+                self.from = Some("Couldn’t save that you’ve seen this. Try OK again.".into());
+                return false;
             }
             return true;
         }
-        self.notes.on_gesture(g);
         false
     }
 }
@@ -742,23 +950,24 @@ fn long_notes() -> String {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
+    let t = &shell::theme(t, screen);
     let mut samples = Vec::new();
     for (name, notes) in
         [("OfferSheet", "Faster page turns.\n\n- Dictionary fixes.".into()), ("OfferSheet pages", long_notes())]
     {
         let mut o = OfferSheet::new(t, screen, sample_offer(&notes));
         o.lay_out(text, t);
-        let mut buttons = vec![o.update.rect(), o.later.rect(), o.skip.rect()];
+        let mut buttons = vec![o.update.hit_rect(), o.later.hit_rect(), o.skip.hit_rect()];
         if o.notes.pager.visible() {
             buttons.push(o.notes.pager.rect());
         }
         let needed = o.notes.one_page_height().unwrap_or(t.body.line_height().ceil() as i32);
-        let mut sheet = Parts::new(name, o.sheet.rect(), buttons).body(o.notes.body(), needed);
+        let mut sheet = Parts::new(name, o.sheet.rect(), buttons).reference(16., 16., 44.).body(o.notes.body(), needed);
         let meta = o.meta_line(text, t);
-        sheet = sheet.body(o.meta, text_h(text, &meta, t.small, o.meta.w));
+        sheet = sheet.body(o.meta, text_h(text, &meta, t.small.size(t.px_f32(11.)), o.meta.w));
         if let Some(why) = o.blocked {
             let r = o.blocked_rect(t);
-            sheet = sheet.body(r, text_h(text, why, t.small, r.w));
+            sheet = sheet.body(r, text_h(text, why, t.small.size(t.px_f32(11.)), r.w));
         }
         samples.push(sheet);
     }
@@ -775,7 +984,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
     for (name, news) in [("WhatsNewSheet", several(1)), ("WhatsNewSheet pages", several(5))] {
         let mut w = WhatsNewSheet::after_update(t, screen, updates.clone(), &news);
         w.lay_out(text, t);
-        let mut buttons = vec![w.ok.rect()];
+        let mut buttons = vec![w.ok.hit_rect()];
         if w.notes.pager.visible() {
             buttons.push(w.notes.pager.rect());
         }
@@ -783,15 +992,13 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
         let from = w.from.clone().unwrap_or_default();
         samples.push(
             Parts::new(name, w.sheet.rect(), buttons)
+                .reference(16., 16., 44.)
                 .body(w.notes.body(), needed)
                 .body(w.from_rect, text_h(text, &from, t.small, w.from_rect.w)),
         );
     }
-    let back = GoBackSheet::new(t, screen, &"10.12.3".parse().unwrap(), &"10.11.0".parse().unwrap());
-    samples.push(
-        Parts::new("GoBackSheet", back.sheet.rect(), [back.cancel.rect(), back.go_back.rect()])
-            .body(back.text, text_h(text, &back.message, t.body, back.text.w)),
-    );
+    let mut back = GoBackSheet::new(t, screen, &"10.12.3".parse().unwrap(), &"10.11.0".parse().unwrap());
+    samples.push(back.decision.fit_parts(t, text, "GoBackSheet"));
     samples
 }
 
@@ -833,7 +1040,13 @@ mod tests {
             let (body, pager) = (long.notes.body(), long.notes.pager.rect());
             assert!(body.bottom() < pager.y && pager.bottom() < long.update.rect().y, "{w}x{h}: pager between");
             let at = body.center();
-            assert_eq!(long.on_gesture(&Gesture::Swipe { dir: Direction::Left, from: at, to: at }), None);
+            c_tests::with_event(&t, screen, |cx| {
+                long.on_gesture(&Gesture::Down(at), cx, Default::default());
+                assert_eq!(
+                    long.on_gesture(&Gesture::Swipe { dir: Direction::Left, from: at, to: at }, cx, Default::default()),
+                    None
+                );
+            });
             assert_eq!(long.notes.pager.page, 1, "{w}x{h}: a swipe turns the page");
             draw(&mut long);
         }
@@ -890,5 +1103,191 @@ mod tests {
         s.exit_refused();
         let close = s.close.rect();
         assert!(matches!(tap(&mut s, close, &mut cx), Action::Pop));
+    }
+}
+
+#[cfg(test)]
+mod c_tests {
+    use super::*;
+    use crate::geom::Point;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use std::time::Instant;
+
+    pub(super) fn with_event(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx)) {
+        f(&mut EventCx {
+            theme: t,
+            screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut vec![],
+            needs_redraw: &mut false,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+        });
+    }
+    fn updates(root: &std::path::Path) -> Arc<Updates> {
+        Arc::new(Updates::new(update::Paths { root: root.to_owned() }, update::Source::configured(), test_keeper()))
+    }
+    fn capture(name: &str, canvas: &Canvas) {
+        if let Ok(out) = std::env::var("VERSO_C_EVIDENCE") {
+            crate::gfx::save_gray_png(
+                &std::path::Path::new(&out).join(format!("{name}.png")),
+                canvas.width(),
+                canvas.height(),
+                canvas.gray_data(),
+            )
+            .unwrap();
+        }
+    }
+    #[test]
+    fn c_lifecycle_states_are_truthful_and_old_results_cannot_request_install() {
+        let root = tempfile::tempdir().unwrap();
+        for (w, h) in [(1080, 1440), (1440, 1080)] {
+            let screen = Rect::new(0, 0, w, h);
+            let base = Theme::for_dpi(300);
+            let owner = updates(root.path());
+            with_event(&base, screen, |cx| {
+                let mut s = UpdateScreen::new(
+                    &base,
+                    screen,
+                    owner.clone(),
+                    Waker::new(|| {}),
+                    Job::Update("0.5.0".parse().unwrap()),
+                    cx,
+                );
+                assert!(!s.working());
+                assert_eq!(s.failure(), Some(&DownloadError::Unavailable));
+                assert!(!s.has_pending_work());
+                assert!(!s.failure().unwrap().retry_helps());
+                for (step, measured) in [
+                    (Step::Preparing, false),
+                    (Step::Downloading { done: 12_600_000, total: 30_000_000 }, true),
+                    (Step::Downloading { done: 0, total: 0 }, false),
+                    (Step::Unpacking { done: 1, total: 2 }, false),
+                    (Step::Finishing, false),
+                ] {
+                    s.status.download = Some(DownloadState::Working(step.clone()));
+                    s.sync_buttons();
+                    assert_eq!(s.progress().2.is_some(), measured);
+                    if step == Step::Finishing {
+                        assert!(!s.cancel.enabled);
+                    }
+                }
+                s.status.download =
+                    Some(DownloadState::Working(Step::Downloading { done: 12_600_000, total: 30_000_000 }));
+                let mut canvas = Canvas::new(w as u32, h as u32);
+                canvas.fill(crate::ui::theme::PAPER);
+                s.draw(&mut DrawCx::new(
+                    &mut canvas,
+                    &mut TextRenderer::new(),
+                    &mut IconRenderer::default(),
+                    &base,
+                    &mut vec![],
+                ));
+                if w > h {
+                    capture("progress-landscape", &canvas);
+                }
+                s.status.cancelling = true;
+                assert!(s.progress().1.contains("Cancelling"));
+                s.sync_buttons();
+                assert!(!s.cancel.enabled);
+                s.status.cancelling = false;
+                s.status.download = Some(DownloadState::Failed(DownloadError::Cancelled));
+                s.arm_finish();
+                assert!(!s.has_pending_work(), "Cancelled awaits explicit Close");
+                s.status.download = Some(DownloadState::Ready("0.5.0".parse().unwrap()));
+                assert!(s.progress().1.contains("not yet confirmed"));
+                s.arm_finish();
+                s.operation += 1;
+                assert!(matches!(s.run_pending_work(cx), Action::None), "old operation cannot install");
+                assert!(!s.has_pending_work());
+                let close = s.close.hit_rect().center();
+                s.on_gesture(Gesture::Down(close), cx);
+                assert!(matches!(s.on_gesture(Gesture::Tap(close), cx), Action::Pop));
+            });
+        }
+    }
+    #[test]
+    fn c_offer_dismissal_is_later_and_sheets_keep_the_capability_gate() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = updates(root.path());
+        for screen in [Rect::new(0, 0, 1080, 1440), Rect::new(0, 0, 1440, 1080)] {
+            let base = Theme::for_dpi(300);
+            let mut offer = OfferSheet::new(&base, screen, sample_offer(&long_notes()));
+            assert!(!offer.update.enabled);
+            let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
+            canvas.fill(crate::ui::theme::PAPER);
+            let mut text = TextRenderer::new();
+            let mut icons = IconRenderer::default();
+            offer.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
+            assert!(offer.notes.pager.pages > 1);
+            assert!(screen.contains_rect(&offer.update.hit_rect()));
+            if screen.w < screen.h {
+                capture("offer-portrait-gated", &canvas);
+            }
+            // Applying Close uses the same incumbent state transition as Later.
+            offer.apply(&OfferEvent::Close, &owner);
+            assert!(!owner.available());
+            assert!(!owner.start(Job::Update(offer.offer.version), None, &Waker::new(|| {})));
+            let mut back = GoBackSheet::new(&base, screen, &"0.5.0".parse().unwrap(), &"0.4.0".parse().unwrap());
+            canvas.fill(crate::ui::theme::PAPER);
+            back.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
+            assert!(!back.going && back.exit().is_none());
+            if screen.w < screen.h {
+                capture("rollback-confirmation-portrait-gated", &canvas);
+            }
+            with_event(&base, screen, |cx| {
+                let p = Point::new(0, 0);
+                back.on_gesture(&Gesture::Down(p), cx, Default::default());
+                assert_eq!(back.on_gesture(&Gesture::Tap(p), cx, Default::default()), Some(false));
+                let p = back.decision.delete.hit_rect().center();
+                back.on_gesture(&Gesture::Down(p), cx, Default::default());
+                assert_eq!(back.on_gesture(&Gesture::Tap(p), cx, Default::default()), Some(true));
+                assert!(matches!(back.exit(), Some(Action::ExitWith(EXIT_GO_BACK))));
+                assert_eq!(back.on_gesture(&Gesture::Tap(Point::new(0, 0)), cx, Default::default()), None);
+            });
+        }
+    }
+    #[test]
+    fn c_failed_notice_acknowledgements_stay_open_for_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = updates(root.path());
+        let screen = Rect::new(0, 0, 1080, 1440);
+        let t = Theme::for_dpi(300);
+        // A directory at the incumbent file path is an actual I/O failure.
+        let rollback = root.path().join(verso_update::launcher::ROLLBACK_PATH);
+        std::fs::create_dir_all(&rollback).unwrap();
+        let value = Rollback::parse(br#"{"format":1,"from":"0.5.0","to":"0.4.0","reason":"hang"}"#).unwrap();
+        let mut sheet = RollbackSheet::new(&t, screen, owner.clone(), &value);
+        let p = sheet.notice.ok.hit_rect().center();
+        with_event(&t, screen, |cx| {
+            sheet.on_gesture(&Gesture::Down(p), cx, Default::default());
+            assert!(!sheet.on_gesture(&Gesture::Tap(p), cx, Default::default()));
+        });
+        assert!(sheet.notice.from.as_ref().unwrap().contains("Couldn’t dismiss"));
+        std::fs::remove_dir(&rollback).unwrap();
+        std::fs::write(&rollback, b"retained until OK").unwrap();
+        with_event(&t, screen, |cx| {
+            sheet.on_gesture(&Gesture::Down(p), cx, Default::default());
+            assert!(sheet.on_gesture(&Gesture::Tap(p), cx, Default::default()));
+        });
+        assert!(!rollback.exists());
+        let seen = root.path().join(whats_new::SEEN_PATH);
+        std::fs::create_dir_all(&seen).unwrap();
+        let news = WhatsNew {
+            version: "0.4.0".parse().unwrap(),
+            from: Some("0.3.0".parse().unwrap()),
+            notes: vec![("0.4.0".parse().unwrap(), "Embedded notes")],
+        };
+        let mut sheet = WhatsNewSheet::after_update(&t, screen, owner, &news);
+        let p = sheet.ok.hit_rect().center();
+        sheet.on_gesture(&Gesture::Down(p));
+        assert!(!sheet.on_gesture(&Gesture::Tap(p)));
+        assert!(sheet.from.as_ref().unwrap().contains("Couldn’t save"));
+        std::fs::remove_dir(&seen).unwrap();
+        sheet.on_gesture(&Gesture::Down(p));
+        assert!(sheet.on_gesture(&Gesture::Tap(p)));
+        assert!(seen.is_file());
     }
 }

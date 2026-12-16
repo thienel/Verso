@@ -569,7 +569,7 @@ impl Reader {
             }
             Overlay::Install(sheet) => {
                 cx.redraw();
-                match sheet.on_gesture(&g) {
+                match sheet.on_gesture(&g, cx, self.store.settings().pagination_swipe) {
                     Some(true) => {
                         let job = sheet.job();
                         self.overlay = Overlay::None;

@@ -4,16 +4,17 @@
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::platform::Waker;
+use crate::screens::dictionaries::confirm::Confirmation;
 use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::settings::{pagination, shell};
-use crate::screens::update::{UpdateScreen, sheet};
+use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, RULE, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, Sheet};
-use crate::update::{self, Job, Status, Updates, file_size};
+use crate::ui::widgets::{Button, ButtonKind};
+use crate::update::{Job, Status, Updates, file_size};
 use std::sync::Arc;
 use verso_update::check::{Module, ModuleState};
 
@@ -118,7 +119,10 @@ impl DownloadsScreen {
     }
     fn note_text(&self) -> String {
         if !self.updates.available() {
-            return "Downloads are unavailable in this development build.".into();
+            return format!(
+                "Downloads are unavailable in this development build.{}",
+                self.status.problem.as_ref().map(|e| format!(" {}", e.plain())).unwrap_or_default()
+            );
         }
         if self.status.checking {
             return "Checking for downloads…".into();
@@ -290,7 +294,7 @@ impl Screen for DownloadsScreen {
             t.px(18.),
             INK2,
         );
-        if let Some(sheet) = &self.sheet {
+        if let Some(sheet) = &mut self.sheet {
             sheet.draw(&mut cx);
         }
     }
@@ -309,7 +313,7 @@ impl Screen for DownloadsScreen {
             swipe: cx.swipe,
         };
         if let Some(sheet) = &mut self.sheet {
-            match sheet.on_gesture(&g) {
+            match sheet.on_gesture(&g, &mut local, self.store.settings().pagination_swipe) {
                 Some(true) => {
                     let job = sheet.job();
                     self.sheet = None;
@@ -365,13 +369,21 @@ impl Screen for DownloadsScreen {
         Action::None
     }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        if self.sheet.is_none() {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.key(key, cx);
+        } else {
             self.pages.key(key);
             cx.redraw();
         }
         Action::None
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if let Some(sheet) = &mut self.sheet {
+            if sheet.input(input, cx) {
+                self.sheet = None;
+            }
+            return true;
+        }
         if self.pages.active() {
             self.pages.text(input, cx);
             true
@@ -380,9 +392,12 @@ impl Screen for DownloadsScreen {
         }
     }
     fn deadline(&self) -> Option<std::time::Instant> {
-        self.pages.deadline()
+        [self.pages.deadline(), self.sheet.as_ref().and_then(|s| s.deadline())].into_iter().flatten().min()
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(sheet) = &mut self.sheet {
+            sheet.tick(cx);
+        }
         if self.pages.tick(cx.now) {
             cx.redraw();
         }
@@ -409,23 +424,16 @@ impl Screen for DownloadsScreen {
     }
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"screen":"downloads","check":shell::rect_json(self.check_row),"get_dictionaries":shell::rect_json(self.dict_row),"pagination":self.pages.capture(),"checking":self.status.checking,"service_available":self.updates.available(),"status":self.note_text(),"modules_heading":shell::rect_json(self.modules_heading),"restart_guidance":shell::rect_json(self.guidance),"modules":self.visible().map(|i|serde_json::json!({"id":self.rows[i].0.id,"name":module_name(&self.rows[i].0),"state":row_note(&self.rows[i].0,self.rows[i].1,&self.status),"row":shell::rect_json(self.row_rects[i]),"action":shell::rect_json(self.buttons[i].rect()),"compatible":self.rows[i].1!=ModuleState::UpdateFirst,"action_enabled":self.buttons[i].enabled})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":"downloads","check":shell::rect_json(self.check_row),"get_dictionaries":shell::rect_json(self.dict_row),"pagination":self.pages.capture(),"checking":self.status.checking,"service_available":self.updates.available(),"status":self.note_text(),"confirmation":self.sheet.as_ref().map(|s| s.decision.capture()),"modules_heading":shell::rect_json(self.modules_heading),"restart_guidance":shell::rect_json(self.guidance),"modules":self.visible().map(|i|serde_json::json!({"id":self.rows[i].0.id,"name":module_name(&self.rows[i].0),"state":row_note(&self.rows[i].0,self.rows[i].1,&self.status),"row":shell::rect_json(self.row_rects[i]),"action":shell::rect_json(self.buttons[i].rect()),"compatible":self.rows[i].1!=ModuleState::UpdateFirst,"action_enabled":self.buttons[i].enabled})).collect::<Vec<_>>()})
     }
 }
 
 /// Install or Remove, confirmed: the module, its sizes, what happens next
 /// and, for fonts, that books lay out again.
 pub struct ModuleSheet {
-    sheet: Sheet,
     module: Module,
     remove: bool,
-    message: String,
-    text: Rect,
-    /// Why the button is off: Verso wasn't started by a launcher that installs.
-    blocked: Option<&'static str>,
-    blocked_rect: Rect,
-    cancel: Button,
-    confirm: Button,
+    decision: Confirmation<()>,
 }
 
 impl ModuleSheet {
@@ -460,36 +468,29 @@ impl ModuleSheet {
                 " Books then lay out again: recent ones in the background, others the first time you open them.",
             );
         }
-        let blocked = (!update::can_install()).then_some(if remove {
-            "Start Verso normally to remove downloads."
-        } else {
-            "Start Verso normally to install downloads."
-        });
-        let sheet = sheet(title, t.mm(62.0), screen, t);
-        let c = sheet.content(t);
-        let buttons_y = c.bottom() - t.margin - t.button_h;
-        let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut confirm = Button::new(if remove { "Remove" } else { "Install" }, ButtonKind::Primary);
-        confirm.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
-        confirm.enabled = blocked.is_none();
-        let blocked_rect = Rect::new(c.x, buttons_y - t.mm(9.0), c.w, t.mm(7.0));
-        let bottom = if blocked.is_some() { blocked_rect.y } else { buttons_y } - t.mm(3.0);
-        let text = Rect { h: bottom - c.y, ..c };
-        Self { sheet, module, remove, message, text, blocked, blocked_rect, cancel, confirm }
-    }
-
-    pub fn draw(&self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        self.sheet.draw(cx);
-        let h = cx.text.measure(&self.message, t.body, Some(self.text.w as f32)).1.ceil() as i32;
-        cx.paragraph(&self.message, t.body, Rect { h: h.min(self.text.h), ..self.text }, HAlign::Left);
-        if let Some(why) = self.blocked {
-            cx.paragraph(why, t.small.gray(INK2), self.blocked_rect, HAlign::Left);
+        let blocked = super::update::install_blocked(remove);
+        if let Some(why) = blocked {
+            message.push_str(&format!("\n\n{why}"));
         }
-        self.cancel.draw(cx);
-        self.confirm.draw(cx);
+        let mut decision = Confirmation::new(t, screen, (), &title, message);
+        decision.delete.label = if remove { "Remove" } else { "Install" }.into();
+        decision.delete.enabled = blocked.is_none();
+        Self { module, remove, decision }
+    }
+    pub fn key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        self.decision.key(key, cx);
+    }
+    pub fn input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        self.decision.input(input, cx)
+    }
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.decision.deadline()
+    }
+    pub fn tick(&mut self, cx: &mut EventCx) {
+        self.decision.tick(cx);
+    }
+    pub fn draw(&mut self, cx: &mut DrawCx) {
+        self.decision.draw_reference(cx);
     }
 
     /// What confirming starts.
@@ -499,11 +500,8 @@ impl ModuleSheet {
     }
 
     /// Some(true) to go ahead, Some(false) to close.
-    pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
-        if self.sheet.on_gesture(g) || self.cancel.on_gesture(g) {
-            return Some(false);
-        }
-        self.confirm.on_gesture(g).then_some(true)
+    pub fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> Option<bool> {
+        self.decision.reference_gesture(g, cx, mode)
     }
 }
 
@@ -512,7 +510,6 @@ impl ModuleSheet {
 /// the line saying why the button is off, their tallest form.
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
-    use crate::ui::fit::{Parts, text_h};
     let module = Module {
         id: "fonts-serif".into(),
         name: "Serif fonts".into(),
@@ -526,15 +523,8 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
     [("ModuleSheet install", false), ("ModuleSheet remove", true)]
         .into_iter()
         .map(|(name, remove)| {
-            let s = ModuleSheet::new(t, screen, module.clone(), remove);
-            let title = s.sheet.title_rect(t).unwrap_or_default();
-            let mut parts = Parts::new(name, s.sheet.rect(), [s.cancel.rect(), s.confirm.rect()])
-                .title(title, text.width(&s.sheet.title, t.heading).ceil() as i32)
-                .body(s.text, text_h(text, &s.message, t.body, s.text.w));
-            if let Some(why) = s.blocked {
-                parts = parts.body(s.blocked_rect, text_h(text, why, t.small, s.blocked_rect.w));
-            }
-            parts
+            let mut s = ModuleSheet::new(t, screen, module.clone(), remove);
+            s.decision.fit_parts(&shell::theme(t, screen), text, name)
         })
         .collect()
 }

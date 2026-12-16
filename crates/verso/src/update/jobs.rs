@@ -17,12 +17,13 @@ impl Updates {
             if inner.running {
                 return false;
             }
+            self.cancel.store(false, Ordering::Relaxed);
+            inner.operation += 1;
             (inner.running, inner.downloading) = (true, true);
             inner.problem = None;
             inner.download = Some(DownloadState::Working(Step::Preparing));
             self.bump();
         }
-        self.cancel.store(false, Ordering::Relaxed);
         let (this, waker) = (self.clone(), waker.clone());
         let spawned = std::thread::Builder::new().name("update-download".into()).spawn(move || {
             this.run_download(&job, battery, &waker);
@@ -42,7 +43,7 @@ impl Updates {
     /// at most [`IDLE_TIMEOUT`] later while waiting on the network.
     pub fn cancel_download(&self) {
         let inner = self.inner.lock_unpoisoned();
-        if inner.downloading {
+        if inner.downloading && !matches!(inner.download, Some(DownloadState::Working(Step::Finishing))) {
             self.cancel.store(true, Ordering::Relaxed);
             self.bump();
         }
@@ -67,6 +68,9 @@ impl Updates {
                 return true;
             }
             let mut inner = self.inner.lock_unpoisoned();
+            if self.cancel.load(Ordering::Relaxed) {
+                return false;
+            }
             if inner.download.as_ref() != Some(&DownloadState::Working(step.clone())) {
                 inner.download = Some(DownloadState::Working(step));
                 self.bump();

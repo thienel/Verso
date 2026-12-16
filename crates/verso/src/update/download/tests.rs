@@ -92,6 +92,12 @@ fn device() -> TempDir {
         ("verso-redesign/fonts/Literata.ttf", b"old font"),
         ("verso-redesign/installed.json", b"{}"),
         ("documents/book.epub", b"a book"),
+        ("verso-redesign/data/books/id.json", br#"{"position":"kept","statistics":"kept"}"#),
+        ("verso-redesign/data/annotations/id.json", b"immutable annotation"),
+        ("verso-redesign/data/settings.json", br#"{"future_field":{"keep":7}}"#),
+        ("verso-redesign/data/credentials.json", b"synthetic profile"),
+        ("verso-redesign/dictionaries/installed/word.ifo", b"completed dictionary"),
+        ("verso-redesign/reports/report-20261216-010101.txt", b"permanent report"),
     ] {
         let path = root.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -409,7 +415,7 @@ fn not_enough_space_changes_nothing() {
 }
 
 #[test]
-fn a_full_disk_removes_the_downloads_too() {
+fn a_full_disk_preserves_downloads_and_removes_only_owned_staging() {
     assert_eq!(storage(io::Error::from_raw_os_error(libc::ENOSPC)), DownloadError::DiskFull);
     assert!(matches!(storage(io::Error::from_raw_os_error(libc::EIO)), DownloadError::Storage(_)));
     let rel = build("0.3.0", 1000);
@@ -418,7 +424,7 @@ fn a_full_disk_removes_the_downloads_too() {
     let part = root.path().join(DOWNLOAD_DIR).join(format!("{}.tar.gz", rel.manifest.components[0].archive.sha256));
     fs::create_dir_all(part.parent().unwrap()).unwrap();
     fs::write(&part, b"x").unwrap();
-    fs::create_dir_all(staged(root.path()).join("app")).unwrap();
+    fs::write(part.parent().unwrap().join("unrelated.txt"), b"keep").unwrap();
     // The space check is where this one fills up.
     let ids: Vec<String> = vec!["app".into()];
     let client = client();
@@ -432,7 +438,8 @@ fn a_full_disk_removes_the_downloads_too() {
         free_space: &free_space,
     };
     assert_eq!(run(&job, &mut all).unwrap_err(), DownloadError::DiskFull);
-    assert!(!root.path().join(DOWNLOAD_DIR).exists());
+    assert_eq!(fs::read(&part).unwrap(), b"x");
+    assert_eq!(fs::read(part.parent().unwrap().join("unrelated.txt")).unwrap(), b"keep");
     assert!(!staged(root.path()).exists());
 }
 
@@ -479,24 +486,60 @@ fn cancels_at_every_step_and_resumes() {
 }
 
 #[test]
-fn replaces_leftovers_from_earlier_attempts() {
+fn retains_prior_staging_and_unrelated_downloads_across_retries() {
     let rel = build("0.3.0", 1000);
     let server = serve(&rel, vec![]);
     let root = device();
-    // A part from another release, and a complete staged update from before.
+    let before = installed_files(root.path());
     let download = root.path().join(DOWNLOAD_DIR);
-    fs::create_dir_all(&download).unwrap();
+    fs::create_dir_all(download.join("unrelated-folder")).unwrap();
+    fs::write(download.join("unrelated-folder/book.epub"), b"keep book").unwrap();
     fs::write(download.join("0000.tar.gz"), b"old").unwrap();
     fs::create_dir_all(staged(root.path()).join("old")).unwrap();
-    fs::write(staged(root.path()).join(STAGED_FILE), b"{}").unwrap();
-    // Stop before downloading: the leftovers are gone already.
-    stage_all(root.path(), &rel, &server, PLENTY, &mut |s| !matches!(s, Step::Downloading { .. })).unwrap_err();
-    assert!(downloads(root.path()).iter().all(|n| n != "0000.tar.gz"));
-    assert!(!staged(root.path()).exists());
+    fs::write(staged(root.path()).join(STAGED_FILE), b"old staged record").unwrap();
+    for _ in 0..2 {
+        assert_eq!(stage_all(root.path(), &rel, &server, PLENTY, &mut all), Err(DownloadError::Pending));
+        assert_eq!(fs::read(staged(root.path()).join(STAGED_FILE)).unwrap(), b"old staged record");
+        assert!(server.paths().is_empty());
+        assert_eq!(installed_files(root.path()), before);
+    }
+    // Only this fixture's owner explicitly removes its prior staging. Retry
+    // after restart never automatically guesses that those files are stale.
+    fs::remove_dir_all(staged(root.path())).unwrap();
     stage_all(root.path(), &rel, &server, PLENTY, &mut all).unwrap();
-    let mut names: Vec<_> = fs::read_dir(staged(root.path())).unwrap().map(|e| e.unwrap().file_name()).collect();
-    names.sort();
-    assert_eq!(names, ["app", "fonts", "installed.json", "plan.txt", "staged.json"]);
+    assert_eq!(fs::read(download.join("0000.tar.gz")).unwrap(), b"old");
+    assert_eq!(fs::read(download.join("unrelated-folder/book.epub")).unwrap(), b"keep book");
+    assert_eq!(installed_files(root.path()), before);
+}
+
+#[test]
+fn trial_journals_and_replaced_sources_are_never_cleaned_as_our_work() {
+    let rel = build("0.3.0", 1000);
+    let server = serve(&rel, vec![]);
+    for marker in verso_update::launcher::JOURNAL_PATHS.iter().copied().chain([verso_update::launcher::TRIAL_PATH]) {
+        let root = device();
+        let path = root.path().join(marker);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"keep").unwrap();
+        assert_eq!(stage_all(root.path(), &rel, &server, PLENTY, &mut all), Err(DownloadError::Pending));
+        assert_eq!(fs::read(&path).unwrap(), b"keep");
+    }
+    let root = device();
+    let archive = root.path().join("part");
+    fs::write(&archive, b"first").unwrap();
+    let mut owner = Archive::open(&archive).unwrap();
+    fs::rename(&archive, root.path().join("retained-part")).unwrap();
+    fs::write(&archive, b"replacement").unwrap();
+    assert!(!owner.unchanged());
+    owner.remove_if_unchanged();
+    assert!(owner.file.is_none(), "close before checking path/unlink on FUSE");
+    assert_eq!(fs::read(&archive).unwrap(), b"replacement");
+    let stage = StageOwner::claim(root.path()).unwrap();
+    fs::rename(&stage.path, root.path().join("retained-stage")).unwrap();
+    fs::create_dir(&stage.path).unwrap();
+    fs::write(stage.path.join("foreign"), b"keep").unwrap();
+    drop(stage);
+    assert_eq!(fs::read(staged(root.path()).join("foreign")).unwrap(), b"keep");
 }
 
 #[test]
@@ -575,4 +618,43 @@ fn storage_space_walks_up_to_an_existing_ancestor() {
     // Only the total is stable: free space moves while the rest of the suite
     // writes to this same filesystem.
     assert_eq!(total, storage_space(dir.path()).unwrap().1);
+}
+
+#[test]
+fn unconfirmed_cleanup_is_distinct_and_preserves_replacement_work() {
+    let root = device();
+    let rel = build("0.3.0", 1000);
+    let ids = vec!["app".into()];
+    let record = Staged::plan(&rel.manifest, &ids, None);
+    let owner = StageOwner::claim(root.path()).unwrap();
+    // A real complete marker has been published, then ownership changes before
+    // failure cleanup. Neither the replacement nor prior work may be deleted.
+    record.write(&owner.path).unwrap();
+    fs::rename(&owner.path, root.path().join("retained-owned-stage")).unwrap();
+    fs::create_dir(&owner.path).unwrap();
+    fs::write(owner.path.join(STAGED_FILE), b"replacement stage").unwrap();
+    assert_eq!(owner.finish(Err(DownloadError::Storage("final sync failed".into()))), Err(DownloadError::Uncertain));
+    assert_eq!(fs::read(staged(root.path()).join(STAGED_FILE)).unwrap(), b"replacement stage");
+    assert!(!DownloadError::Uncertain.retry_helps());
+    assert!(DownloadError::Uncertain.plain().contains("Do not restart"));
+}
+
+#[test]
+fn changed_archive_during_processing_is_retained_and_no_stage_is_published() {
+    let rel = build("0.3.0", 1000);
+    let server = serve(&rel, vec![]);
+    let root = device();
+    let path = root.path().join(DOWNLOAD_DIR).join(archive_file(&rel.manifest.components[0]));
+    let mut changed = false;
+    let result = stage_all(root.path(), &rel, &server, PLENTY, &mut |step| {
+        if step == (Step::Unpacking { done: 0, total: 2 }) && !changed {
+            fs::rename(&path, root.path().join("retained-network-part")).unwrap();
+            fs::write(&path, b"replacement").unwrap();
+            changed = true;
+        }
+        true
+    });
+    assert!(matches!(result, Err(DownloadError::Damaged(_))));
+    assert_eq!(fs::read(path).unwrap(), b"replacement");
+    assert!(!staged(root.path()).exists());
 }

@@ -220,7 +220,10 @@ impl Page for UpdatesPage {
             if self.updates.available() {
                 self.status.note(since)
             } else {
-                "Updates are unavailable in this development build.".into()
+                format!(
+                    "Updates are unavailable in this development build.{}",
+                    self.status.problem.as_ref().map(|e| format!(" {}", e.plain())).unwrap_or_default()
+                )
             },
         ));
         sections.push(Section::new(rows));
@@ -374,7 +377,7 @@ impl Page for UpdatesPage {
         if let Some(offer) = &mut self.offer {
             offer.draw(cx);
         }
-        if let Some(sheet) = &self.go_back_sheet {
+        if let Some(sheet) = &mut self.go_back_sheet {
             sheet.draw(cx);
         }
         if let Some(sheet) = &mut self.whats_new_sheet {
@@ -384,9 +387,12 @@ impl Page for UpdatesPage {
 
     /// The open sheet's notes turn, as a swipe would turn them.
     fn overlay_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
-        let turned = match (&mut self.whats_new_sheet, &self.go_back_sheet, &mut self.offer) {
+        let turned = match (&mut self.whats_new_sheet, &mut self.go_back_sheet, &mut self.offer) {
             (Some(sheet), _, _) => sheet.on_key(key),
-            (None, Some(_), _) => false,
+            (None, Some(sheet), _) => {
+                sheet.key(key, cx);
+                true
+            }
             (None, None, Some(offer)) => offer.on_key(key),
             (None, None, None) => false,
         };
@@ -397,19 +403,19 @@ impl Page for UpdatesPage {
 
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
         if let Some(sheet) = &mut self.whats_new_sheet {
-            if sheet.on_gesture(g) {
+            if sheet.gesture(g, cx, self.env.store.settings().pagination_swipe) {
                 self.whats_new_sheet = None;
             }
             return Action::None;
         }
         if let Some(sheet) = &mut self.go_back_sheet {
-            if sheet.on_gesture(g) == Some(false) {
+            if sheet.on_gesture(g, cx, self.env.store.settings().pagination_swipe) == Some(false) {
                 self.go_back_sheet = None;
             }
             return Action::None;
         }
         if let Some(offer) = &mut self.offer
-            && let Some(event) = offer.on_gesture(g)
+            && let Some(event) = offer.on_gesture(g, cx, self.env.store.settings().pagination_swipe)
         {
             let offer = self.offer.take().expect("open");
             offer.apply(&event, &self.updates);
@@ -421,6 +427,31 @@ impl Page for UpdatesPage {
             }
         }
         Action::None
+    }
+
+    fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if let Some(s) = &mut self.go_back_sheet {
+            if s.input(input, cx) {
+                self.go_back_sheet = None;
+            }
+            cx.redraw();
+            return true;
+        }
+        if let Some(s) = &mut self.whats_new_sheet {
+            s.input(input, cx);
+            cx.redraw();
+            return true;
+        }
+        if let Some(s) = &mut self.offer {
+            if s.input(input, cx) {
+                let s = self.offer.take().expect("open offer");
+                s.apply(&OfferEvent::Close, &self.updates);
+                self.refresh();
+            }
+            cx.redraw();
+            return true;
+        }
+        false
     }
 
     /// The update check finished.
@@ -437,11 +468,28 @@ impl Page for UpdatesPage {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.relabel_at.get()
+        [
+            self.relabel_at.get(),
+            self.offer.as_ref().and_then(|s| s.deadline()),
+            self.go_back_sheet.as_ref().and_then(|s| s.deadline()),
+            self.whats_new_sheet.as_ref().and_then(|s| s.deadline()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         self.schedule_relabel();
+        if let Some(s) = &mut self.offer {
+            s.tick(cx);
+        }
+        if let Some(s) = &mut self.go_back_sheet {
+            s.tick(cx);
+        }
+        if let Some(s) = &mut self.whats_new_sheet {
+            s.tick(cx);
+        }
         cx.redraw();
         Action::None
     }
@@ -561,5 +609,51 @@ mod tests {
         }
         assert!(!store.settings().developer && !awake::kept_awake().unwrap());
         assert!(!advanced.row_ids().contains(&"developer"));
+    }
+    #[test]
+    fn offer_page_editor_receives_settings_host_input_and_dismissal() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1080, 1440));
+        let mut owner = UpdatesPage::new(env(&store));
+        let mut value = offer();
+        value.notes = "A release note paragraph that wraps across several lines.\n\n".repeat(40);
+        owner.offer = Some(OfferSheet::new(&t, screen, value));
+        let mut page = SettingsPage::new(&t, screen, store, owner);
+        draw(&mut page, &t, screen);
+        let (state, _) = page.page.offer.as_ref().unwrap().test_notes();
+        let rect = |v: &serde_json::Value| {
+            Rect::new(
+                v["x"].as_i64().unwrap() as i32,
+                v["y"].as_i64().unwrap() as i32,
+                v["w"].as_i64().unwrap() as i32,
+                v["h"].as_i64().unwrap() as i32,
+            )
+        };
+        tap(&mut page, &t, screen, rect(&state["counter"]));
+        draw(&mut page, &t, screen);
+        let (state, field) = page.page.offer.as_ref().unwrap().test_notes();
+        assert_eq!(state["expanded"], true);
+        tap(&mut page, &t, screen, field);
+        draw(&mut page, &t, screen);
+        super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
+            for input in [
+                crate::platform::TextInput::Clear,
+                crate::platform::TextInput::Insert("2".into()),
+                crate::platform::TextInput::Submit,
+            ] {
+                assert!(page.on_text_input(&input, cx));
+            }
+        });
+        draw(&mut page, &t, screen);
+        assert_eq!(page.page.offer.as_ref().unwrap().test_notes().0["page"], 2);
+        super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
+            page.on_text_input(&crate::platform::TextInput::Dismiss, cx);
+        });
+        assert!(page.page.offer.is_some(), "first Dismiss collapses child pagination");
+        super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
+            page.on_text_input(&crate::platform::TextInput::Dismiss, cx);
+        });
+        assert!(page.page.offer.is_none(), "second Dismiss means Later");
     }
 }
