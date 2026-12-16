@@ -392,8 +392,11 @@ pub struct UpdateScreen {
 
 impl UpdateScreen {
     pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, waker: Waker, job: Job, cx: &EventCx) -> Self {
-        let t = &shell::theme(t, screen);
+        let mut theme = shell::theme(t, screen);
+        theme.top_bar = theme.px(48.);
+        let t = &theme;
         let mut top = TopBar::new(if matches!(job, Job::Update(_)) { "Updating Verso" } else { "Downloads" }, false);
+        top.serif = false;
         top.place(Rect { h: t.px(48.), ..screen }, t);
         let body = Rect::new(screen.x + t.px(24.), screen.y + t.px(76.), screen.w - t.px(48.), screen.h - t.px(144.));
         let hit = Rect::new(screen.x + t.px(16.), screen.bottom() - t.px(52.), screen.w - t.px(32.), t.px(44.));
@@ -467,11 +470,9 @@ impl UpdateScreen {
         }
         match &self.status.download {
             Some(DownloadState::Working(Step::Preparing)) | None => (heading, "Getting ready…".into(), None),
-            Some(DownloadState::Working(Step::Downloading { done, total })) => (
-                heading,
-                format!("Downloading… {} of {}", megabytes_done(*done), update::file_size(*total)),
-                (*total > 0).then(|| done.saturating_mul(1000) / total),
-            ),
+            Some(DownloadState::Working(Step::Downloading { done, total })) => {
+                (heading, "Downloading…".into(), (*total > 0).then(|| done.saturating_mul(1000) / total))
+            }
             Some(DownloadState::Working(Step::Unpacking { .. } | Step::Finishing)) => {
                 (heading, "Verifying and staging the downloaded files…".into(), None)
             }
@@ -542,7 +543,13 @@ impl Screen for UpdateScreen {
         let t = &theme;
         let mut hints = Vec::new();
         let mut cx = DrawCx::new(original.canvas, original.text, original.icons, t, &mut hints);
-        self.top.draw(&mut cx);
+        let mut header_theme = theme.clone();
+        header_theme.button = t.body.size(t.px_f32(17.)).weight(Weight::SemiBold);
+        {
+            let mut header_hints = Vec::new();
+            let mut header = DrawCx::new(cx.canvas, cx.text, cx.icons, &header_theme, &mut header_hints);
+            self.top.draw(&mut header);
+        }
         let (heading, line, progress) = self.progress();
         let b = self.body;
         let heading_style = t.title.family(Family::Serif).size(t.px_f32(25.)).weight(Weight::SemiBold);
@@ -552,8 +559,24 @@ impl Screen for UpdateScreen {
         let height = cx.text.measure(&line, style, Some(b.w as f32)).1.ceil() as i32;
         let line_rect = Rect::new(b.x, b.y + heading_h + t.px(12.), b.w, height);
         cx.paragraph(&line, style, line_rect, HAlign::Left);
-        let bar = Rect::new(b.x, line_rect.bottom() + t.px(20.), b.w, t.px(6.));
+        let amount = Rect::new(b.x, line_rect.bottom() + t.px(20.), b.w, t.px(18.));
+        let bar = Rect::new(b.x, amount.bottom() + t.px(9.), b.w, t.px(6.));
         if let Some(permille) = progress {
+            if let Some(DownloadState::Working(Step::Downloading { done, total })) = &self.status.download {
+                let amount_style = t.small.size(t.px_f32(12.));
+                cx.line(
+                    &format!("{} of {}", megabytes_done(*done), update::file_size(*total)),
+                    amount_style,
+                    amount,
+                    HAlign::Left,
+                );
+                cx.line(
+                    &format!("{}%", (permille.min(1000) + 5) / 10),
+                    amount_style.weight(Weight::SemiBold),
+                    amount,
+                    HAlign::Right,
+                );
+            }
             cx.fill(bar, LINE);
             cx.fill(Rect { w: (bar.w as i64 * permille.min(1000) as i64 / 1000) as i32, ..bar }, INK);
         }
@@ -1176,6 +1199,7 @@ mod c_tests {
                 }
                 s.status.download =
                     Some(DownloadState::Working(Step::Downloading { done: 12_600_000, total: 30_000_000 }));
+                s.sync_buttons();
                 let mut canvas = Canvas::new(w as u32, h as u32);
                 canvas.fill(crate::ui::theme::PAPER);
                 s.draw(&mut DrawCx::new(
