@@ -421,6 +421,7 @@ pub struct PartFile {
     file: Option<File>,
     /// Its real path, while it's in `PARTS`.
     live: Option<PathBuf>,
+    published: Option<PathBuf>,
 }
 
 /// The real paths of the part files being written, which a sweep of
@@ -459,7 +460,7 @@ impl PartFile {
         let file = File::options().write(true).create_new(true).open(&path)?;
         let live = fs::canonicalize(&path).ok();
         parts.extend(live.clone());
-        Ok(Self { path, file: Some(file), live })
+        Ok(Self { path, file: Some(file), live, published: None })
     }
 
     /// No longer protected from a sweep: renamed or about to be deleted.
@@ -487,20 +488,31 @@ impl PartFile {
     /// On Linux VFAT (Kobo's /mnt/onboard), rename only marks the inode dirty,
     /// so without this a power cut soon after can leave a 0-byte book (see
     /// `store::atomic_bytes`).
-    fn renamed(&mut self) -> io::Result<()> {
+    fn renamed(&mut self, to: &Path) -> io::Result<()> {
+        self.published = Some(to.to_owned());
         self.path = PathBuf::new();
         self.retire();
+        #[cfg(test)]
+        if post_publish_faults().remove(&to.canonicalize().unwrap_or_else(|_| to.to_owned())) {
+            return Err(io::Error::other("injected post-publication sync failure"));
+        }
         match self.file.take() {
             Some(file) => file.sync_all(),
             None => Ok(()),
         }
     }
 
+    /// A rename succeeded, even if its following sync failed. Drop must never
+    /// remove this destination. Callers must reconcile it without claiming durability.
+    pub fn published(&self) -> Option<&Path> {
+        self.published.as_deref()
+    }
+
     /// Flushes the file to storage and renames it to `to`.
-    pub fn finish(mut self, to: &Path) -> io::Result<()> {
+    pub fn finish(&mut self, to: &Path) -> io::Result<()> {
         self.sync()?;
         std::fs::rename(&self.path, to)?;
-        self.renamed()
+        self.renamed(to)
     }
 
     /// Renames to `to` without overwriting an existing file. On error, keeps
@@ -509,7 +521,7 @@ impl PartFile {
     pub fn try_finish_noreplace(&mut self, to: &Path) -> io::Result<()> {
         self.sync()?;
         rename_noreplace(&self.path, to)?;
-        self.renamed()
+        self.renamed(to)
     }
 }
 
@@ -534,6 +546,19 @@ impl Drop for PartFile {
             log::warn!("web app: deleting {}: {e}", self.path.display());
         }
     }
+}
+
+#[cfg(test)]
+fn post_publish_faults() -> MutexGuard<'static, std::collections::HashSet<PathBuf>> {
+    static FAULTS: std::sync::OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    FAULTS.get_or_init(Mutex::default).lock_unpoisoned()
+}
+
+/// Faults are scoped to an exact disposable target, including across HTTP threads.
+#[cfg(test)]
+pub(super) fn fail_post_publish_sync(target: PathBuf) {
+    let target = target.parent().unwrap().canonicalize().unwrap().join(target.file_name().unwrap());
+    post_publish_faults().insert(target);
 }
 
 #[cfg(test)]

@@ -84,10 +84,36 @@ fn highlights_export_one_book_and_zip_in_saved_order() {
         assert!(started.elapsed() < Duration::from_secs(5), "scratch file left after streaming");
         std::thread::sleep(Duration::from_millis(10));
     }
+    // A later unreadable collection leaves completed Markdown entries available,
+    // explicitly named partial, with truthful response counts. Sources survive.
+    add(&annotation_id(&id2), &[("p", "Another source")]);
+    let manifest = env.store.annotation_dir().join(format!("book-{}.json", annotation_id(&id2)));
+    let original = std::fs::read(&manifest).unwrap();
+    std::fs::write(&manifest, b"{broken").unwrap();
+    let (status, head, partial) = env.req("GET", "/api/highlights.zip", b"");
+    assert_eq!(status, 200);
+    assert!(head.contains("verso-highlights-partial.zip"));
+    assert!(head.contains("X-Verso-Export-Completed: 1") && head.contains("X-Verso-Export-Skipped: 1"), "{head}");
+    assert_eq!(zip::ZipArchive::new(std::io::Cursor::new(partial)).unwrap().len(), 1);
+    assert_eq!(std::fs::read(&manifest).unwrap(), b"{broken");
+    std::fs::write(&manifest, &original).unwrap();
+    // A write failure after one completed entry sends JSON, never a ZIP download.
+    fail_export_write(env.store.root());
+    let (status, head, body) = env.req("GET", "/api/highlights.zip", b"");
+    assert_eq!(status, 500);
+    assert!(!head.contains("Content-Disposition:"));
+    assert!(serde_json::from_slice::<Value>(&body).unwrap()["error"].as_str().unwrap().contains("archive"));
+    assert_eq!(std::fs::read(&manifest).unwrap(), original);
+    let started = Instant::now();
+    while scratch() > 0 {
+        assert!(started.elapsed() < Duration::from_secs(5), "scratch left after failed export");
+        std::thread::yield_now();
+    }
     env.free_bytes.store(FREE_SPACE_RESERVE - 1, Ordering::SeqCst);
     assert_eq!(env.req("GET", "/api/highlights.zip", b"").0, 507);
     env.free_bytes.store(500 * 1024 * 1024, Ordering::SeqCst);
     assert_eq!(env.json("DELETE", &format!("/api/books/{id1}"), b"").0, 200);
+    assert_eq!(env.json("DELETE", &format!("/api/books/{id2}"), b"").0, 200);
     assert_eq!(env.req("GET", "/api/highlights.zip", b"").0, 404, "nothing to zip");
     assert_eq!(scratch(), 0);
     // One a crash left is swept as the server starts.
