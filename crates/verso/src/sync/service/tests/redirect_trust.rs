@@ -33,7 +33,7 @@ fn grant(store: &crate::store::Store, service: &Service) -> Result<u64, anyhow::
 fn shipping_test_off_trust_cancel_persist_restart_revoke_and_stale_profile() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::store::Store::at(dir.path().join("data"));
-    let target = HttpServer::answering(|_| HttpReply::Ok(b"{}".to_vec()));
+    let target = HttpServer::answering(|_| HttpReply::Ok(br#"{"authorized":"OK"}"#.to_vec()));
     let destination = format!("{}/users/auth", target.base);
     let entry = HttpServer::answering(move |_| HttpReply::Redirect(destination.clone()));
     profile(&store, &entry.base, "reader");
@@ -84,7 +84,7 @@ fn every_origin_requires_its_own_grant_and_failed_saves_never_authorize() {
     for stage in [AtomicFault::Write, AtomicFault::Rename, AtomicFault::PostRename, AtomicFault::DirectorySync] {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::store::Store::at(dir.path().join("data"));
-        let last = HttpServer::answering(|_| HttpReply::Ok(b"{}".to_vec()));
+        let last = HttpServer::answering(|_| HttpReply::Ok(br#"{"authorized":"OK"}"#.to_vec()));
         let final_url = last.base.clone();
         let middle = HttpServer::answering(move |_| HttpReply::Redirect(final_url.clone()));
         let middle_url = middle.base.clone();
@@ -109,7 +109,7 @@ fn every_origin_requires_its_own_grant_and_failed_saves_never_authorize() {
 }
 #[test]
 fn trust_never_changes_original_put_replay_or_allows_downgrade() {
-    let target = HttpServer::answering(|_| HttpReply::Ok(b"{}".to_vec()));
+    let target = HttpServer::answering(|_| HttpReply::Ok(br#"{"authorized":"OK"}"#.to_vec()));
     let url = target.base.clone();
     let entry = HttpServer::answering(move |_| HttpReply::Answer(307, format!("Location: {url}\r\n"), vec![]));
     let client = crate::net::Client::new(Duration::from_secs(1), Duration::from_secs(2), false);
@@ -165,6 +165,8 @@ fn fresh_manual_request_after_cancel_keeps_the_current_book_with_real_store_auth
     let server = HttpServer::answering(|request| {
         if request.method == "PUT" {
             HttpReply::Ok(br#"{"timestamp":1}"#.to_vec())
+        } else if request.path.ends_with("/users/auth") {
+            HttpReply::Ok(br#"{"authorized":"OK"}"#.to_vec())
         } else {
             HttpReply::Ok(b"{}".to_vec())
         }

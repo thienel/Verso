@@ -178,7 +178,13 @@ impl Server for Kosync {
 
     fn check(&self) -> Result<(), SyncError> {
         let answer = self.get("/users/auth")?;
-        if answer.status == 200 { Ok(()) } else { Err(status_error(&answer)) }
+        if answer.status != 200 {
+            return Err(status_error(&answer));
+        }
+        // Upstream 06f87887 rejects website HTML. JSON alone is insufficient:
+        // kosync's auth endpoint must actually affirm authorization.
+        let record: Value = serde_json::from_slice(&answer.body).map_err(|_| SyncError::Unreadable)?;
+        if record.get("authorized").and_then(Value::as_str) == Some("OK") { Ok(()) } else { Err(SyncError::Unreadable) }
     }
 }
 
