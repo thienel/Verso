@@ -196,6 +196,9 @@ impl<T> Confirmation<T> {
         }
         self.delete.on_gesture(g).then_some(true)
     }
+    pub(in crate::screens) fn gesture_active(&self) -> bool {
+        self.pages.active()
+    }
     pub fn gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) -> Option<bool> {
         // Expanded pagination owns outside dismissal before the containing dialog.
         if self.pages.active() {
@@ -227,6 +230,27 @@ impl<T> Confirmation<T> {
         if self.pages.tick(cx.now) {
             cx.redraw();
         }
+    }
+    #[cfg(test)]
+    pub(in crate::screens) fn fit_parts(
+        &mut self,
+        t: &Theme,
+        text: &mut TextRenderer,
+        name: &'static str,
+    ) -> crate::ui::fit::Parts {
+        self.prepare(t, text);
+        crate::ui::fit::Parts::new(name, self.sheet.rect(), [self.cancel.hit_rect(), self.delete.hit_rect()])
+            .reference(16., 8., 44.)
+            .body(
+                self.pages.list,
+                text.measure(
+                    &self.text_pages[self.pages.collection.displayed - 1],
+                    self.body_style(t),
+                    Some(self.pages.list.w as f32),
+                )
+                .1
+                .ceil() as i32,
+            )
     }
     #[cfg(test)]
     pub(super) fn expand_pages(&mut self) {
