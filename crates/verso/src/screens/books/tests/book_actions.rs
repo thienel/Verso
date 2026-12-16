@@ -6,6 +6,76 @@ use crate::screens::books::sheets::detail_pages;
 use crate::screens::books::text::reading_stats;
 
 #[test]
+fn details_reconcile_only_the_selected_book_without_repainting_the_collection() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("details-refresh")?;
+    let t = Theme::for_dpi(300);
+    for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+        let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+        let mut index = books.index.clone();
+        let original = index.books[0].clone();
+        let id = original.id.clone();
+        books.overlay = Some(Overlay::Details(Details::new(&t, screen, &original, &BookState::default())));
+        let before = books.books.clone();
+        index.books[0].metadata.title = "Updated selected title".into();
+        index.books[0].metadata.subtitle = "Updated selected subtitle".into();
+        with_cx(&t, screen, |cx| {
+            books.touching = true;
+            books.receive(Snapshot { index: index.clone(), revision: 2, ..Default::default() }, cx);
+            assert_eq!(books.details().unwrap().book.as_ref().unwrap().book, original);
+            books.touching = false;
+            books.apply_pending(cx);
+            assert_eq!(books.details().unwrap().book.as_ref().unwrap().book, index.books[0]);
+            assert_eq!(books.books, before, "Details does not replace its underlying collection");
+            assert!(books.pending.is_some());
+            if let Ok(dir) = std::env::var("VERSO_I51B_EVIDENCE") {
+                let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
+                books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+                crate::gfx::save_gray_png(
+                    &std::path::Path::new(&dir).join(if screen.w > screen.h {
+                        "details-updated-landscape.png"
+                    } else {
+                        "details-updated-portrait.png"
+                    }),
+                    screen.w as u32,
+                    screen.h as u32,
+                    canvas.gray_data(),
+                )
+                .unwrap();
+            }
+            // A delayed old publication must not replace a newer selection.
+            books.index_revision = 2;
+            let mut old = index.clone();
+            old.books[0] = original.clone();
+            books.receive(Snapshot { index: old, revision: 1, ..Default::default() }, cx);
+            assert_eq!(books.details().unwrap().book.as_ref().unwrap().book, index.books[0]);
+            // Partial scans cannot prove deletion. A complete absence can.
+            index.books.retain(|b| b.id != id);
+            books.receive(Snapshot { index: index.clone(), revision: 3, partial: true, ..Default::default() }, cx);
+            assert!(books.details().is_some());
+            books.receive(Snapshot { index: index.clone(), revision: 3, ..Default::default() }, cx);
+            assert!(books.details().is_none());
+            assert!(!books.books.iter().any(|b| b.id == id));
+            // Home can retain its old summary while a complete index is pending;
+            // full_book must not revive metadata for a deleted/pending source.
+            books.home_active = true;
+            books.home.books.push(library::home::Entry::new(&original, &BookState::default()));
+            books.pending = Some(Snapshot { index: index.clone(), ..Default::default() });
+            assert!(books.full_book(&id).is_none());
+            index.books.push(Book { metadata_pending: true, ..original.clone() });
+            books.pending = Some(Snapshot { index, ..Default::default() });
+            assert!(books.full_book(&id).is_none());
+            // An unrelated recovery report must never be treated as book Details.
+            books.overlay =
+                Some(Overlay::Details(Details::from_text(&t, screen, "Failure", "Retained cause".into()).recovery()));
+            books.receive(Snapshot { revision: 4, ..Default::default() }, cx);
+            assert_eq!(books.details().unwrap().content, "Retained cause");
+        });
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("conditional-actions")?;
     let t = Theme::for_dpi(300);
