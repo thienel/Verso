@@ -1,3 +1,22 @@
+## I5.2.A — Legacy and storage compatibility, owner review pending
+
+C and whole-I5.1 acceptance were separately committed before implementation.
+Specifications/evidence `247d50d613b25c33c4231c1922eab317a49a2579`.
+Native source `e4a91d01` blocks malformed Book/Stats/Library/installed metadata
+rewrite, cached non-object Settings overwrite and malformed Drawer editor writes;
+fork app folders are excluded only at storage-root scans. No importer/schema or
+new storage framework. [Matrix, formats, preservation, review and verification](<../Verso Reader Redesign/specs/storage-compatibility-a/README.md>).
+Final workspace: 2084 pass/0 fail/7 ignored; compatibility 12/12 overlaps. fmt,
+strict workspace Clippy, desktop/Kindle release and read-only ELF guard pass;
+nine ARM warnings remain. Historical literals/synthetic failures and owner restart
+are not device migration/power-loss proof. Owner work, 166 IDs, 292 immutable records,
+NETWORK_UPDATES=false, isolation, Sync account/consent/default Off and all accepted
+I4/I5.1 behavior remain. I5.2.A is **not accepted**. D4, full D7 before PPW5, D8,
+Finished/Statistics replay and physical fsync/FAT/FUSE remain I5.2.B/physical gates.
+Linux mDNS A–J remains unexecuted before I5.2.C acceptance/readiness decision.
+No I5.2.B/C/PPW5 start, merge/rebase, push, PR, deployment, packaging or release.
+Stop for owner review. Historical receipts remain intact.
+
 ## Whole I5.1 local owner acceptance — 17 December 2026
 
 The owner separately accepts the entire I5.1 Cross-feature Integration phase, including accepted I5.1.A/B/C. I5.2.A Legacy & Storage Compatibility is authorized, not accepted.
