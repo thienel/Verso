@@ -411,6 +411,15 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     opened.after_present();
     not_marked(&mut opened, "the position restored on open");
 
+    place(&mut r, 4);
+    tap_unpresented(&mut r, &theme, true, 4);
+    assert!(matches!(r.overlay, Overlay::End(_)));
+    r.on_sleep();
+    r.after_present();
+    assert!(!r.finished && !saved_state(&mut r).finished, "unseen End cannot mark completion after wake");
+    place(&mut r, 3);
+    r.save_pending = true;
+
     // Like its position, the mark waits for the page to reach the screen:
     // a sleep before then saves neither, the frame after waking both.
     r.after_present();
@@ -855,12 +864,38 @@ fn finished_card_retry_retains_exact_destination_and_revalidates_before_closing(
         r.metadata.title = current.metadata.title.clone();
         r.finished_session.current = Some(current);
         let theme = Theme::for_dpi(150);
+        test_cx(&theme, |cx| r.step(1, cx));
+        let abandoned = r.finished_session.seq.expect("real Library query");
+        r.on_sleep();
+        assert!(r.finished_session.seq.is_none() && r.finished_session.due.is_none());
+        assert!(worker.take_finished(abandoned, &r.store).is_none());
+        r.after_present();
+        assert!(!r.finished && !r.store.book(&r.id).done());
+        test_cx(&theme, |cx| {
+            r.on_tick(cx);
+        });
+        assert!(matches!(r.overlay, Overlay::None));
         r.save_pending = true;
         test_cx(&theme, |cx| r.step(1, cx));
+        assert_ne!(r.finished_session.seq, Some(abandoned));
         r.after_present();
         r.flush_position()?;
         while r.finished_session.reply.as_ref().is_none_or(|v| v.selection.books.is_empty()) {
-            assert!(Instant::now() < until);
+            assert!(
+                Instant::now() < until,
+                "seq={:?} attempts={} reply={:?} revision={} books={:?}",
+                r.finished_session.seq,
+                r.finished_session.attempts(),
+                r.finished_session.reply.as_ref().map(|v| (
+                    v.seq,
+                    v.reads,
+                    v.inspected,
+                    v.selection.incomplete,
+                    worker.finished_is_current(v, &r.store)
+                )),
+                r.store.reading_revision(),
+                worker.current().books.iter().map(|b| (&b.id, b.metadata_pending, &b.error)).collect::<Vec<_>>()
+            );
             test_cx(&theme, |cx| {
                 r.on_tick(cx);
             });
@@ -962,4 +997,32 @@ fn contextual_finished_exits_keep_exact_typed_destination_through_required_save_
         remove_store(&name);
     }
     Ok(())
+}
+
+#[test]
+fn dismissing_unpresented_end_never_marks_the_bare_or_failed_back_page() {
+    use crate::geom::Point;
+    for back in [false, true] {
+        let name = if back { "end-unseen-back" } else { "end-unseen-dismiss" };
+        let (mut r, _) = end_reader(name, 5, 4, BookState::default());
+        let theme = Theme::for_dpi(150);
+        r.after_present();
+        test_cx(&theme, |cx| r.step(1, cx));
+        draw_reader(&mut r, &theme);
+        test_cx(&theme, |cx| {
+            if back {
+                r.on_key(KeyAction::PagePrev, cx);
+                r.receive(Reply::PageFailed { generation: 1, number: 3, part: 0, message: "back failed".into() }, cx);
+            } else {
+                let outside = Point::new(2, 2);
+                r.on_gesture(Gesture::Down(outside), cx);
+                r.on_gesture(Gesture::Tap(outside), cx);
+            }
+        });
+        assert!(matches!(r.overlay, Overlay::None));
+        r.after_present();
+        assert!(!r.finished && !saved_state(&mut r).finished);
+        drop(r);
+        remove_store(name);
+    }
 }

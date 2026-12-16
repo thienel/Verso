@@ -102,7 +102,8 @@ impl Reader {
                     self.turned_forward_onto(&page);
                 }
             }
-            Some(PageStatus::End) => self.mark_finished(),
+            Some(PageStatus::End) if matches!(self.overlay, Overlay::End(_)) => self.mark_finished(),
+            Some(PageStatus::End) => {} // Dismissed before the sheet reached the screen.
             None => {}
         }
     }
