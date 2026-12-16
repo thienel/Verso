@@ -302,9 +302,6 @@ pub struct BookDeletion {
     pub state_error: Option<anyhow::Error>,
 }
 
-/// Deletes a book file, its KOReader sidecar and its reading state; annotations
-/// stay in place. A missing book file still cleans up its sidecar, reading state
-/// and index entry.
 fn remove_file_acknowledged(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
@@ -323,6 +320,9 @@ fn acknowledge_move(from: &Path, to: &Path) -> Result<()> {
     })
 }
 
+/// Deletes a book file, its KOReader sidecar and its reading state; annotations
+/// stay in place. A missing book file still cleans up its sidecar, reading state
+/// and index entry.
 pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion> {
     remove_file_acknowledged(path)?;
     log::info!("deleted {}", path.display());
@@ -341,6 +341,18 @@ pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion>
         changes.push(super::PathChange::AddEmpty(parent.to_owned()));
     }
     Ok(BookDeletion { changes, sidecar_error, state_error })
+}
+
+pub(crate) fn remove_deleted_state(store: &Store, id: &str, source: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(source) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+        Ok(_) => bail!("Source is present or replaced; retaining reading state"),
+    }
+    // Absence after partial recursion is not yet durable. A missing immediate
+    // parent requires acknowledging its removal in the nearest surviving ancestor.
+    crate::store::acknowledge_removal(source)?;
+    store.remove_book(id)
 }
 
 /// The caller removes the returned books from its view; covers belong to the
@@ -363,7 +375,9 @@ pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deleti
         .collect();
     let state_errors = books
         .iter()
-        .filter_map(|(id, _)| store.remove_book(id).err().map(|e| format!("Reading state {id}: {e:#}")))
+        .filter_map(|(id, path)| {
+            remove_deleted_state(store, id, path).err().map(|e| format!("Reading state {id}: {e:#}"))
+        })
         .collect();
     Deletion { books, error, state_errors }
 }
@@ -870,6 +884,44 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ))
     }
+    #[test]
+    fn folder_cleanup_retains_progress_until_source_removal_is_acknowledged() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().join("shelf");
+        std::fs::create_dir(&folder)?;
+        let source = folder.join("Book.epub");
+        std::fs::write(&source, b"copied-book")?;
+        let store = Store::at(dir.path().join("state"));
+        let state = crate::store::BookState {
+            position: crate::document::Position("retained-anchor".into()),
+            ..Default::default()
+        };
+        store.save_book("book", &state)?;
+        let mut book = super::super::selection_tests::book(0);
+        book.id = "book".into();
+        book.path = source.clone();
+        let index = LibraryIndex { books: vec![book], ..Default::default() };
+        crate::store::inject_atomic_fault(source.clone(), crate::store::AtomicFault::DirectorySync);
+        let result = delete_folder(&folder, &index, &store);
+        assert!(!source.exists() && !folder.exists());
+        assert_eq!(result.state_errors.len(), 1);
+        assert_eq!(store.book_checked("book")?.position, state.position);
+        let record = store.root().join("books/book.json");
+        let retained = std::fs::read(&record)?;
+        std::fs::create_dir(&folder)?;
+        std::fs::write(&source, b"replacement")?;
+        assert!(remove_deleted_state(&store, "book", &source).is_err());
+        crate::store::preservation_evidence("folder-cleanup-replacement", &retained, &std::fs::read(&record)?);
+        std::fs::remove_file(&source)?;
+        std::fs::remove_dir(&folder)?;
+        crate::store::inject_atomic_fault(source.clone(), crate::store::AtomicFault::DirectorySync);
+        assert!(remove_deleted_state(&store, "book", &source).is_err());
+        assert!(store.book_state_to_edit("book")?.is_some());
+        remove_deleted_state(&store, "book", &source)?;
+        assert!(store.book_state_to_edit("book")?.is_none());
+        Ok(())
+    }
+
     #[test]
     fn sidecar_and_same_name_retries_cannot_skip_directory_acknowledgement() -> Result<()> {
         let dir = tempfile::tempdir()?;
