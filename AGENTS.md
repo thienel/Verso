@@ -1,3 +1,16 @@
+## Whole I4.10.B local owner acceptance — 16 December 2026
+
+The owner accepts and freezes all of I4.10.B, including accepted B1–B4, at native
+`a398cc71` / specifications `a84288e`. B4 acceptance is separately committed.
+Historical pending statements are superseded only as to local acceptance; all
+receipts retain their evidence limits. I4.10.C Downloads, Updates & Rollback is
+authorized, not accepted. Preserve NETWORK_UPDATES=false, fork installation/storage
+identity, U3.1.A, 166 IDs, 292 immutable records and owner work. Deferred B3
+credential/SSH restoration, full report-content parity, U3 D4/D6/D8, D7 before
+PPW5, D3 physical fsync, I5 migration/reliability, PPW5-first acceptance and nine
+ARM warnings remain. I4.10.D/mDNS/L07 and I5 are not started. No upstream merge,
+rebase, push, PR, deployment, packaging or release. Stop after C for owner review.
+
 ## I4.10.B4 local owner acceptance — 16 December 2026
 
 The owner accepts B4 at native `a398cc71` / specifications `a84288e`.
