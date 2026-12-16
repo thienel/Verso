@@ -173,10 +173,16 @@ crashes and repeated problem reports can consume meaningful space and make the
 report list slower. Check storage through the existing system/computer workflow;
 do not repeatedly generate reports when storage is nearly full. This procedure
 does not delete owner history or promise unlimited storage. Capacity/housekeeping
-policy and convenient authenticated current/legacy retrieval remain I4.10.B work,
-with I5 long-running/storage acceptance. No automatic deletion policy is introduced.
+policy remains owner-controlled, with I5 long-running/storage acceptance. No automatic
+deletion policy is introduced.
 
-Transfer currently blocks **all** report downloads, including newly generated ones;
-a recognized header does not prove a file safe. Convenient authenticated retrieval
-is a mandatory I4.10.B release blocker. USB is the existing local access path, not
-a claim that Transfer parity is restored. No raw-log HTTP access is reinstated.
+**Wi-Fi transfer → Files → Reports** offers a diagnostic-event copy of one
+selected top-level problem/crash report (formats 1–3). Every input, including
+format 3, is re-projected through the report owner; a recognized header grants
+no trust. The original stays byte-for-byte unchanged. This bounded copy omits
+unrecognized explanations and original settings/hardware/attachment detail
+that the projector cannot verify. It is not complete diagnostic-content parity.
+
+Unknown formats, optional diagnostic attachments and raw runtime/mDNS logs
+require the USB/offline review procedure above. Original reports outside the
+fork remain I5.2.A discovery work. No raw-log HTTP access is reinstated.

@@ -13,6 +13,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::platform::Waker;
 use crate::update::Paths;
 
+pub(crate) mod export;
+
 /// A crash report written since the user last dismissed one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrashNotice {

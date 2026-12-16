@@ -70,7 +70,7 @@ const COUNT_LIMIT: u64 = 100_000;
 pub enum Class {
     /// Raw credentials and immutable recovery originals never cross HTTP.
     Confidential,
-    /// Generated privacy-projected reports; immutable through Transfer.
+    /// Report sources; immutable, with download only through the report projector.
     Report,
     /// Read and write.
     User,
@@ -672,6 +672,9 @@ impl Files {
             "link": target.link,
             "twice": Self::ask_twice(&needs),
             "needs": needs,
+            "report": target.class == Class::Report && !target.dir,
+            "report_type": (target.class == Class::Report && !target.dir)
+                .then(|| crate::report::export::kind(target.name()).unwrap_or("Requires local review")),
         })
     }
 
@@ -683,6 +686,21 @@ impl Files {
             Ok(root) => root,
             Err(response) => return response,
         };
+        let reports = self.layout.verso_path("verso-redesign/reports");
+        if request.param("path").as_deref() == Some(&reports)
+            && parse_rel(&reports).is_ok_and(|rel| self.class_for(&rel) == Class::Report)
+            && fs::symlink_metadata(self.root.join(&reports)).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Response::json(
+                200,
+                &json!({
+                    "path": reports, "writable": false, "live": false, "reports": true,
+                    "entries": [],
+                    "crumbs": [{"name": crate::platform::device_name(), "path": ""}, {"name": "Reports", "path": reports}],
+                    "shortcuts": [{"label": "Reports", "path": reports}, {"label": "Everything", "path": ""}],
+                }),
+            );
+        }
         let folder = match parse_rel(&request.param("path").unwrap_or_default())
             .and_then(|rel| self.resolve(rel, &canon_root))
         {
@@ -749,6 +767,7 @@ impl Files {
                 "writable": folder.class.writable(self.developer),
                 // Developer mode: changes here apply after a restart.
                 "live": folder.class == Class::LiveData,
+                "reports": folder.class == Class::Report,
                 "crumbs": crumbs,
                 "entries": entries.into_iter().map(|(_, _, v)| v).collect::<Vec<_>>(),
                 "shortcuts": self.shortcuts(&canon_root, &library_roots),
@@ -798,7 +817,7 @@ impl Files {
             ("Sleep pictures", self.layout.verso_path("verso-redesign/sleep")),
             ("Reports", self.layout.verso_path("verso-redesign/reports")),
         ] {
-            if self.root.join(&path).is_dir() {
+            if label == "Reports" || self.root.join(&path).is_dir() {
                 out.push(json!({ "label": label, "path": path }));
             }
         }
@@ -808,7 +827,7 @@ impl Files {
 
     /// `GET /api/files/download?path=…`: always as an attachment, so an
     /// `.html` or `.svg` file never opens under the page's origin.
-    pub fn download(&self, request: &Request) -> Response {
+    pub fn download(&self, request: &Request, stop: &Stop, current: &super::http::StreamGuard) -> Response {
         let target = match self.existing(&request.param("path").unwrap_or_default()) {
             Ok(target) => target,
             Err(response) => return response,
@@ -816,21 +835,83 @@ impl Files {
         if target.dir {
             return err(400, "Folders can't be downloaded.");
         }
+        if target.class == Class::Report {
+            return self.report_download(&target, stop, current);
+        }
         match open_regular(&target.canon) {
             // The length of the file that was opened, even if it was replaced since.
-            Ok(Some((file, len))) => {
-                if target.class == Class::Report {
-                    return err(
-                        403,
-                        "Report export requires local privacy review. Safe retrieval remains unavailable until supported.",
-                    );
-                }
-                Response::file(file, len, target.name())
-            }
+            Ok(Some((file, len))) => Response::file(file, len, target.name()),
             Ok(None) => err(400, "Only regular files can be downloaded."),
             Err(e) => {
                 log::warn!("web app: opening {} for download: {e}", target.path.display());
                 err(500, "Couldn't open the file.")
+            }
+        }
+    }
+
+    fn report_download(&self, target: &Target, stop: &Stop, current: &super::http::StreamGuard) -> Response {
+        use crate::report::export::{self, Failure};
+        let reports = self.root.join(self.layout.verso_path("verso-redesign/reports"));
+        if target.link
+            || target.rel != target.canon_rel
+            || !verso_update::identity::writable(&reports)
+            || reports.canonicalize().ok().as_deref() != target.canon.parent()
+            || export::kind(target.name()).is_none()
+        {
+            return err(
+                415,
+                "This report or attachment requires local review. Copy it over USB; raw logs and optional attachments are not available here.",
+            );
+        }
+        let source = match open_regular(&target.canon) {
+            Ok(Some((file, _))) => file,
+            _ => return err(500, "This report cannot be read. Check it on the device or copy it over USB."),
+        };
+        // Reuse export scratch ownership and its startup crash sweep. Only
+        // projected bytes are written here, never the raw report snapshot.
+        let (made, scratch) = match super::books::scratch_file(&self.store.root()) {
+            Ok(made) => made,
+            Err(_) => return err(507, "Couldn't prepare the report copy. Check free space and retry."),
+        };
+        let mut file = made;
+        match export::project(source, &mut file, || stop.check().is_err() || !(current.0)()) {
+            Ok(()) => {
+                let len = match file.metadata() {
+                    Ok(m) => m.len(),
+                    Err(_) => {
+                        return err(
+                            500,
+                            "Report projection failed. The original was left unchanged; retry or copy it over USB.",
+                        );
+                    }
+                };
+                Response::scratch_file(file, len, Some(scratch), &format!("projected-{}", target.name()))
+                    .header("X-Verso-Report-Projection", "diagnostic-events")
+            }
+            Err(failure) => {
+                // File before path: FUSE cannot unlink a still-open file.
+                drop(file);
+                drop(scratch);
+                if !(current.0)() {
+                    return err(401, "signin");
+                }
+                let (status, message) = match failure {
+                    Failure::Read => (500, "This report cannot be read. Check it on the device or copy it over USB."),
+                    Failure::Unsupported => (
+                        415,
+                        "This report format requires further review. Copy the original over USB for local review.",
+                    ),
+                    Failure::TooLarge => {
+                        (413, "This report exceeds the supported projection size. Copy it over USB for local review.")
+                    }
+                    Failure::Changed => (409, "This report changed while being read. Retry to select a fresh copy."),
+                    Failure::Busy => (503, "Another report copy is being prepared. Wait and retry."),
+                    Failure::Stopped => (503, "Report preparation stopped. Reopen Wi-Fi transfer and sign in again."),
+                    Failure::Projection => {
+                        (500, "Report projection failed. The original was left unchanged; retry or copy it over USB.")
+                    }
+                };
+                err(status, message)
             }
         }
     }

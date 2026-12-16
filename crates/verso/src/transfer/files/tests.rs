@@ -376,7 +376,7 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(entry("verso-redesign")["writable"], false);
     assert_eq!(entry("extensions")["writable"], false, "it holds extensions/verso");
     let labels: Vec<_> = root["shortcuts"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Sleep pictures", "Everything"]);
+    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Sleep pictures", "Reports", "Everything"]);
     assert_eq!(root["shortcuts"][0]["path"], "documents");
 
     // Caches never show; app files and live data show read-only.
@@ -430,7 +430,8 @@ fn reports_have_a_shortcut_and_download_but_stay_read_only() {
         let (_, root) = env.list("");
         root["shortcuts"].as_array().unwrap().iter().find(|s| s["label"] == "Reports").cloned()
     };
-    assert_eq!(shortcut(), None, "no reports yet");
+    assert_eq!(shortcut().unwrap()["path"], "verso-redesign/reports");
+    assert_eq!(env.list("verso-redesign/reports").1["entries"], json!([]));
     let report = "verso-redesign/reports/crash-20261122-123000.txt";
     fs::create_dir_all(env.root.join("verso-redesign/reports")).unwrap();
     fs::write(env.root.join(report), "Verso crash report - format 3\nsafe diagnostic").unwrap();
@@ -439,7 +440,7 @@ fn reports_have_a_shortcut_and_download_but_stay_read_only() {
     assert_eq!(env.list("verso-redesign/reports").1["writable"], false);
     assert_eq!(env.entry("verso-redesign/reports", "crash-20261122-123000.txt")["writable"], false);
     let (status, _, body) = env.req("GET", &format!("/api/files/download?path={report}"), b"");
-    assert_eq!(status, 403);
+    assert_eq!(status, 200);
     assert!(!String::from_utf8_lossy(&body).contains("safe diagnostic"));
     assert_eq!(env.put(report, true, b"x").0, 403);
     assert_eq!(env.put("verso-redesign/reports/new.txt", false, b"x").0, 403);
@@ -447,7 +448,7 @@ fn reports_have_a_shortcut_and_download_but_stay_read_only() {
     assert_eq!(fs::read(env.root.join(report)).unwrap(), b"Verso crash report - format 3\nsafe diagnostic");
     fs::write(env.root.join(report), "Verso crash report - format 2\nold-canary").unwrap();
     let (status, _, body) = env.req("GET", &format!("/api/files/download?path={report}"), b"");
-    assert_eq!(status, 403);
+    assert_eq!(status, 200);
     assert!(!String::from_utf8_lossy(&body).contains("old-canary"));
     assert!(fs::read_to_string(env.root.join(report)).unwrap().contains("old-canary"));
 }
@@ -1285,3 +1286,6 @@ fn published_file_sync_failure_marks_resources_and_blocks_even_explicit_replace_
     assert_eq!(env.put("verso-redesign/data/books/uncertain.json", false, b"{}").0, 500);
     assert!(env.store.live_data_edited());
 }
+
+#[path = "tests/reports.rs"]
+mod reports;

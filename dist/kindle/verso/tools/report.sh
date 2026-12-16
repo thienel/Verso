@@ -610,8 +610,10 @@ do_crash() {
     ended="$1"
     mkdir -p "${REPORTS_DIR}" || exit 1
     out="$(unique_report_path crash)"
-    tmp="${out}.tmp"
-    no_links "${out}" && no_links "${tmp}" || exit 1
+    no_links "${out}" || exit 1
+    tmp="$(mktemp "${out}.tmp.XXXXXX")" || exit 1
+    trap 'rm -f "${tmp}"' 0
+    trap 'exit 1' HUP INT TERM
     {
         printf '%s\n' 'Verso crash report - format 3'
         printf 'Created: %s (log times are UTC)\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
@@ -643,8 +645,10 @@ do_report() {
     else
         mkdir -p "$(dirname "${out}")" || exit 1
     fi
-    tmp="${out}.tmp"
-    no_links "${out}" && no_links "${tmp}" || exit 1
+    no_links "${out}" || exit 1
+    tmp="$(mktemp "${out}.tmp.XXXXXX")" || exit 1
+    trap 'rm -f "${tmp}"' 0
+    trap 'exit 1' HUP INT TERM
     TAB="$(printf '\t')"
     {
         printf '%s\n' \
@@ -745,6 +749,11 @@ do_report() {
 }
 
 case "${1:-}" in
+    project)
+        # Transfer supplies a bounded snapshot of one selected report. Never
+        # trust a report header as proof of privacy, including format 3.
+        redact_stream
+        ;;
     crash)
         shift
         do_crash "${1:-crash}"

@@ -409,6 +409,9 @@ impl Conn {
     fn send(&mut self, mut data: &[u8], sending: &mut Sending) -> io::Result<()> {
         let mut progress = Instant::now();
         while !data.is_empty() {
+            if sending.guard.as_ref().is_some_and(|g| !(g.0)()) {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "browser session expired"));
+            }
             if self.cancelled() {
                 return Err(cancelled_error());
             }
@@ -448,6 +451,7 @@ impl Conn {
         head.push_str("\r\n");
         let mut out = head.into_bytes();
         let sending = &mut Sending::new();
+        sending.guard = response.guard.clone();
         match &mut response.body {
             ResponseBody::Bytes(body) => {
                 // One write for small responses, so the head and body go out together.
@@ -516,13 +520,14 @@ impl Conn {
 
 /// How far a response has got, for MIN_RATE.
 struct Sending {
+    guard: Option<StreamGuard>,
     started: Instant,
     sent: u64,
 }
 
 impl Sending {
     fn new() -> Self {
-        Self { started: Instant::now(), sent: 0 }
+        Self { started: Instant::now(), sent: 0, guard: None }
     }
 }
 
@@ -664,9 +669,21 @@ impl ResponseBody {
     }
 }
 
+/// Rechecks incumbent authentication before headers and each socket write.
+/// It does not grant or extend a browser session.
+#[derive(Clone)]
+pub(super) struct StreamGuard(pub Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl std::fmt::Debug for StreamGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StreamGuard")
+    }
+}
+
 /// A complete response; the server adds Content-Length and Connection.
 #[derive(Debug)]
 pub struct Response {
+    pub(super) guard: Option<StreamGuard>,
     pub status: u16,
     pub headers: Vec<(&'static str, String)>,
     pub body: ResponseBody,
@@ -674,7 +691,7 @@ pub struct Response {
 
 impl Response {
     pub fn new(status: u16) -> Self {
-        Self { status, headers: Vec::new(), body: ResponseBody::Bytes(Vec::new()) }
+        Self { status, headers: Vec::new(), body: ResponseBody::Bytes(Vec::new()), guard: None }
     }
 
     pub fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
@@ -698,12 +715,18 @@ impl Response {
             status: 200,
             headers: download_headers(download_name),
             body: ResponseBody::File { file, len, _scratch: scratch },
+            guard: None,
         }
     }
 
     /// Sends in-memory `bytes` as a safe attachment download.
     pub fn download(bytes: impl Into<Vec<u8>>, download_name: &str) -> Self {
-        Self { status: 200, headers: download_headers(download_name), body: ResponseBody::Bytes(bytes.into()) }
+        Self {
+            status: 200,
+            headers: download_headers(download_name),
+            body: ResponseBody::Bytes(bytes.into()),
+            guard: None,
+        }
     }
 
     /// A short plain-text answer, used for errors.
@@ -771,6 +794,73 @@ pub fn download_headers(name: &str) -> Vec<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_report_stream_stops_before_headers_or_after_partial_body_and_cleans_scratch() {
+        use crate::transfer::auth::{Auth, Login};
+        use std::net::{IpAddr, Ipv4Addr, TcpListener};
+        use std::sync::{Mutex, atomic::AtomicUsize};
+        for (after_checks, stop_request) in [(0, false), (2, false), (2, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("projected.tmp");
+            std::fs::write(&path, vec![b'x'; BUFFER * 4]).unwrap();
+            let file = std::fs::File::open(&path).unwrap();
+            let mut response = Response::scratch_file(
+                file,
+                (BUFFER * 4) as u64,
+                Some(ScratchPath(path.clone())),
+                "projected-report.txt",
+            );
+            let mut auth = Auth::with_code("4827".into());
+            let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+            let Login::Ok(token) = auth.login(ip, "4827", Instant::now()) else { panic!() };
+            let auth = Arc::new(Mutex::new(auth));
+            let checks = AtomicUsize::new(0);
+            let cancel = Arc::new(AtomicBool::new(false));
+            let stopping = cancel.clone();
+            response.guard = Some(StreamGuard(Arc::new(move || {
+                let mut auth = auth.lock().unwrap();
+                if checks.fetch_add(1, Ordering::SeqCst) == after_checks {
+                    if stop_request {
+                        stopping.store(true, Ordering::SeqCst);
+                    } else {
+                        // Actual incumbent capacity eviction, no invented TTL.
+                        for _ in 0..32 {
+                            let _ = auth.login(ip, "4827", Instant::now());
+                        }
+                    }
+                }
+                auth.signed_in(Some(&token))
+            })));
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let reader = std::thread::spawn(move || {
+                let mut socket = TcpStream::connect(address).unwrap();
+                let mut received = Vec::new();
+                socket.read_to_end(&mut received).unwrap();
+                received
+            });
+            let (socket, _) = listener.accept().unwrap();
+            socket.set_write_timeout(Some(SOCKET_TIMEOUT)).unwrap();
+            let mut conn = Conn::new(socket, cancel, STALL, MIN_RATE);
+            let failure = conn.respond(&mut response, false).unwrap_err();
+            assert_eq!(
+                failure.kind(),
+                if stop_request { io::ErrorKind::Interrupted } else { io::ErrorKind::PermissionDenied }
+            );
+            drop(conn);
+            drop(response);
+            let received = reader.join().unwrap();
+            if after_checks == 0 {
+                assert!(received.is_empty());
+            } else {
+                let end = received.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                assert!(!received[end..].is_empty());
+                assert!(received.len() - end < BUFFER * 4, "expired session cannot finish streaming");
+            }
+            assert!(!path.exists());
+        }
+    }
 
     fn parse(head: &str) -> Result<Request, HeadError> {
         parse_head(head.as_bytes())

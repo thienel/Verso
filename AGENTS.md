@@ -1,3 +1,18 @@
+## I4.10.B4 — Reports & final Transfer integration, owner review pending
+
+B3 is owner-accepted at `932197cf` / `276469b`, separately recorded before B4
+at `61b4f8fa` / `c23203d`. [B4 parity, privacy, recovery and verification](<../Verso Reader Redesign/specs/file-transfer-b4/README.md>)
+records narrow diagnostic-event report copies through Files, immutable history,
+auth/Stop/scratch ownership and persistent recovery for the existing upload pause.
+Full original/legacy diagnostic-content parity and outside-fork discovery remain
+explicit; no raw-log, SSH or credential access is broadened. B3 restrictions stay
+post-PPW5. Exactly 166 IDs, 292 immutable records, NETWORK_UPDATES=false, accepted
+B1/B2/B3/U3.1.A/I4.9, account/consent and fork/KOReader isolation remain.
+Keep D7 before PPW5 testing, D3 physical fsync, I5.2.A/D4/D6/D8, I4.10.C/D/mDNS/L07,
+nine ARM warnings, PPW5/live-provider and all existing physical gates.
+B4 and whole I4.10.B are not accepted. No C/D start, push, PR, deployment,
+packaging or release. Stop for owner review. Historical receipt limits remain.
+
 ## I4.10.B3 local owner acceptance — 16 December 2026
 
 The owner accepts and freezes B3 at native `932197cf` / specifications `276469b`.

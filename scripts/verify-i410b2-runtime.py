@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path.cwd()/'scripts'));import sim
 out=Path(tempfile.mkdtemp(prefix='verso-b2-shipping-',dir='/private/tmp'));storage=out/'storage';app=storage/'verso-redesign';books=app/'books';books.mkdir(parents=True);(books/'A.md').write_text('# Shipping seed\n\nDisposable book.\n');(app/'data/exports').mkdir(parents=True)
 st=sim.state(app/'data',books,{'setup_done':True,'check_updates':False,'koreader_progress':False});(app/'data/exports').mkdir(parents=True,exist_ok=True)
 with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-marker=out/'browser-ready';art=sim.ROOT.parent/'Verso Reader Redesign/artifacts/i410b2';binary=hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
+marker=out/'browser-ready';art=Path(os.environ.get('VERSO_TRANSFER_EVIDENCE',str(sim.ROOT.parent/'Verso Reader Redesign/artifacts/i410b2')));art.mkdir(parents=True,exist_ok=True);binary=hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 def check(process):
  env={**os.environ,'VERSO_B2_RUNTIME_URL':f'http://127.0.0.1:{port}','VERSO_B2_RUNTIME_BOOKS':str(books)}
  subprocess.run(['node','scripts/verify-i410b2.cjs','--shipping'],cwd=sim.ROOT,env=env,check=True)

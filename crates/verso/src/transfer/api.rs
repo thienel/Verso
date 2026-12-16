@@ -3,7 +3,7 @@
 //! call needs the session cookie, and every write X-Verso-Request too.
 
 use crate::lock::MutexExt;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 use base64::Engine;
@@ -54,7 +54,7 @@ pub struct Context {
 }
 
 pub struct Api {
-    auth: Mutex<Auth>,
+    auth: Arc<Mutex<Auth>>,
     names: Mutex<Vec<String>>,
     cx: Context,
 }
@@ -62,7 +62,7 @@ pub struct Api {
 impl Api {
     pub fn new(auth: Auth, cx: Context) -> Self {
         let names = (cx.names)();
-        Self { auth: Mutex::new(auth), names: Mutex::new(names), cx }
+        Self { auth: Arc::new(Mutex::new(auth)), names: Mutex::new(names), cx }
     }
 
     fn auth(&self) -> MutexGuard<'_, Auth> {
@@ -167,7 +167,17 @@ impl Api {
                 self.dictionaries().map_or_else(not_found, |d| d.commit_batch(id, &body.stop()))
             }
             (Method::Get, "/api/files") => self.files().map_or_else(not_found, |f| f.list(request)),
-            (Method::Get, "/api/files/download") => self.files().map_or_else(not_found, |f| f.download(request)),
+            (Method::Get, "/api/files/download") => self.files().map_or_else(not_found, |f| {
+                let auth = self.auth.clone();
+                let token = request.cookie(auth::COOKIE).unwrap_or_default().to_owned();
+                let current =
+                    super::http::StreamGuard(Arc::new(move || auth.lock_unpoisoned().signed_in(Some(&token))));
+                let mut response = f.download(request, &body.stop(), &current);
+                if response.headers.iter().any(|(name, _)| *name == "X-Verso-Report-Projection") {
+                    response.guard = Some(current);
+                }
+                response
+            }),
             (Method::Get, "/api/files/info") => self.files().map_or_else(not_found, |f| f.info(request, &body.stop())),
             (Method::Get, "/api/files/check") => self.files().map_or_else(not_found, |f| f.check_upload(request)),
             (Method::Put, "/api/files") => self.files().map_or_else(not_found, |f| f.upload(request, body)),
