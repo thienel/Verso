@@ -248,7 +248,7 @@ fn removed_reader_retains_failed_save_owner_and_retries_the_original_return() ->
         let mut books =
             Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
         books.home_active = !in_library;
-        books.open_book(book.clone(), &t);
+        books.open_book(book.clone(), &t).unwrap();
         let reader = books.reader.as_mut().unwrap();
         reader.restore_text(Some(&crate::screens::text_sheet::ReaderResume::default()), &t);
         let v = crate::ui::layout::ReferenceViewport::new(screen);
@@ -692,7 +692,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         show(&mut books, setting, &ready);
         books.reader = None;
         let home = shown(&mut books);
-        books.open_book(book.clone(), &t);
+        books.open_book(book.clone(), &t).unwrap();
         let reading = shown(&mut books);
         assert_eq!([home, reading], expected, "{setting:?}");
         // No ready pictures, or one that doesn't load: the cover.
@@ -700,7 +700,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
             show(&mut books, setting, list);
             books.reader = None;
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
-            books.open_book(book.clone(), &t);
+            books.open_book(book.clone(), &t).unwrap();
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
         }
     }
@@ -1023,7 +1023,7 @@ fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow:
     let t = Theme::for_dpi(300);
     let portrait = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books(&t, portrait, Rc::new(recording), store);
-    books.open_book(b, &t);
+    books.open_book(b, &t).unwrap();
     let open = commands.try_iter().find_map(|c| match c {
         Command::Open { layout, language, .. } => Some((layout.shaping, language)),
         _ => None,
@@ -1056,7 +1056,7 @@ fn complete_snapshot_keeps_prelayout_context_without_granting_finished_eligibili
     // Open from Home before any snapshot arrives: next_book starts empty.
     let mut books = Books::with_library(&t, portrait, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
     assert!(books.is_home() && !books.browsing_ready && books.pending.is_none());
-    books.open_book(first.clone(), &t);
+    books.open_book(first.clone(), &t).unwrap();
     assert_eq!(books.reader.as_ref().unwrap().cached_next_book(), None);
 
     // A partial scan checkpoint does not fill next_book.
@@ -1110,7 +1110,7 @@ fn explicit_relayout_restores_production_text_selector_and_font_child() -> anyho
     let landscape = Rect::new(0, 0, 1696, 1272);
     let worker = Rc::new(Worker::stub());
     let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
-    books.open_book(books.index.books[0].clone(), &t);
+    books.open_book(books.index.books[0].clone(), &t).unwrap();
     let reader = books.reader.as_mut().unwrap();
     reader.restore_text(Some(&crate::screens::text_sheet::ReaderResume::default()), &t);
     let viewport = crate::ui::layout::ReferenceViewport::new(portrait);
@@ -1141,7 +1141,7 @@ fn rotation_restores_menu_return_anchor_and_requires_fresh_screen_entry() -> any
     let t = Theme::for_dpi(300);
     let worker = Rc::new(Worker::stub());
     let mut books = browsing_books(&t, Rect::new(0, 0, 1272, 1696), worker.clone(), store.clone());
-    books.open_book(books.index.books[0].clone(), &t);
+    books.open_book(books.index.books[0].clone(), &t).unwrap();
     let reader = books.reader.as_mut().unwrap();
     let resume = crate::screens::reader_menu::Resume {
         book: reader.book_id().to_owned(),
@@ -1181,7 +1181,7 @@ fn rotation_restores_menu_return_anchor_and_requires_fresh_screen_entry() -> any
         .collect();
     assert_eq!(opens, vec![advanced], "rotation must not issue an Open with next-book typography first");
     // A real subsequent book open reads the new persisted defaults.
-    rebuilt.open_book(rebuilt.index.books[0].clone(), &t);
+    rebuilt.open_book(rebuilt.index.books[0].clone(), &t).unwrap();
     assert_eq!(
         rebuilt.reader.as_ref().unwrap().advanced_typography(),
         (crate::document::TextShaping::FreeType, !advanced.1)
@@ -1206,16 +1206,29 @@ fn unreadable_open_never_starts_default_layout_and_retry_rereads_authority() -> 
     std::fs::create_dir_all(record.parent().unwrap())?;
     let damaged = b"{broken-position";
     std::fs::write(&record, damaged)?;
-    books.open_book(book.clone(), &t);
+    assert!(books.open_book(book.clone(), &t).is_err());
+    assert!(books.reader.is_none());
     assert!(
         !commands.try_iter().any(|c| matches!(c, Command::Open { .. })),
         "failed state read cannot start a default layout"
     );
-    books.reader.as_mut().unwrap().close()?;
+    let prior = store.library().books[1].clone();
+    books.open_book(prior.clone(), &t)?;
+    commands.try_iter().for_each(drop);
+    let generation = books.generation;
+    let paused = books.library.paused();
+    let selected = store.selected_home_book().unwrap().id;
+    assert!(books.open_book(book.clone(), &t).is_err());
+    assert_eq!(books.reader.as_ref().unwrap().book_id(), prior.id);
+    assert_eq!(books.generation, generation);
+    assert_eq!(books.library.paused(), paused);
+    assert_eq!(store.selected_home_book().unwrap().id, selected);
+    assert!(commands.try_iter().next().is_none(), "failed Open must not close or replace the old engine session");
+    books.on_quit()?;
     crate::store::preservation_evidence("malformed-open-close", damaged, &std::fs::read(&record)?);
     let repaired = br#"{"position":"retained-anchor","future":{"opaque":7}}"#;
     std::fs::write(&record, repaired)?;
-    books.open_book(book, &t);
+    books.open_book(book, &t).unwrap();
     assert!(
         commands.try_iter().any(|c| matches!(c, Command::Open { position, .. } if position.0 == "retained-anchor"))
     );

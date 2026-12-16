@@ -48,7 +48,9 @@ impl Books {
             return;
         }
         let Some(book) = self.reading_book(&id) else { return };
-        self.open_book(book, cx.theme);
+        if let Err(error) = self.open_book(book, cx.theme) {
+            cx.toast(format!("Could not read saved book state: {error:#}"), None);
+        }
     }
     /// The open book's id.
     pub fn open_book_id(&self) -> Option<&str> {
@@ -126,7 +128,10 @@ impl Books {
             .or_else(|| find(&self.store.library()));
         match book {
             Some(book) => {
-                self.open_book_with_advanced(book, t, state.reader_advanced_typography);
+                if let Err(error) = self.open_book_with_advanced(book, t, state.reader_advanced_typography) {
+                    self.errors.push(format!("Could not reopen saved book state: {error:#}"));
+                    return;
+                }
                 // Restore the existing next-book fallback before rebuilding the
                 // Finished actions; otherwise the sheet loses Next after rotation.
                 if self.complete_index().is_none()
@@ -177,11 +182,10 @@ impl Books {
                 metadata_pending: false,
             },
             t,
-        );
-        Ok(())
+        )
     }
-    pub(super) fn open_book(&mut self, book: Book, t: &Theme) {
-        self.open_book_with_advanced(book, t, None);
+    pub(super) fn open_book(&mut self, book: Book, t: &Theme) -> anyhow::Result<()> {
+        self.open_book_with_advanced(book, t, None)
     }
 
     /// Rebuilding an already open book preserves its next-open typography
@@ -191,32 +195,11 @@ impl Books {
         book: Book,
         t: &Theme,
         advanced: Option<(crate::document::TextShaping, bool)>,
-    ) {
+    ) -> anyhow::Result<()> {
+        // Read before changing the prior Reader, Home selection or Library pause.
+        // Read failures cannot seed a default layout or discard an owned session.
+        let saved = self.store.book_state_to_edit(&book.id)?.unwrap_or_default();
         let id = book.id.clone();
-        // A failed read must never seed an engine layout from a default position.
-        // Keep the existing failed-Open screen; reopening rereads the authority.
-        let saved = match self.store.book_state_to_edit(&id) {
-            Ok(state) => state.unwrap_or_default(),
-            Err(error) => {
-                self.generation += 1;
-                let mut reader = Reader::new(
-                    self.screen,
-                    self.worker.clone(),
-                    self.store.clone(),
-                    id,
-                    self.generation,
-                    self.store.settings(),
-                    self.fonts.clone(),
-                    Default::default(),
-                );
-                reader.saved_state_failed(format!(
-                    "Could not read saved book state: {error:#}. Close and reopen after repairing the record."
-                ));
-                self.reader = Some(reader);
-                self.reader_path = Some(book.path);
-                return;
-            }
-        };
         let path = book.path.clone();
         let annotation_book = book.clone();
         self.store.select_home_book(&book);
@@ -270,6 +253,7 @@ impl Books {
             progress: raw_progress,
             pdf: saved.pdf,
         });
+        Ok(())
     }
     fn complete_index(&self) -> Option<&LibraryIndex> {
         if self.browsing_ready {
@@ -546,7 +530,10 @@ impl Books {
         // The end-of-book sheet's Next and Home.
         match leave {
             // The old page stays up until the next book's first page.
-            Leave::Next(book) => return self.open_book(*book, cx.theme),
+            Leave::Next(book) => match self.open_book(*book, cx.theme) {
+                Ok(()) => return,
+                Err(error) => cx.toast(format!("Could not read saved book state: {error:#}"), None),
+            },
             Leave::Library(destination) => {
                 self.enter_contextual_library(destination, cx);
                 return;
