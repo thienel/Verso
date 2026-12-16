@@ -235,3 +235,99 @@ mod tests {
         assert!(spawn_responder(&mut next, Duration::from_millis(20), |_| true));
     }
 }
+
+/// Run only through scripts/verify-i51-mdns-linux.sh: private PID, mount and
+/// network namespaces, disposable /tmp and /mnt. Never a host service root.
+#[cfg(all(test, target_os = "linux"))]
+mod linux_integration {
+    use super::*;
+    use std::os::fd::AsRawFd;
+
+    struct Sleeper(std::process::Child);
+    impl Sleeper {
+        fn new() -> Self {
+            Self(Command::new("sleep").arg("60").spawn().unwrap())
+        }
+        fn pid(&self) -> i32 {
+            self.0.id() as i32
+        }
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn responder() -> i32 {
+        verso_mdns::running_pid().expect("exact responder acknowledged")
+    }
+    fn gone(pid: i32) {
+        assert!(wait_until(Duration::from_secs(3), || !alive(pid)), "exact child gone/reaped");
+        let mut status = 0;
+        // SAFETY: already reaped child; no other process is signalled.
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) }, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+    }
+    #[test]
+    #[ignore = "requires isolated Linux namespaces; use verify-i51-mdns-linux.sh"]
+    fn isolated_responder_ownership_and_cleanup() {
+        assert_eq!(std::fs::read_to_string("/tmp/verso-redesign/.i51c-isolated").unwrap(), "private namespaces\n");
+        assert_eq!(binary(), PathBuf::from("/mnt/us/verso-redesign/bin/vrd-mdns"));
+        let first = Sleeper::new();
+        let next = Sleeper::new();
+        // C: stale SSH watcher is replaced with the current listener identity.
+        ensure(verso_mdns::DEFAULT_LABEL, first.pid(), "sleep");
+        let old = responder();
+        ensure(verso_mdns::DEFAULT_LABEL, next.pid(), "sleep");
+        let ssh = responder();
+        assert_ne!(old, ssh);
+        assert!(watches(ssh, next.pid()));
+        gone(old);
+        assert!(wait_stopped());
+        gone(ssh);
+        // D/E/G: app -> SSH; Transfer borrows and cannot stop SSH discovery.
+        let app = start_for_verso(verso_mdns::DEFAULT_LABEL).unwrap();
+        ensure(verso_mdns::DEFAULT_LABEL, next.pid(), "sleep");
+        let ssh = responder();
+        assert_ne!(app, ssh);
+        gone(app);
+        assert_eq!(start_for_verso(verso_mdns::DEFAULT_LABEL), None);
+        stop(app);
+        stop(ssh);
+        assert_eq!(responder(), ssh);
+        // F: SSH Stop then Transfer reacquires, without claiming continuity.
+        assert!(wait_stopped());
+        gone(ssh);
+        let app = start_for_verso(verso_mdns::DEFAULT_LABEL).unwrap();
+        assert!(wait_stopped(), "SSH Stop excludes live app watcher");
+        assert_eq!(responder(), app);
+        stop(app);
+        gone(app);
+        // H: stopped responder cannot acknowledge SIGTERM; replacement blocked.
+        ensure(verso_mdns::DEFAULT_LABEL, next.pid(), "sleep");
+        let blocked = responder();
+        // SAFETY: exact disposable responder, inside private PID namespace.
+        assert_eq!(unsafe { libc::kill(blocked, libc::SIGSTOP) }, 0);
+        ensure(verso_mdns::DEFAULT_LABEL, first.pid(), "sleep");
+        assert_eq!(responder(), blocked);
+        assert!(!wait_stopped());
+        assert_eq!(unsafe { libc::kill(blocked, libc::SIGCONT) }, 0);
+        gone(blocked);
+        // I: stale pidfile; occupied flock; unconfirmed exact child cleanup.
+        std::fs::write(verso_mdns::PID_FILE, "99999999").unwrap();
+        ensure(verso_mdns::DEFAULT_LABEL, first.pid(), "sleep");
+        let fresh = responder();
+        assert!(wait_stopped());
+        gone(fresh);
+        let occupied = OpenOptions::new().read(true).write(true).open(verso_mdns::PID_FILE).unwrap();
+        assert_eq!(unsafe { libc::flock(occupied.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        ensure(verso_mdns::DEFAULT_LABEL, first.pid(), "sleep");
+        assert_eq!(verso_mdns::running_pid(), None);
+        drop(occupied);
+        // J: a new acknowledged exact child starts after cleanup.
+        ensure(verso_mdns::DEFAULT_LABEL, next.pid(), "sleep");
+        let last = responder();
+        assert!(wait_stopped());
+        gone(last);
+    }
+}

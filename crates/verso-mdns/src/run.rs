@@ -479,29 +479,48 @@ mod tests {
     #[test]
     fn stop_pending_before_poll_is_delivered_without_waiting() {
         const CHILD: &str = "VERSO_MDNS_SIGNAL_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let status = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "run::tests::stop_pending_before_poll_is_delivered_without_waiting"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success());
+        let Ok(case) = std::env::var(CHILD) else {
+            for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+                for waiting in [false, true] {
+                    let status = Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "run::tests::stop_pending_before_poll_is_delivered_without_waiting"])
+                        .env(CHILD, format!("{signal}:{waiting}"))
+                        .status()
+                        .unwrap();
+                    assert!(status.success(), "signal={signal}, waiting={waiting}");
+                }
+            }
             return;
-        }
+        };
+        let (signal, waiting) = case.split_once(':').unwrap();
+        let signal = signal.parse::<i32>().unwrap();
         install_signal_handlers();
         let unblocked = block_signals();
-        // Reproduce the lost-signal window deterministically: signal arrives
-        // after STOP check and before ppoll, with no packet or watcher wakeup.
         assert!(!STOP.load(Ordering::Relaxed));
+        // libtest also has a harness thread: address the actual ppoll thread.
+        let poll_thread = unsafe { libc::pthread_self() };
+        let sender = if waiting == "true" {
+            Some(std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                // SAFETY: the captured test thread stays alive until this joins.
+                assert_eq!(unsafe { libc::pthread_kill(poll_thread, signal) }, 0);
+            }))
+        } else {
+            // SAFETY: signal becomes pending after STOP check, before ppoll.
+            assert_eq!(unsafe { libc::raise(signal) }, 0);
+            None
+        };
         let start = Instant::now();
-        // SAFETY: this disposable process owns its signal handlers and mask.
+        // SAFETY: no descriptors, valid mask and timeout in isolated process.
         unsafe {
-            libc::raise(libc::SIGTERM);
             let timeout = libc::timespec { tv_sec: 10, tv_nsec: 0 };
             assert_eq!(libc::ppoll(std::ptr::null_mut(), 0, &timeout, &unblocked), -1);
         }
         assert!(STOP.load(Ordering::Relaxed));
         assert!(start.elapsed() < Duration::from_secs(1));
+        if let Some(sender) = sender {
+            sender.join().unwrap();
+        }
     }
 
     #[test]
