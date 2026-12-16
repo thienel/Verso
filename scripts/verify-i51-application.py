@@ -46,6 +46,8 @@ def run(name, data, steps=(), library=LIB, screen=None, checkpoints=None):
     return state
 
 def tap(rect):
+    if isinstance(rect, dict):
+        rect = [rect[k] for k in ['x', 'y', 'w', 'h']]
     x, y, w, h = rect
     return ['--tap', f'{x+w//2},{y+h//2}']
 
@@ -69,6 +71,13 @@ for wide in [False, True]:
     library = run('library-' + orientation, data, enter)
     assert library['screen'] == 'Library' and library['library']['empty']['count'] == 9
     assert library['library']['capacity'] > 0
+    browse_data = WORK / ('browse-' + orientation)
+    shutil.copytree(data, browse_data)
+    browse_steps = enter + point(80, 69)
+    browse = run('browse-picker-' + orientation, browse_data, browse_steps)
+    assert len(browse['browse_picker']['rows']) == 6
+    allbooks = run('all-books-' + orientation, browse_data, browse_steps + tap(browse['browse_picker']['rows'][1]))
+    assert allbooks['library']['browse'] == 'All books'
     book = next(x for x in library['library']['visible'] if x['id'])
     menu_steps = enter + long(book['cell'])
     menu = run('book-menu-' + orientation, data, menu_steps)
@@ -84,6 +93,12 @@ for wide in [False, True]:
     settings_steps = enter + swipe + tap(drawer['drawer']['settings'])
     settings = run('settings-' + orientation, data, settings_steps)
     assert settings['screen'] == 'settings-root' and len(settings['rows']) == 6
+    search_steps = settings_steps + tap(settings['search']) + ['--text', 'page', '--edit', 'submit']
+    search = run('settings-search-' + orientation, data, search_steps)
+    assert search['screen'] == 'settings-search' and search['query'] == 'page' and not search['keyboard']
+    selected = next(x for x in search['results'] if x['row'] == 'page_numbers')
+    search_return = run('settings-search-return-' + orientation, data, search_steps + tap(selected['rect']) + close)
+    assert search_return['screen'] == 'settings-search' and search_return['query'] == 'page'
     other = 'portrait' if wide else 'landscape'
     restored = run('settings-rotation-return-' + orientation, data,
                    settings_steps + ['--turn', other, '--settle', '--turn', orientation, '--settle'] + close)
@@ -93,8 +108,20 @@ for wide in [False, True]:
     reader = run('reader-' + orientation, data, opening)
     assert reader['screen'] == 'Reader' and reader['ready'] and reader['error'] is None
     reader_id = reader['book']
-    end = run('finished-' + orientation, data, opening + ['--key', 'next', '--settle'])
+    # The query is asynchronous and checked again on a later native tick.
+    ending = opening + ['--key', 'next', '--settle', '--settle', '--settle']
+    end = run('finished-' + orientation, data, ending)
     assert end['overlay'] == 'finished' and end['finished']
+    assert end['finished_v2']['recommendations'], 'Known eligible series member must be offered'
+    card = end['finished_v2']['recommendations'][0]
+    nextbook = run('finished-direct-open-' + orientation, data, ending + tap(card['rect']))
+    assert nextbook['screen'] == 'Reader' and nextbook['book'] == card['id'] and nextbook['ready']
+    finished_home = run('finished-home-' + orientation, data, ending + tap(end['finished_v2']['home']))
+    assert finished_home['screen'] == 'Home'
+    assert end['finished_v2']['shortcuts'], 'The eligible series fixture owns a contextual destination'
+    shortcut = end['finished_v2']['shortcuts'][0]
+    contextual = run('finished-contextual-library-' + orientation, data, ending + tap(shortcut['rect']))
+    assert contextual['screen'] == 'Library' and contextual['library']['temporary_reveal']
     # App coverage/Settings restoration preserves the same presented anchor.
     rd = run('reader-drawer-' + orientation, data, opening + swipe)
     reader_settings = opening + swipe + tap(rd['drawer']['settings'])
@@ -125,13 +152,19 @@ for wide in [False, True]:
     unavailable = run('statistics-unavailable-' + orientation, damaged, stats_steps)
     assert unavailable['health'] == 'Unavailable' and unavailable['status']
 
-# A real damaged source reaches the existing open Recovery, then returns Home.
+# A real malformed fixed-format source reaches the existing open failure owner.
+# crengine intentionally accepts plain text in an EPUB-named file, so use the
+# strict PDF adapter to make the failure fixture unambiguous.
 badlib = WORK / 'Damaged'
 badlib.mkdir()
-(badlib / 'broken.epub').write_bytes(b'Damaged EPUB source fixture')
+(badlib / 'broken.pdf').write_bytes(b'Invalid fixed-format PDF fixture')
 data = sim.state(WORK / 'damaged-state', badlib, {'koreader_progress': False})
-failed = run('damaged-open', data, ['--book', str(badlib / 'broken.epub'), '--settle'], badlib)
+failed = run('damaged-open', data, ['--book', str(badlib / 'broken.pdf'), '--settle'], badlib)
 assert failed['screen'] == 'Reader' and failed['error'] and not failed['ready']
+back = run('damaged-open-back', data, ['--book', str(badlib / 'broken.pdf'), '--settle'] + point(292, 450), badlib)
+assert back['screen'] == 'Home'
+assert all(not json.loads(p.read_text()).get('position') for p in (data / 'books').glob('*.json'))
 # The fixed-format/EPUB files are copied/generated fixture data only.
 assert sha(LIB / 'atlas.pdf') == sha(sim.FIXTURES / 'text.pdf')
+assert report['binary_sha256'] == sha(sim.VERSO), 'Binary changed during the journey batch'
 print('PASS', len(report['cases']), 'native release journeys', OUT, flush=True)
