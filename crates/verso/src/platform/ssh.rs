@@ -14,7 +14,7 @@ use anyhow::Result;
 
 /// A replacement listener cannot start until its previous discovery owner stops.
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
-fn restart_after_discovery(stopped: bool, start: impl FnOnce() -> Result<()>) -> Result<()> {
+fn start_after_discovery(stopped: bool, start: impl FnOnce() -> Result<()>) -> Result<()> {
     anyhow::ensure!(stopped, "mDNS responder did not stop");
     start()
 }
@@ -119,7 +119,7 @@ fn process_state(stat: &str) -> Result<(char, u64)> {
 mod imp {
     use super::super::process::{alive, runs_replaced, spawn_detached, wait_until};
     use super::super::{firewall, mdns};
-    use super::{PORT, Status, local_address, process_state, restart_after_discovery};
+    use super::{PORT, Status, local_address, process_state, start_after_discovery};
     use crate::lock::MutexExt;
     use anyhow::{Context, Result, bail};
     use std::fs;
@@ -242,7 +242,7 @@ mod imp {
             bail!("the old server didn't stop");
         }
         let _ = fs::remove_file(PIDFILE);
-        restart_after_discovery(mdns::wait_stopped(), || start_owned(hostname))
+        start_owned(hostname)
     }
 
     fn unavailable() -> Option<&'static str> {
@@ -304,6 +304,12 @@ mod imp {
         if let Some(reason) = unavailable() {
             bail!("{reason}");
         }
+        // Both explicit Start and binary replacement must settle the old
+        // discovery owner. A live Transfer app watcher is excluded by mDNS.
+        start_after_discovery(mdns::wait_stopped(), || spawn_listener(hostname))
+    }
+
+    fn spawn_listener(hostname: &str) -> Result<()> {
         // Refuse occupied endpoints before touching keys or shared firewall state.
         let available = std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT))
             .context("SSH port is occupied; stop its owner before starting fork SSH")?;
@@ -612,7 +618,7 @@ mod restart_tests {
     fn failed_discovery_stop_blocks_replacement_listener_until_acknowledged() {
         let starts = std::cell::Cell::new(0);
         for stopped in [false, false, true] {
-            let result = restart_after_discovery(stopped, || {
+            let result = start_after_discovery(stopped, || {
                 starts.set(starts.get() + 1);
                 Ok(())
             });
