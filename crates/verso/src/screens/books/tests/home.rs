@@ -542,3 +542,42 @@ fn featured_full_metadata_hydrates_from_snapshot_without_loading_browsing() -> a
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn crash_notice_routes_before_drawer_and_failed_ack_remains_recoverable() -> anyhow::Result<()> {
+    for screen in [Rect::new(0, 0, 1080, 1440), Rect::new(0, 0, 1440, 1080)] {
+        let (store, root) = collection_fixture("crash-recovery")?;
+        let t = Theme::for_dpi(300);
+        let notice = crate::report::CrashNotice { filename: "crash-20261216-120000.txt".into() };
+        let reports = crate::report::reports_dir(&store.root());
+        std::fs::create_dir_all(&reports)?;
+        std::fs::write(reports.join(&notice.filename), "synthetic permanent evidence")?;
+        let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
+        assert_eq!(books.crash_notice, Some(notice.clone()));
+        with_cx(&t, screen, |cx| {
+            let point = books.battery_rect.center();
+            books.on_gesture(Gesture::Down(point), cx);
+            assert!(matches!(books.on_gesture(Gesture::Tap(point), cx), Action::None));
+            assert!(matches!(books.overlay, Some(Overlay::Crash(_))));
+            assert!(!books.can_relayout(), "active recovery survives rotation requests");
+            let ack = match &books.overlay {
+                Some(Overlay::Crash(s)) => s.view.delete.rect().center(),
+                _ => unreachable!(),
+            };
+            let marker = store.root().join("crash-seen.txt");
+            std::fs::create_dir(&marker).unwrap(); // Deterministic atomic-rename failure.
+            books.on_gesture(Gesture::Down(ack), cx);
+            books.on_gesture(Gesture::Tap(ack), cx);
+            assert!(books.crash_notice.is_some() && matches!(books.overlay, Some(Overlay::Crash(_))));
+            std::fs::remove_dir(marker).unwrap();
+            books.on_gesture(Gesture::Down(ack), cx);
+            books.on_gesture(Gesture::Tap(ack), cx);
+            assert!(books.crash_notice.is_none() && books.overlay.is_none());
+        });
+        assert!(reports.join(&notice.filename).is_file(), "ack never removes history");
+        assert!(crate::report::newest_unseen_crash(&store.root()).is_none());
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}

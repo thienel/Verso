@@ -520,6 +520,7 @@ impl Screen for Books {
         }
         match &mut self.overlay {
             Some(Overlay::Details(details)) => details.on_key(key, cx),
+            Some(Overlay::Crash(crash)) => crash.view.key(key, cx),
             Some(Overlay::Name(sheet)) => sheet.error_key(key, cx),
             Some(Overlay::Synopsis(synopsis)) => {
                 if synopsis.on_key(key) {
@@ -546,6 +547,11 @@ impl Screen for Books {
         }
         if let Some(reader) = &mut self.reader {
             return reader.on_text_input(input, cx);
+        }
+        if let Some(Overlay::Crash(crash)) = &mut self.overlay {
+            crash.view.input(input, cx);
+            cx.redraw();
+            return true;
         }
         if let Some(Overlay::Offer(sheet)) = &mut self.overlay {
             if sheet.input(input, cx) {
@@ -634,7 +640,11 @@ impl Screen for Books {
             scanning_dots,
             self.browsing.main.collection.deadline(),
             self.browsing.empty.collection.deadline(),
-            self.overlay.as_ref().and_then(|o| if let Overlay::Offer(s) = o { s.deadline() } else { None }),
+            self.overlay.as_ref().and_then(|o| match o {
+                Overlay::Offer(s) => s.deadline(),
+                Overlay::Crash(s) => s.view.deadline(),
+                _ => None,
+            }),
         ]
         .into_iter()
         .flatten()
@@ -649,6 +659,9 @@ impl Screen for Books {
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         if let Some(Overlay::Offer(s)) = &mut self.overlay {
             s.tick(cx);
+        }
+        if let Some(Overlay::Crash(s)) = &mut self.overlay {
+            s.view.tick(cx);
         }
         if let Some(error) = self.navigation_error.take() {
             cx.toast(error, None);
@@ -938,7 +951,8 @@ impl Screen for Books {
     }
     /// Plain reading, or Home or Library with nothing open over them.
     fn can_relayout(&self) -> bool {
-        !matches!(&self.overlay,Some(Overlay::Details(d)) if d.recovery_owner)
+        !matches!(&self.overlay, Some(Overlay::Crash(_)))
+            && !matches!(&self.overlay,Some(Overlay::Details(d)) if d.recovery_owner)
             && !self.failure_report_active
             && self.failure_reports.is_empty()
             && !self.pasting()
@@ -981,6 +995,10 @@ impl Screen for Books {
         let mut state = serde_json::json!({"screen": self.name(), "viewport": [self.screen.w, self.screen.h],
             "library_page": self.pager.page + 1,
             "navigation": { "home": rect(self.home_view.home_tab), "library": rect(self.home_view.library_card), "clock": rect(self.battery_rect), "search": rect(self.search_action.rect()), "stats": rect(self.home_view.stats_card), "refresh": rect(self.rescan_action.rect()), "quit": rect(self.exit.rect()) }});
+        state["crash_notice"] = serde_json::json!(self.crash_notice.as_ref().map(|n| &n.filename));
+        if let Some(Overlay::Crash(crash)) = &self.overlay {
+            state["crash_recovery"] = serde_json::json!({"content":crash.message,"ack":rect(crash.view.delete.rect()),"later":rect(crash.view.cancel.rect())});
+        }
         if !self.is_home() {
             state["library"] = serde_json::json!({
                 "browse":self.navigation.browse.label(),"folder":self.navigation.folder,"group":self.navigation.group,"series":self.navigation.series,

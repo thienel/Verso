@@ -427,8 +427,13 @@ impl Books {
         let t = cx.theme.with_reference(v);
         let style = t.text(TypeRole::Body).size(t.px_f32(13.));
         let clock = crate::clock::LocalTime::now().map_or_else(|| "--:--".into(), |time| time.h24());
-        cx.line(&clock, style, self.battery_rect, HAlign::Left);
-        if self.update_dot || self.crash_notice.is_some() {
+        cx.line(
+            if self.is_home() && self.crash_notice.is_some() { "Crash report" } else { &clock },
+            if self.is_home() && self.crash_notice.is_some() { style.size(t.px_f32(11.)) } else { style },
+            self.battery_rect,
+            HAlign::Left,
+        );
+        if (self.update_dot || self.crash_notice.is_some()) && !(self.is_home() && self.crash_notice.is_some()) {
             super::screen::draw_dot(cx, self.battery_rect);
         }
         for (icon, rect) in [
@@ -653,36 +658,30 @@ pub(super) fn stats_subtitle(
 
 /// Explanation sheet shown when tapping Home's crash notice.
 pub(super) struct CrashSheet {
-    pub sheet: Sheet,
     pub notice: crate::report::CrashNotice,
-    pub body: Rect,
-    pub ok: Button,
+    pub view: crate::screens::dictionaries::confirm::Confirmation<()>,
+    pub message: String,
 }
 
 impl CrashSheet {
     pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice) -> Self {
-        let sheet = Sheet::open("Verso closed unexpectedly", t.mm(68.0).min(screen.h), screen, t);
-        let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
-        ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
-        let body = Rect { h: (ok.rect().y - c.y - t.mm(3.0)).max(0), ..c };
-        Self { sheet, notice, body, ok }
-    }
-
-    pub(super) fn message(&self) -> String {
-        format!(
-            "A crash report was saved to:\n{}\n\nCopy this standard report over USB to attach it to a bug report. Secure Wi-Fi report export is unavailable. For full device details, use Settings → Help → Create problem report.",
-            self.notice.display_path(),
+        let message = format!(
+            "A local crash report is available:\n{}\n\nCopy the original over USB. Files → Reports in Wi-Fi transfer provides a diagnostic copy with some details omitted. To create a separate problem report, use Settings → Help. Review reports before sharing; nothing is uploaded automatically.",
+            notice.display_path(),
+        );
+        let mut view = crate::screens::dictionaries::confirm::Confirmation::new(
+            t,
+            screen,
+            (),
+            "Verso closed unexpectedly",
+            message.clone(),
         )
+        .recovery();
+        view.cancel.label = "Later".into();
+        view.delete.label = "Close report".into();
+        Self { notice, view, message }
     }
-
-    pub(super) fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        cx.paragraph(&self.message(), cx.theme.small.gray(INK2), self.body, HAlign::Left);
-        self.ok.draw(cx);
-    }
-
-    pub(super) fn on_gesture(&mut self, g: &Gesture) -> bool {
-        self.sheet.on_gesture(g) || self.ok.on_gesture(g)
+    pub(super) fn draw(&mut self, cx: &mut DrawCx) {
+        self.view.draw_reference(cx);
     }
 }
