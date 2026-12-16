@@ -391,12 +391,10 @@ impl Books {
             }
         }
         paste.next += 1;
-        if paste.cancelled {
-            self.finish_paste(PasteEnd::Cancelled, cx);
-            return;
-        }
         if let Some(error) = save_error {
             self.finish_paste(PasteEnd::SaveFailed(error), cx);
+        } else if paste.cancelled {
+            self.finish_paste(PasteEnd::Cancelled, cx);
         } else {
             self.continue_paste(None, cx);
         }
@@ -953,45 +951,54 @@ mod tests {
 
     #[test]
     fn move_persistence_failure_keeps_physical_result_and_blocks_quit_until_retry() -> anyhow::Result<()> {
-        let (mut b, store, root, t, screen) = fixture("save-failure")?;
-        let destination = root.join("Library/Destination");
-        with_cx(&t, screen, |cx| {
-            b.start_move(vec![Target::Book("0".into())], cx);
-            wait_deleting(&mut b, cx);
-            b.navigate(Some(destination.clone()), cx);
-            b.probe_destination();
-            wait_deleting(&mut b, cx);
-            let index = store.root().join("library.json");
-            let backup = store.root().join("library.saved");
-            std::fs::rename(&index, &backup).unwrap();
-            std::fs::create_dir(&index).unwrap();
-            b.start_paste(cx);
-            wait_deleting(&mut b, cx);
-            assert!(destination.join("A.epub").exists());
-            assert!(b.details().unwrap().content.contains("not saved"));
-            assert!(
-                !b.details().unwrap().content.contains("Paste here"),
-                "no unsupported item retry when only persistence remains"
-            );
-            assert!(b.library.check_mutations_saved().is_err());
-            assert!(b.on_quit().is_err());
-            std::fs::remove_dir(&index).unwrap();
-            std::fs::rename(&backup, &index).unwrap();
-            b.overlay = None;
-            b.library.rescan();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while b.library.check_mutations_saved().is_err() {
-                assert!(std::time::Instant::now() < deadline);
-                b.on_background(cx);
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            assert_eq!(store.library().books.iter().find(|b| b.id == "0").unwrap().path, destination.join("A.epub"));
-            assert_eq!(store.book("0").progress, 3700);
-        });
-        drop(b);
-        let restarted = Store::at(root.join("state"));
-        assert_eq!(restarted.book("0").position.0, "exact-anchor");
-        std::fs::remove_dir_all(root)?;
+        for cancelled in [false, true] {
+            let (mut b, store, root, t, screen) =
+                fixture(if cancelled { "cancel-save-failure" } else { "save-failure" })?;
+            let destination = root.join("Library/Destination");
+            with_cx(&t, screen, |cx| {
+                b.start_move(vec![Target::Book("0".into())], cx);
+                wait_deleting(&mut b, cx);
+                b.navigate(Some(destination.clone()), cx);
+                b.probe_destination();
+                wait_deleting(&mut b, cx);
+                let index = store.root().join("library.json");
+                let backup = store.root().join("library.saved");
+                std::fs::rename(&index, &backup).unwrap();
+                std::fs::create_dir(&index).unwrap();
+                b.start_paste(cx);
+                if cancelled {
+                    b.cancel_after_move();
+                }
+                wait_deleting(&mut b, cx);
+                assert!(destination.join("A.epub").exists());
+                assert!(b.details().unwrap().content.contains("not saved"));
+                assert!(
+                    !b.details().unwrap().content.contains("Paste here"),
+                    "no unsupported item retry when only persistence remains"
+                );
+                assert!(b.library.check_mutations_saved().is_err());
+                assert!(b.on_quit().is_err());
+                std::fs::remove_dir(&index).unwrap();
+                std::fs::rename(&backup, &index).unwrap();
+                b.overlay = None;
+                b.library.rescan();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while b.library.check_mutations_saved().is_err() {
+                    assert!(std::time::Instant::now() < deadline);
+                    b.on_background(cx);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                assert_eq!(
+                    store.library().books.iter().find(|b| b.id == "0").unwrap().path,
+                    destination.join("A.epub")
+                );
+                assert_eq!(store.book("0").progress, 3700);
+            });
+            drop(b);
+            let restarted = Store::at(root.join("state"));
+            assert_eq!(restarted.book("0").position.0, "exact-anchor");
+            std::fs::remove_dir_all(root)?;
+        }
         Ok(())
     }
     #[test]

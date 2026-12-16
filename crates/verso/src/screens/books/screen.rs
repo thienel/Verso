@@ -742,11 +742,10 @@ impl Screen for Books {
             return;
         }
         log::info!("open book removed: {:?}", self.reader_path);
-        if let Err(e) = reader.close() {
-            log::warn!("closing a removed book: {e:#}");
+        if matches!(reader.close_for_destination(Leave::Back, cx), Action::Pop) {
+            self.returned(cx);
+            cx.contextual_toast("Book was removed", None);
         }
-        self.returned(cx);
-        cx.contextual_toast("Book was removed", None);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         self.present_failure_report();
