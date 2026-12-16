@@ -1,3 +1,19 @@
+## I4.10.B3 — compatibility audit, owner review pending
+
+U3.1.A is owner-accepted at native `1d2c0ca9` / specifications `8b0784a`,
+separately recorded before B3 at `49979d12` / `0567590`.
+[Original/current/upstream capability matrix, durable parity ledger, dependency
+classification and concrete B4 handoff](<../Verso Reader Redesign/specs/credentials-ssh-b3/README.md>) retain original browser credential
+entry and explicit SSH public-key provisioning as post-PPW5 restoration obligations.
+No restriction met the threshold for immediate restoration; no production change.
+The mDNS signal/stale-watcher/shared-responder gaps remain assigned to I4.10.D;
+they are not fixed by this audit. B3 is not accepted; B4/C/D are not implemented.
+Preserve 166 IDs, 292 immutable records, NETWORK_UPDATES=false, B1/B2/U3/I4.9,
+fork/KOReader isolation, all I5 and physical/provider/filesystem gates. D7 remains
+prioritized before PPW5 owner testing. No push, PR, deployment, packaging or release.
+Stop for owner review. Historical pending statements below retain their evidence
+scope and are superseded only where acceptance was separately recorded.
+
 ## U3.1.A local owner acceptance — 16 December 2026
 
 The owner accepts U3.1.A at native `1d2c0ca9` / specifications `8b0784a`.
