@@ -124,9 +124,12 @@ impl Space {
         }
     }
 
-    pub(super) fn publication_uncertain(&self, path: &str) -> Response {
+    pub(super) fn publication_uncertain(&self, path: &str, folder: &str) -> Response {
+        // Keep the API's exact destination for reconciliation, but ordinary
+        // feedback names only the published filename and authorized relative folder.
+        let filename = Path::new(path).file_name().unwrap_or_default().to_string_lossy();
         let data = json!({
-            "error": format!("Published {path}, but storage sync failed. Durability is uncertain. Uploads are paused for this session. Inspect or download the destination file before deciding whether another upload is needed. Then tap Done and reopen Wi-Fi transfer on the device. Do not blindly retry or replace the file."),
+            "error": format!("Published {filename} in {folder}, but storage sync failed. Durability is uncertain. Uploads are paused for this session. Inspect or download the destination file before deciding whether another upload is needed. Inspection or download does not prove physical durability. Then tap Done and reopen Wi-Fi transfer on the device. Do not blindly retry or replace the file."),
             "outcome": "published-uncertain",
             "path": path,
         });

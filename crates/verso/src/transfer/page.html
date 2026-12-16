@@ -1050,31 +1050,53 @@ $("hl-search").addEventListener("input", () => {
   renderHighlights();
 });
 
-// Fetch first: error responses must not download as ZIP files. The native
-// archive owner names partial archives explicitly and reports completed/skipped.
+// Results belong to the existing all-highlights operation, not a history feed.
+// A new authoritative archive supersedes earlier export results. A failed retry
+// cannot resolve an earlier unreadable collection, so retain that partial warning.
+function exportFeedback(text, kind) {
+  for (const notice of Array.from($("hl-notices").children)) {
+    if (kind !== "failure" || notice.dataset.exportResult !== "partial") notice.remove();
+  }
+  addNoticeTo("hl-notices", text, kind !== "complete");
+  $("hl-notices").firstElementChild.dataset.exportResult = kind;
+}
+
+// Fetch first: error responses must not download as ZIP files. Keep unresolved
+// feedback during retry, and prevent concurrent exports from racing for the result.
+let exportingHighlights = false;
 $("hl-zip").addEventListener("click", async (event) => {
   event.preventDefault();
+  if (exportingHighlights) return;
+  exportingHighlights = true;
+  $("hl-zip").setAttribute("aria-disabled", "true");
+  const generation = transferGeneration;
+  const current = () => generation === transferGeneration && !$("app").hidden;
   try {
     const response = await call("/api/highlights.zip");
+    if (!current()) return;
     if (response.status === 401) { show("signin"); return; }
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      addNoticeTo("hl-notices", data.error || "Export failed. Source files were left unchanged.", true);
+      if (current()) exportFeedback(data.error || "Export failed. Source files were left unchanged.", "failure");
       return;
     }
     const completed = Number(response.headers.get("X-Verso-Export-Completed"));
     const skipped = Number(response.headers.get("X-Verso-Export-Skipped"));
     const name = skipped > 0 ? "verso-highlights-partial.zip" : "verso-highlights.zip";
     const blob = await response.blob();
+    if (!current()) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url; link.download = name; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    addNoticeTo("hl-notices", skipped > 0
+    exportFeedback(skipped > 0
       ? "Partial export: " + completed + " completed, " + skipped + " skipped because their highlights could not be read. Downloaded " + name + ". Source files were left unchanged. Export readable books individually or retry after repairing the unreadable source."
-      : "Export complete: " + completed + " books. Downloaded " + name + ".", skipped > 0);
+      : "Export complete: " + completed + " books. Downloaded " + name + ".", skipped > 0 ? "partial" : "complete");
   } catch (_) {
-    addNoticeTo("hl-notices", "Export download did not finish. No complete archive was downloaded. Source files were left unchanged; check the connection and retry.", true);
+    if (current()) exportFeedback("Export download did not finish. No complete archive was downloaded. Source files were left unchanged; check the connection and retry.", "failure");
+  } finally {
+    exportingHighlights = false;
+    $("hl-zip").removeAttribute("aria-disabled");
   }
 });
 

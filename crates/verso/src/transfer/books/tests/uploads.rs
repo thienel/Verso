@@ -439,6 +439,11 @@ fn published_book_sync_failure_is_indexed_but_not_success_and_retry_cannot_suffi
     let (status, response) = env.upload(&env.library_dir, "Uncertain.epub", &bytes);
     assert_eq!(status, 500, "{response}");
     assert_eq!(response["outcome"], "published-uncertain");
+    assert_eq!(response["path"], target.to_string_lossy().as_ref());
+    let feedback = response["error"].as_str().unwrap();
+    assert!(feedback.contains("Uncertain.epub in Library / Loose books"));
+    assert!(!feedback.contains(env.library_dir.to_str().unwrap()));
+    assert!(feedback.contains("does not prove physical durability"));
     assert_eq!(std::fs::read(&target).unwrap(), bytes);
     assert!(env.worker.current().books.iter().any(|b| b.path == target), "reconciled despite uncertainty");
     assert_eq!(env.activity.receiving.load(Ordering::SeqCst), 0);

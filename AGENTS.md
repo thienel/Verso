@@ -1,3 +1,14 @@
+## I4.10.B2-R01 — feedback refinement, owner review pending
+
+[B2-R01 feedback and focused evidence](<../Verso Reader Redesign/specs/file-transfer-b2.md#i410b2-r01--web-transfer-feedback-refinement>)
+uses published filename/authorized relative folder without absolute paths in ordinary
+uncertainty feedback, and keeps current export results without obsolete success or
+loss of unresolved partial warnings. Existing HTTP outcomes, session latch, recovery,
+B1 and all safeguards remain. B2/R01 are not owner-accepted. Preserve166 IDs,
+292 immutable records, NETWORK_UPDATES=false, isolation and all I5/PPW5-first gates.
+B3 credentials/SSH and B4 reports remain untouched. No push, PR, deployment,
+packaging or release. Stop for owner review.
+
 ## I4.10.B2 — Web App & File Operations, owner review pending
 
 B1/R01 acceptance is separately recorded at native `cd1d1f12` / specifications

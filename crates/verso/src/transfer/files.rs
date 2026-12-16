@@ -965,7 +965,12 @@ impl Files {
             Err(_) if part.published().is_some() => {
                 let mut rel = folder.rel.clone();
                 rel.push(name);
-                return self.space.publication_uncertain(&join(&rel));
+                let display_folder = if folder.rel.is_empty() {
+                    "Files".to_owned()
+                } else {
+                    format!("Files / {}", folder.rel.join(" / "))
+                };
+                return self.space.publication_uncertain(&join(&rel), &display_folder);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                 return conflict("A file with that name is already there.");
