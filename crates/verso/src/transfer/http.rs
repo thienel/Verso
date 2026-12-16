@@ -327,6 +327,18 @@ impl Conn {
         let idle_deadline = Instant::now() + idle;
         let mut head_deadline = None;
         loop {
+            // Adapted from upstream c9cc97b4: progress must not renew a head's
+            // lifetime. Check before parsing too, including already buffered input.
+            if self.cancelled() {
+                return Err(HeadError::Closed);
+            }
+            if Instant::now() >= head_deadline.unwrap_or(idle_deadline) {
+                return Err(if head_deadline.is_some() {
+                    HeadError::Status(408, "The request took too long.")
+                } else {
+                    HeadError::Closed
+                });
+            }
             // Blank lines before a request are allowed (RFC 9112 §2.2).
             while self.start < self.end && matches!(self.buf[self.start], b'\r' | b'\n') {
                 self.start += 1;
