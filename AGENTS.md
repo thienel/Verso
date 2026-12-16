@@ -1,3 +1,18 @@
+## I4.10.B1/R01 local owner acceptance — 16 December 2026
+
+The owner accepts B1/R01 at native **`ad0806f8`** and specifications
+**`ae6d2b7`**, against original Verso **`141e247a`**. This separate record
+supersedes historical review-pending wording only; prior receipts retain their
+source, fixture, runtime and physical-verification limits.
+
+B2 Web App & File Operations is now authorized, not owner-accepted. Preserve
+B1 native pairing, Activity, Done/Stop/Restart and cleanup, 166 canonical IDs,
+292 immutable feedback records, accepted I4.9/I4.F safeguards,
+NETWORK_UPDATES=false, fork/KOReader isolation, all I5 investigations and
+PPW5-first gates. B3 credentials/SSH and B4 reports/housekeeping remain assigned
+and unstarted. Stop after B2 for owner review. No push, PR, deployment,
+packaging or release.
+
 ## I4.10.B1-R01 — focused refinement, owner review pending
 
 [Measured native Transfer refinement](<../Verso Reader Redesign/specs/file-transfer-b1.md#i410b1-r01--focused-refinement>) adopts owner-approved landscape
