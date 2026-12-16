@@ -1,3 +1,13 @@
+## I5.1.A — Reader integration, owner review pending
+
+D and whole-I4 local acceptance are separately recorded before I5 changes.
+[Reader matrix, D6 adaptations, Finished timeout root cause, independent review,
+verification and limits](<../Verso Reader Redesign/specs/reader-integration-a/README.md>) are the current handoff. I5.1.A is not accepted.
+Preserve presented-page/FIFO/generation owners, 166 IDs, 292 immutable records,
+NETWORK_UPDATES=false, fork isolation and all inherited gates. D4/D7/D8 remain
+I5.2; D7 before PPW5. I5.1.B/C and I5.2 are not started. No upstream merge/rebase,
+push, PR, deployment, packaging or release. Stop for owner review.
+
 ## Whole I4 local owner acceptance — 16 December 2026
 
 The owner accepts the entire I4 implementation phase, including separately accepted I4.10.D (`051906a5` / `1b9b2da`). Historical pending wording is superseded only as to local acceptance. I5.1.A Reader integration is authorized, not accepted. Preserve 166 canonical IDs, 292 immutable feedback records, NETWORK_UPDATES=false, fork/KOReader isolation, credential/SSH restrictions, Sync identity/consent/default Off, report/history policy, B2 uncertainty and U3.1.A. Inherited failures and all physical gates remain open. I5.1.B/C and I5.2 are not authorized; D7 remains high priority before PPW5. No merge/rebase, push, PR, deployment, packaging or release. Stop for owner review after I5.1.A.

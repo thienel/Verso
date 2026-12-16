@@ -58,7 +58,8 @@ SCALE=1236/360
 
 def tap(x,y): return ['--tap',f'{round(x*SCALE)},{round(y*SCALE)}']
 def center(rect): x,y,w,h=rect;return ['--tap',f'{x+w//2},{y+h//2}']
-def menu(wide=False):return tap(180,180 if wide else 240)
+# Accepted I4.8.A invocation: Reader Menu uses the bottom-center zone.
+def menu(wide=False):return tap(240 if wide else 180,350 if wide else 470)
 def action(index,wide=False):
     s=sim.Screen(1648 if wide else 1236,1236 if wide else 1648,300)
     return s.menu_button(index)
