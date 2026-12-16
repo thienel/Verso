@@ -779,6 +779,47 @@ mod tests {
     }
 
     #[test]
+    fn continuous_blank_lines_do_not_extend_idle_deadline() {
+        let (server, handler, _dir) =
+            server(Timeouts { keep_alive: Duration::from_millis(300), ..Timeouts::default() });
+        let mut c = connect(&server);
+        c.set_write_timeout(Some(Duration::from_secs(1))).unwrap();
+        let started = Instant::now();
+        while c.write_all(&b"\r\n".repeat(512)).is_ok() && started.elapsed() < Duration::from_secs(5) {}
+        assert!(started.elapsed() < Duration::from_secs(3), "held for {:?}", started.elapsed());
+        assert_eq!(handler.started.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn request_head_deadline_allows_slow_clients_and_stop() {
+        let (mut server, handler, _dir) = server(Timeouts::default());
+        let mut slow = connect(&server);
+        slow.write_all(b"\r\nGET /slow HTTP/1.1\r\nHost:").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        slow.write_all(b" x\r\n\r\n").unwrap();
+        assert_eq!(response(&mut slow), (200, "ok /slow".into()));
+        let mut trickle = connect(&server);
+        trickle.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        trickle.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nX-Slow: ").unwrap();
+        let mut sender = trickle.try_clone().unwrap();
+        let started = Instant::now();
+        let writer = std::thread::spawn(move || {
+            while started.elapsed() < Duration::from_secs(14) && sender.write_all(b"a").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        assert_eq!(response(&mut trickle).0, 408);
+        assert!(started.elapsed() < Duration::from_secs(12));
+        writer.join().unwrap();
+        assert_eq!(handler.started.load(Ordering::SeqCst), 1);
+        let mut incomplete = connect(&server);
+        incomplete.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+        let started = Instant::now();
+        server.stop();
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
     fn a_client_that_reads_too_slowly_is_given_up() {
         // A high rate, so what the loopback socket buffers hold earns little time.
         let timeouts = Timeouts { stall: Duration::from_millis(500), min_rate: 10e6, ..Timeouts::default() };
