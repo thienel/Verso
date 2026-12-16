@@ -680,3 +680,56 @@ fn deferred_exclusions_keep_saved_choices_but_do_not_change_reading() {
     drop(r);
     remove_store(name);
 }
+
+#[test]
+fn delayed_contents_after_reflow_corrects_only_presented_progress() {
+    let name = "hidden-delayed-contents";
+    let mut r = sections_reader(name, BookState::default());
+    assert!(r.set_section_hidden(&section("appendix"), true));
+    r.after_present();
+    r.flush_position().unwrap();
+    let toc = r.toc.clone();
+    let theme = Theme::for_dpi(150);
+    r.relayout();
+    let generation = r.cache.generation;
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+    test_cx(&theme, |cx| {
+        r.receive(
+            Reply::Opened {
+                generation,
+                metadata: Metadata::default(),
+                toc: vec![],
+                page_map: Default::default(),
+                pages: 10,
+                current: 4,
+                part: 0,
+                pdf: None,
+                lost: false,
+                contents_pending: true,
+                flows: vec![],
+                starts: vec![],
+            },
+            cx,
+        );
+        let mut page = (*page_at(4, 4_000, Some(4_000))).clone();
+        page.generation = generation;
+        r.receive(Reply::Page(Arc::new(page)), cx);
+    });
+    r.after_present();
+    r.flush_position().unwrap();
+    assert_eq!(r.store.book("book").progress, 4_000);
+    assert!(!r.save_pending);
+    test_cx(&theme, |cx| r.receive(Reply::Contents { generation: generation - 1, toc: toc.clone() }, cx));
+    assert!(r.toc.is_empty() && !r.save_pending, "obsolete outline cannot recount or save");
+    test_cx(&theme, |cx| r.receive(Reply::Contents { generation, toc }, cx));
+    assert_eq!(counts(&r).0, 50);
+    assert!(r.save_pending);
+    assert_eq!(r.store.book("book").progress, 4_000, "reply cannot write before presentation");
+    r.after_present();
+    r.flush_position().unwrap();
+    let saved = r.store.book("book");
+    assert_eq!((saved.progress, saved.raw_progress), (5_000, Some(4_000)));
+    assert_eq!(saved.hidden_sections, [section("appendix")]);
+    drop(r);
+    remove_store(name);
+}

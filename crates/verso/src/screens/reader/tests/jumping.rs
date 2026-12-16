@@ -524,6 +524,17 @@ fn showing_a_cached_page_ends_a_pending_repaint() {
     r.annotations.paint_pending = true;
     test_cx(&Theme::for_dpi(150), |cx| r.display(test_page(1, 6), cx));
     assert!(!r.annotations.paint_pending);
+    let generation = r.cache.generation;
+    for (g, number, clears) in [(generation - 1, 6, false), (generation, 5, false), (generation, 6, true)] {
+        r.annotations.paint_pending = true;
+        test_cx(&Theme::for_dpi(150), |cx| {
+            r.receive(Reply::PageFailed { generation: g, number, part: 0, message: "repaint failed".into() }, cx)
+        });
+        assert_eq!(r.annotations.paint_pending, !clears);
+    }
+    r.annotations.paint_pending = true;
+    test_cx(&Theme::for_dpi(150), |cx| r.receive(Reply::Error { generation, message: "layout failed".into() }, cx));
+    assert!(!r.annotations.paint_pending);
     remove_store("paint-pending");
 }
 

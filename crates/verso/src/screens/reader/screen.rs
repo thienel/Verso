@@ -951,6 +951,12 @@ impl Screen for Reader {
     }
     fn on_sleep(&mut self) {
         self.stop_pending();
+        // Sleep drops the unseen End sheet. A forward-turn mark still waits
+        // for its actual page to be presented after wake.
+        if self.page_status == Some(paging::PageStatus::End) {
+            self.page_status = None;
+        }
+        self.cancel_finished();
         // Tried settings are laid out in full, not waited for.
         if self.trying_text() {
             self.close_text();

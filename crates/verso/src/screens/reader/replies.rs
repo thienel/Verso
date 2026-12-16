@@ -246,6 +246,13 @@ impl Reader {
                 self.contents_pending = false;
                 self.contents_failed = false;
                 self.bars.ticks = None;
+                // A relayout can publish its outline after the page. Recount
+                // retained exclusions and correct progress only after presentation.
+                let previous_hidden = self.bars.hidden.clone();
+                self.rebuild_hidden();
+                if previous_hidden != self.bars.hidden || self.sections_pruned {
+                    self.save_pending = true;
+                }
                 if matches!(self.overlay, Overlay::Contents(_)) || self.contents_resume.is_some() {
                     self.open_contents(cx.theme);
                 }
@@ -356,6 +363,7 @@ impl Reader {
                     self.target_shown();
                     self.turn_pending = false;
                     self.pending_turn = false;
+                    self.annotations.paint_pending = false;
                     // Over a page still shown, the toast is enough: reading goes on.
                     if self.shown.is_none() {
                         self.error = Some(message.clone());
@@ -378,6 +386,7 @@ impl Reader {
                 self.error = Some(message.clone());
                 // A failed layout drops the resolution it would have started.
                 self.annotations.resolving = false;
+                self.annotations.paint_pending = false;
                 self.opening_notice_at = None;
                 self.opening_dots.stop();
                 self.layout = LayoutState::Idle { trying: self.layout.trying() };
