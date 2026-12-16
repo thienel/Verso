@@ -610,6 +610,7 @@ fn receive_book(
             markdown::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid Markdown file: {e:#}")))
         }
     }?;
+    body.stop().check().map_err(read_error)?;
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
     let (target, uncertain) = match finish_book_part(&mut part, dir, name) {
         Ok(target) => (target, false),

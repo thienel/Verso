@@ -259,7 +259,7 @@ pub fn cancelled_error() -> io::Error {
 /// (unpacking, copying, deleting): stopping joins the handler threads, so
 /// Done waits for that work unless it gives up.
 #[derive(Clone, Default)]
-pub struct Stop(Arc<AtomicBool>);
+pub struct Stop(Arc<AtomicBool>, Option<StreamGuard>);
 
 impl Stop {
     #[cfg(test)]
@@ -269,13 +269,19 @@ impl Stop {
 
     /// Fails with `cancelled_error` once the server is stopping.
     pub fn check(&self) -> io::Result<()> {
-        if self.0.load(Ordering::Relaxed) { Err(cancelled_error()) } else { Ok(()) }
+        if self.0.load(Ordering::Relaxed) {
+            Err(cancelled_error())
+        } else if self.1.as_ref().is_some_and(|g| !(g.0)()) {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "browser session expired"))
+        } else {
+            Ok(())
+        }
     }
 
     /// A flag already set.
     #[cfg(test)]
     pub fn stopped() -> Self {
-        Self(Arc::new(AtomicBool::new(true)))
+        Self(Arc::new(AtomicBool::new(true)), None)
     }
 }
 
@@ -395,6 +401,7 @@ impl Conn {
             expect_continue: expect_continue && length > 0,
             started: None,
             read: 0,
+            guard: None,
         }
     }
 
@@ -543,12 +550,18 @@ pub struct Body<'a> {
     /// When the body was first read, and how much of it has been since.
     started: Option<Instant>,
     read: u64,
+    guard: Option<StreamGuard>,
 }
 
 impl Body<'_> {
     /// The server's stop flag, for work after the body is read.
     pub fn stop(&self) -> Stop {
-        Stop(self.conn.cancel.clone())
+        Stop(self.conn.cancel.clone(), self.guard.clone())
+    }
+
+    /// Bind all body and post-body work to the admitted browser token.
+    pub(super) fn guard(&mut self, guard: StreamGuard) {
+        self.guard = Some(guard);
     }
 
     pub fn failed(&self) -> bool {
@@ -589,6 +602,10 @@ impl Body<'_> {
 
 impl Read for Body<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if let Err(e) = self.stop().check() {
+            self.failure = Some(e.to_string());
+            return Err(e);
+        }
         if self.remaining == 0 || out.is_empty() {
             return Ok(0);
         }
@@ -620,6 +637,10 @@ impl Read for Body<'_> {
                     return Err(e);
                 }
             }
+        }
+        if let Err(e) = Stop(conn.cancel.clone(), self.guard.clone()).check() {
+            self.failure = Some(e.to_string());
+            return Err(e);
         }
         let n = out.len().min(conn.end - conn.start).min(self.remaining.min(usize::MAX as u64) as usize);
         out[..n].copy_from_slice(&conn.buf[conn.start..conn.start + n]);
