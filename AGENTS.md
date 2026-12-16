@@ -1,3 +1,7 @@
+## I4.10.D local owner acceptance — 16 December 2026
+
+The owner accepts I4.10.D at native `051906a5` / specifications `1b9b2da`. This separate acceptance supersedes historical pending wording only. Inherited failures, deferred parity, hardware gates and physical verification remain open. Whole-I4 acceptance is recorded separately before I5 changes.
+
 ## I4.10.D — local corrections, owner review pending
 
 C acceptance was separately recorded before D at native `835bd46f` / specs
