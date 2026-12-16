@@ -85,6 +85,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
                 image_rects: vec![],
             })
         };
+        let anchor = Store::at(root.clone()).book_checked("book").unwrap().position;
         let mut reader = Reader::new(
             screen,
             Rc::new(Worker::stub()),
@@ -99,7 +100,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
                 ..Settings::default()
             },
             Vec::new(),
-            Position::default(),
+            anchor,
         );
         reader.shown = Some(page(0));
         reader.cache.insert(page(1), (0, 0));

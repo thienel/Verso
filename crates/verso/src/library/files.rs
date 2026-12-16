@@ -138,6 +138,7 @@ pub fn rename_folder(path: &Path, name: &str) -> Result<PathBuf> {
     };
     ensure!(meta.is_dir(), "This is no longer a folder");
     if path.file_name().is_some_and(|old| old == name) {
+        crate::store::acknowledge_removal(path)?;
         return Ok(path.to_owned());
     }
     let target = parent.join(name);
@@ -159,10 +160,12 @@ pub fn rename_folder(path: &Path, name: &str) -> Result<PathBuf> {
             }
             return Err(e).context("Couldn't rename folder");
         }
+        acknowledge_move(path, &target)?;
         return Ok(target);
     }
     let target = validate_name(parent, name)?;
     rename_free(path, &target).context("Couldn't rename folder")?;
+    acknowledge_move(path, &target)?;
     Ok(target)
 }
 
@@ -302,12 +305,26 @@ pub struct BookDeletion {
 /// Deletes a book file, its KOReader sidecar and its reading state; annotations
 /// stay in place. A missing book file still cleans up its sidecar, reading state
 /// and index entry.
-pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion> {
-    if let Err(e) = std::fs::remove_file(path)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(e.into());
+fn remove_file_acknowledged(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
     }
+    crate::store::acknowledge_removal(path)
+}
+
+fn acknowledge_move(from: &Path, to: &Path) -> Result<()> {
+    crate::store::acknowledge_removal(from).and_then(|()| crate::store::acknowledge_removal(to)).map_err(|error| {
+        IncompleteMove {
+            target: to.to_owned(),
+            message: format!("Physical move completed; directory acknowledgement failed: {error:#}"),
+        }
+        .into()
+    })
+}
+
+pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion> {
+    remove_file_acknowledged(path)?;
     log::info!("deleted {}", path.display());
     // The confirmation promises the reading progress goes too, and a
     // leftover sidecar would hide a folder this delete just emptied.
@@ -330,7 +347,10 @@ pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion>
 /// worker. Only books whose files are gone lose their reading state, so a book
 /// that a failed delete left in place keeps its progress.
 pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deletion {
-    let error = std::fs::remove_dir_all(path).context("Couldn't delete folder").err();
+    let error = std::fs::remove_dir_all(path)
+        .context("Couldn't delete folder")
+        .and_then(|()| crate::store::acknowledge_removal(path))
+        .err();
     let books: Vec<_> = index
         .books
         .iter()
@@ -409,9 +429,9 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
             parents.insert(parent.to_owned());
         }
         let error = match item {
-            DeleteItem::Book { id, .. } => match std::fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Some(anyhow::Error::from(e)),
-                _ => {
+            DeleteItem::Book { id, .. } => match remove_file_acknowledged(path) {
+                Err(error) => Some(error),
+                Ok(()) => {
                     result.changes.push(super::PathChange::Remove(path.to_owned()));
                     result.removed_books.push(id.clone());
                     if let Err(e) = delete_sidecar(path) {
@@ -642,7 +662,10 @@ fn move_book_with(
     // Only a sidecar `joins_sidecar` accepted can be in the way here.
     let join = occupied(&to)?;
     rename(path, target).context("Couldn't move book")?;
-    let Some(data) = data else { return Ok(outcome) };
+    let Some(data) = data else {
+        acknowledge_move(path, target)?;
+        return Ok(outcome);
+    };
     let moved = if data.whole && !join {
         rename(&data.dir, &to).map_err(|e| DataError::Restored(e.into()))
     } else {
@@ -654,6 +677,9 @@ fn move_book_with(
                 // Emptied by the move. A leftover hidden `.sdr` is harmless.
                 let _ = std::fs::remove_dir(&data.dir);
             }
+            acknowledge_move(&data.dir, &to)
+                .map_err(|error| IncompleteMove { target: target.clone(), message: format!("{error:#}") })?;
+            acknowledge_move(path, target)?;
             Ok(outcome)
         }
         // Keep the book with the files that did move rather than split them twice.
@@ -710,12 +736,16 @@ fn move_files(
         }
         moved.push((from, to));
     }
+    for (from, to) in moved {
+        acknowledge_move(from, &to).map_err(DataError::Stranded)?;
+    }
     Ok(())
 }
 pub fn move_folder(path: &Path, destination: &Path, choice: Option<ClashChoice>) -> Result<MoveOutcome> {
     let outcome = move_target(path, destination, false, choice, |target| Ok(!occupied(target)?))?;
     if let MoveOutcome::Moved(target) = &outcome {
         rename_free(path, target).context("Couldn't move folder")?;
+        acknowledge_move(path, target)?;
     }
     Ok(outcome)
 }
@@ -807,14 +837,15 @@ fn joins_sidecar(target: &Path, data: Option<&BookData>) -> Result<bool> {
 /// Removes a deleted book's KOReader sidecar, if it has one. A sidecar shared
 /// with another format of the same book loses only this book's files.
 pub fn delete_sidecar(book: &Path) -> Result<()> {
-    let Some(data) = book_data(book)? else { return Ok(()) };
+    let Some(data) = book_data(book)? else { return crate::store::acknowledge_removal(&sidecar(book)) };
     if data.whole {
-        return std::fs::remove_dir_all(&data.dir).context("Couldn't remove KOReader data");
+        std::fs::remove_dir_all(&data.dir).context("Couldn't remove KOReader data")?;
+        return crate::store::acknowledge_removal(&data.dir);
     }
     for file in data.files {
-        std::fs::remove_file(file).context("Couldn't remove KOReader data")?;
+        remove_file_acknowledged(&file).context("Couldn't remove KOReader data")?;
     }
-    Ok(())
+    crate::store::acknowledge_directory(&data.dir)
 }
 
 /// Dotfiles do not make a folder nonempty. Any visible entry, including a
@@ -839,6 +870,65 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ))
     }
+    #[test]
+    fn sidecar_and_same_name_retries_cannot_skip_directory_acknowledgement() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("Book.epub");
+        let destination = dir.path().join("destination");
+        std::fs::create_dir(&destination)?;
+        std::fs::write(&source, b"copied-book")?;
+        std::fs::create_dir(sidecar(&source))?;
+        std::fs::write(sidecar(&source).join("metadata.epub.lua"), b"return {}")?;
+        let target = destination.join("Book.epub");
+        crate::store::inject_atomic_fault(sidecar(&target), crate::store::AtomicFault::DirectorySync);
+        let error = move_book(&source, &destination, None).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<IncompleteMove>().unwrap().target,
+            target,
+            "sidecar failure must name the book"
+        );
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder)?;
+        crate::store::inject_atomic_fault(folder.clone(), crate::store::AtomicFault::DirectorySync);
+        assert!(rename_folder(&folder, "folder").is_err());
+        rename_folder(&folder, "folder")?;
+        std::fs::write(target.with_extension("pdf"), b"other format")?;
+        std::fs::write(sidecar(&target).join("metadata.pdf.lua"), b"other data")?;
+        let own = sidecar(&target).join("metadata.epub.lua");
+        crate::store::inject_atomic_fault(own, crate::store::AtomicFault::DirectorySync);
+        assert!(delete_sidecar(&target).is_err());
+        crate::store::inject_atomic_fault(sidecar(&target), crate::store::AtomicFault::DirectorySync);
+        assert!(delete_sidecar(&target).is_err(), "empty own-file list must still sync");
+        delete_sidecar(&target)?;
+        assert_eq!(std::fs::read(sidecar(&target).join("metadata.pdf.lua"))?, b"other data");
+        Ok(())
+    }
+
+    #[test]
+    fn physical_mutation_sync_failure_is_not_a_successful_move_or_delete() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("Book.epub");
+        let destination = dir.path().join("destination");
+        std::fs::create_dir(&destination)?;
+        std::fs::write(&source, b"copied-book")?;
+        let target = destination.join("Book.epub");
+        crate::store::inject_atomic_fault(target.clone(), crate::store::AtomicFault::DirectorySync);
+        let error = move_book(&source, &destination, None).unwrap_err();
+        assert_eq!(error.downcast_ref::<IncompleteMove>().unwrap().target, target);
+        assert!(!source.exists() && target.exists());
+        let store = Store::at(dir.path().join("state"));
+        store.save_book("book", &crate::store::BookState::default())?;
+        crate::store::inject_atomic_fault(target.clone(), crate::store::AtomicFault::DirectorySync);
+        assert!(delete_book("book", &target, &store).is_err());
+        assert!(!target.exists());
+        assert!(store.book_state_to_edit("book")?.is_some(), "unacknowledged source removal retains cleanup authority");
+        crate::store::inject_atomic_fault(target.clone(), crate::store::AtomicFault::DirectorySync);
+        assert!(delete_book("book", &target, &store).is_err());
+        delete_book("book", &target, &store)?;
+        assert!(store.book_state_to_edit("book")?.is_none());
+        Ok(())
+    }
+
     #[test]
     fn numbered_names_stay_within_the_name_limit() -> Result<()> {
         let root = temp_root("verso-long-name");

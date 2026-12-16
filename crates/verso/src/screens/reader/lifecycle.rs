@@ -8,6 +8,15 @@ use crate::store::position::Presented;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 impl Reader {
+    /// A failed authoritative read uses the incumbent failed-Open view, with no
+    /// engine Open or presented page from which a default save could originate.
+    pub(crate) fn saved_state_failed(&mut self, message: String) {
+        self.error = Some(message);
+        self.layout = LayoutState::Idle { trying: false };
+        self.opening_notice_at = None;
+        self.opening_dots.stop();
+    }
+
     /// Only a complete matching layout may become reading/persisted presentation.
     /// A full-layout fallback under Text is still a preview until finalization.
     pub(super) fn presentation_ready(&self) -> bool {

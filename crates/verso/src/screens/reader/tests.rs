@@ -35,15 +35,17 @@ fn with_bars(top: bool, bottom: bool) -> Settings {
 
 fn test_reader(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
     let (worker, commands) = Worker::recording_stub();
+    let store = Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
+    let anchor = store.book_checked("book").unwrap().position;
     let reader = Reader::new(
         Rect::new(0, 0, 600, 800),
         Rc::new(worker),
-        Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id()))),
+        store,
         "book".into(),
         1,
         with_bars(false, false),
         vec![],
-        Position::default(),
+        anchor,
     );
     (reader, commands)
 }

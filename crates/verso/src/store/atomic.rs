@@ -157,6 +157,25 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|_| IndeterminateWrite.into())
 }
 
+/// Acknowledge edits inside a directory even when retry found no entries left.
+pub(crate) fn acknowledge_directory(dir: &Path) -> Result<()> {
+    fault(dir, Fault::DirectorySync)
+        .and_then(|()| sync_dir(dir, None).map_err(std::io::Error::other))
+        .map_err(|_| IndeterminateWrite.into())
+}
+
+/// Acknowledge a removal, including a retry whose unlink already happened.
+/// Absence of the entry alone says nothing about the preceding directory sync.
+pub(crate) fn acknowledge_removal(path: &Path) -> Result<()> {
+    let parent = path.parent().context("record has no parent directory")?;
+    if !parent.try_exists()? {
+        return Ok(());
+    }
+    fault(path, Fault::DirectorySync)
+        .and_then(|()| sync_dir(parent, None).map_err(std::io::Error::other))
+        .map_err(|_| IndeterminateWrite.into())
+}
+
 /// Writes `files` (unique `(filename, bytes)` pairs inside `dir`) with one data
 /// durability barrier before any rename:
 /// 1. Write every `<name>.tmp` without per-file fsync.
