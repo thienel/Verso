@@ -546,6 +546,16 @@ impl Store {
         let mut value = match read_checked::<serde_json::Value>(&path)? {
             Some(mut raw) => {
                 anyhow::ensure!(raw.is_object(), "invalid stored settings object");
+                if before.page_layout != s.page_layout
+                    && let Some(layout) = raw.get("page_layout")
+                {
+                    // A slot enum failure projects the entire layout to defaults.
+                    // Editing one slot must not replace unknown neighboring slots.
+                    anyhow::ensure!(
+                        serde_json::from_value::<crate::page_layout::PageLayout>(layout.clone()).is_ok(),
+                        "Unsupported stored page layout; existing data preserved"
+                    );
+                }
                 settings::merge_edit(&mut raw, &serde_json::to_value(before)?, &after);
                 raw
             }
@@ -1338,6 +1348,23 @@ mod tests {
     use super::*;
     use crate::document::Typography;
     #[test]
+    fn incompatible_page_layout_blocks_edits_without_replacing_unknown_neighbor_slots() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        let raw = br#"{"page_layout":{"top":{"on":true,"slots":["book_title",null,"future_clock"]}},"future":7}"#;
+        std::fs::write(&path, raw)?;
+        let store = Store::at(dir.path().to_owned());
+        assert!(
+            store.update_settings(|s| s.page_layout.top.slots[1] = Some(crate::page_layout::BarItem::Battery)).is_err()
+        );
+        preservation_evidence("incompatible-page-layout", raw, &std::fs::read(&path)?);
+        store.update_settings(|s| s.page_flash = 3)?;
+        let after: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        assert_eq!(after["page_layout"]["top"]["slots"][2], "future_clock");
+        Ok(())
+    }
+
+    #[test]
     fn finished_journal_failure_survives_restart_without_replay_authority() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_owned());
@@ -1349,9 +1376,12 @@ mod tests {
         assert!(store.book_checked("book")?.finished);
         assert!(!dir.path().join("stats/books.json").exists());
         std::fs::remove_dir(blocked)?;
+        let book_path = dir.path().join("books/book.json");
+        let retained = std::fs::read(&book_path)?;
         let restarted = Store::at(dir.path().to_owned());
         let (changed, error) = restarted.set_finished(&ids, true, &|_| None);
         assert!(changed.is_empty() && error.is_none());
+        preservation_evidence("finished-restart-unreplayed", &retained, &std::fs::read(book_path)?);
         assert!(
             !dir.path().join("stats/books.json").exists(),
             "known unresolved replay gap; no event details may be invented"
