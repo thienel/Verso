@@ -84,6 +84,25 @@ fn highlights_export_one_book_and_zip_in_saved_order() {
         assert!(started.elapsed() < Duration::from_secs(5), "scratch file left after streaming");
         std::thread::sleep(Duration::from_millis(10));
     }
+    // Cancellation before construction and after a completed entry never
+    // produces a partial success/download, and scratch/source ownership survives.
+    let owner = Books::new(
+        env.store.clone(),
+        env.worker.clone(),
+        Space::new(Arc::new(|_| Ok(500 * 1024 * 1024))),
+        env.activity.clone(),
+    );
+    assert_eq!(owner.highlights_zip(&Stop::stopped()).status, 503);
+    let stop = Stop::default();
+    export_stop_faults().insert(env.store.root(), stop.clone());
+    let cancelled = owner.highlights_zip(&stop);
+    assert_eq!(cancelled.status, 503);
+    assert!(export_stop_faults().get(&env.store.root()).is_none(), "stopped after one completed entry");
+    drop(cancelled);
+    assert_eq!(scratch(), 0);
+    // A fresh request is independent and can export the original source again.
+    assert_eq!(env.req("GET", "/api/highlights.zip", b"").0, 200);
+
     // A later unreadable collection leaves completed Markdown entries available,
     // explicitly named partial, with truthful response counts. Sources survive.
     add(&annotation_id(&id2), &[("p", "Another source")]);

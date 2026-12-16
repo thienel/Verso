@@ -262,6 +262,11 @@ pub fn cancelled_error() -> io::Error {
 pub struct Stop(Arc<AtomicBool>);
 
 impl Stop {
+    #[cfg(test)]
+    pub fn request_stop(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
     /// Fails with `cancelled_error` once the server is stopping.
     pub fn check(&self) -> io::Result<()> {
         if self.0.load(Ordering::Relaxed) { Err(cancelled_error()) } else { Ok(()) }

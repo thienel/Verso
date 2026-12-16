@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::Activity;
-use super::http::{BUFFER, Body, Request, Response, ScratchPath};
+use super::http::{BUFFER, Body, Request, Response, ScratchPath, Stop};
 use super::server::PartFile;
 use super::upload::{
     ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_error, read_json, receive, write_error,
@@ -347,7 +347,10 @@ impl Books {
 
     /// `GET /api/highlights.zip`: a zip of every library book's highlights as
     /// Markdown, in saved order. Highlights of deleted books are omitted.
-    pub fn highlights_zip(&self) -> Response {
+    pub fn highlights_zip(&self, stop: &Stop) -> Response {
+        if let Err(e) = stop.check() {
+            return read_error(e);
+        }
         let index = self.library.current();
         let books = title_order(&index.books);
 
@@ -372,6 +375,11 @@ impl Books {
         let mut skipped = 0usize;
 
         for book in books {
+            // Upstream 51045e7b: Stop belongs to this request, including
+            // archive construction, not just the later socket write.
+            if let Err(e) = stop.check() {
+                return read_error(e);
+            }
             let ann_id = annotation_id_of(book);
             let collection = match Collection::load(&self.store, ann_id) {
                 Ok(c) => c,
@@ -418,6 +426,13 @@ impl Books {
                 return err(500, "Couldn't build the highlights archive.");
             }
             count += 1;
+            #[cfg(test)]
+            if let Some(flag) = export_stop_faults().remove(&dir) {
+                flag.request_stop();
+            }
+        }
+        if let Err(e) = stop.check() {
+            return read_error(e);
         }
         if count == 0 {
             return if skipped > 0 {
@@ -433,6 +448,9 @@ impl Books {
         });
         match finished {
             Ok((file, len)) => {
+                if let Err(e) = stop.check() {
+                    return read_error(e);
+                }
                 let name = if skipped > 0 { "verso-highlights-partial.zip" } else { "verso-highlights.zip" };
                 Response::scratch_file(file, len, Some(scratch), name)
                     .header("X-Verso-Export-Completed", count.to_string())
@@ -973,3 +991,10 @@ fn book_json(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+fn export_stop_faults() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Stop>> {
+    use crate::lock::MutexExt;
+    static FAULTS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Stop>>> = std::sync::OnceLock::new();
+    FAULTS.get_or_init(std::sync::Mutex::default).lock_unpoisoned()
+}
