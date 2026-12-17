@@ -132,13 +132,24 @@ fn main() {
     }
     // Hold namespace ownership through service/Reader shutdown and every error
     // exit. The read-only prelayout child above never writes Store records.
-    let _writer_admission = match platform::storage::WriterAdmission::acquire(&store::Store::new().root()) {
+    let mode = std::env::args().nth(1);
+    let root = store::Store::new().root();
+    let admission = match mode.as_deref() {
+        Some("--check-writer" | "--run-writer") => platform::storage::WriterAdmission::from_launcher(&root),
+        _ => platform::storage::WriterAdmission::acquire(&root),
+    };
+    let _writer_admission = match admission {
         Ok(owner) => owner,
         Err(e) => {
             eprintln!("Verso Redesign refused startup: {e:#}");
             std::process::exit(1);
         }
     };
+    if mode.as_deref() == Some("--check-writer") {
+        // No services, UI, migrations or recovery writes during slot preflight.
+        println!("writer-locked");
+        return;
+    }
     logging::init();
     log::info!(
         "Verso {} ({}, {}) starting (pid={})",
@@ -185,6 +196,7 @@ fn parse_args() -> Result<Options> {
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--run-writer" => {}
             "--screen" => opts.screen = Some(args.next().context("--screen needs a name")?),
             "--screenshot" => opts.screenshot = Some(args.next().context("--screenshot needs a file name")?.into()),
             "--device" => opts.device = Some(args.next().context("--device needs a name, e.g. pw6")?),
