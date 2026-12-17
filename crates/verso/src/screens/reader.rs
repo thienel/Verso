@@ -440,6 +440,7 @@ impl Reader {
         &self.id
     }
     #[allow(clippy::too_many_arguments)] // screen services and the restored book state
+    #[cfg(test)]
     pub fn new(
         screen: Rect,
         worker: Rc<Worker>,
@@ -450,6 +451,21 @@ impl Reader {
         fonts: Vec<FontFace>,
         anchor: Position,
     ) -> Self {
+        let (_, revision) = store.open_book_state(&id).expect("checked test Open");
+        Self::from_open(screen, worker, store, id, generation, settings, fonts, anchor, revision)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_open(
+        screen: Rect,
+        worker: Rc<Worker>,
+        store: Store,
+        id: String,
+        generation: u64,
+        settings: Settings,
+        fonts: Vec<FontFace>,
+        anchor: Position,
+        revision: crate::store::BookRevision,
+    ) -> Self {
         let mut cache = PageCache::default();
         cache.reset(generation);
         let dark = settings.dark_mode;
@@ -459,7 +475,7 @@ impl Reader {
         Self {
             settings_seen: store.settings_saves(),
             screen,
-            persistence: Writer::at_position(store.clone(), id.clone(), worker.waker(), anchor.clone()),
+            persistence: Writer::at_open(store.clone(), id.clone(), worker.waker(), anchor.clone(), revision),
             worker,
             store,
             id,

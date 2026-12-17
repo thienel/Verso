@@ -432,11 +432,20 @@ impl Recorder {
         }
         for (year, file) in &mut years {
             file.version = VERSION;
-            crate::store::atomic(&year_path(&self.root, *year), file)?;
+            let result = crate::store::atomic(&year_path(&self.root, *year), file);
+            // Published bytes already contain this exact placement, even if
+            // durability was not acknowledged. Retain the failed obligation,
+            // but never merge that same sitting into its own published totals.
+            if result.is_ok()
+                || result.as_ref().is_err_and(|e| e.downcast_ref::<crate::store::IndeterminateWrite>().is_some())
+            {
+                self.applied.extend(placed.remove(year).unwrap_or_default());
+                self.derived_due = true;
+            }
+            result?;
             // Remembered per file: when a later year fails, a retry finds
             // these sittings in their sessions instead of merging them
             // into themselves.
-            self.applied.extend(placed.remove(year).unwrap_or_default());
         }
         // Undated sittings were written nowhere: nothing to derive.
         if !years.is_empty() {
@@ -554,6 +563,22 @@ mod tests {
             .into_iter()
             .map(|s| (s.id, s.date, s.start % 86_400, s.end % 86_400, s.secs))
             .collect()
+    }
+
+    #[test]
+    fn published_year_failure_retries_the_same_session_without_counting_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = recorder(dir.path());
+        let sitting = sitting(42, "2026-11-25", 100, 160, 60);
+        let path = year_path(dir.path(), 2026);
+        crate::store::inject_atomic_fault(path.clone(), crate::store::AtomicFault::PostRename);
+        assert!(r.write_sessions(std::slice::from_ref(&sitting)).is_err());
+        let before = std::fs::read(&path).unwrap();
+        r.write_sessions(std::slice::from_ref(&sitting)).unwrap();
+        crate::store::preservation_evidence("r01-year-published-retry", &before, &std::fs::read(&path).unwrap());
+        let year = read_year(dir.path(), 2026);
+        assert_eq!(year.sessions.len(), 1);
+        assert_eq!(year.sessions[0].totals(), sitting.totals);
     }
 
     #[test]

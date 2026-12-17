@@ -221,8 +221,6 @@ pub struct Store {
     /// The book known to lead `opened.json`, so its saves (page turns) skip
     /// reading the file. None when unknown.
     opened_leader: std::sync::Arc<std::sync::Mutex<Option<String>>>,
-    /// Active position owners; a bulk job cannot claim a Reader-owned book.
-    active_readers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
     /// Counts settings saves through this store and its clones, so screens
     /// can notice a change without rereading the file.
     settings_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -314,7 +312,6 @@ impl Store {
             dictionary_downloads: Default::default(),
             selected_home: Default::default(),
             opened_leader: Default::default(),
-            active_readers: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
             settings_write: Default::default(),
@@ -659,31 +656,80 @@ impl Store {
     pub(crate) fn book_saves(&self) -> u64 {
         self.book_saves.load(std::sync::atomic::Ordering::Acquire)
     }
+    /// Read and change the current record under the same publication lock.
+    /// Callers supply an operation, never a snapshot read before taking the lock.
+    pub(crate) fn update_book(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut BookState) -> Result<()>,
+    ) -> Result<(BookState, BookState)> {
+        self.edit_book(id, false, edit)
+    }
+    pub(crate) fn update_book_status(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut BookState) -> Result<()>,
+    ) -> Result<(BookState, BookState)> {
+        self.edit_book(id, true, edit)
+    }
+    fn edit_book(
+        &self,
+        id: &str,
+        claim_status: bool,
+        edit: impl FnOnce(&mut BookState) -> Result<()>,
+    ) -> Result<(BookState, BookState)> {
+        let mut lock = self.lock_books();
+        let old = self.book_checked(id)?;
+        let mut state = old.clone();
+        edit(&mut state)?;
+        let result = self.write_book(&mut lock, id, &state);
+        if claim_status
+            && (result.is_ok() || result.as_ref().is_err_and(|e| e.downcast_ref::<IndeterminateWrite>().is_some()))
+        {
+            lock.status_claim(&self.book_path(id));
+        }
+        result?;
+        self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        drop(lock);
+        self.sync_home(id, &state);
+        Ok((old, state))
+    }
+    /// Captures the checked Open projection and its process-local ownership
+    /// together. No persistent revision or external-writer CAS is implied.
+    pub(crate) fn open_book_state(&self, id: &str) -> Result<(BookState, BookRevision)> {
+        let lock = self.lock_books();
+        let state = self.book_checked(id)?;
+        Ok((state, lock.revision(&self.book_path(id))))
+    }
     /// Writes `books/<id>.json` and updates Home (an external write: the
     /// position writer re-reads the record before its next save).
+    #[cfg(test)]
     pub fn save_book(&self, id: &str, s: &BookState) -> Result<()> {
-        let lock = self.lock_books();
-        self.write_book(&lock, id, s)?;
+        let mut lock = self.lock_books();
+        self.write_book(&mut lock, id, s)?;
         self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         drop(lock);
         self.sync_home(id, s);
         Ok(())
     }
-    /// Holds off every other write of a book record. They share `<path>.tmp`,
-    /// and the position writer checks `book_saves` and writes its cached
-    /// state under it, so an external save can't land in between and be lost.
-    /// External writers bump `book_saves` before letting go. A static, like
-    /// Home's lock, so independent `Store` handles are covered too.
+    /// Serializes internal checked read/modify/publication, including independent
+    /// Store handles. Its small in-memory position/removal epochs fence stale
+    /// Reader handles even after A -> B -> A or remove/recreate.
     pub(crate) fn lock_books(&self) -> BookWrite {
-        static BOOK_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        BookWrite { _guard: BOOK_WRITE.lock_unpoisoned() }
+        static BOOK_WRITE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, BookRevision>>> =
+            std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        BookWrite { guard: BOOK_WRITE.lock_unpoisoned() }
     }
-    /// Writes authoritative `books/<id>.json` under `lock_books`. Derived
-    /// Home caches are the caller's (`sync_home`, after letting go).
-    pub(crate) fn write_book(&self, _lock: &BookWrite, id: &str, s: &BookState) -> Result<()> {
+    /// Writes authoritative state while the caller still owns its checked read.
+    pub(crate) fn write_book(&self, lock: &mut BookWrite, id: &str, s: &BookState) -> Result<()> {
+        let path = self.book_path(id);
+        let before = self.book_checked(id)?;
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        let result = atomic(&self.book_path(id), s);
+        let result = atomic(&path, s);
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+        if result.is_ok() || result.as_ref().is_err_and(|e| e.downcast_ref::<IndeterminateWrite>().is_some()) {
+            lock.published(&path, &before, s);
+        }
         result
     }
     /// Updates derived `home.json` and `opened.json` for a book whose state is
@@ -708,15 +754,19 @@ impl Store {
         let mut changed = Vec::new();
         let mut files = Vec::new();
         let mut finishes = Vec::new();
+        let mut previous = Vec::new();
         let mut error = None;
         let now = crate::update::unix_now();
-        let lock = self.lock_books();
+        let mut lock = self.lock_books();
         // Checked reads preserve unreadable authority rather than turning it
         // into a default record. Committed batch members also change provenance.
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let saved = (!finished).then(|| self.saved_book_ids());
         for id in ids {
             if saved.as_ref().is_some_and(|saved| !saved.contains(id)) {
+                // An explicit Unfinished operation also supersedes an older
+                // failed Finish when no state has yet been published.
+                lock.status_claim(&self.book_path(id));
                 continue;
             }
             if !verso_update::identity::writable(&self.book_path(id)) {
@@ -734,6 +784,7 @@ impl Store {
             };
             let old = state.clone();
             if !state.mark_finished(finished, now) {
+                lock.status_claim(&self.book_path(id));
                 continue;
             }
             match serde_json::to_vec(&state) {
@@ -747,12 +798,20 @@ impl Store {
                 crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset)
                     .map(|f| (f, title(id))),
             );
+            previous.push(old);
             changed.push((id.clone(), state));
         }
         // One data sync for them all; a failure keeps those renamed before it.
         let (written, failed) = atomic_batch(&self.root.join("books"), &files);
+        let uncertain =
+            files.len() == 1 && failed.as_ref().is_some_and(|(_, e)| e.downcast_ref::<IndeterminateWrite>().is_some());
         if let Some((_, e)) = failed {
             error = Some(e);
+        }
+        for (i, ((id, state), old)) in changed.iter().zip(&previous).enumerate() {
+            if i < written || uncertain {
+                lock.published(&self.book_path(id), old, state);
+            }
         }
         changed.truncate(written);
         finishes.truncate(written);
@@ -773,8 +832,18 @@ impl Store {
     /// and the error that stopped the rest.
     /// `progress(written, total)` hears of each committed book, starting
     /// with `(0, total)` when `states` isn't empty.
+    #[cfg(test)]
     pub fn save_books(
         &self,
+        states: &[(String, BookState)],
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> (usize, Option<anyhow::Error>) {
+        let mut lock = self.lock_books();
+        self.save_books_locked(&mut lock, states, progress)
+    }
+    pub(crate) fn save_books_locked(
+        &self,
+        lock: &mut BookWrite,
         states: &[(String, BookState)],
         progress: &mut dyn FnMut(usize, usize),
     ) -> (usize, Option<anyhow::Error>) {
@@ -784,7 +853,12 @@ impl Store {
         let total = states.len();
         progress(0, total);
         let mut files = Vec::with_capacity(total);
+        let mut previous = Vec::with_capacity(total);
         for (id, state) in states {
+            match self.book_checked(id) {
+                Ok(old) => previous.push(old),
+                Err(error) => return (0, Some(error)),
+            }
             match serde_json::to_vec(state) {
                 Ok(bytes) => files.push((format!("{id}.json"), bytes)),
                 Err(e) => {
@@ -792,10 +866,16 @@ impl Store {
                 }
             }
         }
-        let lock = self.lock_books();
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let (written, error) = atomic_batch_with_progress(&self.root.join("books"), &files, progress);
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+        let uncertain =
+            states.len() == 1 && error.as_ref().is_some_and(|(_, e)| e.downcast_ref::<IndeterminateWrite>().is_some());
+        for (i, ((id, state), old)) in states.iter().zip(&previous).enumerate() {
+            if i < written || uncertain {
+                lock.published(&self.book_path(id), old, state);
+            }
+        }
         let error = error.map(|(index, e)| match index.and_then(|i| states.get(i)) {
             Some((id, _)) => e.context(format!("saving the reading state of {id}")),
             None => e.context("saving reading states"),
@@ -804,7 +884,6 @@ impl Store {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
             self.bulk_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
-        drop(lock);
         (written, error)
     }
     /// Records finished changes in the statistics. Best effort: the
@@ -852,12 +931,13 @@ impl Store {
         if frozen(&self.book_path(id)) {
             return Ok(());
         }
-        let _lock = self.lock_books();
+        let mut lock = self.lock_books();
         anyhow::ensure!(verso_update::identity::writable(&self.book_path(id)), "unsafe record path");
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let result = match std::fs::remove_file(self.book_path(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
+                lock.removed(&self.book_path(id));
                 let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
                 self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
                 atomic::acknowledge_removal(&self.book_path(id))
@@ -1140,7 +1220,6 @@ impl Store {
             root,
             selected_home: Default::default(),
             opened_leader: Default::default(),
-            active_readers: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
             settings_write: Default::default(),
@@ -1170,13 +1249,73 @@ impl Store {
             fonts: None,
         }
     }
-    fn book_path(&self, id: &str) -> PathBuf {
+    pub(crate) fn book_path(&self, id: &str) -> PathBuf {
         self.root.join("books").join(format!("{id}.json"))
     }
 }
 /// Proof that `Store::lock_books` is held.
 pub(crate) struct BookWrite {
-    _guard: std::sync::MutexGuard<'static, ()>,
+    guard: std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, BookRevision>>,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BookRevision {
+    position: u64,
+    removal: u64,
+    status: u64,
+    readers: usize,
+}
+impl BookWrite {
+    fn revision(&self, path: &Path) -> BookRevision {
+        self.guard.get(&book_key(path)).copied().unwrap_or_default()
+    }
+    fn published(&mut self, path: &Path, old: &BookState, new: &BookState) {
+        if old.finished != new.finished
+            || old.rereading != new.rereading
+            || old.did_not_finish != new.did_not_finish
+            || old.status_at != new.status_at
+        {
+            self.guard.entry(book_key(path)).or_default().status += 1;
+        }
+        if old.position != new.position
+            || old.page != new.page
+            || old.progress != new.progress
+            || old.raw_progress != new.raw_progress
+            || old.last_opened != new.last_opened
+            || old.hidden_sections != new.hidden_sections
+            || old.reading_speed != new.reading_speed
+        {
+            self.guard.entry(book_key(path)).or_default().position += 1;
+        }
+    }
+    fn owns(&self, path: &Path, expected: BookRevision) -> bool {
+        let current = self.revision(path);
+        current.position == expected.position
+            && current.removal == expected.removal
+            && current.status == expected.status
+    }
+    pub(crate) fn reading(&self, path: &Path) -> bool {
+        self.revision(path).readers > 0
+    }
+    fn status_claim(&mut self, path: &Path) {
+        self.guard.entry(book_key(path)).or_default().status += 1;
+    }
+    fn presented(&mut self, path: &Path) {
+        self.guard.entry(book_key(path)).or_default().position += 1;
+    }
+    fn reader(&mut self, path: &Path, add: bool) {
+        let count = &mut self.guard.entry(book_key(path)).or_default().readers;
+        if add {
+            *count += 1;
+        } else {
+            *count -= 1;
+        }
+    }
+    fn removed(&mut self, path: &Path) {
+        self.guard.entry(book_key(path)).or_default().removal += 1;
+    }
+}
+fn book_key(path: &Path) -> PathBuf {
+    normalize(&std::path::absolute(path).unwrap_or_else(|_| path.to_owned()))
 }
 /// Sleep picture folders beside a data folder, as on the Kindle
 /// (`verso/data` → `verso/sleep`, `verso/cache/sleep`).
@@ -2085,10 +2224,14 @@ mod tests {
 
         // Phase 3 (mid-batch rename) failure stops at first error and removes all unrenamed .tmp files.
         let blocked_dst = books_dir.join("m1.json");
-        std::fs::create_dir_all(blocked_dst.join("in-the-way"))?;
         let (written, err) = store.save_books(
             &[("m0".into(), state("/m0")), ("m1".into(), state("/m1")), ("m2".into(), state("/m2"))],
-            &mut |_, _| {},
+            &mut |written, _| {
+                if written == 1 {
+                    // Inject after checked preflight, at the actual rename boundary.
+                    std::fs::create_dir_all(blocked_dst.join("in-the-way")).unwrap();
+                }
+            },
         );
         assert_eq!(written, 1);
         assert!(err.unwrap().to_string().contains("m1"));

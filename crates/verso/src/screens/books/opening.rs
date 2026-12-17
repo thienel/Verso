@@ -198,7 +198,7 @@ impl Books {
     ) -> anyhow::Result<()> {
         // Read before changing the prior Reader, Home selection or Library pause.
         // Read failures cannot seed a default layout or discard an owned session.
-        let saved = self.store.book_state_to_edit(&book.id)?.unwrap_or_default();
+        let (saved, revision) = self.store.open_book_state(&book.id)?;
         let id = book.id.clone();
         let path = book.path.clone();
         let annotation_book = book.clone();
@@ -220,7 +220,7 @@ impl Books {
         let language = crate::library::language::resolve(&book.metadata.language, saved.language.as_ref());
         layout.shaping = crate::document::effective_shaping(layout.shaping, &language, &book.metadata.title);
         self.generation += 1;
-        self.reader = Some(Reader::new(
+        self.reader = Some(Reader::from_open(
             self.screen,
             self.worker.clone(),
             self.store.clone(),
@@ -229,6 +229,7 @@ impl Books {
             settings.clone(),
             self.fonts.clone(),
             saved.position.clone(),
+            revision,
         ));
         self.reader_path = Some(path.clone());
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);

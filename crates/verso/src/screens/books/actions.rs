@@ -145,17 +145,12 @@ impl Books {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
         }
-        let old = match self.store.book_to_edit(id) {
-            Ok(old) => old,
-            Err(e) => {
-                cx.toast(format!("Couldn't save book status: {e:#}"), None);
-                return;
-            }
-        };
-        let mut state = old.clone();
-        state.mark_finished(finished, crate::update::unix_now());
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
+        let result = self.store.update_book_status(id, |state| {
+            state.mark_finished(finished, crate::update::unix_now());
+            Ok(())
+        });
+        match result {
+            Ok((old, state)) => {
                 if let Some(finish) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset) {
                     self.store.record_finished(&[(finish, self.book(id).map(crate::stats::Title::of))]);
                 }
@@ -172,16 +167,12 @@ impl Books {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
         }
-        let mut state = match self.store.book_to_edit(id) {
-            Ok(state) => state,
-            Err(e) => {
-                cx.toast(format!("Couldn't save book status: {e:#}"), None);
-                return;
-            }
-        };
-        state.mark_did_not_finish(true, crate::update::unix_now());
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
+        let result = self.store.update_book_status(id, |state| {
+            state.mark_did_not_finish(true, crate::update::unix_now());
+            Ok(())
+        });
+        match result {
+            Ok((_, state)) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
                 if !self.status_result_visible(id) {
@@ -206,29 +197,39 @@ impl Books {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
         }
-        let mut state = match self.store.book_to_edit(id) {
+        let current = match self.store.book_to_edit(id) {
             Ok(state) => state,
             Err(e) => {
                 cx.toast(format!("Couldn't save book status: {e:#}"), None);
                 return;
             }
         };
-        if pinned && state.did_not_finish {
+        if pinned && current.did_not_finish {
             return;
         }
-        if pinned && !state.pinned() && self.pinned_count() >= library::home::MAX_PINNED {
+        if pinned && !current.pinned() && self.pinned_count() >= library::home::MAX_PINNED {
             cx.toast(format!("Up to {} books can be pinned. Unpin one first.", library::home::MAX_PINNED), None);
             return;
         }
-        if pinned {
-            let max_pinned = self.home.books.iter().map(|e| e.status.pinned_at).max().unwrap_or(0);
-            state.pinned_at = crate::update::unix_now().max(max_pinned + 1);
-            state.hidden_from_continue = false;
-        } else {
-            state.pinned_at = 0;
-        }
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
+        let count = self.pinned_count();
+        let max_pinned = self.home.books.iter().map(|e| e.status.pinned_at).max().unwrap_or(0);
+        let result = self.store.update_book(id, |state| {
+            anyhow::ensure!(!pinned || !state.did_not_finish, "This book is marked did not finish");
+            anyhow::ensure!(
+                !pinned || state.pinned() || count < library::home::MAX_PINNED,
+                "Up to {} books can be pinned. Unpin one first.",
+                library::home::MAX_PINNED
+            );
+            if pinned {
+                state.pinned_at = crate::update::unix_now().max(max_pinned + 1);
+                state.hidden_from_continue = false;
+            } else {
+                state.pinned_at = 0;
+            }
+            Ok(())
+        });
+        match result {
+            Ok((_, state)) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
                 cx.toast(if pinned { "Pinned to Home" } else { "Unpinned from Home" }, None);
@@ -240,17 +241,13 @@ impl Books {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
         }
-        let mut state = match self.store.book_to_edit(id) {
-            Ok(state) => state,
-            Err(e) => {
-                cx.toast(format!("Couldn't save book status: {e:#}"), None);
-                return;
-            }
-        };
-        state.hidden_from_continue = true;
-        state.pinned_at = 0;
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
+        let result = self.store.update_book(id, |state| {
+            state.hidden_from_continue = true;
+            state.pinned_at = 0;
+            Ok(())
+        });
+        match result {
+            Ok((_, state)) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
                 cx.toast("Removed from Home", None);
