@@ -566,10 +566,11 @@ impl Inner {
     /// set, and rescans. An update keeps its IDs, so its place, enabled
     /// state and sets stay.
     fn install_pack(&mut self, pack: &Pack, staged: &Path, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
-        let _ownership = self.store.lock_books();
+        let _ownership = self.store.lock_sources();
         let root = self.store.dictionary_downloads_dir();
         crate::library::files::admit_unmanaged_mutation(
             &self.store,
+            &_ownership,
             &[&root.join(&pack.id), &root.join(".old").join(&pack.id), staged],
         )?;
         anyhow::ensure!(
@@ -599,10 +600,11 @@ impl Inner {
     /// Deletes a downloaded pack and forgets its dictionaries in every set,
     /// so installing it again starts afresh.
     fn remove_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
-        let _ownership = self.store.lock_books();
+        let _ownership = self.store.lock_sources();
         let root = self.store.dictionary_downloads_dir();
         crate::library::files::admit_unmanaged_mutation(
             &self.store,
+            &_ownership,
             &[&root.join(id), &root.join(".removing").join(id)],
         )?;
         self.probes.clear();
@@ -1151,9 +1153,9 @@ impl Service {
                     // then wait for authoritative admission rather than silently
                     // skipping required recovery because another book is saving.
                     if recovery_pending && !matches!(command, Command::Close { .. } | Command::Stop) {
-                        let ownership = inner.store.lock_books();
+                        let ownership = inner.store.lock_sources();
                         let root = inner.store.dictionary_downloads_dir();
-                        match crate::library::files::admit_unmanaged_mutation(&inner.store, &[&root]) {
+                        match crate::library::files::admit_unmanaged_mutation(&inner.store, &ownership, &[&root]) {
                             Ok(()) => downloads::recover(&Folder::new(root)),
                             Err(e) => log::warn!("dictionary recovery retained source files: {e:#}"),
                         }

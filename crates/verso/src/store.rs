@@ -610,6 +610,9 @@ impl Store {
         atomic(&self.root.join("reading-speed.json"), speed)
     }
     pub fn book(&self, id: &str) -> BookState {
+        if !valid_record_id(id) {
+            return BookState::default();
+        }
         read(&self.book_path(id)).unwrap_or_default()
     }
     /// A book's state for a caller that decides a write from it outside the
@@ -622,6 +625,7 @@ impl Store {
     /// corrupt, unreadable, oversized or redirected records remain errors.
     pub(crate) fn recommendation_state(&self, id: &str) -> Result<Option<BookState>> {
         use std::io::Read;
+        anyhow::ensure!(valid_record_id(id), "Unsafe Library record identity");
         let path = self.book_path(id);
         anyhow::ensure!(verso_update::identity::writable(&path), "redirected state record");
         let file = match std::fs::File::open(path) {
@@ -645,6 +649,7 @@ impl Store {
     }
     /// Like `book_to_edit`, but None when the book has no record.
     pub(crate) fn book_state_to_edit(&self, id: &str) -> Result<Option<BookState>> {
+        anyhow::ensure!(valid_record_id(id), "Unsafe Library record identity");
         read_authority(&self.book_path(id))?.map(legacy_book).transpose()
     }
     /// Changes whenever an external caller writes or removes a book record.
@@ -683,13 +688,14 @@ impl Store {
         library: Option<(&crate::library::Book, u64, bool)>,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
     ) -> Result<(BookState, BookState)> {
-        let mut lock = self.lock_books();
+        let mut lock = if library.is_some() { self.lock_sources() } else { self.lock_books() };
         if let Some((book, since, _)) = library {
             anyhow::ensure!(!self.book_removed_since(id, since), "Book was removed; select it again");
-            if let Some(worker) = self.running_library_worker() {
+            if let Some(worker) = &lock.worker {
                 let current = worker.status_index()?;
                 let row = crate::library::files::checked_source(&current, id, &book.path)?;
                 anyhow::ensure!(row.available && row.fingerprint == book.fingerprint, "Book changed; select it again");
+                crate::library::files::check_status_source(row)?;
             }
         }
         let old = self.book_checked(id)?;
@@ -734,7 +740,13 @@ impl Store {
     /// Store handles. Its small in-memory position/removal epochs fence stale
     /// Reader handles even after A -> B -> A or remove/recreate.
     pub(crate) fn lock_books(&self) -> BookWrite {
-        BookWrite { guard: book_writer().lock_unpoisoned() }
+        BookWrite { guard: book_writer().lock_unpoisoned(), worker: None }
+    }
+    /// Dropping the last Worker joins its thread, which can itself need
+    /// BookWrite. Upgrade before locking and release it only after unlocking.
+    pub(crate) fn lock_sources(&self) -> BookWrite {
+        let worker = self.running_library_worker();
+        BookWrite { guard: book_writer().lock_unpoisoned(), worker }
     }
     /// Writes authoritative state while the caller still owns its checked read.
     pub(crate) fn write_book(&self, lock: &mut BookWrite, id: &str, s: &BookState) -> Result<()> {
@@ -1034,6 +1046,10 @@ impl Store {
                 return Err(e.into());
             }
         };
+        anyhow::ensure!(
+            index.books.iter().all(|b| valid_record_id(&b.id) && valid_record_id(&b.annotation_id)),
+            "Unsafe Library record identity"
+        );
         log_cached_index(&index, started);
         Ok(index)
     }
@@ -1292,6 +1308,12 @@ impl Store {
         self.root.join("books").join(format!("{id}.json"))
     }
 }
+// Library and imported IDs name a single record inside the locked
+// namespace. Never allow an absolute or nested path to become a record.
+pub(crate) fn valid_record_id(id: &str) -> bool {
+    !matches!(id, "" | "." | "..") && !id.contains(['/', '\\', '\0'])
+}
+
 fn book_writer() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, BookRevision>> {
     static BOOK_WRITE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, BookRevision>>> =
         std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -1300,6 +1322,7 @@ fn book_writer() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf,
 /// Proof that `Store::lock_books` is held.
 pub(crate) struct BookWrite {
     guard: std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, BookRevision>>,
+    pub(crate) worker: Option<crate::library::worker::Worker>,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BookRevision {
@@ -1578,6 +1601,24 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn malformed_record_identity_cannot_escape_namespace() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().join("data"));
+        std::fs::create_dir_all(store.root().join("books"))?;
+        let victim = store.root().join("other.json");
+        std::fs::write(&victim, b"{}")?;
+        for id in
+            ["", ".", "..", "../other", "nested/other", r"..\other", dir.path().join("data/other").to_str().unwrap()]
+        {
+            assert!(store.book_checked(id).is_err());
+            assert!(store.save_book(id, &BookState::default()).is_err());
+            assert!(store.remove_book(id).is_err());
+            assert!(store.set_finished(&[id.to_owned()], true, &|_| None).1.is_some());
+        }
+        preservation_evidence("r04-invalid-record-id", b"{}", &std::fs::read(victim)?);
+        Ok(())
+    }
     #[test]
     fn version_marked_book_state_is_not_an_unversioned_edit_authority() -> Result<()> {
         let dir = tempfile::tempdir()?;

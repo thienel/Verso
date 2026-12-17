@@ -388,6 +388,18 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
         assert!(started.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(10));
     }
+    let absent = dir.path().join("between-delete-and-publication");
+    std::fs::rename(&epub, &absent)?;
+    assert!(
+        store
+            .library_status(&added, true, |state| {
+                state.mark_finished(true, 1797465600);
+                Ok(())
+            })
+            .is_err()
+    );
+    assert!(store.book_state_to_edit(&added.id)?.is_none());
+    std::fs::rename(&absent, &epub)?;
     // An unchanged explicit scan still publishes fresh provenance, matching
     // the independent status mailbox, rather than leaving a cached snapshot.
     let rescan = a.rescan();

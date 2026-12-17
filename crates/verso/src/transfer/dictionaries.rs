@@ -456,7 +456,7 @@ impl Dictionaries {
 
     /// `DELETE /api/dictionaries?id=…`
     pub fn delete(&self, request: &Request, stop: &Stop) -> Response {
-        let _ownership = self.store.lock_books();
+        let _ownership = self.store.lock_sources();
         let Some(id) = request.param("id").filter(|s| !s.is_empty()) else {
             return err(400, "Missing dictionary id.");
         };
@@ -487,7 +487,7 @@ impl Dictionaries {
             protected.push(parent.join("res"));
         }
         let paths: Vec<_> = protected.iter().map(|p| p.as_path()).collect();
-        if let Err(e) = crate::library::files::admit_unmanaged_mutation(&self.store, &paths) {
+        if let Err(e) = crate::library::files::admit_unmanaged_mutation(&self.store, &_ownership, &paths) {
             return err(409, &e.to_string());
         }
         // Snapshot all selected companions/resources, including absence.
@@ -507,11 +507,11 @@ impl Dictionaries {
         if let Err(e) = stop.check() {
             return super::upload::read_error(e);
         }
-        let ownership = self.store.lock_books();
+        let ownership = self.store.lock_sources();
         if resource_receipt(&protected).ok() != Some(receipt) {
             return err(409, "Dictionary source changed; select it again.");
         }
-        if let Err(e) = crate::library::files::admit_unmanaged_mutation(&self.store, &paths) {
+        if let Err(e) = crate::library::files::admit_unmanaged_mutation(&self.store, &ownership, &paths) {
             return err(409, &e.to_string());
         }
         if let Err(e) = stop.check() {

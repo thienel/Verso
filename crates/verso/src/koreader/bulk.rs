@@ -201,6 +201,13 @@ pub fn scan(
                 Ok(_) => {}
             }
             let source = Source::capture(store, book, &path)?;
+            crate::library::files::check_status_source(book)?;
+            if !book.fingerprint.is_empty() {
+                anyhow::ensure!(
+                    crate::library::worker::fingerprint(&book.path, &cancelled)? == book.fingerprint,
+                    "Book changed. Rescan Library before import."
+                );
+            }
             let found = super::read_all(&path, cancelled)?;
             source.check()?;
             Ok(found.map(|found| (found, source)))
@@ -347,9 +354,9 @@ pub fn import(
     progress: &mut dyn FnMut(ImportPhase, usize, usize),
 ) -> Imported {
     let started = Instant::now();
-    let mut lock = store.lock_books();
+    let mut lock = store.lock_sources();
     let validate = || -> anyhow::Result<()> {
-        if let Some(worker) = store.running_library_worker() {
+        if let Some(worker) = &lock.worker {
             worker.check_mutations_saved()?;
         }
         let current = store.library_to_edit()?;
@@ -375,6 +382,7 @@ pub fn import(
                 !lock.reading(&store.book_path(id)) || !scan.annotations.iter().any(|(a, _)| a == &source.annotation),
                 "Close the book before importing its annotations."
             );
+            crate::library::files::check_status_source(book)?;
             source.check()?;
         }
         Ok(())
@@ -636,10 +644,12 @@ mod tests {
             .map(|i| Book { path: dir.join(format!("lib/{i}.epub")), annotation_id: format!("a{i}"), ..book(i) })
             .collect();
         let store = Store::at(dir.join("data"));
-        let index = LibraryIndex { books, ..Default::default() };
+        let mut index = LibraryIndex { books, ..Default::default() };
         std::fs::create_dir_all(dir.join("lib")).unwrap();
-        for book in &index.books {
+        for book in &mut index.books {
             std::fs::write(&book.path, b"book").unwrap();
+            book.stamp = crate::library::worker::stamp(&std::fs::metadata(&book.path).unwrap()).unwrap();
+            book.fingerprint = crate::library::worker::fingerprint_for_test(&book.path).unwrap();
         }
         store.save_library(&index).unwrap();
         (store, index)
@@ -687,6 +697,21 @@ mod tests {
     }
 
     #[test]
+    fn replacement_before_preview_cannot_borrow_an_old_fingerprint() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (store, index) = library(dir.path(), 1);
+        let path = &index.books[0].path;
+        sidecar(path, &koreader("/new", "complete"), 2000);
+        let modified = std::fs::metadata(path)?.modified()?;
+        std::fs::write(path, b"fake")?;
+        std::fs::File::options().write(true).open(path)?.set_modified(modified)?;
+        let preview = run_scan(&store, &index, Path::new("/nonexistent"), None);
+        assert_eq!(preview.preview.unreadable, 1);
+        assert_eq!(preview.preview.changes, 0);
+        assert!(store.book_state_to_edit("0")?.is_none());
+        Ok(())
+    }
+    #[test]
     fn preview_cannot_follow_replacement_reassignment_or_reenrollment() -> anyhow::Result<()> {
         for hazard in ["book", "metadata", "row", "removal"] {
             let dir = tempfile::tempdir()?;
@@ -699,6 +724,8 @@ mod tests {
                 "book" => {
                     std::fs::rename(&book, dir.path().join("previous"))?;
                     std::fs::write(&book, b"book")?;
+                    index.books[0].stamp = crate::library::worker::stamp(&std::fs::metadata(&book)?)?;
+                    store.save_library(&index)?;
                 }
                 "metadata" => {
                     std::fs::write(side, koreader("/new", "complete"))?;
@@ -768,6 +795,7 @@ mod tests {
         index.books[9].available = false;
         for i in [2, 8] {
             std::fs::write(&index.books[i].path, b"book")?;
+            index.books[i].stamp = crate::library::worker::stamp(&std::fs::metadata(&index.books[i].path)?)?;
         }
         store.save_library(&index)?;
         let path = |i: usize| index.books[i].path.clone();

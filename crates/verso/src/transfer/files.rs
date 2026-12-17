@@ -611,8 +611,8 @@ impl Files {
     }
 
     /// Raw Files has no authority to reconcile managed identity/pending intent.
-    fn admit_source_mutation(&self, paths: &[&Path]) -> Result<(), Response> {
-        crate::library::files::admit_unmanaged_mutation(&self.store, paths).map_err(|e| err(409, &e.to_string()))
+    fn admit_source_mutation(&self, owner: &crate::store::BookWrite, paths: &[&Path]) -> Result<(), Response> {
+        crate::library::files::admit_unmanaged_mutation(&self.store, owner, paths).map_err(|e| err(409, &e.to_string()))
     }
 
     fn dictionary_roots(&self) -> Vec<PathBuf> {
@@ -1026,7 +1026,7 @@ impl Files {
         self.require_write(self.child_class(&folder, &name))?;
         self.check_new_name(&folder, &name)?;
         let target = folder.canon.join(&name);
-        self.admit_source_mutation(&[&target])?;
+        self.admit_source_mutation(&self.store.lock_sources(), &[&target])?;
         self.space.upload_allowed()?;
         match fs::symlink_metadata(&target) {
             Ok(meta) if meta.is_dir() => return Err(err(409, "A folder with that name is already there.")),
@@ -1082,7 +1082,7 @@ impl Files {
         // A hidden part name: it never shows up in a listing, and a 255-byte
         // name still fits. One left by a crash is removed by a later listing.
         let part_result = {
-            let _ownership = self.store.lock_books();
+            let _ownership = self.store.lock_sources();
             if parent_identity.validate().is_err() {
                 return err(409, "Destination changed; choose it again.");
             }
@@ -1098,11 +1098,11 @@ impl Files {
         if let Err(e) = body.stop().check() {
             return super::upload::read_error(e);
         }
-        let _ownership = self.store.lock_books();
+        let _ownership = self.store.lock_sources();
         if parent_identity.validate().is_err() {
             return err(409, "Destination changed; choose it again.");
         }
-        if let Err(response) = self.admit_source_mutation(&[&target]) {
+        if let Err(response) = self.admit_source_mutation(&_ownership, &[&target]) {
             return response;
         }
         if let Err(e) = body.stop().check() {
@@ -1186,8 +1186,8 @@ impl Files {
             return response;
         }
         let target = folder.canon.join(&name);
-        let _ownership = self.store.lock_books();
-        if let Err(response) = self.admit_source_mutation(&[&target]) {
+        let _ownership = self.store.lock_sources();
+        if let Err(response) = self.admit_source_mutation(&_ownership, &[&target]) {
             return response;
         }
         if let Err(e) = body.stop().check() {
@@ -1250,7 +1250,7 @@ impl Files {
             Ok(input) => input,
             Err(response) => return response,
         };
-        let _ownership = self.store.lock_books();
+        let _ownership = self.store.lock_sources();
         let source = match self.movable(&input.path) {
             Ok(source) => source,
             Err(response) => return response,
@@ -1278,8 +1278,8 @@ impl Files {
         let to = parent.canon.join(&name);
         if name.to_lowercase() != source.name().to_lowercase() {
             return self.finish_move(
-                &from,
-                &to,
+                &_ownership,
+                (&from, &to),
                 (&parent.rel, &name),
                 [source.class, class],
                 &body.stop(),
@@ -1290,7 +1290,14 @@ impl Files {
         // case apart has both names.
         match (self.list)(&parent.canon) {
             Ok(listed) if listed.contains(&name) => err(409, "That name is already taken there."),
-            Ok(_) => self.finish_move(&from, &to, (&parent.rel, &name), [source.class, class], &body.stop(), recase),
+            Ok(_) => self.finish_move(
+                &_ownership,
+                (&from, &to),
+                (&parent.rel, &name),
+                [source.class, class],
+                &body.stop(),
+                recase,
+            ),
             Err(e) => {
                 log::warn!("web app: listing {}: {e}", parent.canon.display());
                 err(500, "Couldn't read that.")
@@ -1309,7 +1316,7 @@ impl Files {
             Ok(input) => input,
             Err(response) => return response,
         };
-        let _ownership = self.store.lock_books();
+        let _ownership = self.store.lock_sources();
         let source = match self.movable(&input.path) {
             Ok(source) => source,
             Err(response) => return response,
@@ -1340,8 +1347,8 @@ impl Files {
         let from = parent.canon.join(&name);
         let to = destination.canon.join(&name);
         self.finish_move(
-            &from,
-            &to,
+            &_ownership,
+            (&from, &to),
             (&destination.rel, &name),
             [source.class, class],
             &body.stop(),
@@ -1353,15 +1360,15 @@ impl Files {
     /// and the new path's.
     fn finish_move(
         &self,
-        from: &Path,
-        to: &Path,
+        owner: &crate::store::BookWrite,
+        (from, to): (&Path, &Path),
         location: (&[String], &str),
         classes: [Class; 2],
         stop: &Stop,
         rename: fn(&Path, &Path) -> io::Result<()>,
     ) -> Response {
         let (folder, name) = location;
-        if let Err(response) = self.admit_source_mutation(&[from, to]) {
+        if let Err(response) = self.admit_source_mutation(owner, &[from, to]) {
             return response;
         }
         if let Err(e) = stop.check() {
@@ -1394,7 +1401,7 @@ impl Files {
     /// `DELETE /api/files?path=…[&confirm=2]`: KOReader and library folders
     /// need `confirm=2` (asked twice in the page), `428` otherwise.
     pub fn delete(&self, request: &Request, stop: &Stop) -> Response {
-        let _ownership = self.store.lock_books();
+        let _ownership = self.store.lock_sources();
         let target = match self.movable(&request.param("path").unwrap_or_default()) {
             Ok(target) => target,
             Err(response) => return response,
@@ -1411,7 +1418,7 @@ impl Files {
         };
         // The entry itself, never what a link points to.
         let path = parent.canon.join(target.name());
-        if let Err(response) = self.admit_source_mutation(&[&target.canon, &path]) {
+        if let Err(response) = self.admit_source_mutation(&_ownership, &[&target.canon, &path]) {
             return response;
         }
         if let Err(e) = stop.check() {
@@ -1429,11 +1436,11 @@ impl Files {
         };
         drop(_ownership);
         let closed = if affects.dictionaries { self.close_dictionaries(&[&target.canon, &path]) } else { Vec::new() };
-        let ownership = self.store.lock_books();
+        let ownership = self.store.lock_sources();
         if entry_key(&path).ok() != Some(receipt) {
             return err(409, "Source changed; select it again.");
         }
-        if let Err(response) = self.admit_source_mutation(&[&target.canon, &path]) {
+        if let Err(response) = self.admit_source_mutation(&ownership, &[&target.canon, &path]) {
             return response;
         }
         if let Err(e) = stop.check() {
