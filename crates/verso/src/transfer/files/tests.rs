@@ -66,6 +66,9 @@ impl Env {
     }
 
     fn scoped(developer: bool, list: fn(&Path) -> io::Result<Vec<String>>, isolated: bool) -> Self {
+        Self::at_data_root(developer, list, isolated, "verso-redesign/data")
+    }
+    fn at_data_root(developer: bool, list: fn(&Path) -> io::Result<Vec<String>>, isolated: bool, data: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("us");
         for d in [
@@ -101,7 +104,7 @@ impl Env {
         ] {
             fs::write(root.join(f), body).unwrap();
         }
-        let store = Store::at(root.join("verso-redesign/data"));
+        let store = Store::at(root.join(data));
         store.save_library_folders(vec![root.join("documents")]).unwrap();
         store.save_dictionary_folders(&[]).unwrap();
         let library_changed = Arc::new(AtomicBool::new(false));
@@ -471,7 +474,7 @@ fn developers_see_jailbreak_and_system_folders_read_only() {
 }
 
 #[test]
-fn developers_write_app_files_at_once_and_live_data_for_a_restart() {
+fn developers_keep_safe_app_writes_but_live_data_is_read_only() {
     let env = Env::with_developer(true);
     // App files: written like user content, nothing to restart for.
     assert_eq!(env.entry("verso-redesign", "verso-redesign.sh")["writable"], true);
@@ -487,7 +490,7 @@ fn developers_write_app_files_at_once_and_live_data_for_a_restart() {
     assert_eq!(env.post("rename", json!({ "path": "verso-redesign/bin/tools", "name": "more" })).0, 200);
     assert_eq!(env.delete("verso-redesign/bin/more", false).0, 200);
     let (_, data) = env.list("verso-redesign/data");
-    assert_eq!((data["writable"].clone(), data["live"].clone()), (json!(true), json!(false)));
+    assert_eq!((data["writable"].clone(), data["live"].clone()), (json!(false), json!(true)));
     assert!(!env.store.live_data_edited(), "app files need no restart");
 
     // Verso's own folders stay where they are, caches stay hidden, and the
@@ -510,20 +513,19 @@ fn developers_write_app_files_at_once_and_live_data_for_a_restart() {
     assert_eq!(env.put("libkh/new", false, b"x").0, 403);
     assert!(!env.store.live_data_edited());
 
-    // Live data: written, and noted for Restart to apply.
+    // Raw LiveData never bypasses its active owners, even in Developer mode.
     let (_, books) = env.list("verso-redesign/data/books");
-    assert_eq!((books["writable"].clone(), books["live"].clone()), (json!(true), json!(true)));
+    assert_eq!((books["writable"].clone(), books["live"].clone()), (json!(false), json!(true)));
     assert_eq!(env.put("verso-redesign/data/settings.json", true, b"{}").0, 403);
-    // Nonsensitive live data retains the existing Developer restart contract.
-    assert_eq!(env.put("verso-redesign/data/books/edit.json", false, b"{}").0, 201);
-    assert_eq!(env.put("verso-redesign/data/books/edit.json", false, b"{}").0, 409, "replacing still asks");
-    assert_eq!(env.put("verso-redesign/data/books/edit.json", true, b"{\"position\":1}").0, 201);
-    assert!(env.store.live_data_edited());
-    assert_eq!(fs::read_to_string(env.root.join("verso-redesign/data/books/edit.json")).unwrap(), "{\"position\":1}");
+    let (status, response) = env.put("verso-redesign/data/books/edit.json", false, b"{}");
+    assert_eq!(status, 403);
+    assert!(response["error"].as_str().unwrap().contains("Fully exit"));
+    assert!(!env.root.join("verso-redesign/data/books/edit.json").exists());
+    assert!(!env.store.live_data_edited());
 }
 
 #[test]
-fn every_write_into_live_data_is_noted() {
+fn every_raw_live_data_mutation_is_refused_before_writing() {
     type Op = fn(&Env) -> u16;
     let ops: [(&str, Op); 7] = [
         ("upload", |env| env.put("verso-redesign/data/books/new.json", false, b"{}").0),
@@ -546,13 +548,14 @@ fn every_write_into_live_data_is_noted() {
             .unwrap();
         assert!(!env.store.live_data_edited());
         let status = op(&env);
-        assert!((200..300).contains(&status), "{name}: {status}");
-        assert!(env.store.live_data_edited(), "{name}");
+        assert_eq!(status, 403, "{name}");
+        assert!(!env.store.live_data_edited(), "{name}");
+        assert_eq!(fs::read(env.root.join("verso-redesign/data/books/a.json")).unwrap(), b"{}");
     }
     let env = Env::with_developer(true);
     std::os::unix::fs::symlink(env.root.join("verso-redesign/data/books"), env.root.join("documents/states")).unwrap();
-    assert_eq!(env.put("documents/states/linked.json", false, b"{}").0, 201);
-    assert!(env.store.live_data_edited(), "through a link");
+    assert_eq!(env.put("documents/states/linked.json", false, b"{}").0, 403);
+    assert!(!env.store.live_data_edited(), "through a link");
     // Without developer mode, nothing gets that far.
     let env = Env::new();
     assert_eq!(env.put("verso-redesign/data/settings.json", true, b"{}").0, 403);
@@ -569,10 +572,10 @@ fn developers_cant_reach_live_data_or_caches_by_other_fat_spellings() {
     assert_eq!(env.put("verso-redesign/data./settings.json", true, b"x").0, 400);
     assert_eq!(env.put("verso-redesign/data/covers./x.png", false, b"x").0, 400);
     assert_eq!(env.put("verso-redesign/DATA~1/settings.json", false, b"x").0, 400);
-    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign/data", "name": "covers." })).0, 409);
+    assert_eq!(env.post("mkdir", json!({ "path": "verso-redesign/data", "name": "covers." })).0, 403);
     assert_eq!(fs::read_to_string(env.root.join("verso-redesign/data./settings.json")).unwrap(), "{}");
     // Deeper names are only names.
-    assert_eq!(env.put("verso-redesign/data/books/a~1.json", false, b"{}").0, 201);
+    assert_eq!(env.put("verso-redesign/data/books/a~1.json", false, b"{}").0, 403);
 }
 
 #[test]
@@ -1279,13 +1282,43 @@ fn published_file_sync_failure_marks_resources_and_blocks_even_explicit_replace_
         }
         env.no_part_files();
     }
-    // Published developer edits must retain the native no-save/restart barrier.
+    // The active-data refusal happens before any publication or sync stage.
     let env = Env::with_developer(true);
     let target = env.root.join("verso-redesign/data/books/uncertain.json");
-    super::server::fail_post_publish_sync(target);
-    assert_eq!(env.put("verso-redesign/data/books/uncertain.json", false, b"{}").0, 500);
-    assert!(env.store.live_data_edited());
+    assert_eq!(env.put("verso-redesign/data/books/uncertain.json", false, b"{}").0, 403);
+    assert!(!target.exists());
+    assert!(!env.store.live_data_edited());
 }
 
 #[path = "tests/reports.rs"]
 mod reports;
+
+#[test]
+fn custom_data_root_aliases_and_ancestors_cannot_bypass_active_owners() {
+    let env = Env::at_data_root(true, list_names, false, "documents/private-state");
+    let root = env.root.join("documents/private-state");
+    fs::create_dir_all(root.join("books")).unwrap();
+    fs::write(root.join("books/a.json"), b"{\"position\":\"original\"}").unwrap();
+    std::os::unix::fs::symlink(&root, env.root.join("documents/alias-state")).unwrap();
+    for path in ["documents/private-state/books/a.json", "documents/alias-state/books/a.json"] {
+        assert_eq!(env.put(path, true, b"{}").0, 403);
+        assert_eq!(env.delete(path, false).0, 403);
+    }
+    assert_eq!(env.delete("documents", true).0, 403);
+    assert_eq!(env.post("rename", json!({"path":"documents/private-state","name":"moved"})).0, 403);
+    crate::store::preservation_evidence(
+        "r02-custom-root-http-refusal",
+        b"{\"position\":\"original\"}",
+        &fs::read(root.join("books/a.json")).unwrap(),
+    );
+    let files = Files::new(
+        env.root.clone(),
+        env.store.clone(),
+        Space::new(Arc::new(|_| Ok(1024 * 1024))),
+        env.activity.clone(),
+        true,
+        env.library_changed.clone(),
+        env.dictionaries_changed.clone(),
+    );
+    assert_eq!(files.class_for(&s(&["documents", "PRIVATE-STATE", "books", "a.json"])), Class::LiveData);
+}

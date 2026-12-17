@@ -264,6 +264,7 @@ impl Background {
                         }
                         files::NameOperation::Rename(path) => {
                             files::watched_path(path, &roots, true)?;
+                            crate::platform::storage::protect_namespace_source(path, &self.store.root())?;
                             files::rename_folder(path, &name)
                         }
                     }
@@ -295,6 +296,13 @@ impl Background {
                     source.validate()?;
                     destination_identity.validate()?;
                     files::watched_path(item.path(), &roots, true)?;
+                    crate::platform::storage::protect_namespace_source(item.path(), &self.store.root())?;
+                    if matches!(item, files::MoveItem::Book(_)) {
+                        files::protect_book_source(item.path(), &self.store)?;
+                    }
+                    // Destination merges must not mutate a directory holding
+                    // the live namespace (including its associated sidecars).
+                    crate::platform::storage::protect_namespace_source(&destination, &self.store.root())?;
                     files::watched_path(&destination, &roots, false)?;
                     item.move_to(&destination, choice)
                 })();

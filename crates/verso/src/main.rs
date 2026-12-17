@@ -130,6 +130,15 @@ fn main() {
         eprintln!("Verso Redesign refused startup: {e:#}");
         std::process::exit(1);
     }
+    // Hold namespace ownership through service/Reader shutdown and every error
+    // exit. The read-only prelayout child above never writes Store records.
+    let _writer_admission = match platform::storage::WriterAdmission::acquire(&store::Store::new().root()) {
+        Ok(owner) => owner,
+        Err(e) => {
+            eprintln!("Verso Redesign refused startup: {e:#}");
+            std::process::exit(1);
+        }
+    };
     logging::init();
     log::info!(
         "Verso {} ({}, {}) starting (pid={})",

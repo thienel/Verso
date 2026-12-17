@@ -1039,8 +1039,11 @@ when you exit to connect over USB, or after 10 minutes without activity.
   *Dictionaries*, *Exports*, *Sleep pictures*, *Reports* and *Everything*. You
   can upload, download, rename, move and delete files. Replacing an existing
   file requires **Replace**; rename and move never replace another file. System folders are
-  hidden. Verso's own app and live data, and common jailbreak tools (KUAL,
-  MRInstaller, usbnet and others), are read-only unless developer mode is on.
+  hidden. App files and common jailbreak tools (KUAL, MRInstaller, usbnet and
+  others) are read-only unless developer mode is on. Live application records
+  stay read-only in Files even in developer mode. Fully exit Redesign before
+  editing those records offline; Restart after a raw write cannot protect them
+  from active reading and statistics writers.
   Deleting a library folder or a KOReader folder asks you to confirm twice.
 - **Translate:** choose the service or remove a saved DeepL key. Enter new keys
   on the device. Computer key entry is unavailable because Transfer uses
@@ -1325,8 +1328,9 @@ Display preferences use the same native owners:
   services first; turning it back on does not restart them.
 
 **Developer mode:** tap the version line on **Updates & downloads** five times
-to turn it on or off. It lets you edit Verso's live data in Wi-Fi transfer's
-Files tab, and adds a **Developer** destination under System & support with **Keep awake**. Keep
+to turn it on or off. It permits safe app-file edits in Wi-Fi transfer's Files
+tab; raw reading state, annotations, statistics and other live records remain
+read-only while Redesign runs. It also adds a **Developer** destination under System & support with **Keep awake**. Keep
 awake stops idle sleep, the power button and the sleep cover from putting the
 Kindle to sleep, until the Kindle restarts or you turn Keep awake or developer
 mode off.
@@ -1445,3 +1449,18 @@ review. Reports outside the isolated fork remain a storage-discovery parity gate
   text files.
 - **Wi-Fi transfer** uses plain HTTP on your local network and is protected
   only by the pairing code, so use it only on networks you trust.
+
+### Desktop writer ownership and direct Open
+
+Only one Redesign application may use a data namespace at a time. A second
+launch refuses startup until the first application has fully exited, including
+its pending save and shutdown work. If storage cannot establish writer ownership,
+startup also refuses. A leftover lock file does not mean a process is still alive.
+Do not edit application JSON externally while Redesign is running.
+
+Direct desktop Open requires a unique, available Library entry whose stored
+fingerprint matches the selected regular source file, up to 128 MiB. Add or rescan the source through Library
+before retrying if that check fails. Unmatched direct reading is temporarily
+unavailable: the current Reader starts persistent owners as soon as it opens.
+Refusal happens before those owners start, preserving saved reading state. Normal
+Library reading and its existing edited-document identity rules remain available.

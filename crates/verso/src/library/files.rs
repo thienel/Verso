@@ -323,7 +323,13 @@ fn acknowledge_move(from: &Path, to: &Path) -> Result<()> {
 /// Deletes a book file, its KOReader sidecar and its reading state; annotations
 /// stay in place. A missing book file still cleans up its sidecar, reading state
 /// and index entry.
+pub(crate) fn protect_book_source(path: &Path, store: &Store) -> Result<()> {
+    crate::platform::storage::protect_namespace_source(path, &store.root())?;
+    crate::platform::storage::protect_namespace_source(&sidecar(path), &store.root())
+}
+
 pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion> {
+    protect_book_source(path, store)?;
     remove_file_acknowledged(path)?;
     log::info!("deleted {}", path.display());
     // The confirmation promises the reading progress goes too, and a
@@ -359,6 +365,9 @@ pub(crate) fn remove_deleted_state(store: &Store, id: &str, source: &Path) -> Re
 /// worker. Only books whose files are gone lose their reading state, so a book
 /// that a failed delete left in place keeps its progress.
 pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deletion {
+    if let Err(error) = crate::platform::storage::protect_namespace_source(path, &store.root()) {
+        return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
+    }
     let error = std::fs::remove_dir_all(path)
         .context("Couldn't delete folder")
         .and_then(|()| crate::store::acknowledge_removal(path))
@@ -443,22 +452,24 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
             parents.insert(parent.to_owned());
         }
         let error = match item {
-            DeleteItem::Book { id, .. } => match remove_file_acknowledged(path) {
-                Err(error) => Some(error),
-                Ok(()) => {
-                    result.changes.push(super::PathChange::Remove(path.to_owned()));
-                    result.removed_books.push(id.clone());
-                    if let Err(e) = delete_sidecar(path) {
-                        log::warn!("deleting sidecar of {}: {e:#}", path.display());
-                        result.sidecar_errors.push(format!("{}: {e:#}", path.display()));
+            DeleteItem::Book { id, .. } => {
+                match protect_book_source(path, store).and_then(|()| remove_file_acknowledged(path)) {
+                    Err(error) => Some(error),
+                    Ok(()) => {
+                        result.changes.push(super::PathChange::Remove(path.to_owned()));
+                        result.removed_books.push(id.clone());
+                        if let Err(e) = delete_sidecar(path) {
+                            log::warn!("deleting sidecar of {}: {e:#}", path.display());
+                            result.sidecar_errors.push(format!("{}: {e:#}", path.display()));
+                        }
+                        // The worker retries this for every removed book.
+                        if let Err(e) = store.remove_book(id) {
+                            result.state_errors.push(format!("Reading state {id}: {e:#}"));
+                        }
+                        None
                     }
-                    // The worker retries this for every removed book.
-                    if let Err(e) = store.remove_book(id) {
-                        result.state_errors.push(format!("Reading state {id}: {e:#}"));
-                    }
-                    None
                 }
-            },
+            }
             DeleteItem::Folder(path) => {
                 let deletion = delete_folder(path, index, store);
                 result.state_errors.extend(deletion.state_errors);
@@ -1436,4 +1447,49 @@ mod management_tests {
         );
         Ok(())
     }
+}
+
+#[test]
+fn active_namespace_and_lock_inode_survive_library_folder_delete() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("library/holder");
+    let data = folder.join("data");
+    std::fs::create_dir_all(data.join("books"))?;
+    let file = data.join("books/original.json");
+    let before = b"{\"position\":\"authoritative\"}";
+    std::fs::write(&file, before)?;
+    let store = Store::at(data.clone());
+    let owner = crate::platform::storage::WriterAdmission::acquire(&data)?;
+    let result = delete_folder(&folder, &LibraryIndex::default(), &store);
+    assert!(result.error.is_some());
+    assert!(result.books.is_empty());
+    assert!(crate::platform::storage::protect_namespace_source(&folder, &data).is_err());
+    assert!(crate::platform::storage::WriterAdmission::acquire(&data).is_err());
+    crate::store::preservation_evidence("r02-native-folder-retains-namespace", before, &std::fs::read(file)?);
+    drop(owner);
+    Ok(())
+}
+
+#[test]
+fn sidecar_namespace_blocks_single_and_batch_delete_before_source_removal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let book = dir.path().join("Book.epub");
+    std::fs::write(&book, b"original source")?;
+    let data = sidecar(&book).join("data");
+    std::fs::create_dir_all(&data)?;
+    let store = Store::at(data.clone());
+    let owner = crate::platform::storage::WriterAdmission::acquire(&data)?;
+    assert!(delete_book("id", &book, &store).is_err());
+    let result =
+        delete_selection(&[DeleteItem::Book { id: "id".into(), path: book.clone() }], &LibraryIndex::default(), &store);
+    assert!(result.removed_books.is_empty());
+    assert!(protect_book_source(&book, &store).is_err()); // same admission used by Move
+    assert!(crate::platform::storage::WriterAdmission::acquire(&data).is_err());
+    crate::store::preservation_evidence(
+        "r02-sidecar-retains-source-before-delete",
+        b"original source",
+        &std::fs::read(&book)?,
+    );
+    drop(owner);
+    Ok(())
 }
