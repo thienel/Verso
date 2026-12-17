@@ -631,6 +631,7 @@ impl Reader {
                         self.rereading = false;
                         self.did_not_finish = false;
                         self.persistence.status(Status::Unfinished(crate::update::unix_now()));
+                        cx.toast("Undo changes book status only. Reading history is kept.", None);
                     }
                     Some(EndEvent::Home) => return self.leave_book(Leave::Home, cx),
                     Some(EndEvent::Next(i)) => {

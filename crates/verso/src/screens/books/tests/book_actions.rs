@@ -909,7 +909,10 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.overlay = None;
         books.mark_books("Nested", &ids, false);
         wait_marking(&mut books, cx);
-        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Nested” unfinished"));
+        assert_eq!(
+            cx.toast.as_ref().map(|t| t.text.as_str()),
+            Some("Marked 19 books in “Nested” unfinished. Reading history kept.")
+        );
         assert!(ids.iter().all(|id| !store.book(id).finished));
 
         // A record that can't be read stops the batch, but the earlier durable

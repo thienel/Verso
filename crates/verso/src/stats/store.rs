@@ -226,22 +226,16 @@ pub fn record_finished(root: &Path, changes: &[(Finish, Option<Title>)]) -> Resu
                 name(record, title);
             }
             record.finished = change.finished;
-            let Some(day) = change.day.map(|d| d.to_string()) else { continue };
-            if change.finished {
-                record.finished_dates.push(day);
+            // Legacy occurrences have no exact undo identity. Even an exact
+            // day match can be an unrelated completion of a same-day reread.
+            if change.finished
+                && let Some(day) = change.day
+            {
+                record.finished_dates.push(day.to_string());
                 record.finished_dates.sort();
-            } else if let Some(i) = undone(&record.finished_dates, &day) {
-                record.finished_dates.remove(i);
             }
         }
     })
-}
-
-/// The finish an unfinish dated `day` undoes: that day, else the latest a
-/// day either side, recorded in another time zone.
-fn undone(dates: &[String], day: &str) -> Option<usize> {
-    let near = |d: &String| Day::parse(d).zip(Day::parse(day)).is_some_and(|(d, day)| d.0.abs_diff(day.0) <= 1);
-    dates.iter().rposition(|d| d == day).or_else(|| dates.iter().rposition(near))
 }
 
 fn name(record: &mut BookRecord, title: &Title) -> bool {
@@ -886,19 +880,23 @@ mod tests {
         };
         // Finished years ago (in KOReader).
         assert_eq!(finish(&mut old, true, at("2015-03-01"), utc), (true, vec!["2015-03-01".into()]));
-        // Re-read and finished again, twice in a day; then Undo removes only
-        // the last finish, though in this zone it was the day before.
+        // A different zone must not turn ambiguous same-day occurrences
+        // into an inferred Undo target. Retain both historical reads.
         old.rereading = true;
         assert_eq!(finish(&mut old, true, at("2026-11-24"), utc).1, ["2015-03-01", "2026-11-24"]);
         old.rereading = true;
         assert_eq!(finish(&mut old, true, at("2026-11-24") + 60, utc).1, ["2015-03-01", "2026-11-24", "2026-11-24"]);
         let undone = finish(&mut old, false, at("2026-11-24") + 120, west);
-        assert_eq!(undone, (false, vec!["2015-03-01".into(), "2026-11-24".into()]));
+        assert_eq!(undone, (false, vec!["2015-03-01".into(), "2026-11-24".into(), "2026-11-24".into()]));
         // A re-read left unfinished keeps the finishes before it.
         finish(&mut old, true, at("2026-11-25"), utc);
         old.rereading = true;
         let kept = finish(&mut old, false, at("2026-11-30"), utc).1;
-        assert_eq!(kept, ["2015-03-01", "2026-11-24", "2026-11-25"]);
+        assert_eq!(kept, ["2015-03-01", "2026-11-24", "2026-11-24", "2026-11-25"]);
+        finish(&mut old, true, at("2026-11-25") + 120, utc);
+        let exact = finish(&mut old, false, at("2026-11-25") + 180, utc);
+        assert_eq!(exact.1, ["2015-03-01", "2026-11-24", "2026-11-24", "2026-11-25", "2026-11-25"]);
+        assert!(!exact.0);
         assert_eq!(read_books(root).books["b"].title, "Emma");
         // Nothing changes without a change of state.
         assert_eq!(Finish::between("b", &old, &old, utc), None);

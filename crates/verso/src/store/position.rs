@@ -224,7 +224,18 @@ impl StoreBackend {
             // Publication may have happened. Keep the failure, but allow the
             // same pending position to retry its durability acknowledgement.
             if error.downcast_ref::<super::IndeterminateWrite>().is_some() {
-                self.revision = lock.revision(&self.store.book_path(&self.id));
+                let path = self.store.book_path(&self.id);
+                self.revision = lock.revision(&path);
+                // The legacy writer has no persistent intent. Recover transient
+                // acknowledgement loss while we still own both the exact effect
+                // and BookWrite, before the seed pass can observe this change.
+                // Never infer another history append from an unchanged Retry.
+                if let Some(effect) = finish
+                    && std::fs::File::open(&path).and_then(|f| f.sync_all()).is_ok()
+                    && super::acknowledge_directory(path.parent().unwrap()).is_ok()
+                {
+                    self.store.record_finished(&[(effect, self.stats.title().cloned())]);
+                }
                 if self.expected_position.is_some() {
                     self.expected_position = Some(state.position.clone());
                 }
@@ -383,7 +394,8 @@ impl Backend for StoreBackend {
     fn status(&mut self, status: Status) -> Result<()> {
         // Capture before checked I/O: a failed read still belongs to this
         // operation and must not acquire a newer status owner's authority.
-        if self.pending_status.is_none_or(|(pending, _)| pending != status) {
+        let retrying = self.pending_status.is_some_and(|(pending, _)| pending == status);
+        if !retrying {
             let revision = self.store.lock_books().revision(&self.store.book_path(&self.id));
             self.pending_status = Some((status, revision.status));
         }
@@ -406,6 +418,13 @@ impl Backend for StoreBackend {
             Status::Resumed(at) => state.mark_did_not_finish(false, at),
         };
         if !changed {
+            if retrying {
+                // A matching post-rename value isn't an acknowledgement.
+                let path = self.store.book_path(&self.id);
+                anyhow::ensure!(!super::frozen(&path), "Status storage is unavailable");
+                std::fs::File::open(&path)?.sync_all()?;
+                super::acknowledge_directory(path.parent().unwrap())?;
+            }
             let mut lock = lock;
             lock.status_claim(&self.store.book_path(&self.id));
             self.pending_status = None;
@@ -810,6 +829,23 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn matching_status_after_indeterminate_write_still_requires_directory_ack() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let mut backend = StoreBackend::new(store.clone(), "book".into());
+        let path = store.book_path("book");
+        super::super::inject_atomic_fault(path.clone(), super::super::AtomicFault::DirectorySync);
+        let transition = Status::Finished(1797465600);
+        assert!(backend.status(transition).is_err());
+        let before = std::fs::read(&path)?;
+        super::super::inject_atomic_fault(path.parent().unwrap().to_owned(), super::super::AtomicFault::DirectorySync);
+        assert!(backend.status(transition).is_err());
+        backend.status(transition)?;
+        assert_eq!(crate::stats::store::read_books(&store.root()).books["book"].finished_dates.len(), 1);
+        super::super::preservation_evidence("r04-status-reack", &before, &std::fs::read(path)?);
+        Ok(())
+    }
     #[test]
     fn failed_status_retry_cannot_supersede_a_newer_internal_transition() -> Result<()> {
         let dir = tempfile::tempdir()?;
