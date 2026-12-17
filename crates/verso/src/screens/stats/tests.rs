@@ -15,12 +15,14 @@ fn fixture() -> (tempfile::TempDir, Store) {
     let store = Store::at(dir.path().to_owned());
     std::fs::create_dir_all(files::dir(dir.path())).unwrap();
     let books = Books {
+        extra: Default::default(),
         version: 1,
         seeded: true,
         books: [
             (
                 "a".into(),
                 BookRecord {
+                    extra: Default::default(),
                     title: "Retained: The Original Name".into(),
                     authors: "Ada North".into(),
                     finished: false,

@@ -1159,6 +1159,32 @@ fn fork_scope_protects_stock_even_in_developer_mode_and_through_links() {
 }
 
 #[test]
+fn installed_fork_disallows_developer_replacement_of_activation_owners() {
+    let env = Env::scoped(true, list_names, true);
+    for leaf in [
+        "verso-redesign",
+        "verso-redesign.sh",
+        "installed.json",
+        "update/previous/plan.txt",
+        "update/staged/app/verso-redesign",
+        "tools/report.sh",
+        "bin/vrd-titlebar",
+    ] {
+        let rel = format!("verso-redesign/{leaf}");
+        let path = env.root.join(&rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"owner").unwrap();
+        assert_eq!(env.put(&rel, true, b"replacement").0, 403, "{rel}");
+        assert_eq!(env.delete(&rel, true).0, 403, "{rel}");
+        assert_eq!(env.post("rename", json!({"path":rel,"name":"other"})).0, 403);
+        crate::store::preservation_evidence(&format!("r04-files-{leaf}"), b"owner", &fs::read(&path).unwrap());
+    }
+    assert_eq!(env.delete("verso-redesign/update", true).0, 403);
+    assert_eq!(env.put("verso-redesign/data/exports/ok.txt", false, b"ordinary").0, 201);
+    assert_eq!(env.put("verso-redesign/note.bin", false, b"ordinary").0, 201);
+}
+
+#[test]
 fn raw_recovery_archive_is_confidential_in_every_transfer_mode() {
     let bytes = br#"{"deepl_api_key":"synthetic-not-a-key","progress_sync":{"key":"synthetic-old-token"},"future_secret":"synthetic"}"#;
     for name in ["settings.drawer-v1.original.json", "settings.json"] {

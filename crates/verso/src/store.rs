@@ -10,6 +10,8 @@
 //! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
 //! writes before `EXIT_RESTART` after developer live-data edits.
 mod atomic;
+mod authority;
+pub(crate) use authority::{legacy_book, read_authority};
 #[cfg(test)]
 mod compatibility;
 pub mod credentials;
@@ -643,14 +645,7 @@ impl Store {
     }
     /// Like `book_to_edit`, but None when the book has no record.
     pub(crate) fn book_state_to_edit(&self, id: &str) -> Result<Option<BookState>> {
-        let raw: Option<serde_json::Value> = read_to_edit(&self.book_path(id))?;
-        raw.map(|raw| {
-            // BookState is unversioned. A schema-marked record has no supported
-            // downgrade contract and must not be normalized into defaults.
-            anyhow::ensure!(raw.is_object() && raw.get("version").is_none(), "unsupported book state schema");
-            serde_json::from_value(raw).map_err(Into::into)
-        })
-        .transpose()
+        read_authority(&self.book_path(id))?.map(legacy_book).transpose()
     }
     /// Changes whenever an external caller writes or removes a book record.
     pub(crate) fn book_saves(&self) -> u64 {
