@@ -156,8 +156,10 @@ impl Books {
             Ok((_, state)) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                if !self.status_result_visible(id) {
-                    cx.toast(if finished { "Marked finished" } else { "Marked unfinished" }, None);
+                if !finished {
+                    cx.toast("Marked unfinished. Reading history kept.", None);
+                } else if !self.status_result_visible(id) {
+                    cx.toast("Marked finished", None);
                 }
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
@@ -400,7 +402,8 @@ impl Books {
             );
             self.retain_failure_report("Book status incomplete", report, cx);
         } else {
-            cx.toast(format!("Marked {} in “{name}” {word}", counted(count, "book")), None);
+            let kept = if finished { "" } else { ". Reading history kept." };
+            cx.toast(format!("Marked {} in “{name}” {word}{kept}", counted(count, "book")), None);
         }
     }
     pub(super) fn folder_protected(&self, path: &std::path::Path) -> bool {
