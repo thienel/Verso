@@ -825,3 +825,27 @@ fn concurrent_publication_failure_rolls_back_only_its_own_claims() {
     assert_eq!(env.activity.events.lock().unwrap().len(), 1);
     env.assert_clean();
 }
+
+#[test]
+fn dictionary_delete_cannot_remove_managed_book_in_resources() {
+    let env = Env::new();
+    assert_eq!(env.batch(&dict_files("Protected", "p", Syn::Plain)).0, 201);
+    let catalog = discover_catalog(&env.store.dictionary_dir(), &[], &[], &|| true).unwrap();
+    let dict = &catalog.dictionaries[0];
+    let resources = dict.path.parent().unwrap().join("res");
+    fs::create_dir_all(&resources).unwrap();
+    let source = resources.join("book.epub");
+    fs::write(&source, b"managed source").unwrap();
+    env.store.save_library_folders(vec![resources]).unwrap();
+    let mut book = crate::library::selection_tests::book(0);
+    book.id = "managed-resource".into();
+    book.path = source.clone();
+    env.store.save_library(&crate::library::LibraryIndex { books: vec![book], ..Default::default() }).unwrap();
+    assert_eq!(env.json("DELETE", &format!("/api/dictionaries?id={}", encode(&dict.id)), b"").0, 409);
+    assert!(dict.path.exists(), "refuse before removing any companion");
+    crate::store::preservation_evidence(
+        "r03-dictionary-managed-resource",
+        b"managed source",
+        &fs::read(source).unwrap(),
+    );
+}

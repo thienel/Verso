@@ -1256,7 +1256,7 @@ fn canonical_and_lexical_class_composition_never_broadens_visibility_or_writes()
 fn published_file_sync_failure_marks_resources_and_blocks_even_explicit_replace_retry() {
     for overwrite in [false, true] {
         let env = Env::new();
-        let path = "documents/uncertain.md";
+        let path = "documents/uncertain.bin";
         let target = env.root.join(path);
         if overwrite {
             fs::write(&target, b"old").unwrap();
@@ -1267,7 +1267,7 @@ fn published_file_sync_failure_marks_resources_and_blocks_even_explicit_replace_
         assert_eq!(response["outcome"], "published-uncertain");
         assert_eq!(response["path"], path);
         let feedback = response["error"].as_str().unwrap();
-        assert!(feedback.contains("uncertain.md in Files / documents"));
+        assert!(feedback.contains("uncertain.bin in Files / documents"));
         assert!(!feedback.contains(env.root.to_str().unwrap()));
         assert!(feedback.contains("does not prove physical durability"));
         assert_eq!(fs::read(&target).unwrap(), b"published");
@@ -1321,4 +1321,84 @@ fn custom_data_root_aliases_and_ancestors_cannot_bypass_active_owners() {
         env.dictionaries_changed.clone(),
     );
     assert_eq!(files.class_for(&s(&["documents", "PRIVATE-STATE", "books", "a.json"])), Class::LiveData);
+}
+
+#[test]
+fn managed_sources_sidecars_aliases_and_ancestors_are_refused_before_publication() {
+    let env = Env::with_developer(true);
+    let path = env.root.join("documents/Russian/Book.epub");
+    fs::write(&path, b"source authority").unwrap();
+    let mut book = crate::library::selection_tests::book(0);
+    book.id = "managed".into();
+    book.path = path.clone();
+    env.store.save_library(&crate::library::LibraryIndex { books: vec![book], ..Default::default() }).unwrap();
+    fs::create_dir_all(path.with_extension("sdr")).unwrap();
+    let sidecar = path.with_extension("sdr").join("metadata.epub.lua");
+    fs::write(&sidecar, b"sidecar authority").unwrap();
+    std::os::unix::fs::symlink(env.root.join("documents/Russian"), env.root.join("alias")).unwrap();
+    fs::hard_link(&path, env.root.join("hardlink.bin")).unwrap();
+    for raw in [
+        "documents/Russian/Book.epub",
+        "alias/Book.epub",
+        "hardlink.bin",
+        "documents/Russian/Book.sdr/metadata.epub.lua",
+    ] {
+        assert_eq!(env.put(raw, true, b"replacement").0, 409, "{raw}");
+        assert_eq!(env.delete(raw, true).0, 409, "{raw}");
+        assert_eq!(env.post("rename", json!({"path":raw,"name":"other.bin"})).0, 409, "{raw}");
+        assert_eq!(env.post("move", json!({"path":raw,"to":"fonts"})).0, 409, "{raw}");
+    }
+    assert_eq!(env.delete("documents/Russian", true).0, 409);
+    assert_eq!(env.put("documents/ordinary.bin", false, b"ordinary").0, 201);
+    assert_eq!(env.post("mkdir", json!({"path":"documents","name":"unrelated.sdr"})).0, 201);
+    crate::store::preservation_evidence("r03-managed-source", b"source authority", &fs::read(path).unwrap());
+    crate::store::preservation_evidence("r03-associated-sidecar", b"sidecar authority", &fs::read(sidecar).unwrap());
+    env.no_part_files();
+}
+
+#[test]
+fn streamed_overwrite_cannot_inherit_replaced_target_or_lose_active_parent() {
+    let env = Env::new();
+    fs::create_dir(env.root.join("ordinary")).unwrap();
+    let target = env.root.join("ordinary/file.bin");
+    fs::write(&target, b"first").unwrap();
+    let mut stream = TcpStream::connect(env.server.addr()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    write!(stream, "PUT /api/files?path=ordinary/file.bin&overwrite=1 HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\nX-Verso-Request: 1\r\nContent-Length: 6\r\nConnection: close\r\n\r\na", env.cookie).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !fs::read_dir(env.root.join("ordinary"))
+        .unwrap()
+        .any(|e| e.unwrap().file_name().to_string_lossy().contains(".verso-upload"))
+    {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(env.post("rename", json!({"path":"ordinary","name":"moved"})).0, 409);
+    // Simulate another source owner replacing the selected target while the
+    // admitted HTTP body is incomplete. Its authority must not transfer.
+    fs::rename(&target, env.root.join("original.bin")).unwrap();
+    fs::write(&target, b"replacement authority").unwrap();
+    stream.write_all(b"bcdef").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+    crate::store::preservation_evidence(
+        "r03-replaced-upload-target",
+        b"replacement authority",
+        &fs::read(target).unwrap(),
+    );
+    env.no_part_files();
+}
+
+#[test]
+fn parent_sync_failure_retains_published_files_uncertainty() {
+    let env = Env::new();
+    let target = env.root.join("documents/published.bin");
+    super::server::fail_post_publish_parent_sync(target.clone());
+    let (status, value) = env.put("documents/published.bin", false, b"published");
+    assert_eq!(status, 500);
+    assert_eq!(value["outcome"], "published-uncertain");
+    assert_eq!(fs::read(target).unwrap(), b"published");
+    assert!(env.activity.events.lock().unwrap().is_empty());
+    assert_eq!(env.put("documents/published.bin", true, b"retry").0, 409);
 }

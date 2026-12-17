@@ -4,7 +4,7 @@
 
 mod admission;
 pub use admission::WriterAdmission;
-pub(crate) use admission::{protect_namespace_source, relative_namespace};
+pub(crate) use admission::{protect_namespace_source, relative_namespace, resolved_destination};
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

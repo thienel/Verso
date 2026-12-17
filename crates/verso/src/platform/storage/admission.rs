@@ -23,6 +23,7 @@ impl WriterAdmission {
             .context("Could not open the application writer lock")?;
         ensure!(file.metadata()?.is_file(), "Invalid application writer lock");
         file.try_lock().context("Application data is already in use, or writer ownership is unavailable. Close the other Redesign instance before retrying")?;
+        reject_unsupported_records(&root)?;
         Ok(Self { _file: file })
     }
 }
@@ -43,7 +44,7 @@ pub(crate) fn relative_namespace(path: &Path, root: &Path) -> Option<std::path::
     }
     Some(path[root.len()..].iter().collect())
 }
-fn resolved_destination(path: &Path) -> Result<std::path::PathBuf> {
+pub(crate) fn resolved_destination(path: &Path) -> Result<std::path::PathBuf> {
     match std::fs::canonicalize(path) {
         Ok(path) => Ok(path),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -149,6 +150,129 @@ mod tests {
         child.kill()?;
         child.wait()?;
         let _owner = WriterAdmission::acquire(dir.path())?;
+        Ok(())
+    }
+}
+
+/// This binary is a legacy writer, not a protocol-capable R04 writer. Scan only
+/// incumbent authoritative record locations before any service is admitted.
+fn reject_unsupported_records(root: &Path) -> Result<()> {
+    let check = |path: &Path, book: bool| -> Result<()> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let raw: serde_json::Value = serde_json::from_slice(&bytes).context("Unreadable writer requirements")?;
+        ensure!(raw.is_object(), "Invalid writer requirements: {}", path.display());
+        ensure!(
+            if book { raw.get("version").is_none() } else { raw.get("version").and_then(|v| v.as_u64()) == Some(1) },
+            "Unsupported persistent protocol: {}. Use a verified compatible application; no data was converted.",
+            path.display()
+        );
+        Ok(())
+    };
+    match std::fs::read_dir(root.join("books")) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry?.path();
+                if path.extension().is_some_and(|e| e == "json") {
+                    check(&path, true)?;
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    check(&root.join("stats/books.json"), false)
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    #[test]
+    fn synthetic_approved_protocol_records_refuse_writer_and_retain_bytes() -> Result<()> {
+        {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("books/stable-library-id.json");
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            // Synthetic exact approved R01 example; never a production write.
+            let bytes = br###"{
+  "version": 1,
+  "position": "/body/p[2]",
+  "finished": true,
+  "status_at": 1797465600,
+  "finish_protocol": {
+    "version": 1,
+    "stream_id": "9d7348db704e47acb8686d899d125e62",
+    "next_sequence": 2,
+    "current_finish": "9d7348db704e47acb8686d899d125e62:1",
+    "pending": [
+      {
+        "id": "9d7348db704e47acb8686d899d125e62:1",
+        "book_id": "stable-library-id",
+        "sequence": 1,
+        "kind": "finish",
+        "occurred_at": 1797465600,
+        "utc_offset_minutes": 420,
+        "local_day": "2026-12-17",
+        "undoes": null
+      }
+    ]
+  }
+}"###;
+            std::fs::write(&path, bytes)?;
+            assert!(WriterAdmission::acquire(dir.path()).is_err());
+            crate::store::preservation_evidence("r03-synthetic-protocol-0", bytes, &std::fs::read(&path)?);
+        }
+        {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("stats/books.json");
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            // Synthetic exact approved R01 example; never a production write.
+            let bytes = br###"{
+  "version": 2,
+  "seeded": true,
+  "books": {
+    "stable-library-id": {
+      "title": "Original title",
+      "authors": "Author",
+      "finished": true,
+      "finished_dates": ["2026-12-17"],
+      "legacy_finished_dates": [],
+      "finish_stream": {
+        "stream_id": "9d7348db704e47acb8686d899d125e62",
+        "last_sequence": 1,
+        "events": [
+          {
+            "id": "9d7348db704e47acb8686d899d125e62:1",
+            "book_id": "stable-library-id",
+            "sequence": 1,
+            "kind": "finish",
+            "occurred_at": 1797465600,
+            "utc_offset_minutes": 420,
+            "local_day": "2026-12-17",
+            "undoes": null
+          }
+        ]
+      }
+    }
+  }
+}"###;
+            std::fs::write(&path, bytes)?;
+            assert!(WriterAdmission::acquire(dir.path()).is_err());
+            crate::store::preservation_evidence("r03-synthetic-protocol-1", bytes, &std::fs::read(&path)?);
+        }
+        let legacy = tempfile::tempdir()?;
+        std::fs::create_dir_all(legacy.path().join("books"))?;
+        std::fs::write(legacy.path().join("books/old.json"), br#"{"position":"retained"}"#)?;
+        let owner = WriterAdmission::acquire(legacy.path())?;
+        assert!(WriterAdmission::acquire(legacy.path()).is_err());
+        drop(owner);
+        std::fs::write(legacy.path().join("books/new.json"), br#"{"version":99}"#)?;
+        assert!(WriterAdmission::acquire(legacy.path()).is_err());
+        std::fs::remove_file(legacy.path().join("books/new.json"))?;
+        let _recovered = WriterAdmission::acquire(legacy.path())?;
         Ok(())
     }
 }

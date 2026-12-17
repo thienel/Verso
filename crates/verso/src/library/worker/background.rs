@@ -254,8 +254,15 @@ impl Background {
                 DeleteResult::Destination { seq, path, result }
             }
             DeleteOperation::Name { operation, name, identity } => {
+                let store = self.store.clone();
+                let mut ownership = store.lock_books();
                 let result = (|| {
                     identity.validate()?;
+                    if let files::NameOperation::Rename(path) = &operation {
+                        for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
+                            store.book_checked(&book.id)?;
+                        }
+                    }
                     let roots = self.store.library_folders();
                     match &operation {
                         files::NameOperation::Create(parent) => {
@@ -263,6 +270,7 @@ impl Background {
                             files::create_folder(parent, &name)
                         }
                         files::NameOperation::Rename(path) => {
+                            crate::transfer::protect_upload_source(path)?;
                             files::watched_path(path, &roots, true)?;
                             crate::platform::storage::protect_namespace_source(path, &self.store.root())?;
                             files::rename_folder(path, &name)
@@ -284,16 +292,24 @@ impl Background {
                     }
                     _ => Vec::new(),
                 };
-                let (changes, save_error) = self.commit_management(edits);
+                let (changes, save_error) = self.commit_management_with(edits, Some(&mut ownership));
                 DeleteResult::Named { seq, result, changes, save_error }
             }
             DeleteOperation::Move { item, destination, source, destination_identity, roots, choice } => {
+                let store = self.store.clone();
+                let mut ownership = store.lock_books();
                 let result = (|| {
                     anyhow::ensure!(
                         self.store.library_folders() == roots,
                         "Library roots changed; choose the destination again"
                     );
                     source.validate()?;
+                    crate::transfer::protect_upload_source(item.path())?;
+                    for book in
+                        self.index.books.iter().filter(|b| b.path == item.path() || b.path.starts_with(item.path()))
+                    {
+                        store.book_checked(&book.id)?;
+                    }
                     destination_identity.validate()?;
                     files::watched_path(item.path(), &roots, true)?;
                     crate::platform::storage::protect_namespace_source(item.path(), &self.store.root())?;
@@ -314,7 +330,7 @@ impl Background {
                     )],
                     _ => Vec::new(),
                 };
-                let (changes, save_error) = self.commit_management(edits);
+                let (changes, save_error) = self.commit_management_with(edits, Some(&mut ownership));
                 DeleteResult::Moved { seq, result, changes, save_error }
             }
             DeleteOperation::CountFolder { path, text_files } => DeleteResult::Contents {
@@ -339,7 +355,17 @@ impl Background {
                 })(),
             },
             DeleteOperation::Folder(path) => {
-                let deletion = files::delete_folder(&path, &self.index, &self.store);
+                let mut ownership = self.store.lock_books();
+                let deletion = {
+                    if let Err(error) = request.receipt.as_ref().unwrap().validate(self.store.library_folders()) {
+                        self.channel.delete_finished(DeleteResult::Rejected {
+                            seq,
+                            error: format!("Nothing deleted: {error:#}"),
+                        });
+                        return;
+                    }
+                    files::delete_folder_locked(&path, &self.index, &self.store, &mut ownership)
+                };
                 let parent_empty = deletion.error.is_none() && path.parent().is_some_and(files::is_empty);
                 let mut edits: Vec<_> = if deletion.error.is_none() {
                     vec![PathChange::Remove(path.clone())]
@@ -349,7 +375,7 @@ impl Background {
                 if parent_empty && let Some(parent) = path.parent() {
                     edits.push(PathChange::AddEmpty(parent.to_owned()));
                 }
-                let (changes, save_error) = self.commit_management(edits);
+                let (changes, save_error) = self.commit_management_with(edits, Some(&mut ownership));
                 let save_error = save_error.or_else(|| {
                     (!deletion.state_errors.is_empty()).then(|| {
                         format!("Files removed, but reading-state cleanup failed: {}", deletion.state_errors.join("; "))
@@ -360,7 +386,17 @@ impl Background {
             DeleteOperation::Selection(items) => {
                 let started = Instant::now();
                 let count = items.len();
-                let mut result = files::delete_selection(&items, &self.index, &self.store);
+                let mut ownership = self.store.lock_books();
+                let mut result = {
+                    if let Err(error) = request.receipt.as_ref().unwrap().validate(self.store.library_folders()) {
+                        self.channel.delete_finished(DeleteResult::Rejected {
+                            seq,
+                            error: format!("Nothing deleted: {error:#}"),
+                        });
+                        return;
+                    }
+                    files::delete_selection_locked(&items, &self.index, &self.store, &mut ownership)
+                };
                 log::info!(
                     "selection delete: {} items, {} failed, {} sidecar errors in {:?}",
                     count,
@@ -368,7 +404,8 @@ impl Background {
                     result.sidecar_errors.len(),
                     started.elapsed()
                 );
-                let (changes, save_error) = self.commit_management(std::mem::take(&mut result.changes));
+                let (changes, save_error) =
+                    self.commit_management_with(std::mem::take(&mut result.changes), Some(&mut ownership));
                 let save_error = save_error.or_else(|| {
                     (!result.state_errors.is_empty()).then(|| {
                         format!("Files removed, but reading-state cleanup failed: {}", result.state_errors.join("; "))
@@ -382,7 +419,11 @@ impl Background {
 
     /// Apply and persist through the existing mutation revision owner before
     /// acknowledging a management operation. No second queue or journal.
-    fn commit_management(&mut self, edits: Vec<PathChange>) -> (Vec<(u64, PathChange)>, Option<String>) {
+    fn commit_management_with(
+        &mut self,
+        edits: Vec<PathChange>,
+        ownership: Option<&mut crate::store::BookWrite>,
+    ) -> (Vec<(u64, PathChange)>, Option<String>) {
         let (mut pending, changes) = {
             let mut state = self.channel.lock();
             // A transfer/rescan caller may have queued older path edits while
@@ -402,7 +443,7 @@ impl Background {
             (pending, changes)
         };
         pending.extend(changes.iter().cloned());
-        self.change_paths(&pending);
+        self.change_paths_with(&pending, ownership);
         let error = (self.unsaved || self.index_unread.is_some()).then(|| {
             "Files changed, but Library changes are not saved. Rescan Library to retry saving before restarting."
                 .to_owned()
@@ -625,6 +666,13 @@ impl Background {
     }
 
     fn change_paths(&mut self, changes: &[(u64, PathChange, bool)]) {
+        self.change_paths_with(changes, None);
+    }
+    fn change_paths_with(
+        &mut self,
+        changes: &[(u64, PathChange, bool)],
+        mut ownership: Option<&mut crate::store::BookWrite>,
+    ) {
         if changes.is_empty() {
             return;
         }
@@ -637,7 +685,16 @@ impl Background {
             match change {
                 PathChange::Remove(path) => {
                     for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
-                        if let Err(e) = crate::library::files::remove_deleted_state(&self.store, &book.id, &book.path) {
+                        let cleanup = match ownership.as_deref_mut() {
+                            Some(lock) => crate::library::files::remove_deleted_state_locked(
+                                &self.store,
+                                lock,
+                                &book.id,
+                                &book.path,
+                            ),
+                            None => crate::library::files::remove_deleted_state(&self.store, &book.id, &book.path),
+                        };
+                        if let Err(e) = cleanup {
                             log::warn!("removing deleted reading state: {e}");
                         }
                         covers::remove(

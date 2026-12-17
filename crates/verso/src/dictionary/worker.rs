@@ -566,6 +566,12 @@ impl Inner {
     /// set, and rescans. An update keeps its IDs, so its place, enabled
     /// state and sets stay.
     fn install_pack(&mut self, pack: &Pack, staged: &Path, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        let _ownership = self.store.lock_books();
+        let root = self.store.dictionary_downloads_dir();
+        crate::library::files::admit_unmanaged_mutation(
+            &self.store,
+            &[&root.join(&pack.id), &root.join(".old").join(&pack.id), staged],
+        )?;
         anyhow::ensure!(
             quarantined(&self.prefs_path).is_none(),
             "Storage outcome is indeterminate; restart before installing dictionary packs"
@@ -593,6 +599,12 @@ impl Inner {
     /// Deletes a downloaded pack and forgets its dictionaries in every set,
     /// so installing it again starts afresh.
     fn remove_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        let _ownership = self.store.lock_books();
+        let root = self.store.dictionary_downloads_dir();
+        crate::library::files::admit_unmanaged_mutation(
+            &self.store,
+            &[&root.join(id), &root.join(".removing").join(id)],
+        )?;
         self.probes.clear();
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
@@ -1131,9 +1143,23 @@ impl Service {
                     word_forms,
                     prefs_error: None,
                 };
-                downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
+                let mut recovery_pending = true;
                 inner.load();
                 for command in std::iter::once(first).chain(commands) {
+                    // Close must acknowledge without waiting for the caller's
+                    // BookWrite. Defer recovery until real worker work arrives,
+                    // then wait for authoritative admission rather than silently
+                    // skipping required recovery because another book is saving.
+                    if recovery_pending && !matches!(command, Command::Close { .. } | Command::Stop) {
+                        let ownership = inner.store.lock_books();
+                        let root = inner.store.dictionary_downloads_dir();
+                        match crate::library::files::admit_unmanaged_mutation(&inner.store, &[&root]) {
+                            Ok(()) => downloads::recover(&Folder::new(root)),
+                            Err(e) => log::warn!("dictionary recovery retained source files: {e:#}"),
+                        }
+                        drop(ownership);
+                        recovery_pending = false;
+                    }
                     // Only the asking client's newer request (or stopping the
                     // service) cancels; other clients' edits are queued in order.
                     let alive = || !stopping.load(Ordering::Relaxed);
@@ -1431,3 +1457,22 @@ impl Drop for Worker {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn first_close_acknowledges_while_bookwrite_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("state"));
+    let ownership = store.lock_books();
+    let service = Service::shared(&store);
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        service.close_sync("unknown");
+        tx.send(()).unwrap();
+    });
+    let acknowledged = rx.recv_timeout(std::time::Duration::from_secs(2));
+    // Release before asserting so a negative control cannot strand a worker.
+    drop(ownership);
+    thread.join().unwrap();
+    assert!(acknowledged.is_ok(), "dictionary startup waited on its Close caller's BookWrite");
+}

@@ -976,3 +976,9 @@ mod tests;
 
 #[cfg(test)]
 mod browser_tests;
+
+/// Must be checked under BookWrite by folder mutators. Upload owners register
+/// their part while holding the same guard, then release it for body streaming.
+pub(crate) fn protect_upload_source(path: &std::path::Path) -> anyhow::Result<()> {
+    server::protect_upload_source(path)
+}

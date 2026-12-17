@@ -496,8 +496,14 @@ impl PartFile {
         if post_publish_faults().remove(&to.canonicalize().unwrap_or_else(|_| to.to_owned())) {
             return Err(io::Error::other("injected post-publication sync failure"));
         }
+        #[cfg(test)]
+        if parent_publish_faults().remove(&to.canonicalize().unwrap_or_else(|_| to.to_owned())) {
+            crate::store::inject_atomic_fault(to.to_owned(), crate::store::AtomicFault::DirectorySync);
+        }
         match self.file.take() {
-            Some(file) => file.sync_all(),
+            Some(file) => {
+                file.sync_all().and_then(|()| crate::store::acknowledge_removal(to).map_err(io::Error::other))
+            }
             None => Ok(()),
         }
     }
@@ -510,7 +516,11 @@ impl PartFile {
 
     /// Flushes the file to storage and renames it to `to`.
     pub fn finish(&mut self, to: &Path) -> io::Result<()> {
+        self.finish_checked(to, || Ok(()))
+    }
+    pub fn finish_checked(&mut self, to: &Path, check: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         self.sync()?;
+        check()?;
         std::fs::rename(&self.path, to)?;
         self.renamed(to)
     }
@@ -518,8 +528,13 @@ impl PartFile {
     /// Renames to `to` without overwriting an existing file. On error, keeps
     /// the part file path so a caller can retry on `AlreadyExists` or let Drop
     /// delete it.
-    pub fn try_finish_noreplace(&mut self, to: &Path) -> io::Result<()> {
+    pub fn try_finish_noreplace_checked(
+        &mut self,
+        to: &Path,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         self.sync()?;
+        check()?;
         rename_noreplace(&self.path, to)?;
         self.renamed(to)
     }
@@ -928,4 +943,45 @@ mod tests {
         }
         assert!(server.idle_since().is_some());
     }
+}
+
+pub(super) fn protect_upload_source(path: &Path) -> anyhow::Result<()> {
+    let path = crate::platform::storage::resolved_destination(path)?;
+    anyhow::ensure!(
+        !parts().iter().any(|part| crate::platform::storage::relative_namespace(part, &path).is_some()),
+        "An upload is using this source. Wait for it to finish or stop the Transfer Session first."
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn checked_publication_refuses_expired_owner_after_file_sync() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("book.bin");
+    for replace in [false, true] {
+        let mut part = PartFile::create(dir.path().join("upload.part"))?;
+        part.write_all(b"unpublished")?;
+        let expired = || Err(io::Error::new(io::ErrorKind::Interrupted, "admitted session expired"));
+        let result = if replace {
+            part.finish_checked(&target, expired)
+        } else {
+            part.try_finish_noreplace_checked(&target, expired)
+        };
+        assert!(result.is_err());
+        assert!(part.published().is_none());
+        assert!(!target.exists());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn parent_publish_faults() -> MutexGuard<'static, std::collections::HashSet<PathBuf>> {
+    static FAULTS: std::sync::OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    FAULTS.get_or_init(Mutex::default).lock_unpoisoned()
+}
+#[cfg(test)]
+pub(super) fn fail_post_publish_parent_sync(target: PathBuf) {
+    let target = target.parent().unwrap().canonicalize().unwrap().join(target.file_name().unwrap());
+    parent_publish_faults().insert(target);
 }
