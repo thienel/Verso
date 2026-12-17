@@ -665,6 +665,30 @@ mod identity_tests {
         }
     }
     #[test]
+    #[cfg(feature = "desktop")]
+    fn direct_open_requires_unique_checked_library_content() -> anyhow::Result<()> {
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("same.epub");
+        std::fs::write(&path, b"AAAA")?;
+        let path = std::fs::canonicalize(path)?;
+        let mut entry = book(path.to_str().unwrap(), &format!("{:x}", Sha256::digest(b"AAAA")));
+        entry.id = "library-stable-identity".into();
+        let mut index = LibraryIndex { books: vec![entry.clone()], ..Default::default() };
+        assert_eq!(direct_open_book(&index, &path)?.id, "library-stable-identity");
+        assert!(direct_open_book(&LibraryIndex::default(), &path).is_err());
+        index.books.push(entry);
+        assert!(direct_open_book(&index, &path).is_err());
+        index.books.pop();
+        std::fs::write(&path, b"BBBB")?; // same name and same size
+        assert!(direct_open_book(&index, &path).is_err());
+        // A different source path cannot borrow the enrolled identity either.
+        let other = dir.path().join("copy.epub");
+        std::fs::write(&other, b"AAAA")?;
+        assert!(direct_open_book(&index, &std::fs::canonicalize(other)?).is_err());
+        Ok(())
+    }
+    #[test]
     fn received_book_beats_tombstone_of_same_content() {
         let mut tomb = book("/a/old.epub", "one");
         tomb.id = "x".into();
@@ -954,4 +978,57 @@ mod identity_tests {
         assert_eq!(m("الثلاثية", "").series_label().as_deref(), Some("الثلاثية"));
         assert_eq!(m("الثلاثية", "1").series_label().as_deref(), Some("\u{2068}الثلاثية\u{2069} · Book 1"));
     }
+}
+
+/// Direct desktop startup must use a checked Library-issued identity. Current
+/// Library edit continuity remains authoritative; path/name/size alone never is.
+#[cfg(feature = "desktop")]
+pub(crate) fn direct_open_book(index: &LibraryIndex, path: &std::path::Path) -> anyhow::Result<Book> {
+    use anyhow::ensure;
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let candidates: Vec<_> =
+        index.books.iter().filter(|b| b.path == path && b.available && !b.metadata_pending).collect();
+    ensure!(
+        candidates.len() == 1,
+        "Direct Open needs a validated Library identity. Add this source through Library and retry."
+    );
+    let book = candidates[0];
+    ensure!(
+        !book.id.is_empty() && book.fingerprint.len() == 64,
+        "Direct Open identity is not ready. Rescan this source in Library and retry."
+    );
+    ensure!(
+        index.books.iter().filter(|b| b.id == book.id).count() == 1,
+        "Library identity is ambiguous. Identity recovery is required."
+    );
+    let metadata = std::fs::symlink_metadata(path)?;
+    ensure!(metadata.is_file(), "Direct Open requires a regular source file");
+    ensure!(
+        metadata.len() <= 128 * 1024 * 1024,
+        "Direct Open validation is limited to 128 MiB. Open larger sources through Library."
+    );
+    let identity = files::Identity::read(path)?;
+    let mut file = std::fs::File::open(path)?.take(128 * 1024 * 1024 + 1);
+    let mut bytes_read = 0u64;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        bytes_read += n as u64;
+        ensure!(
+            bytes_read <= 128 * 1024 * 1024,
+            "Direct Open source grew beyond its validation limit. Open it through Library."
+        );
+        hash.update(&buffer[..n]);
+    }
+    identity.validate()?;
+    ensure!(
+        format!("{:x}", hash.finalize()) == book.fingerprint,
+        "This source changed. Rescan it in Library before Direct Open; no saved state was changed."
+    );
+    Ok(book.clone())
 }

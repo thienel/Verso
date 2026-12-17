@@ -1347,6 +1347,9 @@ fn normalized(mut index: LibraryIndex) -> LibraryIndex {
 fn log_cached_index(index: &LibraryIndex, started: std::time::Instant) {
     log::info!("startup stage: cached index books={} elapsed_us={}", index.books.len(), started.elapsed().as_micros());
 }
+// Desktop Open requires Library authority; retain this legacy helper for fixtures
+// and the unchanged non-desktop compatibility surface.
+#[cfg(any(test, not(feature = "desktop")))]
 pub fn book_id(path: &Path) -> Result<String> {
     book_id_with_size(path, std::fs::metadata(path)?.len())
 }

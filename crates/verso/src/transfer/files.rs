@@ -7,8 +7,10 @@
 //! FAT's other spellings of a folder can't pass as user content. Inside `verso` everything
 //! is read-only except the folders listed as user content, so a new app file or
 //! folder there is protected without changing the table. In developer mode
-//! Verso's live data and app files can be written too; a write into live data
-//! is noted (`Store::note_live_data_edit`) for Restart to apply. Raw settings
+//! App files remain writable in developer mode. Raw live-data mutations are
+//! refused before publication: their Store/Statistics owners cannot safely admit
+//! arbitrary replacement JSON. Edit those files only with the app fully stopped.
+//! Raw settings
 //! and recovery originals remain confidential even in Developer mode.
 
 use std::fs::{self, File};
@@ -117,7 +119,8 @@ impl Class {
     pub fn writable(self, developer: bool) -> bool {
         match self {
             Class::User => true,
-            Class::LiveData | Class::App => developer,
+            Class::App => developer,
+            Class::LiveData => false,
             Class::System | Class::Cache | Class::Confidential | Class::Report => false,
         }
     }
@@ -428,7 +431,38 @@ impl Files {
                 return Class::Cache;
             }
         }
-        classify(self.layout, rel)
+        let ordinary = classify(self.layout, rel);
+        let base = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let resolved = rel.iter().fold(base, |path, name| path.join(name));
+        if let Ok(root) = fs::canonicalize(self.store.root())
+            && let Some(tail) = crate::platform::storage::relative_namespace(&resolved, &root)
+        {
+            let mut owned = vec!["verso-redesign".to_owned(), "data".to_owned()];
+            owned.extend(tail.components().map(|c| c.as_os_str().to_string_lossy().into_owned()));
+            let class = classify(Layout::Kindle, &owned);
+            // Unknown application records under the effective root also have
+            // active owners. Only existing public resources remain writable.
+            let class = if class == Class::App { Class::LiveData } else { class };
+            return ordinary.stricter(class);
+        }
+        ordinary
+    }
+
+    fn require_write(&self, class: Class) -> Result<(), Response> {
+        if class == Class::LiveData {
+            return Err(err(
+                403,
+                "Live application data cannot be edited during a session. Fully exit Redesign before editing it offline.",
+            ));
+        }
+        if !class.writable(self.developer) {
+            return Err(err(403, "This is read-only."));
+        }
+        // If the actual namespace cannot be resolved, no raw mutation may
+        // proceed using only the default path table.
+        fs::canonicalize(self.store.root())
+            .map_err(|_| err(500, "Application data ownership is unavailable. Repair it before retrying."))?;
+        Ok(())
     }
 
     /// Lists folders with `list` instead of reading them.
@@ -459,7 +493,7 @@ impl Files {
     /// a different inode number per name.
     fn check_spelling(&self, base: &Path, rel: &[String]) -> Result<(), Response> {
         let mut dir = base.to_path_buf();
-        for name in &rel[..spelling_checked(self.layout, rel)] {
+        for name in rel {
             if self.alias(&dir, name)? {
                 log::info!("web app: refusing a name in {}: not spelled as listed", dir.display());
                 return Err(err(400, "Use the name as the folder lists it."));
@@ -544,9 +578,7 @@ impl Files {
         if !folder.dir {
             return Err(err(400, "Choose a folder."));
         }
-        if !folder.class.writable(self.developer) {
-            return Err(err(403, "This folder is read-only."));
-        }
+        self.require_write(folder.class)?;
         Ok(folder)
     }
 
@@ -975,9 +1007,7 @@ impl Files {
         };
         let name = check_name(name)?.to_owned();
         let folder = self.writable_folder(&join(parent))?;
-        if !self.child_class(&folder, &name).writable(self.developer) {
-            return Err(err(403, "This folder is read-only."));
-        }
+        self.require_write(self.child_class(&folder, &name))?;
         self.check_new_name(&folder, &name)?;
         let target = folder.canon.join(&name);
         self.space.upload_allowed()?;
@@ -1092,8 +1122,8 @@ impl Files {
             Err(response) => return response,
         };
         let class = self.child_class(&folder, &name);
-        if !class.writable(self.developer) {
-            return err(403, "This folder is read-only.");
+        if let Err(response) = self.require_write(class) {
+            return response;
         }
         if let Err(response) = self.check_new_name(&folder, &name) {
             return response;
@@ -1114,6 +1144,15 @@ impl Files {
     /// Something that may be renamed, moved or deleted.
     fn movable(&self, raw: &str) -> Result<Target, Response> {
         let target = self.existing(raw)?;
+        self.require_write(target.class)?;
+        let root =
+            fs::canonicalize(self.store.root()).map_err(|_| err(500, "Application data ownership is unavailable."))?;
+        if target.dir && !target.link && crate::platform::storage::relative_namespace(&root, &target.canon).is_some() {
+            return Err(err(
+                403,
+                "This folder contains active application data. Fully exit Redesign before editing it offline.",
+            ));
+        }
         if target.rel.is_empty() {
             return Err(err(
                 403,
@@ -1164,8 +1203,8 @@ impl Files {
             return Response::json(200, &self.entry_json(&source, &self.library_roots()));
         }
         let class = self.child_class(&parent, &name);
-        if !class.writable(self.developer) {
-            return err(403, &format!("That name belongs to Verso or the {}.", crate::platform::device_name()));
+        if let Err(response) = self.require_write(class) {
+            return response;
         }
         if let Err(response) = self.check_new_name(&parent, &name) {
             return response;
@@ -1219,8 +1258,8 @@ impl Files {
         }
         let name = source.name().to_owned();
         let class = self.child_class(&destination, &name);
-        if !class.writable(self.developer) {
-            return err(403, "That folder is read-only.");
+        if let Err(response) = self.require_write(class) {
+            return response;
         }
         if let Err(response) = self.check_new_name(&destination, &name) {
             return response;

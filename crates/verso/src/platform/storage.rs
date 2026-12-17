@@ -2,6 +2,10 @@
 //! device path outside `platform/` comes from [`paths`]; the `VERSO_*`
 //! development overrides stay with the code that reads each path.
 
+mod admission;
+pub use admission::WriterAdmission;
+pub(crate) use admission::{protect_namespace_source, relative_namespace};
+
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
