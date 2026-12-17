@@ -48,7 +48,7 @@ fn build(version: &str, app_size: usize) -> Release {
             x as u8
         })
         .collect();
-    write("app/verso", &app, 0o755);
+    write("app/verso-redesign", &app, 0o755);
     write("fonts/Literata.ttf", format!("font {version}").as_bytes(), 0o644);
     write("fonts/OFL.txt", b"SIL Open Font License", 0o644);
     let dir = tempfile::tempdir().unwrap();
@@ -188,8 +188,8 @@ fn stages_every_file_and_writes_the_record_last() {
     })
     .unwrap();
     let dir = staged(root.path());
-    assert_eq!(fs::read(dir.join("app/verso")).unwrap().len(), 300_000);
-    assert_eq!(fs::metadata(dir.join("app/verso")).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(fs::read(dir.join("app/verso-redesign")).unwrap().len(), 300_000);
+    assert_eq!(fs::metadata(dir.join("app/verso-redesign")).unwrap().permissions().mode() & 0o777, 0o755);
     assert_eq!(fs::read(dir.join("fonts/Literata.ttf")).unwrap(), b"font 0.3.0");
     assert_eq!(fs::metadata(dir.join("fonts/OFL.txt")).unwrap().permissions().mode() & 0o777, 0o644);
     let record = Staged::parse(&fs::read(dir.join(STAGED_FILE)).unwrap()).unwrap();
