@@ -110,11 +110,51 @@ struct Entry {
     opened: Option<u64>,
 }
 
+/// Preview is a receipt for one enrollment and its sidecar. A later
+/// same-name import must not carry progress or annotations across deletion.
+#[derive(Clone, Debug)]
+struct Source {
+    book: crate::library::files::Identity,
+    path: PathBuf,
+    annotation: String,
+    fingerprint: String,
+    metadata: crate::library::files::Identity,
+    digest: String,
+    removal: u64,
+}
+
+impl Source {
+    fn capture(store: &Store, book: &crate::library::Book, path: &Path) -> anyhow::Result<Self> {
+        use crate::library::files::Identity;
+        let removal = store.lock_books().removal_epoch(&store.book_path(&book.id));
+        let source = Identity::read(&book.path)?;
+        let metadata = Identity::read(path)?;
+        anyhow::ensure!(book.path.is_file() && path.is_file(), "Expected an ordinary book and sidecar");
+        Ok(Self {
+            book: source,
+            path: book.path.clone(),
+            annotation: book.annotation_id.clone(),
+            fingerprint: book.fingerprint.clone(),
+            metadata,
+            digest: super::progress_import::file_hash(path)?,
+            removal,
+        })
+    }
+    fn check(&self) -> anyhow::Result<()> {
+        self.book.validate()?;
+        self.metadata.validate()?;
+        let path = super::metadata_path(&self.path).ok_or_else(|| anyhow::anyhow!("Unsupported import source"))?;
+        anyhow::ensure!(super::progress_import::file_hash(&path)? == self.digest, "KOReader data changed. Scan again.");
+        Ok(())
+    }
+}
+
 /// The scan's result: the preview and what the import needs.
 #[derive(Clone, Debug, Default)]
 pub struct Scan {
     pub preview: Preview,
     entries: Vec<Entry>,
+    sources: HashMap<String, Source>,
     /// New annotation records and restyles, by book annotation identity.
     annotations: Vec<(String, annotations::import::Preview)>,
 }
@@ -154,7 +194,18 @@ pub fn scan(
         if cancelled() {
             return None;
         }
-        let found = match super::read_all(&path, cancelled) {
+        let read = || -> anyhow::Result<_> {
+            match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e.into()),
+                Ok(_) => {}
+            }
+            let source = Source::capture(store, book, &path)?;
+            let found = super::read_all(&path, cancelled)?;
+            source.check()?;
+            Ok(found.map(|found| (found, source)))
+        };
+        let found = match read() {
             Ok(found) => found,
             Err(_) if cancelled() => return None,
             Err(e) => {
@@ -168,7 +219,7 @@ pub fn scan(
             }
         };
         progress(done + 1, total);
-        let Some(found) = found else { continue };
+        let Some((found, source)) = found else { continue };
         let records = found.annotations.as_ref().and_then(|table| new_records(store, book, &path, table, cancelled));
         if cancelled() {
             return None;
@@ -178,6 +229,9 @@ pub fn scan(
                 scan.preview.open_skipped += 1;
             }
             continue;
+        }
+        if records.is_some() || found.sidecar.is_some() {
+            scan.sources.insert(book.id.clone(), source);
         }
         if let Some(records) = records {
             let preview = &mut scan.preview;
@@ -294,6 +348,46 @@ pub fn import(
 ) -> Imported {
     let started = Instant::now();
     let mut lock = store.lock_books();
+    let validate = || -> anyhow::Result<()> {
+        if let Some(worker) = store.running_library_worker() {
+            worker.check_mutations_saved()?;
+        }
+        let current = store.library_to_edit()?;
+        let mut ids = HashMap::new();
+        let mut paths = HashSet::new();
+        for row in &current.books {
+            anyhow::ensure!(
+                ids.insert(&row.id, row).is_none() && paths.insert(&row.path),
+                "Ambiguous Library. Rescan before importing."
+            );
+        }
+        for (id, source) in &scan.sources {
+            let Some(book) = ids.get(id) else { anyhow::bail!("Book removed. Scan again before importing.") };
+            anyhow::ensure!(
+                book.available
+                    && book.path == source.path
+                    && book.fingerprint == source.fingerprint
+                    && book.annotation_id == source.annotation
+                    && lock.removal_epoch(&store.book_path(id)) == source.removal,
+                "Library identity changed. Scan again before importing."
+            );
+            anyhow::ensure!(
+                !lock.reading(&store.book_path(id)) || !scan.annotations.iter().any(|(a, _)| a == &source.annotation),
+                "Close the book before importing its annotations."
+            );
+            source.check()?;
+        }
+        Ok(())
+    };
+    if let Err(error) = validate() {
+        return Imported {
+            written: 0,
+            total: scan.entries.len(),
+            highlights_written: 0,
+            highlights_total: scan.annotations.len(),
+            error: Some(error),
+        };
+    }
     let mut finishes = Vec::new();
     let states: Vec<(String, BookState)> = scan
         .entries
@@ -316,7 +410,6 @@ pub fn import(
         .collect();
     let (written, error) =
         store.save_books_locked(&mut lock, &states, &mut |done, total| progress(ImportPhase::Progress, done, total));
-    drop(lock);
     // The statistics keep the finished dates of the books written (a prefix).
     let written_ids: std::collections::HashSet<&str> = states[..written].iter().map(|(id, _)| id.as_str()).collect();
     let titles: std::collections::HashMap<&str, &crate::library::Book> =
@@ -334,6 +427,7 @@ pub fn import(
     let annotations_started = Instant::now();
     let (highlights_written, records_written, highlights_error) =
         save_annotations(store, &scan.annotations, &mut |done, total| progress(ImportPhase::Highlights, done, total));
+    drop(lock);
     let annotations_ms = annotations_started.elapsed().as_millis();
     let error = error.or(highlights_error);
     if written > 0 {
@@ -541,7 +635,14 @@ mod tests {
         let books = (0..n)
             .map(|i| Book { path: dir.join(format!("lib/{i}.epub")), annotation_id: format!("a{i}"), ..book(i) })
             .collect();
-        (Store::at(dir.join("data")), LibraryIndex { books, ..Default::default() })
+        let store = Store::at(dir.join("data"));
+        let index = LibraryIndex { books, ..Default::default() };
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        for book in &index.books {
+            std::fs::write(&book.path, b"book").unwrap();
+        }
+        store.save_library(&index).unwrap();
+        (store, index)
     }
     /// KOReader's metadata file for `book`, saved at `modified` (seconds).
     fn sidecar(book: &Path, text: &str, modified: u64) -> PathBuf {
@@ -586,6 +687,47 @@ mod tests {
     }
 
     #[test]
+    fn preview_cannot_follow_replacement_reassignment_or_reenrollment() -> anyhow::Result<()> {
+        for hazard in ["book", "metadata", "row", "removal"] {
+            let dir = tempfile::tempdir()?;
+            let (store, mut index) = library(dir.path(), 1);
+            let book = index.books[0].path.clone();
+            let side = sidecar(&book, &koreader("/old", "complete"), 2000);
+            let preview = run_scan(&store, &index, Path::new("/nonexistent"), None);
+            assert_eq!(preview.preview.changes, 1);
+            match hazard {
+                "book" => {
+                    std::fs::rename(&book, dir.path().join("previous"))?;
+                    std::fs::write(&book, b"book")?;
+                }
+                "metadata" => {
+                    std::fs::write(side, koreader("/new", "complete"))?;
+                }
+                "row" => {
+                    index.books[0].annotation_id = "replaced".into();
+                    store.save_library(&index)?;
+                }
+                _ => {
+                    store.remove_book("0")?;
+                }
+            }
+            store.save_book("0", &Default::default())?;
+            let before = std::fs::read(store.book_path("0"))?;
+            let outcome = run_import(&store, &preview, &index);
+            assert!(outcome.error.is_some(), "{hazard}");
+            assert_eq!(outcome.written, 0);
+            crate::store::preservation_evidence(
+                &format!("r04-import-{hazard}"),
+                &before,
+                &std::fs::read(store.book_path("0"))?,
+            );
+            let updated = run_scan(&store, &index, Path::new("/nonexistent"), None);
+            assert_eq!(run_import(&store, &updated, &index).written, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn reader_opened_after_preview_is_skipped_at_locked_import_commit() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let (store, index) = library(dir.path(), 1);
@@ -624,6 +766,10 @@ mod tests {
         index.books[2].path = dir.path().join("lib/2.fb2.zip");
         index.books[8].path = dir.path().join("lib/8.pdf");
         index.books[9].available = false;
+        for i in [2, 8] {
+            std::fs::write(&index.books[i].path, b"book")?;
+        }
+        store.save_library(&index)?;
         let path = |i: usize| index.books[i].path.clone();
         // 0: no sidecar. 1: a sidecar without a position.
         sidecar(&path(1), "return { percent_finished = 0.4 }", 1000);

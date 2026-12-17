@@ -257,6 +257,12 @@ impl Worker {
                 || s.applied_revision < s.revision,
         )
     }
+    /// Never wait for worker publication while holding BookWrite.
+    pub(crate) fn status_index(&self) -> Result<Arc<LibraryIndex>> {
+        let state = self.state();
+        anyhow::ensure!(!state.stop && state.persisted_revision >= state.revision, "Library changes pending");
+        state.current.clone().ok_or_else(|| anyhow::anyhow!("Waiting for Library. Try again."))
+    }
     pub fn current(&self) -> Arc<LibraryIndex> {
         let mut state = self.state();
         while state.current.is_none() && !state.stop {
@@ -292,10 +298,20 @@ impl Worker {
     }
     /// Inserts one newly received book through `PathChange::Add` without a scan
     /// pass, returning the entry with its assigned id and annotation id.
+    #[cfg(test)]
     pub fn add_book(&self, book: Book) -> Option<Book> {
+        let receipt = crate::library::files::Identity::read(&book.path).ok()?;
+        self.enroll_book(book, receipt)
+    }
+    pub(crate) fn enroll_book(&self, book: Book, receipt: crate::library::files::Identity) -> Option<Book> {
         let path = collections::normalize(&book.path);
-        self.apply_sync(vec![PathChange::Add(Box::new(book))]);
-        self.current().books.iter().find(|b| b.path == path && b.available).cloned()
+        let fingerprint = book.fingerprint.clone();
+        self.apply_sync(vec![PathChange::Add(Box::new(book), Some(Box::new(receipt.clone())))]);
+        let current = self.status_index().ok()?;
+        if !receipt.matches(&path) {
+            return None;
+        }
+        current.books.iter().find(|b| b.path == path && b.available && b.fingerprint == fingerprint).cloned()
     }
     /// A worker without its background thread: requests are recorded but
     /// nothing processes them, exactly like a worker that never catches up.
@@ -525,7 +541,7 @@ impl Worker {
         let mut queued = Vec::new();
         let mut rescan = false;
         for change in changes {
-            let needs_scan = !matches!(change, PathChange::Add(_));
+            let needs_scan = !matches!(change, PathChange::Add(..));
             rescan |= needs_scan;
             state.revision += 1;
             let rev = state.revision;

@@ -36,6 +36,9 @@ impl Identity {
             modified: if meta.is_dir() { None } else { meta.modified().ok() },
         })
     }
+    pub(crate) fn matches(&self, path: &Path) -> bool {
+        self.path == path && self.validate().is_ok()
+    }
     pub fn validate(&self) -> Result<()> {
         ensure!(Self::read(&self.path)? == *self, "The selected entry has changed");
         Ok(())
@@ -331,6 +334,16 @@ pub(crate) fn protect_book_source(path: &Path, store: &Store) -> Result<()> {
     crate::platform::storage::protect_namespace_source(&sidecar(path), &store.root())
 }
 
+pub(crate) fn checked_source<'a>(index: &'a LibraryIndex, id: &str, path: &Path) -> Result<&'a super::Book> {
+    let mut matches = index.books.iter().filter(|book| book.id == id || book.path == path);
+    let book = matches.next().context("Library source is missing; select the book again")?;
+    ensure!(
+        !id.is_empty() && book.id == id && book.path == path && matches.next().is_none(),
+        "Library source identity changed; select the book again"
+    );
+    Ok(book)
+}
+
 pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion> {
     delete_book_checked(id, path, store, || Ok(()))
 }
@@ -338,7 +351,7 @@ pub(crate) fn delete_book_checked(
     id: &str,
     path: &Path,
     store: &Store,
-    check: impl FnOnce() -> Result<()>,
+    check: impl Fn() -> Result<()>,
 ) -> Result<BookDeletion> {
     let selected = match std::fs::symlink_metadata(path) {
         Ok(_) => Some(Identity::read(path)?),
@@ -358,10 +371,10 @@ pub(crate) fn delete_book_checked(
         worker.check_mutations_saved()?;
     }
     let index = store.library_to_edit()?;
-    let matches: Vec<_> = index.books.iter().filter(|book| book.id == id).collect();
-    ensure!(matches.len() == 1 && matches[0].path == path, "Library source identity changed; select the book again");
+    checked_source(&index, id, path)?;
     store.book_checked(id)?;
     protect_book_source(path, store)?;
+    check()?;
     remove_file_acknowledged(path)?;
     log::info!("deleted {}", path.display());
     // The confirmation promises the reading progress goes too, and a
@@ -424,7 +437,7 @@ pub(crate) fn delete_folder_locked(
         };
     }
     for book in index.books.iter().filter(|b| b.path.starts_with(path)) {
-        if let Err(error) = store.book_checked(&book.id) {
+        if let Err(error) = checked_source(index, &book.id, &book.path).and_then(|_| store.book_checked(&book.id)) {
             return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
         }
     }
@@ -528,8 +541,8 @@ pub(crate) fn delete_selection_locked(
         }
         let error = match item {
             DeleteItem::Book { id, .. } => {
-                match store
-                    .book_checked(id)
+                match checked_source(index, id, path)
+                    .and_then(|_| store.book_checked(id))
                     .and_then(|_| protect_book_source(path, store))
                     .and_then(|()| remove_file_acknowledged(path))
                 {
@@ -1533,6 +1546,31 @@ mod management_tests {
 }
 
 #[test]
+fn nested_authority_is_not_a_library_folder_but_desktop_books_are_still_sources() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::at(dir.path().join("watched/data"));
+    let root = store.root();
+    for (folder, name) in [("stats", "books.json"), ("books", "id.json"), ("annotations", "book-id.json")] {
+        let path = root.join(folder);
+        std::fs::create_dir_all(&path)?;
+        let state = path.join(name);
+        std::fs::write(&state, b"retained")?;
+        assert!(delete_folder(&path, &LibraryIndex::default(), &store).error.is_some());
+        assert!(crate::platform::storage::protect_namespace_source(&state, &root).is_err());
+        crate::store::preservation_evidence(&format!("r04-nested-{folder}"), b"retained", &std::fs::read(&state)?);
+    }
+    let mut book = crate::library::selection_tests::book(1);
+    book.path = root.join("books/ordinary.epub");
+    std::fs::write(&book.path, b"source")?;
+    store.save_library(&LibraryIndex { books: vec![book.clone()], ..Default::default() })?;
+    crate::platform::storage::protect_namespace_destination(&root.join("books"), &root)?;
+    delete_book(&book.id, &book.path, &store)?;
+    assert!(!book.path.exists());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
 fn active_namespace_and_lock_inode_survive_library_folder_delete() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let folder = dir.path().join("library/holder");
@@ -1594,8 +1632,11 @@ fn protocol_authority_blocks_native_delete_before_unlink() -> Result<()> {
     book.path = source.clone();
     store.save_library(&LibraryIndex { books: vec![book], ..Default::default() })?;
     assert!(delete_book("book", &source, &store).is_err());
-    let result =
-        delete_selection(&[DeleteItem::Book { id: "book".into(), path: source.clone() }], &Default::default(), &store);
+    let result = delete_selection(
+        &[DeleteItem::Book { id: "book".into(), path: source.clone() }],
+        &store.library_to_edit()?,
+        &store,
+    );
     assert!(!result.errors.is_empty());
     assert!(store.remove_book("book").is_err());
     crate::store::preservation_evidence("r03-native-source", b"source", &std::fs::read(source)?);
@@ -1618,6 +1659,14 @@ fn stale_single_delete_cannot_follow_moved_library_identity() -> Result<()> {
     store.save_library(&LibraryIndex { books: vec![book], ..Default::default() })?;
     store.save_book("stable", &Default::default())?;
     assert!(delete_book("stable", &old, &store).is_err());
+    let mut index = store.library_to_edit()?;
+    let item = DeleteItem::Book { id: "stable".into(), path: old.clone() };
+    let mut enrolled = crate::library::selection_tests::book(1);
+    enrolled.path = old.clone();
+    index.books.push(enrolled);
+    let outcome = delete_selection(&[item], &index, &store);
+    assert_eq!((outcome.deleted, outcome.errors.len()), (0, 1));
+    assert!(outcome.changes.is_empty());
     crate::store::preservation_evidence("r03-stale-delete-replacement", b"replacement source", &std::fs::read(old)?);
     assert!(store.book_state_to_edit("stable")?.is_some());
     Ok(())

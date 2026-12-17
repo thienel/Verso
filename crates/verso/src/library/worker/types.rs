@@ -181,7 +181,9 @@ pub struct MarkFinishedRequest {
     pub name: String,
     pub ids: Vec<String>,
     pub finished: bool,
-    pub titles: HashMap<String, crate::stats::Title>,
+    pub sources: HashMap<String, (PathBuf, String, crate::stats::Title)>,
+    pub since: u64,
+    pub occurred_at: u64,
 }
 
 /// The durable changes and partial error of a [`MarkFinishedRequest`].

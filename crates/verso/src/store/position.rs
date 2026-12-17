@@ -201,7 +201,17 @@ impl StoreBackend {
         Ok(Some((state, generation, lock)))
     }
     /// Writes a state from `take_state` and lets go of the lock.
-    fn write(&mut self, state: BookState, generation: u64, mut lock: BookWrite, presented: bool) -> Result<()> {
+    fn write(&mut self, state: BookState, generation: u64, lock: BookWrite, presented: bool) -> Result<()> {
+        self.write_with_history(state, generation, lock, presented, None)
+    }
+    fn write_with_history(
+        &mut self,
+        state: BookState,
+        generation: u64,
+        mut lock: BookWrite,
+        presented: bool,
+        finish: Option<Finish>,
+    ) -> Result<()> {
         let result = self.store.write_book(&mut lock, &self.id, &state);
         if presented
             && (result.is_ok()
@@ -222,6 +232,9 @@ impl StoreBackend {
             return Err(error);
         }
         self.revision = lock.revision(&self.store.book_path(&self.id));
+        if let Some(finish) = finish {
+            self.store.record_finished(&[(finish, self.stats.title().cloned())]);
+        }
         drop(lock);
         if self.expected_position.is_some() {
             self.expected_position = Some(state.position.clone());
@@ -404,7 +417,7 @@ impl Backend for StoreBackend {
             return Ok(());
         }
         let finish = Finish::between(&self.id, &old, &state, self.stats.zone());
-        if let Err(error) = self.write(state, generation, lock, false) {
+        if let Err(error) = self.write_with_history(state, generation, lock, false, finish) {
             if error.downcast_ref::<super::IndeterminateWrite>().is_some() {
                 self.pending_status = Some((status, self.revision.status));
             }
@@ -414,9 +427,6 @@ impl Backend for StoreBackend {
         // Home and Library show the new label on return.
         if let Some((state, _)) = &self.cached {
             self.store.sync_home(&self.id, state);
-        }
-        if let Some(finish) = finish {
-            self.store.record_finished(&[(finish, self.stats.title().cloned())]);
         }
         Ok(())
     }

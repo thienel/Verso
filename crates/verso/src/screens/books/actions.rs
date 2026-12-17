@@ -142,18 +142,18 @@ impl Books {
         true
     }
     pub(super) fn mark_book(&mut self, id: &str, finished: bool, cx: &mut EventCx) {
-        if let Some(book) = self.book(id) {
-            self.store.select_home_book(book);
-        }
-        let result = self.store.update_book_status(id, |state| {
-            state.mark_finished(finished, crate::update::unix_now());
+        let Some(book) = self.index.books.iter().find(|b| b.id == id).or_else(|| self.book(id)) else {
+            cx.toast("Book unavailable. Rescan Library.", None);
+            return;
+        };
+        self.store.select_home_book(book);
+        let at = crate::update::unix_now();
+        let result = self.store.library_status(book, true, |state| {
+            state.mark_finished(finished, at);
             Ok(())
         });
         match result {
-            Ok((old, state)) => {
-                if let Some(finish) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset) {
-                    self.store.record_finished(&[(finish, self.book(id).map(crate::stats::Title::of))]);
-                }
+            Ok((_, state)) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
                 if !self.status_result_visible(id) {
@@ -164,11 +164,14 @@ impl Books {
         }
     }
     pub(super) fn mark_did_not_finish(&mut self, id: &str, cx: &mut EventCx) {
-        if let Some(book) = self.book(id) {
-            self.store.select_home_book(book);
-        }
-        let result = self.store.update_book_status(id, |state| {
-            state.mark_did_not_finish(true, crate::update::unix_now());
+        let Some(book) = self.index.books.iter().find(|b| b.id == id).or_else(|| self.book(id)) else {
+            cx.toast("Book unavailable. Rescan Library.", None);
+            return;
+        };
+        self.store.select_home_book(book);
+        let at = crate::update::unix_now();
+        let result = self.store.library_status(book, false, |state| {
+            state.mark_did_not_finish(true, at);
             Ok(())
         });
         match result {
@@ -347,12 +350,12 @@ impl Books {
         // A folder's subfolders and a group's books aren't all shown: name
         // them from the index for the reading statistics.
         let indexed: HashMap<&str, &Book> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
-        let titles = ids
+        let sources = ids
             .iter()
             .filter_map(|id| {
-                self.book(id)
-                    .or_else(|| indexed.get(id.as_str()).copied())
-                    .map(|book| (id.clone(), crate::stats::Title::of(book)))
+                indexed.get(id.as_str()).copied().or_else(|| self.book(id)).map(|book| {
+                    (id.clone(), (book.path.clone(), book.fingerprint.clone(), crate::stats::Title::of(book)))
+                })
             })
             .collect();
         self.mark_seq = self.mark_seq.wrapping_add(1);
@@ -362,7 +365,9 @@ impl Books {
             name: name.to_owned(),
             ids: ids.to_vec(),
             finished,
-            titles,
+            sources,
+            since: self.store.book_saves(),
+            occurred_at: crate::update::unix_now(),
         });
     }
     /// Applies a finished-state worker reply on the UI thread, including the

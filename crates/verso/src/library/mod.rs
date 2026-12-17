@@ -398,7 +398,8 @@ pub enum PathChange {
     Remove(PathBuf),
     AddEmpty(PathBuf),
     /// A newly added book with its metadata and fingerprint already read.
-    Add(Box<Book>),
+    // Counts-only projections can omit the source. The worker requires it.
+    Add(Box<Book>, Option<Box<files::Identity>>),
 }
 impl PathChange {
     pub fn apply(&self, index: &mut LibraryIndex) {
@@ -406,7 +407,7 @@ impl PathChange {
             Self::Move(from, to) => index.move_path(from, to),
             Self::Remove(path) => index.remove_path(path),
             Self::AddEmpty(path) => index.add_empty_folder(path.clone()),
-            Self::Add(book) => {
+            Self::Add(book, _) => {
                 index.add_book((**book).clone());
             }
         }
@@ -456,7 +457,7 @@ impl PathChange {
                     home.library_folders += 1;
                 }
             }
-            Self::Add(book) => {
+            Self::Add(book, _) => {
                 if in_roots(&book.path) {
                     home.library_books += 1;
                 }
@@ -919,11 +920,11 @@ mod identity_tests {
         // Removing or adding a nested book updates the recursive total.
         PathChange::Remove("/books/Sub/nested.epub".into()).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 4));
-        PathChange::Add(Box::new(book("/books/Sub/Deep/new.epub", "n"))).apply_home(&mut home, &roots, &text);
+        PathChange::Add(Box::new(book("/books/Sub/Deep/new.epub", "n")), None).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 5));
 
         // Markdown files (.md and .markdown) follow the same count rules.
-        PathChange::Add(Box::new(book("/books/notes.md", "md"))).apply_home(&mut home, &roots, &text);
+        PathChange::Add(Box::new(book("/books/notes.md", "md")), None).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 6));
         PathChange::Move("/books/notes.md".into(), "/books/Sub/notes.md".into()).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 6));
@@ -939,7 +940,7 @@ mod identity_tests {
         let off = format::TextFiles { show: false, ..text };
         PathChange::Remove("/books/Sub/other.txt".into()).apply_home(&mut home, &roots, &off);
         assert_eq!((home.library_folders, home.library_books), (2, 3));
-        PathChange::Add(Box::new(book("/books/novel.txt", "txt"))).apply_home(&mut home, &roots, &text);
+        PathChange::Add(Box::new(book("/books/novel.txt", "txt")), None).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 4));
 
         // Moving a top-level folder into a subfolder updates the folder count only.

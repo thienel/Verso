@@ -658,22 +658,40 @@ impl Store {
         id: &str,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
     ) -> Result<(BookState, BookState)> {
-        self.edit_book(id, false, edit)
+        self.edit_book(id, false, None, edit)
     }
+    #[cfg(test)]
     pub(crate) fn update_book_status(
         &self,
         id: &str,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
     ) -> Result<(BookState, BookState)> {
-        self.edit_book(id, true, edit)
+        self.edit_book(id, true, None, edit)
+    }
+    pub(crate) fn library_status(
+        &self,
+        book: &crate::library::Book,
+        history: bool,
+        edit: impl FnOnce(&mut BookState) -> Result<()>,
+    ) -> Result<(BookState, BookState)> {
+        self.edit_book(&book.id, true, Some((book, self.book_saves(), history)), edit)
     }
     fn edit_book(
         &self,
         id: &str,
         claim_status: bool,
+        library: Option<(&crate::library::Book, u64, bool)>,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
     ) -> Result<(BookState, BookState)> {
         let mut lock = self.lock_books();
+        if let Some((book, since, _)) = library {
+            anyhow::ensure!(!self.book_removed_since(id, since), "Book was removed; select it again");
+            if let Some(worker) = self.running_library_worker() {
+                let current = worker.status_index()?;
+                let row = crate::library::files::checked_source(&current, id, &book.path)?;
+                anyhow::ensure!(row.available && row.fingerprint == book.fingerprint, "Book changed; select it again");
+            }
+        }
         let old = self.book_checked(id)?;
         let mut state = old.clone();
         edit(&mut state)?;
@@ -685,6 +703,11 @@ impl Store {
         }
         result?;
         self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        if let Some((book, _, true)) = library
+            && let Some(effect) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset)
+        {
+            self.record_finished(&[(effect, Some(crate::stats::Title::of(book)))]);
+        }
         drop(lock);
         self.sync_home(id, &state);
         Ok((old, state))
@@ -738,24 +761,39 @@ impl Store {
     /// it (see `BookState::mark_finished`). Home is updated once, for the books it shows, rather than per
     /// book, and so are the statistics' finished dates, naming books by `title`.
     /// Returns the saved states, and the error that stopped the rest.
+    #[cfg(test)]
     pub fn set_finished(
         &self,
         ids: &[String],
         finished: bool,
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
+        self.set_finished_checked(ids, finished, title, crate::update::unix_now(), &|_| Ok(()))
+    }
+
+    pub(crate) fn set_finished_checked(
+        &self,
+        ids: &[String],
+        finished: bool,
+        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
+        now: u64,
+        admit: &dyn Fn(&str) -> Result<()>,
+    ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
         let mut changed = Vec::new();
         let mut files = Vec::new();
         let mut finishes = Vec::new();
         let mut previous = Vec::new();
         let mut error = None;
-        let now = crate::update::unix_now();
         let mut lock = self.lock_books();
         // Checked reads preserve unreadable authority rather than turning it
         // into a default record. Committed batch members also change provenance.
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let saved = (!finished).then(|| self.saved_book_ids());
         for id in ids {
+            if let Err(e) = admit(id) {
+                error = Some(e);
+                break;
+            }
             if saved.as_ref().is_some_and(|saved| !saved.contains(id)) {
                 // An explicit Unfinished operation also supersedes an older
                 // failed Finish when no state has yet been published.
@@ -812,8 +850,8 @@ impl Store {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
-        drop(lock);
         self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
+        drop(lock);
         if let Err(e) = self.update_shown_after_saves(&changed) {
             log::warn!("updating Home summary: {e:#}");
         }
@@ -1298,6 +1336,9 @@ impl BookWrite {
         current.position == expected.position
             && current.removal == expected.removal
             && current.status == expected.status
+    }
+    pub(crate) fn removal_epoch(&self, path: &Path) -> u64 {
+        self.revision(path).removal
     }
     pub(crate) fn reading(&self, path: &Path) -> bool {
         self.revision(path).readers > 0

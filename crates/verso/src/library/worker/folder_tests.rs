@@ -356,6 +356,38 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
     assert_eq!(snapshot.index.books.len(), 1);
     assert_eq!(snapshot.index.books[0].id, added.id);
     assert!(!snapshot.index.books.iter().any(|book| book.path == unscanned));
+
+    // A queued Add or Remove may have lost its source while waiting for
+    // Library publication. Neither may consume a replacement's authority.
+    let receipt = crate::library::files::Identity::read(&unscanned)?;
+    std::fs::rename(&unscanned, dir.path().join("prior"))?;
+    std::fs::copy(&fixture, &unscanned)?;
+    let stale = Book { path: unscanned.clone(), ..added.clone() };
+    assert!(b.enroll_book(stale, receipt).is_none());
+    assert!(!a.current().books.iter().any(|book| book.path == unscanned));
+    a.apply_sync(vec![crate::library::PathChange::Remove(epub.clone())]);
+    assert!(a.current().books.iter().any(|book| book.path == epub && book.id == added.id));
+    let before = store.book_saves();
+    store.remove_book(&added.id)?;
+    b.mark_finished(MarkFinishedRequest {
+        seq: 91,
+        name: "Queued".into(),
+        ids: vec![added.id.clone()],
+        finished: true,
+        since: before,
+        sources: [(added.id.clone(), (added.path.clone(), added.fingerprint.clone(), crate::stats::Title::of(&added)))]
+            .into(),
+        occurred_at: 1797465600,
+    });
+    loop {
+        if let Some(result) = b.take_mark_finished() {
+            assert!(result.error.is_some() && result.changed.is_empty());
+            assert!(store.book_state_to_edit(&added.id)?.is_none());
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
     // An unchanged explicit scan still publishes fresh provenance, matching
     // the independent status mailbox, rather than leaving a cached snapshot.
     let rescan = a.rescan();
