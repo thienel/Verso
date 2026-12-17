@@ -470,8 +470,13 @@ fn original_koreader_day_or_unknown_zone_survives_restart() -> Result<()> {
             modified: AT,
             status_day: origin.local_day.as_deref().and_then(crate::clock::LocalDateTime::midnight),
         };
-        let mut op =
-            Operation::prepare(&f.store, &lock, &f.book, Change::Import(&sidecar, None), Origin::at(AT - 1, None)?)?;
+        let mut op = Operation::prepare(
+            &f.store,
+            &lock,
+            &f.book,
+            Change::Import(&sidecar, None, origin.local_day.as_deref()),
+            Origin::at(AT - 1, None)?,
+        )?;
         f.snapshot("KOReader", "before");
         op.write(&f.store, &mut lock)?;
         drop(lock);
@@ -564,6 +569,8 @@ fn retry_rebases_only_status_and_missing_exact_undo_is_not_legacy() -> Result<()
     let mut newer = f.state();
     newer["position"] = json!("/later");
     publish(&f.state, &newer)?;
+    fail(f.state.clone(), Fault::Rename);
+    assert!(op.retry(&f.store, &mut lock).is_err());
     op.retry(&f.store, &mut lock)?;
     assert_eq!(f.row()["finish_stream"]["events"], intent);
     assert_eq!(f.row()["title"], f.book.metadata.title);
