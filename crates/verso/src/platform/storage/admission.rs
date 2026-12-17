@@ -157,39 +157,86 @@ mod tests {
 /// This binary is a legacy writer, not a protocol-capable R04 writer. Scan only
 /// incumbent authoritative record locations before any service is admitted.
 fn reject_unsupported_records(root: &Path) -> Result<()> {
-    let check = |path: &Path, book: bool| -> Result<()> {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.into()),
-        };
-        let raw: serde_json::Value = serde_json::from_slice(&bytes).context("Unreadable writer requirements")?;
-        ensure!(raw.is_object(), "Invalid writer requirements: {}", path.display());
-        ensure!(
-            if book { raw.get("version").is_none() } else { raw.get("version").and_then(|v| v.as_u64()) == Some(1) },
-            "Unsupported persistent protocol: {}. Use a verified compatible application; no data was converted.",
-            path.display()
-        );
-        Ok(())
+    let directory = |path: &Path| -> Result<bool> {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) => {
+                ensure!(m.is_dir(), "Invalid or redirected record directory: {}", path.display());
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     };
-    match std::fs::read_dir(root.join("books")) {
-        Ok(entries) => {
-            for entry in entries {
-                let path = entry?.path();
-                if path.extension().is_some_and(|e| e == "json") {
-                    check(&path, true)?;
-                }
+    let books = root.join("books");
+    if directory(&books)? {
+        for entry in std::fs::read_dir(books)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+                ensure!(path.extension().is_some_and(|e| e == "json"), "Ambiguous book record spelling");
+                let raw = crate::store::read_authority(&path)?.context("Book record disappeared")?;
+                crate::store::legacy_book(raw)
+                    .with_context(|| format!("Unsupported persistent protocol: {}", path.display()))?;
             }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
     }
-    check(&root.join("stats/books.json"), false)
+    let stats = root.join("stats");
+    if directory(&stats)? {
+        for entry in std::fs::read_dir(&stats)? {
+            let name = entry?.file_name();
+            ensure!(
+                !name.eq_ignore_ascii_case("books.json") || name == "books.json",
+                "Ambiguous Books record spelling"
+            );
+        }
+        crate::stats::store::legacy_books(&stats.join("books.json"))
+            .context("Unsupported persistent protocol: Statistics Books")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod format_tests {
     use super::*;
+    #[test]
+    fn opaque_authority_blocks_legacy_admission_and_preserves_retry() -> Result<()> {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        for (i, (name, bytes)) in [
+            ("books/b.JSON", r#"{"version":1}"#),
+            ("books/b.json", r#"{"finish_protocol":{"pending":[]}}"#),
+            ("books/b.json", r#"{"position":42}"#),
+            ("books/b.json", r#"{"position":"lost","position":"new"}"#),
+            ("stats/Books.json", r#"{"version":2,"books":{}}"#),
+            ("stats/books.json", r#"{"version":2,"version":1,"books":{}}"#),
+            ("stats/books.json", r#"{"version":1,"books":{"b":{"finish_stream":{}}}}"#),
+            ("stats/books.json", r#"{"version":1,"books":{"b":{"finished_dates":["2026-13-01"]}}}"#),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let p = root.join(name);
+            fs::create_dir_all(p.parent().unwrap())?;
+            fs::write(&p, bytes)?;
+            assert!(WriterAdmission::acquire(root).is_err(), "{name}");
+            crate::store::preservation_evidence(&format!("r04-opaque-{i}"), bytes.as_bytes(), &fs::read(&p)?);
+            fs::remove_file(p)?;
+            drop(WriterAdmission::acquire(root)?);
+        }
+        for p in [root.join("books/link.json"), root.join("stats/books.json")] {
+            symlink(root.join("missing"), &p)?;
+            assert!(WriterAdmission::acquire(root).is_err());
+            fs::remove_file(p)?;
+        }
+        fs::remove_dir(root.join("books"))?;
+        symlink(root.join("missing"), root.join("books"))?;
+        assert!(WriterAdmission::acquire(root).is_err());
+        fs::remove_file(root.join("books"))?;
+        let _owner = WriterAdmission::acquire(root)?;
+        Ok(())
+    }
+
     #[test]
     fn synthetic_approved_protocol_records_refuse_writer_and_retain_bytes() -> Result<()> {
         {

@@ -76,6 +76,8 @@ pub struct Year {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BookRecord {
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
     pub title: String,
     pub authors: String,
     pub finished: bool,
@@ -87,6 +89,8 @@ pub struct BookRecord {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Books {
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
     pub version: u32,
     /// The books finished before statistics existed were added (`sync_books`).
     pub seeded: bool,
@@ -148,10 +152,32 @@ pub fn read_summary(root: &Path) -> Option<StatsSummary> {
     read(&dir(root).join("summary.json"))
 }
 
+/// Every legacy writer (including title sync) must retain unknown fields
+/// and reject an envelope with its version marker stripped.
+pub(crate) fn legacy_books(path: &Path) -> Result<Books> {
+    let Some(raw) = crate::store::read_authority(path)? else { return Ok(Books::default()) };
+    anyhow::ensure!(
+        raw.get("version").and_then(|n| n.as_u64()) == Some(VERSION.into())
+            && raw.get("books").is_some_and(|b| b.is_object()),
+        "Unsupported Statistics Books schema"
+    );
+    let books: Books = serde_json::from_value(raw)?;
+    for (id, book) in &books.books {
+        anyhow::ensure!(
+            !id.is_empty()
+                && !book.extra.contains_key("finish_stream")
+                && !book.extra.contains_key("legacy_finished_dates")
+                && book.finished_dates.iter().all(|s| Day::parse(s).is_some()),
+            "Invalid or unsupported completion history"
+        );
+    }
+    Ok(books)
+}
+
 /// Edits `books.json`, writing it only when something changed.
 fn update_books(root: &Path, edit: impl FnOnce(&mut Books)) -> Result<()> {
     let _lock = lock();
-    let before: Books = read_to_edit(&dir(root).join("books.json"))?.unwrap_or_default();
+    let before = legacy_books(&dir(root).join("books.json"))?;
     let mut books = before.clone();
     edit(&mut books);
     books.version = VERSION;
@@ -246,7 +272,7 @@ pub fn sync_books(
 ) -> Result<()> {
     let path = dir(&store.root()).join("books.json");
     let mut guard = lock();
-    let mut books: Books = read_to_edit(&path)?.unwrap_or_default();
+    let mut books = legacy_books(&path)?;
     let mut changed = false;
     if !books.seeded {
         // Keep book_state_ids / per-book I/O outside the stats lock.
@@ -273,7 +299,7 @@ pub fn sync_books(
             }
         }
         guard = lock();
-        books = read_to_edit(&path)?.unwrap_or_default();
+        books = legacy_books(&path)?;
         if !books.seeded {
             for (id, day) in finished {
                 // A finished record came from a change since: it knows
@@ -637,6 +663,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn legacy_writers_preserve_unknown_history_and_refuse_stripped_ledgers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let path = super::dir(root).join("books.json");
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let raw = serde_json::json!({"version":1,"seeded":true,"extra":{"v":[1,2]},
+            "books":{"b":{"original":{"nested":42},"finished_dates":["2026-12-17","2026-12-17"]}}});
+        crate::store::atomic(&path, &raw)?;
+        let edit = || record_finished(root, &[(Finish { id: "b".into(), finished: true, day: None }, None)]);
+        edit()?;
+        let mut after = crate::store::read_authority(&path)?.unwrap();
+        assert_eq!(after["extra"], raw["extra"]);
+        for key in ["original", "finished_dates"] {
+            assert_eq!(after["books"]["b"][key], raw["books"]["b"][key]);
+        }
+        after["books"]["b"]["finish_stream"] = serde_json::json!({});
+        crate::store::atomic(&path, &after)?;
+        let before = std::fs::read(&path)?;
+        assert!(edit().is_err());
+        crate::store::preservation_evidence("r04-stripped-ledger", &before, &std::fs::read(&path)?);
+        Ok(())
     }
 
     #[test]

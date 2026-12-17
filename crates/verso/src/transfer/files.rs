@@ -7,7 +7,7 @@
 //! FAT's other spellings of a folder can't pass as user content. Inside `verso` everything
 //! is read-only except the folders listed as user content, so a new app file or
 //! folder there is protected without changing the table. In developer mode
-//! App files remain writable in developer mode. Raw live-data mutations are
+//! the running fork also protects its executables and activation state. Raw live-data mutations are
 //! refused before publication: their Store/Statistics owners cannot safely admit
 //! arbitrary replacement JSON. Edit those files only with the app fully stopped.
 //! Raw settings
@@ -431,7 +431,18 @@ impl Files {
                 return Class::Cache;
             }
         }
-        let ordinary = classify(self.layout, rel);
+        let mut ordinary = classify(self.layout, rel);
+        // The service applies within() for the installed fork. An authenticated
+        // session still cannot replace its launcher, helpers or update slots.
+        if self.scope.is_some()
+            && let Some([_, component, ..]) = self.layout.in_verso(&lower(rel))
+            && matches!(
+                component.as_str(),
+                "verso-redesign" | "verso-redesign.sh" | "update" | "installed.json" | "bin" | "tools"
+            )
+        {
+            ordinary = ordinary.stricter(Class::LiveData);
+        }
         let base = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
         let resolved = rel.iter().fold(base, |path, name| path.join(name));
         if let Ok(root) = fs::canonicalize(self.store.root())
