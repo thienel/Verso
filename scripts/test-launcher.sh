@@ -610,6 +610,49 @@ absent "${R}/verso-redesign/running"
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
 absent "${W}/tmp/verso-fb.dump"
 
+if [ -n "$VERSO_TEST_AUTHORITY" ]; then
+    for target in data/books/id.json data/stats/books.json data/.writer.lock DATA/Stats/Books.json books/user.epub update/journal-rollback; do
+        for owner in staged install rollback; do
+            begin "preserve $target against $owner plan"
+            fresh
+            stage_v2
+            path="$R/verso-redesign/$target"
+            mkdir -p "$(dirname "$path")"
+            echo retained >"$path"
+            printf 'remove\tverso-redesign/%s\n' "$target" >>"$U/staged/plan.txt"
+            if [ "$owner" != staged ]; then
+                mkdir -p "$U/previous"
+                cp "$U/staged/plan.txt" "$U/previous/plan.txt"
+                [ -f "$U/journal-$owner" ] || : >"$U/journal-$owner"
+            fi
+            launch
+            runs_are ""
+            [ "$(cat "$path")" = retained ] || fail "modified protected destination"
+            [ -f "$U/staged/staged.json" ] || fail "lost stage"
+        done
+    done
+    for damage in missing corrupt; do
+        begin "refuse $damage trial authority twice and retry after repair"
+        fresh
+        mkdir -p "$U/previous"
+        echo 2 >"$U/trial"
+        if [ "$damage" = corrupt ]; then
+            printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.1.0\n' >"$U/previous/plan.txt"
+            echo unknown >"$U/trial"
+        fi
+        launch
+        launch
+        runs_are ""
+        [ -f "$U/trial" ] || fail "lost trial"
+        rm -f "$U/trial" "$U/previous/plan.txt"
+        launch
+        runs_are "0.1.0"
+    done
+    echo "$CASES admission cases including initial clean start, $FAILED failed"
+    [ "$FAILED" -eq 0 ]
+    exit $?
+fi
+
 begin "fork refuses stock activity before touching firmware"
 fresh
 : >"${W}/stock-running"

@@ -54,6 +54,19 @@ pub struct Staged {
     pub installed: Installed,
 }
 
+/// Plan paths are install authority, not permission to move arbitrary fork
+/// files. Keep this list paired with component_destination in shared.sh.
+fn component_destination(path: &str) -> bool {
+    if !crate::identity::owns(path) {
+        return false;
+    }
+    let Some(tail) = path.strip_prefix("verso-redesign/") else { return true };
+    matches!(tail, "verso-redesign" | "verso-redesign.sh" | "installed.json" | "LICENSE" | "NOTICE.md")
+        || ["bin/", "tools/", "data/cre/", "cre/", "fonts/", "licenses/", "wordforms/"]
+            .iter()
+            .any(|prefix| tail.starts_with(prefix))
+}
+
 impl Staged {
     /// The record for staging `ids` of a verified `manifest` over
     /// `installed` (None: nothing recorded, so nothing to remove). A
@@ -173,12 +186,14 @@ impl Staged {
     /// into place, and `dir` synced before `staged.json` and after. Every
     /// staged file and folder must be synced first (`unpack` does).
     pub fn write(&self, dir: &Path) -> io::Result<()> {
-        let owned =
-            |c: &InstalledComponent| c.files.iter().all(|f| crate::identity::owns(&format!("{}/{f}", c.install)));
+        let owned = |c: &InstalledComponent| {
+            crate::manifest::is_id(&c.id)
+                && c.files.iter().all(|f| component_destination(&format!("{}/{f}", c.install)))
+        };
         if !crate::identity::no_symlinks(dir)
             || !self.components.iter().all(owned)
             || !self.installed.components.iter().all(owned)
-            || !self.remove.iter().all(|p| crate::identity::owns(p))
+            || !self.remove.iter().all(|p| component_destination(p))
         {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "foreign fork destination"));
         }
@@ -724,6 +739,30 @@ mod tests {
 
     fn ids_of(m: &Manifest) -> Vec<String> {
         m.components.iter().map(|c| c.id.clone()).collect()
+    }
+
+    #[test]
+    fn staging_cannot_claim_persistent_or_activation_authority() {
+        for path in [
+            "data/books/id.json",
+            "data/stats/books.json",
+            "data/.writer.lock",
+            "DATA/Stats/Books.json",
+            "books/user.epub",
+            "update/previous/plan.txt",
+            "update/journal-install",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let manifest = release("0.3.0", vec![comp("app", "verso-redesign", &[path])]);
+            let mut staged = Staged::plan(&manifest, &ids_of(&manifest), None);
+            assert!(staged.write(dir.path()).is_err());
+            staged.components.clear();
+            staged.installed.components.clear();
+            staged.remove.push(format!("verso-redesign/{path}"));
+            assert!(staged.write(dir.path()).is_err());
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+        assert!(component_destination("verso-redesign/data/cre/hyph/Russian_EnUS.pattern"));
     }
 
     #[test]

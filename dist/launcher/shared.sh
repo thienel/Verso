@@ -25,6 +25,20 @@ owned_path() {
     esac
     return 1
 }
+# Keep in step with stage.rs. In particular, neither an install nor any
+# recovery journal may use a fork-local path to move books, data or the lock.
+component_destination() {
+    owned_path "$1" || return 1
+    case "$1" in
+        verso-redesign/verso-redesign | verso-redesign/verso-redesign.sh | verso-redesign/installed.json | \
+        verso-redesign/LICENSE | verso-redesign/NOTICE.md | verso-redesign/bin/* | verso-redesign/tools/* | \
+        verso-redesign/data/cre/* | verso-redesign/cre/* | verso-redesign/fonts/* | \
+        verso-redesign/licenses/* | verso-redesign/wordforms/*) return 0 ;;
+        verso-redesign/*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
 # Only the verified firmware alias may precede the fork runtime directory.
 # Anchor arguments keep filesystem fixtures separate from the real /tmp.
 no_links_with_tmp() {
@@ -293,15 +307,34 @@ validate_plan() {
     [ -f "$1" ] && no_links "$1" || return 1
     [ "$(head -n 1 "$1")" = "verso-plan${TAB}1" ] || return 1
     [ "$(plan_value identity "$1")" = verso-redesign ] || return 1
-    while IFS="${TAB}" read -r op a b extra; do
+    # Reject duplicate/truncated headers and extra fields before the shell
+    # loops (read with tab IFS would collapse empty fields).
+    awk -F "$TAB" '
+        NR==1 { if (NF!=2 || $1!="verso-plan" || $2!="1") exit 1; next }
+        NR==2 { if (NF!=2 || $1!="identity" || $2!="verso-redesign") exit 1; next }
+        NR==3 || (NR==4 && $1=="from") {
+            if (NF!=2 || (NR==3 && $1!="version") || $2 !~ /^[0-9][0-9a-zA-Z.+-]*$/) exit 1
+            next
+        }
+        $1=="remove" && NF==2 && $2!="" { next }
+        ($1=="install" || $1=="replace") && NF==3 && $2!="" && $3!="" {
+            if ($2=="verso-redesign/update/staged/installed.json" && $3=="verso-redesign/installed.json") next
+            if ($2 !~ /^verso-redesign\/update\/staged\/[a-z0-9][a-z0-9-]*\/.+/) exit 1
+            next
+        }
+        { exit 1 }
+        END { if (NR<3) exit 1 }
+    ' "$1" || return 1
+    [ -z "$(tail -c 1 "$1")" ] || return 1
+    while IFS="$TAB" read -r op a b extra; do
         case "${op}" in
             install | replace)
                 case "${a}" in verso-redesign/update/staged/*) ;; *) return 1 ;; esac
-                owned_path "${a}" && owned_path "${b}" && [ -z "${extra}" ] || return 1
+                owned_path "${a}" && component_destination "${b}" && [ -z "${extra}" ] || return 1
                 no_links "${ROOT}/${a}" && no_links "${ROOT}/${b}" &&
                     no_links "${PREVIOUS}/files/${b}" && no_links "${PREVIOUS}/files/${b}.tmp" && no_links "${PREVIOUS}/added/${b}" || return 1 ;;
             remove)
-                owned_path "${a}" && [ -z "${b}${extra}" ] && no_links "${ROOT}/${a}" &&
+                component_destination "${a}" && [ -z "${b}${extra}" ] && no_links "${ROOT}/${a}" &&
                     no_links "${PREVIOUS}/files/${a}" || return 1 ;;
             verso-plan | identity | version | from) ;;
             *) return 1 ;;
@@ -474,11 +507,12 @@ finish_install() {
 go_back() {
     plan="${PREVIOUS}/plan.txt"
     if [ ! -f "${plan}" ]; then
-        log "no previous version to go back to"
-        rm -f "${TRIAL}"
+        log "no previous plan; retaining trial and installed files for recovery"
         return 1
     fi
-    from="$(plan_value version "${plan}")"
+    validate_plan "$plan" || { log "cannot verify rollback plan; retaining both slots"; return 1; }
+    grep -q "^install$TAB" "$plan" || { log "rollback has no installation record"; return 1; }
+    from="$(plan_value version "$plan")"
     to="$(plan_value from "${plan}")"
     rollback_note "$1" "$2" "${from}" "${to}" >"${ROLLBACK}.new"
     log "going back from Verso ${from} to ${to:-the previous version} ($1${2:+ $2})"
@@ -563,11 +597,21 @@ prepare() {
         rm -f "${HAND_INSTALL}"
         sync
     fi
+    if [ -e "$TRIAL" ] && [ -z "$(journal_job)" ]; then
+        [ -f "$TRIAL" ] && [ -f "$PREVIOUS/plan.txt" ] || {
+            log "missing trial recovery metadata; retaining installed files"
+            return 1
+        }
+        case "$(cat "$TRIAL" 2>/dev/null)" in
+            0 | 1 | 2) ;;
+            *) log "invalid trial metadata; retaining installed files"; return 1 ;;
+        esac
+    fi
     recover || return 1
     if [ -f "${TRIAL}" ] && [ "$(cat "${TRIAL}" 2>/dev/null)" -ge 2 ] 2>/dev/null; then
         mark_log
         LOG_SIZE=0 # Quote the end of the log from the launches cut short.
-        go_back interrupted "" || [ -z "$(journal_job)" ] || return 1
+        go_back interrupted "" || return 1
     fi
     if [ ! -f "${TRIAL}" ]; then
         install_update
@@ -634,7 +678,11 @@ run_verso() {
         ATTEMPTS="$(cat "${TRIAL}" 2>/dev/null)"
         case "${ATTEMPTS}" in '' | *[!0-9]*) ATTEMPTS=1 ;; esac
         ATTEMPTS=$((ATTEMPTS + 1))
-        write_file "${TRIAL}" "${ATTEMPTS}"
+        write_file "$TRIAL" "$ATTEMPTS" || {
+            log "could not record trial attempt; keeping installed files for recovery"
+            RC=1
+            return 1
+        }
         log "trying the new version (attempt ${ATTEMPTS})"
     fi
     mark_log
@@ -706,6 +754,7 @@ run_verso() {
         save_report
         sleep "${REFUSAL_WAIT}"
     fi
+    return 0
 }
 
 # Says if the session before this one had no end, and whether the device has
@@ -733,7 +782,7 @@ note_last_session() {
 run_loop() {
     RUNS=0
     while :; do
-        run_verso
+        run_verso || break
         RUNS=$((RUNS + 1))
         if [ "${ON_TRIAL}" = yes ] && [ -f "${TRIAL}" ]; then
             if [ -f "${STARTED}" ]; then
