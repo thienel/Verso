@@ -1,3 +1,28 @@
+## I5.2.B-R03 — bounded source admission, incomplete / NOT accepted
+
+Production `02a0bd95dd83fb3085be910a105a8c349ef567b7`; specifications/evidence
+`e67f25f597b889498baf1b3decfaa8a13ba6ddff`. [Handoff](<../Verso Reader Redesign/specs/persistence-b-r03/README.md>)
+records native BookWrite source/index admission, managed-source Files refusal,
+streamed identity/token rechecks, dictionary resource guards and pre-service
+legacy-only format admission. Workspace 2,121/0/7, fmt, strict workspace Clippy,
+desktop/Kindle release and read-only ELF pass; nine inherited ARM warnings remain.
+One independent read-only reviewer sealed 16 source hashes,4 actual release binaries,
+32 raw logs,14 byte pairs,2 negative controls and7 release-entry cases. Fork launcher
+22/0; sampled legacy102 cases/11 inherited failed assertions is NOT green or
+new-protocol rollback proof. Host evidence is not physical validation.
+
+Launcher capability declaration/handoff is a stopped section-8 contract proposal;
+compatible rollback remains unresolved and no candidate is certified. Protocol
+v1/v2/drain/replay/migration/exact Undo remains unimplemented/inactive R04 work.
+D7 and B/R01/R02/R03 are not closed or accepted. Four persistence policies and
+R03/R04 split are already approved; no policy reapproval required. Preserve owner
+work,166 IDs,292 records, NETWORK_UPDATES=false, isolation/consent/Recovery and all
+inherited Linux mDNS,physical/provider/migration/report/restoration/distribution gates.
+Direct Open >128 MiB/unmatched limits remain temporary parity work. No R04/C/PPW5,
+push, PR, merge/rebase, deployment, packaging or release. Stop for owner review of
+this incomplete checkpoint and bounded compatibility contract. This AGENTS-only
+handoff follows the verified source/builds and does not alter their binary identity.
+
 ## I5.2.B-R02 — bounded D7 admission correction, incomplete / NOT accepted
 
 Production `391b09cb28120d7aeb878b34faff18c13efdd82e`; specifications/evidence
