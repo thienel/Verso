@@ -17,6 +17,8 @@ mod compatibility;
 pub mod credentials;
 mod dictionary_folders;
 mod drawer;
+#[cfg(test)]
+pub(crate) mod finished;
 mod home;
 pub mod navigation;
 pub mod position;
