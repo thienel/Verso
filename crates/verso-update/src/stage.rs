@@ -60,11 +60,9 @@ fn component_destination(path: &str) -> bool {
     if !crate::identity::owns(path) {
         return false;
     }
-    let Some(tail) = path.strip_prefix("verso-redesign/") else { return true };
-    matches!(tail, "verso-redesign" | "verso-redesign.sh" | "installed.json" | "LICENSE" | "NOTICE.md")
-        || ["bin/", "tools/", "data/cre/", "cre/", "fonts/", "licenses/", "wordforms/"]
-            .iter()
-            .any(|prefix| tail.starts_with(prefix))
+    let Some(tail) = path.strip_prefix("verso-redesign/") else { return false };
+    matches!(tail, "verso-redesign" | "LICENSE" | "NOTICE.md")
+        || ["data/cre/", "cre/", "fonts/", "licenses/", "wordforms/"].iter().any(|prefix| tail.starts_with(prefix))
 }
 
 impl Staged {
@@ -186,14 +184,25 @@ impl Staged {
     /// into place, and `dir` synced before `staged.json` and after. Every
     /// staged file and folder must be synced first (`unpack` does).
     pub fn write(&self, dir: &Path) -> io::Result<()> {
-        let owned = |c: &InstalledComponent| {
-            crate::manifest::is_id(&c.id)
-                && c.files.iter().all(|f| component_destination(&format!("{}/{f}", c.install)))
-        };
+        // An installed inventory may still describe the trusted bootstrap.
+        // Ordinary component plans have no authority to install or remove it.
+        let mut destinations = std::collections::HashSet::new();
+        let mut claim = |path: &str| component_destination(path) && destinations.insert(path.to_ascii_lowercase());
         if !crate::identity::no_symlinks(dir)
-            || !self.components.iter().all(owned)
-            || !self.installed.components.iter().all(owned)
-            || !self.remove.iter().all(|p| component_destination(p))
+            || !self.components.iter().all(|c| {
+                crate::manifest::is_id(&c.id)
+                    && !ENTRY_COMPONENTS.contains(&c.id.as_str())
+                    && c.files.iter().all(|f| {
+                        let path = format!("{}/{f}", c.install);
+                        claim(&path)
+                            && (path != "verso-redesign/verso-redesign" || (c.id == "app" && f == "verso-redesign"))
+                    })
+            })
+            || !self.installed.components.iter().all(|c| {
+                crate::manifest::is_id(&c.id)
+                    && c.files.iter().all(|f| crate::identity::owns(&format!("{}/{f}", c.install)))
+            })
+            || !self.remove.iter().all(|p| p != "verso-redesign/verso-redesign" && claim(p))
         {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "foreign fork destination"));
         }
@@ -748,6 +757,10 @@ mod tests {
             "data/stats/books.json",
             "data/.writer.lock",
             "DATA/Stats/Books.json",
+            "verso-redesign.sh",
+            "tools/report.sh",
+            "bin/vrd-titlebar",
+            "installed.json",
             "books/user.epub",
             "verso",
             "app/x",

@@ -210,9 +210,12 @@ fn stages_every_file_and_writes_the_record_last() {
 }
 
 /// A Kobo release from `dist/kobo/components.json`, one file per component.
-fn build_kobo(version: &str) -> Release {
+fn build_kobo(version: &str, full_install: bool) -> Release {
     let specs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/kobo/components.json");
-    let specs: Vec<ComponentSpec> = serde_json::from_slice(&fs::read(specs_path).unwrap()).unwrap();
+    let mut specs: Vec<ComponentSpec> = serde_json::from_slice(&fs::read(specs_path).unwrap()).unwrap();
+    if !full_install {
+        specs.retain(|c| !matches!(c.id.as_str(), "launcher" | "tools" | "nickelmenu" | "kfmon"));
+    }
     let stage = tempfile::tempdir().unwrap();
     for spec in &specs {
         let name = match spec.id.as_str() {
@@ -244,16 +247,24 @@ fn build_kobo(version: &str) -> Release {
 
 #[test]
 fn kobo_components_stage_for_the_adds_folder() {
-    let rel = build_kobo("0.3.0");
+    let rel = build_kobo("0.3.0", true);
     let server = serve(&rel, vec![]);
     // The Kobo's install root is /mnt/onboard/.adds (platform/storage.rs).
     let onboard = tempfile::tempdir().unwrap();
     let root = onboard.path().join(".adds");
-    stage_all(&root, &rel, &server, PLENTY, &mut all).unwrap();
-    let dir = staged(&root);
-    assert_eq!(fs::read(dir.join("nickelmenu/verso-redesign")).unwrap(), b"nickelmenu 0.3.0");
+    let ids = rel.manifest.components.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    let full = Staged::plan(&rel.manifest, &ids, None);
+    let plan = full.plan_text();
+    assert!(stage_all(&root, &rel, &server, PLENTY, &mut all).is_err());
+    assert!(!staged(&root).join(PLAN_FILE).exists());
+    assert!(!staged(&root).join("staged.json").exists());
+    let ordinary = build_kobo("0.3.0", false);
+    let server = serve(&ordinary, vec![]);
+    stage_all(&root, &ordinary, &server, PLENTY, &mut all).unwrap();
+    let safe = fs::read_to_string(staged(&root).join(PLAN_FILE)).unwrap();
+    assert!(safe.contains("app/verso-redesign\tverso-redesign/verso-redesign\n"));
+    assert!(!safe.contains("replace") && !safe.contains("/bin/"));
     assert_eq!(fs::read_dir(onboard.path()).unwrap().count(), 1, "nothing outside .adds");
-    let plan = fs::read_to_string(dir.join(PLAN_FILE)).unwrap();
     let moves: BTreeMap<&str, &str> = plan
         .lines()
         .filter_map(|l| {
@@ -263,8 +274,8 @@ fn kobo_components_stage_for_the_adds_folder() {
             Some((f.next()?, op))
         })
         .collect();
-    // The files Verso is started from are replaced in place; the rest of
-    // Verso goes to .adds/verso.
+    // Retain the full inventory assertions. This exact set of moves is
+    // forbidden outside a separately reviewed trusted installation.
     for (target, op) in [
         ("verso-redesign/verso-redesign", "install"),
         ("verso-redesign/verso-redesign.sh", "replace"),
