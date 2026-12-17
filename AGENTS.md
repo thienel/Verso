@@ -1,3 +1,24 @@
+## I5.2.B-R04 — partial, blocked / NOT accepted
+
+Tested native source `f7463d18cefed84d02b133aacf3da26fceb38b3a`.
+[Report and evidence](<../Verso Reader Redesign/specs/persistence-b-r04/README.md>)
+at specifications `7a79820d059bf718b079526aefe2d38dcacee05d`.
+Production remains a legacy-only writer. Conservative Undo, source rechecks,
+component path protection and bounded status reacknowledgement are active.
+BookState v1, Books v2, ordered replay and drain are test-build evidence only.
+Do not activate before trusted candidate admission and D7 closure. The new
+decision concerns keeping trusted launcher entry paths through slot changes.
+No blanket same-build rule or extra registry is approved. Retain the four
+approved persistence policies. Direct historical manual launch is unsupported.
+
+Host workspace 2,151/0/7, focused 585/0/3, strict Clippy, fmt, desktop and
+Kindle release builds and read-only ELF passed. Nine inherited ARM warnings.
+Fork paths 22/0 and authority 22/0. Sampled legacy 102 cases with 11 inherited
+failed assertions. Independent reviews were source-only. Keep every physical,
+provider, report, Linux and migration gate, 166 design IDs, 292 immutable
+feedback records and NETWORK_UPDATES=false. No acceptance of B or R01–R04.
+Stop before I5.2.C, PPW5, distribution, deployment or release.
+
 ## I5.2.B-R03 — bounded source admission, incomplete / NOT accepted
 
 Production `02a0bd95dd83fb3085be910a105a8c349ef567b7`; specifications/evidence
