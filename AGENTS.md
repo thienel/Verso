@@ -1,3 +1,22 @@
+## I5.2.B-R02 — bounded D7 admission correction, incomplete / NOT accepted
+
+Production `391b09cb28120d7aeb878b34faff18c13efdd82e`; specifications/evidence
+`2ec6d1164fc852d84ca07ea987c8dd5326047ad7`. [Handoff](<../Verso Reader Redesign/specs/persistence-b-r02/README.md>)
+records kernel namespace ownership, checked direct Open Library authority,
+prepublication raw LiveData refusal, namespace/sidecar management guards and
+explicit temporary capability limits. Workspace 2,112/0/7, fmt, strict workspace
+Clippy, desktop/Kindle release and read-only ELF pass; nine inherited ARM warnings
+remain. One independent read-only reviewer sealed source, 2 negative controls,
+4 byte fixtures, 4 actual release entry cases, 25 logs and actual binary hashes.
+D7 lifecycle/all-writer physical-source pending drain and protocol-compatible
+rollback remain incomplete. BookState v1/Books v2/replay/migration/exact Undo are
+approved but unimplemented/inactive; A–M is unexecuted. No full D7/B/R01/R02 closure
+or acceptance. Preserve owner work/history,166 IDs,292 records, NETWORK_UPDATES=false,
+accepted corrections and all inherited physical/provider/distribution gates. No
+C/PPW5, merge/rebase, push, PR, deployment, packaging or release. Stop for owner
+review of this incomplete checkpoint, not a new policy approval gate. This handoff
+changes AGENTS only after the verified production source and artifacts above.
+
 ## I5.2.B-R02 — owner policy checkpoint, NOT acceptance
 
 The owner approves Option A BookState v1 / Statistics Books v2, preservation of
