@@ -234,7 +234,7 @@ enum Change<'a> {
     Reader(super::position::Status),
     Library(bool, u64),
     Dnf(u64),
-    Import(&'a crate::koreader::Sidecar, Option<u64>),
+    Import(&'a crate::koreader::Sidecar, Option<u64>, Option<&'a str>),
 }
 
 /// Owned by the caller through acknowledgement. An uncertain first write
@@ -272,23 +272,21 @@ impl Operation {
                 new.mark_did_not_finish(true, at);
                 false
             }
-            Change::Import(sidecar, opened) => {
+            Change::Import(sidecar, opened, original_day) => {
                 new = crate::koreader::import(&old, sidecar, opened).state.context("No import")?;
                 // summary.modified is a local date. Its parsed midnight is
                 // used by the incumbent status reducer, never as an event time.
-                if let Some((modified, at)) = sidecar.completed() {
+                if let Some((modified, _)) = sidecar.completed() {
                     let day = match sidecar {
                         crate::koreader::Sidecar::Progress(p) => p.status_day,
                         crate::koreader::Sidecar::Complete { status_day, .. } => *status_day,
                         _ => None,
                     };
                     origin = if day.is_some() {
-                        let d = crate::clock::LocalDateTime::at(at).context("Unknown KOReader date")?;
-                        Origin {
-                            occurred_at: None,
-                            utc_offset_minutes: None,
-                            local_day: Some(format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)),
-                        }
+                        // The preview must retain the original calendar text.
+                        // Never reinterpret parsed midnight in the retry zone.
+                        let literal = original_day.context("Missing original KOReader day")?;
+                        Origin { occurred_at: None, utc_offset_minutes: None, local_day: Some(literal.to_owned()) }
                     } else if modified == 0 {
                         Origin { occurred_at: None, utc_offset_minutes: None, local_day: None }
                     } else {
@@ -378,6 +376,9 @@ impl Operation {
                     }
                 }
             }
+            // The delta belongs to the original operation, not to the
+            // unrelated fields observed during a failed publication attempt.
+            self.before = current.raw;
             self.after = merged;
             let state: BookState = serde_json::from_value(self.after.clone())?;
             Protocol::decode(&self.after, &self.book.id, &state)?;
