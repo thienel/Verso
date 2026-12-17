@@ -334,11 +334,19 @@ pub(crate) fn protect_book_source(path: &Path, store: &Store) -> Result<()> {
     crate::platform::storage::protect_namespace_source(&sidecar(path), &store.root())
 }
 
+// Even an available, published row can outlive its physical file while a
+// successful Delete is waiting in the Library publication queue.
+pub(crate) fn check_status_source(row: &super::Book) -> Result<()> {
+    let metadata = std::fs::symlink_metadata(&row.path).context("Book is unavailable. Rescan Library.")?;
+    ensure!(metadata.is_file() && super::worker::stamp(&metadata)? == row.stamp, "Book changed. Rescan Library.");
+    Ok(())
+}
+
 pub(crate) fn checked_source<'a>(index: &'a LibraryIndex, id: &str, path: &Path) -> Result<&'a super::Book> {
     let mut matches = index.books.iter().filter(|book| book.id == id || book.path == path);
     let book = matches.next().context("Library source is missing; select the book again")?;
     ensure!(
-        !id.is_empty() && book.id == id && book.path == path && matches.next().is_none(),
+        crate::store::valid_record_id(id) && book.id == id && book.path == path && matches.next().is_none(),
         "Library source identity changed; select the book again"
     );
     Ok(book)
@@ -358,7 +366,7 @@ pub(crate) fn delete_book_checked(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    let mut lock = store.lock_books();
+    let mut lock = store.lock_sources();
     check()?;
     match selected {
         Some(selected) => selected.validate()?,
@@ -367,7 +375,7 @@ pub(crate) fn delete_book_checked(
             "Source was replaced; select it again"
         ),
     }
-    if let Some(worker) = store.running_library_worker() {
+    if let Some(worker) = &lock.worker {
         worker.check_mutations_saved()?;
     }
     let index = store.library_to_edit()?;
@@ -615,10 +623,16 @@ impl MoveItem {
             Self::Book(p) | Self::Folder(p) => p,
         }
     }
-    pub fn move_to(&self, destination: &Path, choice: Option<ClashChoice>) -> Result<MoveOutcome> {
+    pub fn move_to(&self, destination: &Path, choice: Option<ClashChoice>, store: &Store) -> Result<MoveOutcome> {
+        let protect = |target: &Path| crate::platform::storage::protect_namespace_source(target, &store.root());
         match self {
-            Self::Book(path) => move_book(path, destination, choice),
-            Self::Folder(path) => move_folder(path, destination, choice),
+            Self::Book(path) => move_book_with(path, destination, choice, |from, to| {
+                if from == path {
+                    protect(to).and_then(|()| protect(&sidecar(to))).map_err(std::io::Error::other)?;
+                }
+                rename_free(from, to)
+            }),
+            Self::Folder(path) => move_folder_checked(path, destination, choice, protect),
         }
     }
 }
@@ -759,6 +773,7 @@ impl std::fmt::Display for IncompleteMove {
 }
 impl std::error::Error for IncompleteMove {}
 
+#[cfg(test)]
 pub fn move_book(path: &Path, destination: &Path, choice: Option<ClashChoice>) -> Result<MoveOutcome> {
     move_book_with(path, destination, choice, rename_free)
 }
@@ -858,9 +873,19 @@ fn move_files(
     }
     Ok(())
 }
+#[cfg(test)]
 pub fn move_folder(path: &Path, destination: &Path, choice: Option<ClashChoice>) -> Result<MoveOutcome> {
+    move_folder_checked(path, destination, choice, |_| Ok(()))
+}
+fn move_folder_checked(
+    path: &Path,
+    destination: &Path,
+    choice: Option<ClashChoice>,
+    check: impl Fn(&Path) -> Result<()>,
+) -> Result<MoveOutcome> {
     let outcome = move_target(path, destination, false, choice, |target| Ok(!occupied(target)?))?;
     if let MoveOutcome::Moved(target) = &outcome {
+        check(target)?;
         rename_free(path, target).context("Couldn't move folder")?;
         acknowledge_move(path, target)?;
     }
@@ -1674,11 +1699,11 @@ fn stale_single_delete_cannot_follow_moved_library_identity() -> Result<()> {
 
 /// Checked admission for incumbent raw/resource owners. Caller holds BookWrite
 /// from this decision through physical mutation; this is NOT a successful drain.
-pub(crate) fn admit_unmanaged_mutation(store: &Store, paths: &[&Path]) -> Result<()> {
+pub(crate) fn admit_unmanaged_mutation(store: &Store, lock: &crate::store::BookWrite, paths: &[&Path]) -> Result<()> {
     use crate::platform::storage::relative_namespace as within;
     use std::fs;
     let fail = || anyhow::anyhow!("Library source ownership is required. Use Library management for this operation.");
-    if let Some(worker) = store.running_library_worker() {
+    if let Some(worker) = &lock.worker {
         worker.check_mutations_saved().map_err(|_| fail())?;
     }
     let index = store.library_to_edit().map_err(|_| fail())?;
@@ -1753,5 +1778,19 @@ pub(crate) fn admit_unmanaged_mutation(store: &Store, paths: &[&Path]) -> Result
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn folder_move_checks_exact_record_destination_before_rename() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::at(dir.path().join("data"));
+    let dest = store.root().join("books");
+    std::fs::create_dir_all(&dest)?;
+    let source = dir.path().join("id.json");
+    std::fs::create_dir(&source)?;
+    let item = MoveItem::Folder(source.clone());
+    assert!(item.move_to(&dest, None, &store).is_err());
+    assert!(source.exists() && !dest.join("id.json").exists());
     Ok(())
 }

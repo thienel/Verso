@@ -251,8 +251,17 @@ impl Books {
             Ok(dir) => dir,
             Err((status, msg)) => return err(status, &msg),
         };
+        let Ok(identity) = files::Identity::read(&parent) else {
+            return err(409, "Library destination changed. Choose it again.");
+        };
+        let name = match files::folder_name(&input.name) {
+            Ok(name) => name,
+            Err(e) => return err(400, &e.to_string()),
+        };
         let owner = self.store.lock_books();
-        if self.store.library_folders() != roots
+        if identity.validate().is_err()
+            || self.store.library_folders() != roots
+            || crate::platform::storage::protect_namespace_source(&parent.join(name), &self.store.root()).is_err()
             || crate::platform::storage::protect_namespace_destination(&parent, &self.store.root()).is_err()
         {
             return err(409, "Library destination changed. Choose it again.");
@@ -661,7 +670,12 @@ fn receive_book(
     }
     body.stop().check().map_err(read_error)?;
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
-    let (target, uncertain) = match finish_book_part_checked(&mut part, dir, name, || body.stop().check()) {
+    let (target, uncertain) = match finish_book_part_checked(&mut part, dir, name, |target| {
+        for path in [target, &files::sidecar(target)] {
+            crate::platform::storage::protect_namespace_source(path, &store.root()).map_err(io::Error::other)?;
+        }
+        body.stop().check()
+    }) {
         Ok(target) => (target, false),
         Err(_) if part.published().is_some() => (part.published().unwrap().to_owned(), true),
         Err(e) => return Err(write_error("Couldn't save the book", e)),
@@ -752,7 +766,7 @@ fn finish_book_part_checked(
     part: &mut PartFile,
     dir: &Path,
     name: &str,
-    check: impl Fn() -> io::Result<()>,
+    check: impl Fn(&Path) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
     let plain = dir.join(name);
     for _ in 0..32 {
@@ -761,7 +775,7 @@ fn finish_book_part_checked(
         } else {
             files::next_free_name(dir, OsStr::new(name), true).map_err(io::Error::other)?
         };
-        match part.try_finish_noreplace_checked(&candidate, &check) {
+        match part.try_finish_noreplace_checked(&candidate, || check(&candidate)) {
             Ok(()) => return Ok(candidate),
             Err(e) if part.published().is_none() && e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

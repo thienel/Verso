@@ -532,16 +532,18 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().join("data"));
         let lib = dir.path().join("lib");
-        let books: Vec<_> = (0..2)
+        let mut books: Vec<_> = (0..2)
             .map(|i| crate::library::Book {
                 path: lib.join(format!("{i}.epub")),
                 ..crate::library::selection_tests::book(i)
             })
             .collect();
-        for book in &books {
+        for book in &mut books {
             let path = crate::koreader::metadata_path(&book.path).unwrap();
             std::fs::create_dir_all(path.parent().unwrap())?;
             std::fs::write(&book.path, b"disposable source")?;
+            book.stamp = crate::library::worker::stamp(&std::fs::metadata(&book.path)?)?;
+            book.fingerprint = crate::library::worker::fingerprint_for_test(&book.path)?;
             std::fs::write(&path, "return { last_xpointer = '/k', percent_finished = 0.25 }")?;
         }
         store.save_library(&crate::library::LibraryIndex { books, ..Default::default() })?;

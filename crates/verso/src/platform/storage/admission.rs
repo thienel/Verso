@@ -65,8 +65,27 @@ pub(crate) fn protect_namespace_destination(path: &Path, root: &Path) -> Result<
     protect_namespace(path, root, true)
 }
 
+fn protect_components(path: &Path, app: &Path) -> Result<()> {
+    let inside = relative_namespace(path, app);
+    ensure!(
+        relative_namespace(app, path).is_none()
+            && !inside.as_ref().is_some_and(|tail| {
+                let first = tail.components().next().unwrap().as_os_str().to_string_lossy().to_ascii_lowercase();
+                matches!(
+                    first.as_str(),
+                    "verso-redesign" | "verso-redesign.sh" | "update" | "installed.json" | "bin" | "tools"
+                )
+            }),
+        "Library management cannot change installed application components"
+    );
+    Ok(())
+}
+
 fn protect_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> {
     let path = resolved_destination(path)?;
+    if super::paths().install_root.is_some() {
+        protect_components(&path, &resolved_destination(super::paths().app())?)?;
+    }
     let root = resolved_destination(root)?;
     let overlaps = relative_namespace(&root, &path).is_some()
         || relative_namespace(&path, &root).is_some_and(|tail| {
@@ -115,6 +134,21 @@ mod tests {
             &std::fs::read(root.join(".writer.lock"))?,
         );
         Ok(())
+    }
+    #[test]
+    fn watched_sources_cannot_move_an_installed_component_or_its_parent() -> Result<()> {
+        let app = Path::new("/fork/app");
+        for path in [
+            "/fork",
+            "/fork/app",
+            "/fork/app/UPDATE/previous",
+            "/fork/app/tools",
+            "/fork/app/Bin",
+            "/fork/app/verso-redesign.sh",
+        ] {
+            assert!(protect_components(Path::new(path), app).is_err());
+        }
+        protect_components(Path::new("/fork/app/books/fiction"), app)
     }
     #[test]
     fn lock_symlink_is_refused_without_touching_target() -> Result<()> {

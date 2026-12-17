@@ -111,3 +111,20 @@ fn uploads_go_to_the_library_folder_with_the_most_books_by_default() {
     assert_eq!(env.upload(&sub, "Anna.epub", &epub_bytes("Anna Karenina", "Leo Tolstoy", &[])).0, 201);
     assert_eq!(default(), Some(env.library_dir.clone()));
 }
+
+#[test]
+fn adjacent_book_records_cannot_be_created_as_folders() {
+    let env = Env::new();
+    let root = env.store.root().join("books");
+    std::fs::create_dir_all(&root).unwrap();
+    env.store.save_library_folders(vec![root.clone()]).unwrap();
+    for name in ["id.json", "id.JSON", " id.json.tmp "] {
+        let (status, _) =
+            env.json("POST", "/api/books/mkdir", &serde_json::to_vec(&json!({"parent":root,"name":name})).unwrap());
+        assert_eq!(status, 409);
+        assert!(!root.join(name.trim()).exists());
+    }
+    let (status, _) =
+        env.json("POST", "/api/books/mkdir", &serde_json::to_vec(&json!({"parent":root,"name":"Essays"})).unwrap());
+    assert_eq!(status, 201);
+}

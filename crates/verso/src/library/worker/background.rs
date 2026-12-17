@@ -210,6 +210,7 @@ impl Background {
     fn mark_finished(&self, request: MarkFinishedRequest) {
         let MarkFinishedRequest { seq, name, ids, finished, sources, since, occurred_at } = request;
         let rows: HashMap<_, _> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
+        let unique_paths: std::collections::HashSet<_> = self.index.books.iter().map(|b| &b.path).collect();
         let (changed, error) = self.store.set_finished_checked(
             &ids,
             finished,
@@ -221,6 +222,7 @@ impl Background {
                 let (path, fingerprint, _) = sources.get(id).ok_or_else(stale)?;
                 if self.index_unread.is_some()
                     || rows.len() != self.index.books.len()
+                    || unique_paths.len() != self.index.books.len()
                     || !row.available
                     || &row.path != path
                     || &row.fingerprint != fingerprint
@@ -228,7 +230,7 @@ impl Background {
                 {
                     return Err(stale());
                 }
-                Ok(())
+                files::check_status_source(row)
             },
         );
         self.channel.mark_finished(MarkFinishedResult { seq, name, finished, changed, error });
@@ -349,7 +351,7 @@ impl Background {
                     // the live namespace (including its associated sidecars).
                     crate::platform::storage::protect_namespace_destination(&destination, &self.store.root())?;
                     files::watched_path(&destination, &roots, false)?;
-                    item.move_to(&destination, choice)
+                    item.move_to(&destination, choice, &store)
                 })();
                 let edits = match &result {
                     Ok(files::MoveOutcome::Moved(to)) => vec![PathChange::Move(item.path().to_owned(), to.clone())],

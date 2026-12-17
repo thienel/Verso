@@ -642,13 +642,36 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
     Ok(())
 }
 
+// These two status fixtures exercise physical admission as well as the
+// existing UI. Materialize their virtual rows inside this test's own root.
+fn physical_status_fixture(store: &Store, root: &std::path::Path) -> anyhow::Result<()> {
+    let base = root.join("sources");
+    let mut index = store.library();
+    for book in &mut index.books {
+        book.path = base.join(book.path.strip_prefix("/")?);
+        std::fs::create_dir_all(book.path.parent().unwrap())?;
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"),
+            &book.path,
+        )?;
+        book.stamp = crate::library::worker::stamp(&std::fs::metadata(&book.path)?)?;
+        book.fingerprint = crate::library::worker::fingerprint_for_test(&book.path)?;
+    }
+    store.save_library(&index)?;
+    store.save_library_folders(
+        store.library_folders().iter().map(|root| base.join(root.strip_prefix("/").unwrap())).collect(),
+    )
+}
+
 #[test]
 fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()> {
     // 36 books: more states than are read on the UI thread.
     let (store, root) = warm_fixture("status", 0)?;
+    physical_status_fixture(&store, &root)?;
     let reading = BookState { position: crate::document::Position("p".into()), last_opened: 5, ..Default::default() };
     store.save_book("0", &reading)?;
     store.save_book("1", &BookState { finished: true, ..reading })?;
+    store.rebuild_home_summary(&store.library())?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store);
@@ -820,11 +843,12 @@ fn large_folder_menus_leave_state_reads_to_the_worker() -> anyhow::Result<()> {
 #[test]
 fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("mark-finished")?;
+    physical_status_fixture(&store, &root)?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
     wait_while(&mut books, &t, screen, |b| b.scanning);
-    let nested = std::path::PathBuf::from("/books/Fiction/Nested");
+    let nested = root.join("sources/books/Fiction/Nested");
     let ids = books.folder_book_ids(&nested);
     assert_eq!(ids.len(), 20);
     let label = |books: &Books| books.menu().unwrap().items[3].1.clone();
@@ -843,7 +867,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         assert_eq!(label(&books), "Mark all finished");
         books.overlay = None;
         // Marking the folder finishes every book in it and its subfolders, and nothing else.
-        books.ask_mark_folder("/books/Fiction".into(), true, cx);
+        books.ask_mark_folder(root.join("sources/books/Fiction"), true, cx);
         let confirm = books.confirm().expect("the confirmation is open");
         let accept = confirm.delete.rect().center();
         let cancel = confirm.cancel.rect().center();
@@ -862,7 +886,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         wait_marking(&mut books, cx);
         assert!(books.confirm().is_none(), "the progress sheet closes once the reply lands");
         assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Fiction” finished"));
-        assert!(books.folder_book_ids("/books/Fiction".as_ref()).iter().all(|id| store.book(id).finished));
+        assert!(books.folder_book_ids(&root.join("sources/books/Fiction")).iter().all(|id| store.book(id).finished));
         assert!(!store.book("20").finished, "a book outside the folder is untouched");
         assert!(ids.iter().all(|id| store.book(id).status_at > 0), "Mark all finished dates every book");
         let named = crate::stats::store::read_books(&store.root());
