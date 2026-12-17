@@ -218,3 +218,40 @@ fn books_tab_is_read_only_after_live_data_edits() {
     assert_eq!(env.json("GET", "/api/books", b"").0, 200);
     assert_eq!(env.req("GET", &format!("/api/books/{id}"), b"").0, 200);
 }
+
+#[test]
+fn delete_reports_required_state_and_index_acknowledgement_failures() {
+    for state_failure in [true, false] {
+        let env = Env::new();
+        let (status, book) = env.upload(&env.library_dir, "Removed.epub", &epub_bytes("Removed", "Author", &[]));
+        assert_eq!(status, 201, "{book}");
+        let id = book["id"].as_str().unwrap();
+        let state_path = env.store.root().join("books").join(format!("{id}.json"));
+        if state_failure {
+            // A non-file authority cannot be unlinked; preserve it exactly.
+            std::fs::create_dir_all(&state_path).unwrap();
+            std::fs::write(state_path.join("residual"), b"uncertain authority").unwrap();
+            std::fs::write(env.library_dir.join("Removed.pdf"), b"sibling").unwrap();
+            std::fs::create_dir_all(env.library_dir.join("Removed.sdr/metadata.epub.lua")).unwrap();
+            std::fs::write(env.library_dir.join("Removed.sdr/metadata.pdf.lua"), b"sibling authority").unwrap();
+        } else {
+            // Index publication cannot replace the obstructed temp path.
+            std::fs::create_dir(env.store.root().join("library.json.tmp")).unwrap();
+        }
+        let (status, response) = env.json("DELETE", &format!("/api/books/{id}"), b"");
+        assert_eq!(status, 500, "{response}");
+        assert!(response["error"].as_str().unwrap().contains("book file was removed"), "{response}");
+        assert!(!env.library_dir.join("Removed.epub").exists());
+        if state_failure {
+            assert!(response["error"].as_str().unwrap().contains("sidecar cleanup also failed"), "{response}");
+            let before = b"uncertain authority";
+            crate::store::preservation_evidence(
+                "r01-delete-residual",
+                before,
+                &std::fs::read(state_path.join("residual")).unwrap(),
+            );
+        } else {
+            assert!(env.worker.check_mutations_saved().is_err());
+        }
+    }
+}

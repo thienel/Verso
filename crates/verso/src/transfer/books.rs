@@ -307,6 +307,25 @@ impl Books {
         };
         self.library.apply_sync(deletion.changes);
         self.activity.push(Activity::Deleted { name: book.metadata.title.clone() });
+        let mut errors = Vec::new();
+        if let Some(error) = deletion.state_error {
+            errors.push(format!("Reading-state cleanup was not acknowledged: {error:#}"));
+        }
+        if let Err(error) = self.library.check_mutations_saved() {
+            errors.push(format!("Library index was not saved: {error:#}"));
+        }
+        if !errors.is_empty() {
+            if let Some(error) = &deletion.sidecar_error {
+                errors.push(format!("KOReader sidecar cleanup also failed: {error:#}"));
+            }
+            return err(
+                500,
+                &format!(
+                    "The book file was removed, but {}. Rescan the Library and retry recovery; do not assume cleanup completed.",
+                    errors.join("; ")
+                ),
+            );
+        }
         let warning = deletion
             .sidecar_error
             .map(|e| format!("Deleted “{}”, but couldn't remove its KOReader data: {e:#}", book.metadata.title));
