@@ -749,6 +749,8 @@ mod tests {
             "data/.writer.lock",
             "DATA/Stats/Books.json",
             "books/user.epub",
+            "verso",
+            "app/x",
             "update/previous/plan.txt",
             "update/journal-install",
         ] {

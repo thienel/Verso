@@ -118,8 +118,9 @@ impl Bench {
                 .map(|(id, hash)| InstalledComponent {
                     id: id.to_string(),
                     hash: hash.to_string(),
-                    install: format!("verso-redesign/{id}"),
-                    files: vec!["x".into()],
+                    // Match the fork app in dist/components.json and scripts/stage.sh.
+                    install: if *id == "app" { "verso-redesign".into() } else { format!("verso-redesign/{id}") },
+                    files: vec![if *id == "app" { "verso-redesign".into() } else { "x".into() }],
                 })
                 .collect(),
         };
