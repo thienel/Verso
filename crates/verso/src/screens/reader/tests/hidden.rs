@@ -476,8 +476,9 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
 /// `saved`'s left-out sections.
 fn sections_reader(name: &str, saved: BookState) -> Reader {
     remove_store(name);
+    let store = Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
+    store.save_book("book", &saved).unwrap();
     let mut r = open_reader(name, with_bars(false, false));
-    r.store.save_book("book", &saved).unwrap();
     r.hidden_sections(saved.hidden_sections);
     let entry =
         |title: &str, page| TocEntry { title: title.into(), level: 1, page, position: Position(title.into()), y: None };

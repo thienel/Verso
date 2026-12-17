@@ -293,11 +293,15 @@ pub fn import(
     progress: &mut dyn FnMut(ImportPhase, usize, usize),
 ) -> Imported {
     let started = Instant::now();
+    let mut lock = store.lock_books();
     let mut finishes = Vec::new();
     let states: Vec<(String, BookState)> = scan
         .entries
         .iter()
         .filter_map(|e| {
+            if lock.reading(&store.book_path(&e.id)) {
+                return None;
+            }
             let old = match store.book_checked(&e.id) {
                 Ok(old) => old,
                 Err(err) => {
@@ -310,7 +314,9 @@ pub fn import(
             Some((e.id.clone(), state))
         })
         .collect();
-    let (written, error) = store.save_books(&states, &mut |done, total| progress(ImportPhase::Progress, done, total));
+    let (written, error) =
+        store.save_books_locked(&mut lock, &states, &mut |done, total| progress(ImportPhase::Progress, done, total));
+    drop(lock);
     // The statistics keep the finished dates of the books written (a prefix).
     let written_ids: std::collections::HashSet<&str> = states[..written].iter().map(|(id, _)| id.as_str()).collect();
     let titles: std::collections::HashMap<&str, &crate::library::Book> =
@@ -577,6 +583,37 @@ mod tests {
     }
     fn run_import(store: &Store, found: &Scan, index: &LibraryIndex) -> Imported {
         import(store, found, index, &mut |_, _, _| {})
+    }
+
+    #[test]
+    fn reader_opened_after_preview_is_skipped_at_locked_import_commit() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (store, index) = library(dir.path(), 1);
+        sidecar(&index.books[0].path, &koreader("/k", "reading"), 2000);
+        store.save_book("0", &verso("/v", 1000))?;
+        let found = run_scan(&store, &index, Path::new("/nonexistent"), None);
+        assert_eq!(found.entries.len(), 1);
+        let independent = Store::at(dir.path().join("data/./"));
+        let (state, revision) = independent.open_book_state("0")?;
+        let reader = crate::store::position::Writer::at_open(
+            independent,
+            "0".into(),
+            Waker::new(|| {}),
+            state.position,
+            revision,
+        );
+        let path = store.book_path("0");
+        let before = std::fs::read(&path)?;
+        let imported = run_import(&store, &found, &index);
+        assert!(imported.error.is_none());
+        assert_eq!(imported.written, 0);
+        crate::store::preservation_evidence("r01-bulk-active-reader", &before, &std::fs::read(&path)?);
+        drop(reader);
+        let imported = run_import(&store, &found, &index);
+        assert!(imported.error.is_none());
+        assert_eq!(imported.written, 1);
+        assert_eq!(store.book_checked("0")?.position.0, "/k");
+        Ok(())
     }
 
     #[test]

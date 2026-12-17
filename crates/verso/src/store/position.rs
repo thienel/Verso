@@ -133,6 +133,8 @@ struct StoreBackend {
     cached: Option<(BookState, u64)>,
     /// Last position authorized by this Reader's Open or acknowledged save.
     expected_position: Option<Position>,
+    revision: super::BookRevision,
+    pending_status: Option<(Status, u64)>,
     /// `Store::book_saves` when the book opened: a removal after it (the
     /// book was deleted, from the web app say) is one to respect.
     opened_at: u64,
@@ -145,6 +147,7 @@ impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let stats = Recorder::new(store.root(), id.clone());
         let opened_at = store.book_saves();
+        let revision = store.lock_books().revision(&store.book_path(&id));
         Self {
             store,
             id,
@@ -152,6 +155,8 @@ impl StoreBackend {
             home_dirty: false,
             cached: None,
             expected_position: None,
+            revision,
+            pending_status: None,
             opened_at,
             removed: false,
             stats,
@@ -166,6 +171,15 @@ impl StoreBackend {
         }
         let lock = self.store.lock_books();
         let generation = self.store.book_saves();
+        let current = lock.revision(&self.store.book_path(&self.id));
+        if current.removal != self.revision.removal {
+            self.removed = true;
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            current.position == self.revision.position,
+            "saved position revision changed; refusing stale Reader write"
+        );
         // Re-read even when this handle's generation is unchanged: another
         // Store handle or an external repair need not share its counters.
         let cached = self.cached.as_ref();
@@ -187,15 +201,27 @@ impl StoreBackend {
         Ok(Some((state, generation, lock)))
     }
     /// Writes a state from `take_state` and lets go of the lock.
-    fn write(&mut self, state: BookState, generation: u64, lock: BookWrite) -> Result<()> {
-        if let Err(error) = self.store.write_book(&lock, &self.id, &state) {
+    fn write(&mut self, state: BookState, generation: u64, mut lock: BookWrite, presented: bool) -> Result<()> {
+        let result = self.store.write_book(&mut lock, &self.id, &state);
+        if presented
+            && (result.is_ok()
+                || result.as_ref().is_err_and(|e| e.downcast_ref::<super::IndeterminateWrite>().is_some()))
+        {
+            // Even another presentation at the same anchor is a new owner revision.
+            lock.presented(&self.store.book_path(&self.id));
+        }
+        if let Err(error) = result {
             // Publication may have happened. Keep the failure, but allow the
             // same pending position to retry its durability acknowledgement.
-            if error.downcast_ref::<super::IndeterminateWrite>().is_some() && self.expected_position.is_some() {
-                self.expected_position = Some(state.position.clone());
+            if error.downcast_ref::<super::IndeterminateWrite>().is_some() {
+                self.revision = lock.revision(&self.store.book_path(&self.id));
+                if self.expected_position.is_some() {
+                    self.expected_position = Some(state.position.clone());
+                }
             }
             return Err(error);
         }
+        self.revision = lock.revision(&self.store.book_path(&self.id));
         drop(lock);
         if self.expected_position.is_some() {
             self.expected_position = Some(state.position.clone());
@@ -209,8 +235,10 @@ impl Backend for StoreBackend {
         use crate::koreader::progress_import::file_hash;
         anyhow::ensure!(request.id == self.id, "import book identity changed");
         let settings_guard = self.store.settings_write.lock_unpoisoned();
-        let lock = self.store.lock_books();
-        if self.store.reading_revision() != request.expected_book_saves {
+        let mut lock = self.store.lock_books();
+        if self.store.reading_revision() != request.expected_book_saves
+            || !lock.owns(&self.store.book_path(&self.id), request.expected_owner)
+        {
             return Ok(false);
         }
         let mut state = self.store.book_checked(&self.id)?;
@@ -238,8 +266,7 @@ impl Backend for StoreBackend {
         {
             return Ok(false);
         }
-        let readers = self.store.active_readers.lock_unpoisoned();
-        if readers.contains_key(&self.id) {
+        if lock.reading(&self.store.book_path(&self.id)) {
             return Ok(false);
         }
         state.position = request.position.clone();
@@ -248,10 +275,9 @@ impl Backend for StoreBackend {
         state.page = 0;
         state.koreader_seen = Some(request.source.clone());
         state.extra.insert("koreader_import_read_at".into(), request.source_read_at.into());
-        self.store.write_book(&lock, &self.id, &state)?;
+        self.store.write_book(&mut lock, &self.id, &state)?;
         self.store.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         drop(lock);
-        drop(readers);
         drop(settings_guard);
         self.cached = None;
         // Import is not an open or a reading session. Only derived current progress changes.
@@ -264,7 +290,7 @@ impl Backend for StoreBackend {
         state.presented(p, self.fresh_open);
         // `scripts/perf` reads this line.
         let started = std::time::Instant::now();
-        let result = self.write(state, generation, lock);
+        let result = self.write(state, generation, lock, true);
         log::debug!("position write: {:?}, ok={}", started.elapsed(), result.is_ok());
         result?;
         // Update Home on the first presented save of an open session so this
@@ -306,22 +332,22 @@ impl Backend for StoreBackend {
     fn language(&mut self, detected: &DetectedLanguage) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.language = Some(detected.clone());
-        self.write(state, generation, lock)
+        self.write(state, generation, lock, false)
     }
     fn seen(&mut self, seen: &crate::koreader::Seen) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.koreader_seen = Some(seen.clone());
-        self.write(state, generation, lock)
+        self.write(state, generation, lock, false)
     }
     fn sync_seen(&mut self, seen: &crate::sync::Seen) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.sync_seen = Some(seen.clone());
-        self.write(state, generation, lock)
+        self.write(state, generation, lock, false)
     }
     fn pdf_view(&mut self, view: &PdfView) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.pdf = Some(view.clone());
-        self.write(state, generation, lock)
+        self.write(state, generation, lock, false)
     }
     fn choice(&mut self, choice: &Choice) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
@@ -329,20 +355,32 @@ impl Backend for StoreBackend {
             Choice::DictionarySet(set) => state.dictionary_set = Some(set.clone()),
             Choice::WikipediaLanguage(code) => state.wikipedia_language = Some(code.clone()),
         }
-        self.write(state, generation, lock)
+        self.write(state, generation, lock, false)
     }
     fn hide_notes(&mut self, hide: bool) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.hide_notes = Some(hide);
-        self.write(state, generation, lock)
+        self.write(state, generation, lock, false)
     }
     fn hidden_sections(&mut self, sections: &[HiddenSection]) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.hidden_sections = sections.to_vec();
-        self.write(state, generation, lock)
+        self.write(state, generation, lock, false)
     }
     fn status(&mut self, status: Status) -> Result<()> {
+        // Capture before checked I/O: a failed read still belongs to this
+        // operation and must not acquire a newer status owner's authority.
+        if self.pending_status.is_none_or(|(pending, _)| pending != status) {
+            let revision = self.store.lock_books().revision(&self.store.book_path(&self.id));
+            self.pending_status = Some((status, revision.status));
+        }
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        let status_revision = lock.revision(&self.store.book_path(&self.id)).status;
+        let (_, expected) = self.pending_status.expect("status attempt owns a revision");
+        anyhow::ensure!(
+            status_revision == expected,
+            "book status changed since failed {status:?}; refusing stale retry"
+        );
         let old = state.clone();
         let changed = match status {
             Status::Finished(at) => state.mark_finished(true, at),
@@ -355,6 +393,9 @@ impl Backend for StoreBackend {
             Status::Resumed(at) => state.mark_did_not_finish(false, at),
         };
         if !changed {
+            let mut lock = lock;
+            lock.status_claim(&self.store.book_path(&self.id));
+            self.pending_status = None;
             drop(lock);
             if self.expected_position.is_some() {
                 self.expected_position = Some(state.position.clone());
@@ -363,7 +404,13 @@ impl Backend for StoreBackend {
             return Ok(());
         }
         let finish = Finish::between(&self.id, &old, &state, self.stats.zone());
-        self.write(state, generation, lock)?;
+        if let Err(error) = self.write(state, generation, lock, false) {
+            if error.downcast_ref::<super::IndeterminateWrite>().is_some() {
+                self.pending_status = Some((status, self.revision.status));
+            }
+            return Err(error);
+        }
+        self.pending_status = None;
         // Home and Library show the new label on return.
         if let Some((state, _)) = &self.cached {
             self.store.sync_home(&self.id, state);
@@ -379,9 +426,13 @@ impl Backend for StoreBackend {
         let mut stats = state.stats.take().unwrap_or_default();
         self.stats.apply(sittings, &mut stats);
         state.stats = Some(stats);
-        self.write(state, generation, lock)?;
-        self.stats.state_saved(sittings);
-        Ok(())
+        let result = self.write(state, generation, lock, false);
+        if result.is_ok() || result.as_ref().is_err_and(|e| e.downcast_ref::<super::IndeterminateWrite>().is_some()) {
+            // This delta is in the published BookState, not necessarily durable.
+            // Keep returning the failure so the FIFO retries acknowledgement.
+            self.stats.state_saved(sittings);
+        }
+        result
     }
     fn title(&mut self, title: Title) {
         self.stats.set_title(title);
@@ -450,11 +501,24 @@ impl Writer {
     pub fn new(store: Store, id: String, waker: Waker) -> Self {
         Self::with_position(store, id, waker, None)
     }
-    pub(crate) fn at_position(store: Store, id: String, waker: Waker, position: Position) -> Self {
-        Self::with_position(store, id, waker, Some(position))
+    pub(crate) fn at_open(
+        store: Store,
+        id: String,
+        waker: Waker,
+        position: Position,
+        revision: super::BookRevision,
+    ) -> Self {
+        let mut backend = StoreBackend::new(store.clone(), id.clone());
+        backend.expected_position = Some(position);
+        backend.revision = revision;
+        store.lock_books().reader(&store.book_path(&id), true);
+        let mut writer = Self::start_backend(waker, backend);
+        writer.reader_owner = Some((store, id));
+        writer
     }
+    #[cfg(test)]
     fn with_position(store: Store, id: String, waker: Waker, position: Option<Position>) -> Self {
-        *store.active_readers.lock_unpoisoned().entry(id.clone()).or_default() += 1;
+        store.lock_books().reader(&store.book_path(&id), true);
         let mut backend = StoreBackend::new(store.clone(), id.clone());
         backend.expected_position = position;
         let mut writer = Self::start_backend(waker, backend);
@@ -697,13 +761,7 @@ impl Drop for Writer {
             let _ = join.join();
         }
         if let Some((store, id)) = self.reader_owner.take() {
-            let mut owners = store.active_readers.lock_unpoisoned();
-            if let Some(count) = owners.get_mut(&id) {
-                *count -= 1;
-                if *count == 0 {
-                    owners.remove(&id);
-                }
-            }
+            store.lock_books().reader(&store.book_path(&id), false);
         }
     }
 }
@@ -724,6 +782,194 @@ mod tests {
         }
     }
     #[test]
+    fn published_book_totals_failure_retries_without_adding_the_sitting_again() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let mut backend = StoreBackend::new(store.clone(), "book".into());
+        let sitting =
+            Sitting { key: 1, dated: None, totals: crate::stats::Totals { secs: 60, pages: 2, ..Default::default() } };
+        let path = store.book_path("book");
+        super::super::inject_atomic_fault(path.clone(), super::super::AtomicFault::PostRename);
+        assert!(backend.stats(std::slice::from_ref(&sitting)).is_err());
+        let before = std::fs::read(&path)?;
+        backend.stats(std::slice::from_ref(&sitting))?;
+        super::super::preservation_evidence("r01-book-totals-published-retry", &before, &std::fs::read(&path)?);
+        let stats = store.book_checked("book")?.stats.unwrap();
+        assert_eq!(stats.totals(), sitting.totals);
+        assert_eq!(stats.sessions, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_status_retry_cannot_supersede_a_newer_internal_transition() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        store.save_book("book", &BookState::default())?;
+        let other = Store::at(dir.path().join("./"));
+        let mut reader = StoreBackend::new(store.clone(), "book".into());
+        let path = store.book_path("book");
+        let blocked = path.with_extension("json.tmp");
+        std::fs::create_dir(&blocked)?;
+        assert!(reader.status(Status::Finished(10)).is_err());
+        std::fs::remove_dir(blocked)?;
+        other.update_book_status("book", |s| {
+            s.mark_finished(false, 15);
+            Ok(())
+        })?;
+        assert!(
+            reader.status(Status::Finished(10)).is_err(),
+            "new explicit Unfinished no-op still supersedes old failed Finish"
+        );
+        let mut reader = StoreBackend::new(store.clone(), "book".into());
+        let blocked = path.with_extension("json.tmp");
+        std::fs::create_dir(&blocked)?;
+        assert!(reader.status(Status::Finished(10)).is_err());
+        std::fs::remove_dir(blocked)?;
+        other.update_book_status("book", |s| {
+            s.mark_finished(true, 20);
+            Ok(())
+        })?;
+        other.update_book("book", |s| {
+            s.mark_finished(false, 30);
+            Ok(())
+        })?;
+        let before = std::fs::read(&path)?;
+        assert!(reader.status(Status::Finished(10)).is_err(), "status ABA cannot revive failed intent");
+        super::super::preservation_evidence("r01-status-retry-aba", &before, &std::fs::read(&path)?);
+        reader.save(&presented(1))?; // positions still merge current status rather than failing on metadata.
+        assert!(!store.book_checked("book")?.finished);
+        reader.status(Status::Finished(40))?; // a new explicit operation supersedes failed intent.
+        assert_eq!(store.book_checked("book")?.status_at, 40);
+        let repair = std::fs::read(&path)?;
+        std::fs::write(&path, b"{read-fault")?;
+        assert!(reader.status(Status::Unfinished(50)).is_err());
+        std::fs::write(&path, repair)?;
+        other.update_book_status("book", |s| {
+            s.mark_finished(false, 60);
+            Ok(())
+        })?;
+        let before = std::fs::read(&path)?;
+        assert!(reader.status(Status::Unfinished(50)).is_err(), "failed read cannot acquire newer status authority");
+        super::super::preservation_evidence("r01-status-read-failure-retry", &before, &std::fs::read(&path)?);
+        Ok(())
+    }
+
+    #[test]
+    fn internal_handles_fence_same_anchor_aba_failed_retry_and_recreated_identity() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let other = Store::at(dir.path().join("./"));
+        let original = BookState { position: presented(1).position, ..Default::default() };
+        store.save_book("book", &original)?;
+        let mut stale = StoreBackend::new(store.clone(), "book".into());
+        stale.expected_position = Some(original.position.clone());
+        let mut current = StoreBackend::new(other.clone(), "book".into());
+        current.expected_position = Some(original.position.clone());
+        current.save(&presented(2))?;
+        current.save(&presented(1))?; // A -> B -> A: the bytes' anchor alone is insufficient.
+        let path = store.book_path("book");
+        let before = std::fs::read(&path)?;
+        assert!(stale.save(&presented(3)).is_err());
+        super::super::preservation_evidence("r01-internal-aba", &before, &std::fs::read(&path)?);
+
+        let mut stale = StoreBackend::new(store.clone(), "book".into());
+        current.save(&Presented { at: 99, progress: 9876, ..presented(1) })?;
+        let before = std::fs::read(&path)?;
+        assert!(stale.save(&presented(1)).is_err(), "same-anchor new presentation owns a newer revision");
+        super::super::preservation_evidence("r01-same-anchor", &before, &std::fs::read(&path)?);
+
+        let mut failed = StoreBackend::new(store.clone(), "book".into());
+        super::super::inject_atomic_fault(path.clone(), super::super::AtomicFault::PostRename);
+        assert!(failed.save(&presented(4)).is_err());
+        let mut newer = StoreBackend::new(other.clone(), "book".into());
+        newer.save(&presented(5))?;
+        let before = std::fs::read(&path)?;
+        assert!(failed.save(&presented(4)).is_err(), "retry cannot overwrite an intervening owner");
+        super::super::preservation_evidence("r01-failed-retry-newer-owner", &before, &std::fs::read(&path)?);
+
+        let mut never_saved = StoreBackend::new(store.clone(), "book".into());
+        other.remove_book("book")?;
+        never_saved.save(&presented(6))?;
+        assert!(!path.exists(), "independent handle deletion must fence a first save");
+        store.save_book("book", &original)?;
+        let before = std::fs::read(&path)?;
+        newer.save(&presented(7))?;
+        super::super::preservation_evidence("r01-remove-recreate", &before, &std::fs::read(&path)?);
+        Ok(())
+    }
+
+    #[test]
+    fn changed_field_owners_merge_status_format_and_unknown_authority() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let other = Store::at(dir.path().to_owned());
+        store.save_book("book", &BookState::default())?;
+        // Reproduce the baseline snapshot API used by UI and bulk owners:
+        // publication locking alone cannot protect an earlier read.
+        let mut old_snapshot = store.book_checked("book")?;
+        store.save_book("book", &BookState { position: presented(9).position, ..Default::default() })?;
+        old_snapshot.finished = true;
+        store.save_book("book", &old_snapshot)?; // test-only raw fixture writer
+        assert!(store.book_checked("book")?.position.0.is_empty(), "baseline snapshot lost a newer position");
+        store.save_book("book", &BookState::default())?;
+        let stale_snapshot = store.book_checked("book")?;
+        let mut reader = StoreBackend::new(store.clone(), "book".into());
+        reader.save(&presented(1))?;
+        other.update_book("book", |state| {
+            state.mark_finished(true, 123);
+            state.extra.insert("future".into(), serde_json::json!({"untouched": true}));
+            state.pdf = Some(PdfView::default());
+            Ok(())
+        })?;
+        // This handle's old snapshot is deliberately not a write operand.
+        assert!(stale_snapshot.position.0.is_empty());
+        reader.save(&presented(2))?;
+        let saved = store.book_checked("book")?;
+        assert_eq!(saved.position, presented(2).position);
+        assert!(saved.finished);
+        assert_eq!(saved.status_at, 123);
+        assert!(saved.pdf.is_some());
+        assert_eq!(saved.extra["future"], serde_json::json!({"untouched": true}));
+        let path = store.book_path("book");
+        for bytes in [b"{malformed".as_slice(), br#"{"version":99,"position":"page-2"}"#] {
+            std::fs::write(&path, bytes)?;
+            assert!(
+                other
+                    .update_book("book", |s| {
+                        s.pinned_at = 42;
+                        Ok(())
+                    })
+                    .is_err()
+            );
+            assert!(reader.save(&presented(3)).is_err());
+            super::super::preservation_evidence("r01-unreadable-operation", bytes, &std::fs::read(&path)?);
+        }
+        // Repair while stopped, reconstruct the owner, and reopen at real authority.
+        drop(reader);
+        std::fs::write(&path, serde_json::to_vec(&saved)?)?;
+        let mut reopened = StoreBackend::new(store.clone(), "book".into());
+        reopened.expected_position = Some(saved.position);
+        reopened.save(&presented(3))?;
+        assert_eq!(store.book_checked("book")?.position, presented(3).position);
+        Ok(())
+    }
+
+    #[test]
+    fn independent_handle_import_observes_reader_registration_until_stop_join() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_owned());
+        let other = Store::at(dir.path().join("./"));
+        let (state, revision) = store.open_book_state("book")?;
+        let writer = Writer::at_open(store.clone(), "book".into(), Waker::new(|| {}), state.position, revision);
+        assert!(other.lock_books().reading(&other.book_path("book")));
+        writer.save(presented(1))?;
+        drop(writer); // Stop drains submitted work, joins, then releases registration.
+        assert!(!other.lock_books().reading(&other.book_path("book")));
+        assert_eq!(other.book_checked("book")?.position, presented(1).position);
+        Ok(())
+    }
+
+    #[test]
     fn open_position_conflict_blocks_stale_save_and_indeterminate_retry_keeps_intent() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_owned());
@@ -737,6 +983,9 @@ mod tests {
         assert!(backend.save(&presented(1)).is_err());
         super::super::preservation_evidence("conflicting-position", newer, &std::fs::read(&path)?);
         store.save_book("book", &original)?;
+        assert!(backend.save(&presented(1)).is_err(), "internal reset cannot revive an old Reader revision");
+        let mut backend = StoreBackend::new(store.clone(), "book".into());
+        backend.expected_position = Some(original.position.clone());
         super::super::inject_atomic_fault(path.clone(), super::super::AtomicFault::PostRename);
         assert!(backend.save(&presented(1)).is_err());
         assert_eq!(store.book_checked("book")?.position, presented(1).position);

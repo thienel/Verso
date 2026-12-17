@@ -33,6 +33,7 @@ pub struct WriteRequest {
     pub expected: serde_json::Value,
     /// The Store's all-reading-writes revision (the legacy name is deliberate).
     pub expected_book_saves: u64,
+    pub(crate) expected_owner: crate::store::BookRevision,
     pub position: Position,
     pub progress: u32,
     pub source: Seen,
@@ -356,7 +357,7 @@ fn prepare_at(
             preview.attention(Attention::ActiveReader);
             continue;
         }
-        let state = match store.book_checked(&book.id) {
+        let (state, expected_owner) = match store.open_book_state(&book.id) {
             Ok(state) => state,
             Err(_) => {
                 preview.attention(Attention::SavedState);
@@ -417,6 +418,7 @@ fn prepare_at(
                 id: book.id.clone(),
                 expected: state_revision(&state)?,
                 expected_book_saves: reading_revision,
+                expected_owner,
                 position: progress.position.clone(),
                 progress: progress.progress(),
                 source: progress.seen(),
@@ -823,6 +825,30 @@ mod tests {
         let result = execute(&fixture.store, &fixture.worker, fixture.preview()?, None, &|| false);
         assert_eq!(result.imported, 1, "{:?}", result);
         assert_eq!(fixture.preview()?.unchanged, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn independent_handle_aba_and_recreated_state_reject_old_consent() -> Result<()> {
+        for recreate in [false, true] {
+            let fixture = Fixture::fixed(&["book"])?;
+            let id = fixture.book("book").id;
+            fixture.store.save_book(&id, &BookState::default())?;
+            let preview = fixture.preview()?;
+            assert_eq!(preview.ready(), 1);
+            let other = Store::at(fixture.store.root().join("./"));
+            if recreate {
+                other.remove_book(&id)?;
+            } else {
+                other.save_book(&id, &BookState { position: Position("different".into()), ..Default::default() })?;
+            }
+            other.save_book(&id, &BookState::default())?;
+            let path = other.book_path(&id);
+            let before = std::fs::read(&path)?;
+            let result = execute(&fixture.store, &fixture.worker, preview, None, &|| false);
+            assert_eq!((result.imported, result.skipped), (0, 1), "{result:?}");
+            crate::store::preservation_evidence("r01-progress-consent-aba", &before, &std::fs::read(&path)?);
+        }
         Ok(())
     }
 
