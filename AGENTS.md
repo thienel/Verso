@@ -1,3 +1,26 @@
+## I5.2.B-R01 — bounded owner-review checkpoint, NOT accepted
+
+Final production source `6961661d2d221b6bd3286444d4c6632a0abdecd0` follows
+`eee7572c` (Store/FIFO/import/Statistics Retry); specifications/evidence
+`ff248895f2ae90864ce4dad1aa6101167f992c65`.
+[Writer/lifecycle matrix, stopped exact Finished proposal, D8/D4, independent
+review and verification](<../Verso Reader Redesign/specs/persistence-b-r01/README.md>).
+Owner approves single application writing/external edits only fully stopped and
+conservative residual recovery; internal LiveData is not exempt. Locked changed
+operations, shared in-memory ownership, exact stale Retry fences, published Stats
+accounting and truthful Delete failures are implemented; no persistent schema.
+Workspace 2,104 pass/0 fail/7 ignored; fmt, strict workspace Clippy, desktop/Kindle
+release builds and read-only ELF pass at production source; nine ARM warnings stay.
+Reviewer verified source/tests, actual binary hashes/stamps,62 logs and21 byte cases
+read-only; main owns execution. D7 LiveData/direct desktop admission/identity still
+blocks PPW5. Finished schema/legacy Undo/Delete/readd/protocol-aware rollback approval,
+whole D8 and physical/migration/restoration/report/distribution gates remain open.
+Preserve 166 IDs,292 immutable records, owner work, NETWORK_UPDATES=false, isolation,
+Sync account/consent/default Off, B2 uncertainty and accepted I4/I5.1/A/B corrections.
+B and R01 are not accepted, complete or PPW5-ready. No C/device testing, upstream
+merge/rebase, push, PR, packaging, deployment or release. Stop for owner review.
+This final handoff changes AGENTS only after validated production source/builds.
+
 ## I5.2.B — bounded persistence handoff, incomplete / not accepted
 
 A acceptance was separately committed before B at native `29273737` /
