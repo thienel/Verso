@@ -541,6 +541,7 @@ mod tests {
         for book in &books {
             let path = crate::koreader::metadata_path(&book.path).unwrap();
             std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(&book.path, b"disposable source")?;
             std::fs::write(&path, "return { last_xpointer = '/k', percent_finished = 0.25 }")?;
         }
         store.save_library(&crate::library::LibraryIndex { books, ..Default::default() })?;

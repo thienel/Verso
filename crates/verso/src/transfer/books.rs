@@ -193,7 +193,7 @@ impl Books {
 
         let display_stem = crate::library::format::split_name(&name).0.to_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
-        let (target, metadata, fingerprint, uncertain) =
+        let (target, metadata, fingerprint, uncertain, receipt) =
             match receive_book(&self.store, body, &mut buf, first_len, &mut reserved, (&dest_dir, &name), format) {
                 Ok(received) => received,
                 Err(response) => return response,
@@ -214,8 +214,10 @@ impl Books {
             Ok(book) => book,
             Err(response) => return uncertain.unwrap_or(response),
         };
-        let Some(book) = self.library.add_book(book) else {
-            return uncertain.unwrap_or_else(|| err(503, "Wi-Fi transfer is stopping."));
+        let Some(book) = receipt.and_then(|source| self.library.enroll_book(book, source)) else {
+            return uncertain.unwrap_or_else(|| {
+                self.space.publication_uncertain(&target.to_string_lossy(), &group_label(&dest_dir, &roots))
+            });
         };
 
         if let Some(response) = uncertain {
@@ -249,6 +251,15 @@ impl Books {
             Ok(dir) => dir,
             Err((status, msg)) => return err(status, &msg),
         };
+        let owner = self.store.lock_books();
+        if self.store.library_folders() != roots
+            || crate::platform::storage::protect_namespace_destination(&parent, &self.store.root()).is_err()
+        {
+            return err(409, "Library destination changed. Choose it again.");
+        }
+        if let Err(e) = body.stop().check() {
+            return read_error(e);
+        }
         let created = match files::create_folder(&parent, &input.name) {
             Ok(path) => collections::normalize(&path),
             Err(e) => {
@@ -257,6 +268,7 @@ impl Books {
                 return err(status, &msg);
             }
         };
+        drop(owner);
         self.library.apply_sync(vec![PathChange::AddEmpty(created.clone())]);
         Response::json(
             201,
@@ -599,7 +611,7 @@ fn receive_book(
     reserved: &mut Reservation,
     destination: (&Path, &str),
     format: BookFormat,
-) -> Result<(PathBuf, library::Metadata, String, bool), Response> {
+) -> Result<(PathBuf, library::Metadata, String, bool, Option<files::Identity>), Response> {
     let (dir, name) = destination;
     // A hidden `.verso-upload*.part` name, so a part file left by a crash
     // or power loss is recognized and swept like the Files tab's.
@@ -608,6 +620,8 @@ fn receive_book(
         let _ownership = store.lock_books();
         let identity =
             files::Identity::read(dir).map_err(|e| write_error("Destination changed", io::Error::other(e)))?;
+        crate::platform::storage::protect_namespace_destination(dir, &store.root())
+            .map_err(|e| err(409, &e.to_string()))?;
         let part = create_part(dir, super::files::UPLOAD_PART)
             .map_err(|e| write_error("Couldn't start saving the book", e))?;
         (identity, part)
@@ -640,6 +654,11 @@ fn receive_book(
     body.stop().check().map_err(read_error)?;
     let _ownership = store.lock_books();
     identity.validate().map_err(|e| write_error("Destination changed", io::Error::other(e)))?;
+    crate::platform::storage::protect_namespace_destination(dir, &store.root())
+        .map_err(|e| err(409, &e.to_string()))?;
+    if !store.library_folders().iter().any(|root| dir.starts_with(root)) {
+        return Err(err(409, "Library destination changed. Choose it again."));
+    }
     body.stop().check().map_err(read_error)?;
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
     let (target, uncertain) = match finish_book_part_checked(&mut part, dir, name, || body.stop().check()) {
@@ -647,7 +666,8 @@ fn receive_book(
         Err(_) if part.published().is_some() => (part.published().unwrap().to_owned(), true),
         Err(e) => return Err(write_error("Couldn't save the book", e)),
     };
-    Ok((target, metadata, format!("{:x}", hasher.finalize()), uncertain))
+    let receipt = files::Identity::read(&target).ok();
+    Ok((target, metadata, format!("{:x}", hasher.finalize()), uncertain, receipt))
 }
 
 /// The library's entry for a book just saved at `target`.

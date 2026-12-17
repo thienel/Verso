@@ -152,6 +152,10 @@ pub fn read_summary(root: &Path) -> Option<StatsSummary> {
     read(&dir(root).join("summary.json"))
 }
 
+fn valid_date(value: &str) -> bool {
+    value.len() == 10 && value.is_ascii() && Day::parse(value).is_some_and(|day| day.to_string() == value)
+}
+
 /// Every legacy writer (including title sync) must retain unknown fields
 /// and reject an envelope with its version marker stripped.
 pub(crate) fn legacy_books(path: &Path) -> Result<Books> {
@@ -167,7 +171,7 @@ pub(crate) fn legacy_books(path: &Path) -> Result<Books> {
             !id.is_empty()
                 && !book.extra.contains_key("finish_stream")
                 && !book.extra.contains_key("legacy_finished_dates")
-                && book.finished_dates.iter().all(|s| Day::parse(s).is_some()),
+                && book.finished_dates.iter().all(|s| valid_date(s)),
             "Invalid or unsupported completion history"
         );
     }
@@ -201,13 +205,14 @@ impl Finish {
     /// (again) adds a day; unfinishing undoes the finish it was in. A re-read
     /// left unfinished keeps the finishes before it.
     pub fn between(id: &str, old: &BookState, new: &BookState, zone: Zone) -> Option<Self> {
-        let day = if new.finished && (!old.finished || new.status_at != old.status_at) {
-            Day::finished_at(new.status_at, zone)
-        } else if !new.finished && old.finished {
-            Day::finished_at(old.status_at, zone).filter(|_| !old.rereading)
-        } else {
-            return None;
-        };
+        let day =
+            if new.finished && (!old.finished || (old.rereading && !new.rereading) || new.status_at != old.status_at) {
+                Day::finished_at(new.status_at, zone)
+            } else if !new.finished && old.finished {
+                Day::finished_at(old.status_at, zone).filter(|_| !old.rereading)
+            } else {
+                return None;
+            };
         Some(Self { id: id.to_owned(), finished: new.finished, day })
     }
 }
@@ -271,6 +276,7 @@ pub fn sync_books(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
     let path = dir(&store.root()).join("books.json");
+    let _book_guard;
     let mut guard = lock();
     let mut books = legacy_books(&path)?;
     let mut changed = false;
@@ -295,22 +301,27 @@ pub fn sync_books(
                 }
             };
             if state.finished {
-                finished.push((id, Day::finished_at(state.status_at, crate::clock::utc_offset)));
+                finished.push(id);
             }
         }
+        // A status owner publishes BookState before history. Never seed in
+        // that interval, or from a stale scan after removal or Unfinish.
+        _book_guard = store.lock_books();
         guard = lock();
         books = legacy_books(&path)?;
         if !books.seeded {
-            for (id, day) in finished {
-                // A finished record came from a change since: it knows
-                // better. An unfinished one may only name the book (read
-                // before this pass), so the state decides, read again here
-                // under the lock in case the book was unfinished since.
-                if let Some(r) = books.books.get(&id)
-                    && (r.finished || !store.book_checked(&id).context("seeding statistics")?.finished)
-                {
+            for id in finished {
+                if cancelled() {
+                    return Ok(());
+                }
+                if books.books.get(&id).is_some_and(|r| r.finished) {
                     continue;
                 }
+                let state = store.book_checked(&id).context("seeding statistics")?;
+                if !state.finished {
+                    continue;
+                }
+                let day = Day::finished_at(state.status_at, crate::clock::utc_offset);
                 let record = books.books.entry(id).or_default();
                 record.finished = true;
                 let day = day.map(|d| d.to_string());
@@ -843,6 +854,16 @@ mod tests {
         sync_books(&store, &index, &|| false).unwrap();
         let books = read_books(root);
         assert_eq!((books.books["1"].title.as_str(), books.books.contains_key("3")), ("Emma", false));
+    }
+
+    #[test]
+    fn completing_a_reread_in_the_same_second_is_a_new_finish() {
+        let before = BookState { finished: true, rereading: true, status_at: 1797465600, ..Default::default() };
+        let mut after = before.clone();
+        assert!(after.mark_finished(true, before.status_at));
+        let effect = Finish::between("book", &before, &after, |_| Some(0)).unwrap();
+        assert!(effect.finished);
+        assert!(Finish::between("book", &after, &after, |_| Some(0)).is_none());
     }
 
     #[test]

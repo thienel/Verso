@@ -54,14 +54,37 @@ pub(crate) fn resolved_destination(path: &Path) -> Result<std::path::PathBuf> {
         Err(e) => Err(e.into()),
     }
 }
-/// Deleting or moving the lock inode/its parent could admit a replacement
-/// writer while the current process still owns the detached inode.
+/// Library management can overlap a custom data directory. The default
+/// desktop layout also puts the user's documents beside flat BookState files.
+/// Protect the directory entry itself while allowing ordinary documents in it.
 pub(crate) fn protect_namespace_source(path: &Path, root: &Path) -> Result<()> {
+    protect_namespace(path, root, false)
+}
+
+pub(crate) fn protect_namespace_destination(path: &Path, root: &Path) -> Result<()> {
+    protect_namespace(path, root, true)
+}
+
+fn protect_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> {
     let path = resolved_destination(path)?;
     let root = resolved_destination(root)?;
+    let overlaps = relative_namespace(&root, &path).is_some()
+        || relative_namespace(&path, &root).is_some_and(|tail| {
+            let mut pieces = tail.components();
+            let Some(first) = pieces.next() else { return true };
+            let key = first.as_os_str().to_string_lossy().to_ascii_lowercase();
+            match key.as_str() {
+                "books" => match pieces.next() {
+                    None => !destination,
+                    Some(entry) => entry.as_os_str().to_string_lossy().to_ascii_lowercase().contains(".json"),
+                },
+                "stats" | "annotations" | ".writer.lock" => true,
+                _ => key.contains(".json"),
+            }
+        });
     ensure!(
-        relative_namespace(&root, &path).is_none() && relative_namespace(&path, &root.join(".writer.lock")).is_none(),
-        "This source contains active application writer ownership. Fully exit Redesign before changing it offline."
+        !overlaps,
+        "This path contains active application records. Fully exit Redesign before changing it offline."
     );
     Ok(())
 }

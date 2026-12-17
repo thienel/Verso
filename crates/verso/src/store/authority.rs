@@ -63,7 +63,9 @@ pub(crate) fn read_authority(path: &Path) -> Result<Option<Value>> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-    ensure!(file.metadata()?.is_file(), "Expected a regular application record");
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("Expected a regular application record").into());
+    }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     let raw =

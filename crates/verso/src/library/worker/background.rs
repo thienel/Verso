@@ -208,8 +208,29 @@ impl Background {
 
     /// Reads and writes the whole batch here; the UI only absorbs its reply.
     fn mark_finished(&self, request: MarkFinishedRequest) {
-        let MarkFinishedRequest { seq, name, ids, finished, titles } = request;
-        let (changed, error) = self.store.set_finished(&ids, finished, &|id| titles.get(id).cloned());
+        let MarkFinishedRequest { seq, name, ids, finished, sources, since, occurred_at } = request;
+        let rows: HashMap<_, _> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
+        let (changed, error) = self.store.set_finished_checked(
+            &ids,
+            finished,
+            &|id| sources.get(id).map(|s| s.2.clone()),
+            occurred_at,
+            &|id| {
+                let stale = || anyhow::anyhow!("Library identity changed. Review the selection and try again.");
+                let row = rows.get(id).ok_or_else(stale)?;
+                let (path, fingerprint, _) = sources.get(id).ok_or_else(stale)?;
+                if self.index_unread.is_some()
+                    || rows.len() != self.index.books.len()
+                    || !row.available
+                    || &row.path != path
+                    || &row.fingerprint != fingerprint
+                    || self.store.book_removed_since(id, since)
+                {
+                    return Err(stale());
+                }
+                Ok(())
+            },
+        );
         self.channel.mark_finished(MarkFinishedResult { seq, name, finished, changed, error });
     }
 
@@ -267,12 +288,20 @@ impl Background {
                     match &operation {
                         files::NameOperation::Create(parent) => {
                             files::watched_path(parent, &roots, false)?;
+                            crate::platform::storage::protect_namespace_source(
+                                &parent.join(files::folder_name(&name)?),
+                                &store.root(),
+                            )?;
                             files::create_folder(parent, &name)
                         }
                         files::NameOperation::Rename(path) => {
                             crate::transfer::protect_upload_source(path)?;
                             files::watched_path(path, &roots, true)?;
                             crate::platform::storage::protect_namespace_source(path, &self.store.root())?;
+                            crate::platform::storage::protect_namespace_source(
+                                &path.with_file_name(files::folder_name(&name)?),
+                                &store.root(),
+                            )?;
                             files::rename_folder(path, &name)
                         }
                     }
@@ -318,7 +347,7 @@ impl Background {
                     }
                     // Destination merges must not mutate a directory holding
                     // the live namespace (including its associated sidecars).
-                    crate::platform::storage::protect_namespace_source(&destination, &self.store.root())?;
+                    crate::platform::storage::protect_namespace_destination(&destination, &self.store.root())?;
                     files::watched_path(&destination, &roots, false)?;
                     item.move_to(&destination, choice)
                 })();
@@ -666,7 +695,10 @@ impl Background {
     }
 
     fn change_paths(&mut self, changes: &[(u64, PathChange, bool)]) {
-        self.change_paths_with(changes, None);
+        if !changes.is_empty() {
+            let mut ownership = self.store.lock_books();
+            self.change_paths_with(changes, Some(&mut ownership));
+        }
     }
     fn change_paths_with(
         &mut self,
@@ -679,11 +711,19 @@ impl Background {
         let color = self.store.color_mode();
         let old_keys = changes
             .iter()
-            .any(|(_, c, _)| matches!(c, PathChange::Add(_)))
+            .any(|(_, c, _)| matches!(c, PathChange::Add(..)))
             .then(|| self.index.books.iter().map(|b| cover_key(b, color, self.stretch_covers)).collect::<HashSet<_>>());
         for (revision, change, _) in changes {
             match change {
                 PathChange::Remove(path) => {
+                    // The same path may already have been re-enrolled by the time
+                    // a transfer reply reaches this queue. No old path-only
+                    // removal may retire that new row or its reading authority.
+                    if !std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                        log::warn!("retaining changed source on delayed removal");
+                        self.revision = *revision;
+                        continue;
+                    }
                     for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
                         let cleanup = match ownership.as_deref_mut() {
                             Some(lock) => crate::library::files::remove_deleted_state_locked(
@@ -704,7 +744,12 @@ impl Background {
                         );
                     }
                 }
-                PathChange::Add(_) => {
+                PathChange::Add(book, receipt) => {
+                    if receipt.as_ref().is_none_or(|r| !r.matches(&book.path)) {
+                        log::warn!("upload changed before Library enrollment; rescan required");
+                        self.revision = *revision;
+                        continue;
+                    }
                     self.covers_needed = true;
                 }
                 PathChange::Move(_, _) | PathChange::AddEmpty(_) => {}
