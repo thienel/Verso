@@ -9,20 +9,64 @@ pub struct WriterAdmission {
 }
 impl WriterAdmission {
     pub fn acquire(root: &Path) -> Result<Self> {
+        Self::open(root, None)
+    }
+
+    /// The trusted launcher keeps fd 9 open across preflight, slot changes,
+    /// restarts and child exit. Lock the *same open file description* in both
+    /// processes. A reopened path, PID or environment string is insufficient.
+    pub fn from_launcher(root: &Path) -> Result<Self> {
+        use std::os::fd::FromRawFd;
+        // SAFETY: fcntl checks the supplied descriptor. A successful duplicate
+        // is fresh and exclusively owned by this File. Never pass either fd
+        // to engines, prelayout children or background services.
+        let fd = unsafe { libc::fcntl(9, libc::F_DUPFD_CLOEXEC, 10) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error()).context("Missing launcher writer descriptor");
+        }
+        let inherited = unsafe { File::from_raw_fd(fd) };
+        if unsafe { libc::fcntl(9, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            return Err(std::io::Error::last_os_error()).context("Could not isolate launcher descriptor");
+        }
+        Self::open(root, Some(inherited))
+    }
+
+    fn open(root: &Path, inherited: Option<File>) -> Result<Self> {
         ensure!(verso_update::identity::writable(root), "Unsafe writer namespace");
-        std::fs::create_dir_all(root).context("Could not open the application data namespace")?;
+        if inherited.is_none() {
+            std::fs::create_dir_all(root).context("Could not open the application data namespace")?;
+        }
         let root = std::fs::canonicalize(root)?;
         let path = root.join(".writer.lock");
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(inherited.is_none())
             .truncate(false)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(&path)
             .context("Could not open the application writer lock")?;
         ensure!(file.metadata()?.is_file(), "Invalid application writer lock");
+        let check = file;
+        let file = match inherited {
+            Some(shared) => {
+                use std::os::unix::fs::MetadataExt;
+                let (actual, expected) = (shared.metadata()?, check.metadata()?);
+                ensure!(
+                    actual.is_file() && (actual.dev(), actual.ino()) == (expected.dev(), expected.ino()),
+                    "Launcher owns a different data namespace"
+                );
+                shared
+            }
+            None => check.try_clone()?,
+        };
         file.try_lock().context("Application data is already in use, or writer ownership is unavailable. Close the other Redesign instance before retrying")?;
+        // Verify that this filesystem actually excludes an independent open.
+        let competing = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW).open(&path)?;
+        ensure!(
+            matches!(competing.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+            "Writer exclusion unavailable in this namespace"
+        );
         reject_unsupported_records(&root)?;
         Ok(Self { _file: file })
     }
