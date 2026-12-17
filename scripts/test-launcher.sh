@@ -610,7 +610,7 @@ absent "${R}/verso-redesign/running"
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
 absent "${W}/tmp/verso-fb.dump"
 
-if [ -n "$VERSO_TEST_AUTHORITY" ]; then
+if [ -n "${VERSO_TEST_AUTHORITY:-}" ]; then
     for target in data/books/id.json data/stats/books.json data/.writer.lock DATA/Stats/Books.json books/user.epub update/journal-rollback; do
         for owner in staged install rollback; do
             begin "preserve $target against $owner plan"
