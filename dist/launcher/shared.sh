@@ -442,7 +442,17 @@ rollback_moves() {
 # Installs the staged update. Returns 0 when it did something (installed
 # it, or failed and went back), 1 when there was nothing to install or it
 # couldn't begin.
+# The device plan describes destinations for the installed layout only.
+# A custom data root may itself live under a replaced component or slot.
+activation_layout() {
+    [ "${VERSO_DATA+x}" != x ] || [ "$VERSO_DATA" = "$APP_DIR/data" ] || {
+        log "cannot change installed components with a custom data directory"
+        return 1
+    }
+}
+
 install_update() {
+    activation_layout || return 1
     [ -f "${STAGED}/staged.json" ] || return 1
     validate_plan "${STAGED}/plan.txt" || { log "refusing a foreign or redirected staged plan"; return 1; }
     if [ "$(head -n 1 "${STAGED}/plan.txt" 2>/dev/null)" != "verso-plan${TAB}1" ]; then
@@ -505,6 +515,7 @@ finish_install() {
 # was nothing to go back to, or if going back failed (the journal stays,
 # and the next launch tries again).
 go_back() {
+    activation_layout || return 1
     plan="${PREVIOUS}/plan.txt"
     if [ ! -f "${plan}" ]; then
         log "no previous plan; retaining trial and installed files for recovery"
@@ -584,6 +595,9 @@ prepare() {
     no_links "${APP_DIR}" && no_links "${UPDATE_DIR}" && no_links "${STAGED}" && no_links "${PREVIOUS}" || return 1
     for state in "${UPDATE_DIR}"/journal-* "${TRIAL}" "${TRIAL}.tmp" "${ROLLBACK}" "${ROLLBACK}.new" "${HAND_INSTALL}"; do
         no_links "${state}" || return 1
+    done
+    for state in "$HAND_INSTALL" "$TRIAL" "$STAGED" "$PREVIOUS" "$UPDATE_DIR"/journal-*; do
+        if [ -e "$state" ]; then activation_layout || return 1; fi
     done
     # Validate before even clearing hand-install state or moving journals.
     for candidate in "${STAGED}/plan.txt" "${PREVIOUS}/plan.txt"; do
