@@ -15,6 +15,8 @@
 //! sitting went (its own session, or the one it continued) and what it last
 //! added to `BookState.stats`, so sending a sitting again never counts it
 //! twice and a failed write is simply retried.
+#[cfg(test)]
+pub(crate) mod ledger;
 use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
 use crate::lock::MutexExt;
 use crate::store::BookState;
