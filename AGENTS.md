@@ -1,3 +1,15 @@
+## I5.2.B-R02 — owner policy checkpoint, NOT acceptance
+
+The owner approves Option A BookState v1 / Statistics Books v2, preservation of
+unidentified legacy Undo history, drain-before-Delete with identity recovery on
+unmatched re-add, and protocol-aware all-mutator admission/compatible rollback.
+[Separate decision record](<../Verso Reader Redesign/specs/persistence-b-r02/owner-decisions.md>).
+These decisions do not accept B/R01/R02. Close D7 LiveData/desktop identity and
+single-writer admission plus rollback protection before activating protocol writes.
+Stop at a new policy/identity decision; preserve historical receipts and owner work.
+NETWORK_UPDATES=false and every inherited gate remain. No C/PPW5, upstream
+merge/rebase, push, PR, deployment, packaging or release. Stop for owner review.
+
 ## I5.2.B-R01 — bounded owner-review checkpoint, NOT accepted
 
 Final production source `6961661d2d221b6bd3286444d4c6632a0abdecd0` follows
