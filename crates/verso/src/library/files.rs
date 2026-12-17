@@ -324,11 +324,43 @@ fn acknowledge_move(from: &Path, to: &Path) -> Result<()> {
 /// stay in place. A missing book file still cleans up its sidecar, reading state
 /// and index entry.
 pub(crate) fn protect_book_source(path: &Path, store: &Store) -> Result<()> {
+    anyhow::ensure!(!crate::store::frozen(&store.root()), "Application data is frozen");
+    crate::transfer::protect_upload_source(path)?;
+    anyhow::ensure!(!store.live_data_edited(), "Application data requires Restart");
     crate::platform::storage::protect_namespace_source(path, &store.root())?;
     crate::platform::storage::protect_namespace_source(&sidecar(path), &store.root())
 }
 
 pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion> {
+    delete_book_checked(id, path, store, || Ok(()))
+}
+pub(crate) fn delete_book_checked(
+    id: &str,
+    path: &Path,
+    store: &Store,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<BookDeletion> {
+    let selected = match std::fs::symlink_metadata(path) {
+        Ok(_) => Some(Identity::read(path)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let mut lock = store.lock_books();
+    check()?;
+    match selected {
+        Some(selected) => selected.validate()?,
+        None => ensure!(
+            std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+            "Source was replaced; select it again"
+        ),
+    }
+    if let Some(worker) = store.running_library_worker() {
+        worker.check_mutations_saved()?;
+    }
+    let index = store.library_to_edit()?;
+    let matches: Vec<_> = index.books.iter().filter(|book| book.id == id).collect();
+    ensure!(matches.len() == 1 && matches[0].path == path, "Library source identity changed; select the book again");
+    store.book_checked(id)?;
     protect_book_source(path, store)?;
     remove_file_acknowledged(path)?;
     log::info!("deleted {}", path.display());
@@ -338,7 +370,7 @@ pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion>
     if let Some(e) = &sidecar_error {
         log::warn!("deleting sidecar of {}: {e:#}", path.display());
     }
-    let state_error = store.remove_book(id).err();
+    let state_error = store.remove_book_locked(&mut lock, id).err();
     if let Some(e) = &state_error {
         log::warn!("removing reading state of {}: {e}", path.display());
     }
@@ -350,6 +382,15 @@ pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion>
 }
 
 pub(crate) fn remove_deleted_state(store: &Store, id: &str, source: &Path) -> Result<()> {
+    let mut lock = store.lock_books();
+    remove_deleted_state_locked(store, &mut lock, id, source)
+}
+pub(crate) fn remove_deleted_state_locked(
+    store: &Store,
+    lock: &mut crate::store::BookWrite,
+    id: &str,
+    source: &Path,
+) -> Result<()> {
     match std::fs::symlink_metadata(source) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -358,14 +399,38 @@ pub(crate) fn remove_deleted_state(store: &Store, id: &str, source: &Path) -> Re
     // Absence after partial recursion is not yet durable. A missing immediate
     // parent requires acknowledging its removal in the nearest surviving ancestor.
     crate::store::acknowledge_removal(source)?;
-    store.remove_book(id)
+    store.remove_book_locked(lock, id)
 }
 
 /// The caller removes the returned books from its view; covers belong to the
 /// worker. Only books whose files are gone lose their reading state, so a book
 /// that a failed delete left in place keeps its progress.
+#[cfg(test)]
 pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deletion {
-    if let Err(error) = crate::platform::storage::protect_namespace_source(path, &store.root()) {
+    let mut lock = store.lock_books();
+    delete_folder_locked(path, index, store, &mut lock)
+}
+pub(crate) fn delete_folder_locked(
+    path: &Path,
+    index: &LibraryIndex,
+    store: &Store,
+    lock: &mut crate::store::BookWrite,
+) -> Deletion {
+    if crate::store::frozen(&store.root()) {
+        return Deletion {
+            books: Vec::new(),
+            error: Some(anyhow::anyhow!("Application data is frozen")),
+            state_errors: Vec::new(),
+        };
+    }
+    for book in index.books.iter().filter(|b| b.path.starts_with(path)) {
+        if let Err(error) = store.book_checked(&book.id) {
+            return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
+        }
+    }
+    if let Err(error) = crate::transfer::protect_upload_source(path)
+        .and_then(|()| crate::platform::storage::protect_namespace_source(path, &store.root()))
+    {
         return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
     }
     let error = std::fs::remove_dir_all(path)
@@ -385,7 +450,7 @@ pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deleti
     let state_errors = books
         .iter()
         .filter_map(|(id, path)| {
-            remove_deleted_state(store, id, path).err().map(|e| format!("Reading state {id}: {e:#}"))
+            remove_deleted_state_locked(store, lock, id, path).err().map(|e| format!("Reading state {id}: {e:#}"))
         })
         .collect();
     Deletion { books, error, state_errors }
@@ -442,7 +507,17 @@ pub struct BatchDeletion {
 /// Continue after failures and return one index batch, including books already
 /// removed by a partially failed folder deletion. Parents are checked only after
 /// all items, so deleting their last children keeps them visible immediately.
+#[cfg(test)]
 pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Store) -> BatchDeletion {
+    let mut lock = store.lock_books();
+    delete_selection_locked(items, index, store, &mut lock)
+}
+pub(crate) fn delete_selection_locked(
+    items: &[DeleteItem],
+    index: &LibraryIndex,
+    store: &Store,
+    lock: &mut crate::store::BookWrite,
+) -> BatchDeletion {
     let items = unique_items(items.to_vec(), |i| i.path().to_owned(), |i| matches!(i, DeleteItem::Folder(_)));
     let mut result = BatchDeletion::default();
     let mut parents = std::collections::BTreeSet::new();
@@ -453,7 +528,11 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
         }
         let error = match item {
             DeleteItem::Book { id, .. } => {
-                match protect_book_source(path, store).and_then(|()| remove_file_acknowledged(path)) {
+                match store
+                    .book_checked(id)
+                    .and_then(|_| protect_book_source(path, store))
+                    .and_then(|()| remove_file_acknowledged(path))
+                {
                     Err(error) => Some(error),
                     Ok(()) => {
                         result.changes.push(super::PathChange::Remove(path.to_owned()));
@@ -463,7 +542,7 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
                             result.sidecar_errors.push(format!("{}: {e:#}", path.display()));
                         }
                         // The worker retries this for every removed book.
-                        if let Err(e) = store.remove_book(id) {
+                        if let Err(e) = store.remove_book_locked(lock, id) {
                             result.state_errors.push(format!("Reading state {id}: {e:#}"));
                         }
                         None
@@ -471,7 +550,7 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
                 }
             }
             DeleteItem::Folder(path) => {
-                let deletion = delete_folder(path, index, store);
+                let deletion = delete_folder_locked(path, index, store, lock);
                 result.state_errors.extend(deletion.state_errors);
                 result.removed_books.extend(deletion.books.iter().map(|(id, _)| id.clone()));
                 if deletion.error.is_none() {
@@ -981,6 +1060,10 @@ mod tests {
         assert!(!source.exists() && target.exists());
         let store = Store::at(dir.path().join("state"));
         store.save_book("book", &crate::store::BookState::default())?;
+        let mut book = crate::library::selection_tests::book(0);
+        book.id = "book".into();
+        book.path = target.clone();
+        store.save_library(&LibraryIndex { books: vec![book], ..Default::default() })?;
         crate::store::inject_atomic_fault(target.clone(), crate::store::AtomicFault::DirectorySync);
         assert!(delete_book("book", &target, &store).is_err());
         assert!(!target.exists());
@@ -1491,5 +1574,135 @@ fn sidecar_namespace_blocks_single_and_batch_delete_before_source_removal() -> R
         &std::fs::read(&book)?,
     );
     drop(owner);
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn protocol_authority_blocks_native_delete_before_unlink() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("book.epub");
+    std::fs::write(&source, b"source")?;
+    let store = Store::at(dir.path().join("state"));
+    let state = store.book_path("book");
+    std::fs::create_dir_all(state.parent().unwrap())?;
+    // Unsupported newer envelope, not an activated protocol record.
+    let bytes = br#"{"version":99,"pending":"preserve"}"#;
+    std::fs::write(&state, bytes)?;
+    let mut book = crate::library::selection_tests::book(0);
+    book.id = "book".into();
+    book.path = source.clone();
+    store.save_library(&LibraryIndex { books: vec![book], ..Default::default() })?;
+    assert!(delete_book("book", &source, &store).is_err());
+    let result =
+        delete_selection(&[DeleteItem::Book { id: "book".into(), path: source.clone() }], &Default::default(), &store);
+    assert!(!result.errors.is_empty());
+    assert!(store.remove_book("book").is_err());
+    crate::store::preservation_evidence("r03-native-source", b"source", &std::fs::read(source)?);
+    crate::store::preservation_evidence("r03-native-state", bytes, &std::fs::read(state)?);
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn stale_single_delete_cannot_follow_moved_library_identity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::at(dir.path().join("state"));
+    let old = dir.path().join("old.epub");
+    let moved = dir.path().join("moved.epub");
+    std::fs::write(&moved, b"original source")?;
+    std::fs::write(&old, b"replacement source")?;
+    let mut book = crate::library::selection_tests::book(0);
+    book.id = "stable".into();
+    book.path = moved;
+    store.save_library(&LibraryIndex { books: vec![book], ..Default::default() })?;
+    store.save_book("stable", &Default::default())?;
+    assert!(delete_book("stable", &old, &store).is_err());
+    crate::store::preservation_evidence("r03-stale-delete-replacement", b"replacement source", &std::fs::read(old)?);
+    assert!(store.book_state_to_edit("stable")?.is_some());
+    Ok(())
+}
+
+/// Checked admission for incumbent raw/resource owners. Caller holds BookWrite
+/// from this decision through physical mutation; this is NOT a successful drain.
+pub(crate) fn admit_unmanaged_mutation(store: &Store, paths: &[&Path]) -> Result<()> {
+    use crate::platform::storage::relative_namespace as within;
+    use std::fs;
+    let fail = || anyhow::anyhow!("Library source ownership is required. Use Library management for this operation.");
+    if let Some(worker) = store.running_library_worker() {
+        worker.check_mutations_saved().map_err(|_| fail())?;
+    }
+    let index = store.library_to_edit().map_err(|_| fail())?;
+    let resolved = |p: &Path| -> Result<PathBuf, anyhow::Error> {
+        crate::platform::storage::resolved_destination(p).map_err(|_| fail())
+    };
+    let related = |a: &Path, b: &Path| within(a, b).is_some() || within(b, a).is_some();
+    for path in paths {
+        crate::transfer::protect_upload_source(path).map_err(|_| fail())?;
+        let path = resolved(path)?;
+        for book in &index.books {
+            let source = resolved(&book.path)?;
+            let sidecar = resolved(&sidecar(&book.path))?;
+            if related(&path, &source) || related(&path, &sidecar) {
+                return Err(fail());
+            }
+            // Hard-link aliases do not have the same canonical spelling.
+            use std::os::unix::fs::MetadataExt;
+            if let (Ok(a), Ok(b)) = (fs::metadata(&path), fs::metadata(&source))
+                && a.dev() == b.dev()
+                && a.ino() == b.ino()
+            {
+                return Err(fail());
+            }
+        }
+        for root in store.library_folders() {
+            let root = resolved(&root)?;
+            if related(&path, &root) {
+                let listed = crate::library::format::BookFormat::listed(&path, &store.settings().text_files(), || {
+                    fs::metadata(&path).ok().map(|m| m.len())
+                });
+                // Unindexed/replaced eligible sources have no checked raw
+                // mutation authority either. New ordinary uploads still work.
+                if path.exists() && listed {
+                    return Err(fail());
+                }
+                // Sidecar ownership comes from a real eligible sibling,
+                // never from the .sdr basename alone.
+                for dir in path.ancestors().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sdr"))) {
+                    if let Some(parent) = dir.parent() {
+                        for entry in fs::read_dir(parent).map_err(|_| fail())? {
+                            let source = entry.map_err(|_| fail())?.path();
+                            if source.is_file()
+                                && crate::library::format::BookFormat::is_book(&source)
+                                && sidecar(&source) == dir
+                            {
+                                return Err(fail());
+                            }
+                        }
+                    }
+                }
+                if path.is_dir() {
+                    let mut dirs = vec![if within(&root, &path).is_some() { root.clone() } else { path.clone() }];
+                    while let Some(dir) = dirs.pop() {
+                        for entry in fs::read_dir(dir).map_err(|_| fail())? {
+                            let entry = entry.map_err(|_| fail())?;
+                            let kind = entry.file_type().map_err(|_| fail())?;
+                            if kind.is_dir() {
+                                dirs.push(entry.path());
+                            } else if kind.is_file()
+                                && crate::library::format::BookFormat::listed(
+                                    &entry.path(),
+                                    &store.settings().text_files(),
+                                    || entry.metadata().ok().map(|m| m.len()),
+                                )
+                            {
+                                return Err(fail());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(())
 }

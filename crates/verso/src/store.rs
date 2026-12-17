@@ -716,9 +716,7 @@ impl Store {
     /// Store handles. Its small in-memory position/removal epochs fence stale
     /// Reader handles even after A -> B -> A or remove/recreate.
     pub(crate) fn lock_books(&self) -> BookWrite {
-        static BOOK_WRITE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, BookRevision>>> =
-            std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-        BookWrite { guard: BOOK_WRITE.lock_unpoisoned() }
+        BookWrite { guard: book_writer().lock_unpoisoned() }
     }
     /// Writes authoritative state while the caller still owns its checked read.
     pub(crate) fn write_book(&self, lock: &mut BookWrite, id: &str, s: &BookState) -> Result<()> {
@@ -927,11 +925,19 @@ impl Store {
     }
     /// Removes a deleted book's reading state. A missing record is fine. Its
     /// statistics stay, named, under `stats/`.
+    #[cfg(test)]
     pub fn remove_book(&self, id: &str) -> Result<()> {
         if frozen(&self.book_path(id)) {
             return Ok(());
         }
         let mut lock = self.lock_books();
+        self.remove_book_locked(&mut lock, id)
+    }
+    pub(crate) fn remove_book_locked(&self, lock: &mut BookWrite, id: &str) -> Result<()> {
+        anyhow::ensure!(!frozen(&self.book_path(id)), "Application data is frozen; no source mutation admitted");
+        // R03 admission refuses unsupported pending authority; R04 must replace
+        // this checked legacy decision with a positively acknowledged drain.
+        self.book_checked(id)?;
         anyhow::ensure!(verso_update::identity::writable(&self.book_path(id)), "unsafe record path");
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let result = match std::fs::remove_file(self.book_path(id)) {
@@ -1252,6 +1258,11 @@ impl Store {
     pub(crate) fn book_path(&self, id: &str) -> PathBuf {
         self.root.join("books").join(format!("{id}.json"))
     }
+}
+fn book_writer() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, BookRevision>> {
+    static BOOK_WRITE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, BookRevision>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    &BOOK_WRITE
 }
 /// Proof that `Store::lock_books` is held.
 pub(crate) struct BookWrite {

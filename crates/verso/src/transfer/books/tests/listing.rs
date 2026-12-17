@@ -240,10 +240,11 @@ fn delete_reports_required_state_and_index_acknowledgement_failures() {
         }
         let (status, response) = env.json("DELETE", &format!("/api/books/{id}"), b"");
         assert_eq!(status, 500, "{response}");
-        assert!(response["error"].as_str().unwrap().contains("book file was removed"), "{response}");
-        assert!(!env.library_dir.join("Removed.epub").exists());
         if state_failure {
-            assert!(response["error"].as_str().unwrap().contains("sidecar cleanup also failed"), "{response}");
+            // R03 admission now rejects unreadable pending authority BEFORE
+            // physical deletion. This strengthens the former partial-delete case.
+            assert!(env.library_dir.join("Removed.epub").exists());
+            assert!(env.library_dir.join("Removed.sdr/metadata.epub.lua").is_dir());
             let before = b"uncertain authority";
             crate::store::preservation_evidence(
                 "r01-delete-residual",
@@ -251,6 +252,8 @@ fn delete_reports_required_state_and_index_acknowledgement_failures() {
                 &std::fs::read(state_path.join("residual")).unwrap(),
             );
         } else {
+            assert!(response["error"].as_str().unwrap().contains("book file was removed"), "{response}");
+            assert!(!env.library_dir.join("Removed.epub").exists());
             assert!(env.worker.check_mutations_saved().is_err());
         }
     }

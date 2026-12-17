@@ -1044,7 +1044,13 @@ when you exit to connect over USB, or after 10 minutes without activity.
   stay read-only in Files even in developer mode. Fully exit Redesign before
   editing those records offline; Restart after a raw write cannot protect them
   from active reading and statistics writers.
-  Deleting a library folder or a KOReader folder asks you to confirm twice.
+  Files refuses replacing, moving or deleting Library-managed sources, their
+  associated reading sidecars, and folders containing them. Use Library management
+  for those operations. Ordinary unrelated files and dictionary resources remain
+  available. A folder used by an upload cannot be moved or deleted until that
+  upload finishes or Transfer stops. Changed source identity requires a fresh
+  selection. Deleting an ordinary library folder or a KOReader folder asks you
+  to confirm twice.
 - **Translate:** choose the service or remove a saved DeepL key. Enter new keys
   on the device. Computer key entry is unavailable because Transfer uses
   unencrypted HTTP; pairing does not protect content from network observers.

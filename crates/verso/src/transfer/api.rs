@@ -138,7 +138,7 @@ impl Api {
             }
             (Method::Delete, p) if book_id_segment(p).is_some() => {
                 let id = book_id_segment(p).unwrap();
-                self.books().map_or_else(not_found, |b| b.delete(id))
+                self.books().map_or_else(not_found, |b| b.delete(id, &body.stop()))
             }
             (Method::Get, "/api/highlights.zip") => {
                 self.books().map_or_else(not_found, |b| b.highlights_zip(&body.stop()))
@@ -154,7 +154,9 @@ impl Api {
             (Method::Put, "/api/dictionaries") => {
                 self.dictionaries().map_or_else(not_found, |d| d.upload_archive(request, body))
             }
-            (Method::Delete, "/api/dictionaries") => self.dictionaries().map_or_else(not_found, |d| d.delete(request)),
+            (Method::Delete, "/api/dictionaries") => {
+                self.dictionaries().map_or_else(not_found, |d| d.delete(request, &body.stop()))
+            }
             (Method::Post, "/api/dictionaries/batch") => {
                 self.dictionaries().map_or_else(not_found, |d| d.create_batch())
             }

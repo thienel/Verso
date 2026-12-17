@@ -599,6 +599,11 @@ impl Files {
             .collect()
     }
 
+    /// Raw Files has no authority to reconcile managed identity/pending intent.
+    fn admit_source_mutation(&self, paths: &[&Path]) -> Result<(), Response> {
+        crate::library::files::admit_unmanaged_mutation(&self.store, paths).map_err(|e| err(409, &e.to_string()))
+    }
+
     fn dictionary_roots(&self) -> Vec<PathBuf> {
         let mut roots = vec![self.store.dictionary_dir()];
         roots.extend(self.store.dictionary_folders().folders);
@@ -1010,6 +1015,7 @@ impl Files {
         self.require_write(self.child_class(&folder, &name))?;
         self.check_new_name(&folder, &name)?;
         let target = folder.canon.join(&name);
+        self.admit_source_mutation(&[&target])?;
         self.space.upload_allowed()?;
         match fs::symlink_metadata(&target) {
             Ok(meta) if meta.is_dir() => return Err(err(409, "A folder with that name is already there.")),
@@ -1046,10 +1052,32 @@ impl Files {
             Err(response) => return response,
         };
 
+        let target_identity = match fs::symlink_metadata(&target) {
+            Ok(_) => match fs::canonicalize(&target)
+                .map_err(anyhow::Error::from)
+                .and_then(|path| names::Identity::read(&path))
+            {
+                Ok(id) => Some(id),
+                Err(_) => return err(409, "Target changed; choose it again."),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => return err(409, "Target is unavailable."),
+        };
+        let parent_identity = match names::Identity::read(&folder.canon) {
+            Ok(identity) => identity,
+            Err(_) => return err(409, "Destination changed; choose it again."),
+        };
         let guard = UploadGuard::start(&*self.activity, name.clone());
         // A hidden part name: it never shows up in a listing, and a 255-byte
         // name still fits. One left by a crash is removed by a later listing.
-        let mut part = match create_part(&folder.canon, UPLOAD_PART) {
+        let part_result = {
+            let _ownership = self.store.lock_books();
+            if parent_identity.validate().is_err() {
+                return err(409, "Destination changed; choose it again.");
+            }
+            create_part(&folder.canon, UPLOAD_PART)
+        };
+        let mut part = match part_result {
             Ok(part) => part,
             Err(e) => return write_error("Couldn't start saving the file", e),
         };
@@ -1059,14 +1087,32 @@ impl Files {
         if let Err(e) = body.stop().check() {
             return super::upload::read_error(e);
         }
+        let _ownership = self.store.lock_books();
+        if parent_identity.validate().is_err() {
+            return err(409, "Destination changed; choose it again.");
+        }
+        if let Err(response) = self.admit_source_mutation(&[&target]) {
+            return response;
+        }
+        if let Err(e) = body.stop().check() {
+            return super::upload::read_error(e);
+        }
+        if overwrite
+            && match &target_identity {
+                Some(id) => id.validate().is_err(),
+                None => target.exists(),
+            }
+        {
+            return err(409, "Target changed; choose it again.");
+        }
         let finished = if overwrite {
             // The overwrite was asked for; rename replaces in one step.
             match fs::symlink_metadata(&target) {
                 Ok(meta) if !meta.is_file() => return err(409, "Something with that name is already there."),
-                _ => part.finish(&target),
+                _ => part.finish_checked(&target, || body.stop().check()),
             }
         } else {
-            part.try_finish_noreplace(&target)
+            part.try_finish_noreplace_checked(&target, || body.stop().check())
         };
         // A successful rename changes live data/resources even when the
         // following sync fails. Preserve the destination and reconcile on Done.
@@ -1129,6 +1175,13 @@ impl Files {
             return response;
         }
         let target = folder.canon.join(&name);
+        let _ownership = self.store.lock_books();
+        if let Err(response) = self.admit_source_mutation(&[&target]) {
+            return response;
+        }
+        if let Err(e) = body.stop().check() {
+            return super::upload::read_error(e);
+        }
         match fs::create_dir(&target) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return err(409, "That name is already taken."),
@@ -1186,6 +1239,7 @@ impl Files {
             Ok(input) => input,
             Err(response) => return response,
         };
+        let _ownership = self.store.lock_books();
         let source = match self.movable(&input.path) {
             Ok(source) => source,
             Err(response) => return response,
@@ -1212,13 +1266,20 @@ impl Files {
         let from = parent.canon.join(source.name());
         let to = parent.canon.join(&name);
         if name.to_lowercase() != source.name().to_lowercase() {
-            return self.finish_move(&from, &to, &parent.rel, &name, [source.class, class], server::rename_noreplace);
+            return self.finish_move(
+                &from,
+                &to,
+                (&parent.rel, &name),
+                [source.class, class],
+                &body.stop(),
+                server::rename_noreplace,
+            );
         }
         // Only the letter case changes: refused only if storage that tells
         // case apart has both names.
         match (self.list)(&parent.canon) {
             Ok(listed) if listed.contains(&name) => err(409, "That name is already taken there."),
-            Ok(_) => self.finish_move(&from, &to, &parent.rel, &name, [source.class, class], recase),
+            Ok(_) => self.finish_move(&from, &to, (&parent.rel, &name), [source.class, class], &body.stop(), recase),
             Err(e) => {
                 log::warn!("web app: listing {}: {e}", parent.canon.display());
                 err(500, "Couldn't read that.")
@@ -1237,6 +1298,7 @@ impl Files {
             Ok(input) => input,
             Err(response) => return response,
         };
+        let _ownership = self.store.lock_books();
         let source = match self.movable(&input.path) {
             Ok(source) => source,
             Err(response) => return response,
@@ -1266,7 +1328,14 @@ impl Files {
         }
         let from = parent.canon.join(&name);
         let to = destination.canon.join(&name);
-        self.finish_move(&from, &to, &destination.rel, &name, [source.class, class], server::rename_noreplace)
+        self.finish_move(
+            &from,
+            &to,
+            (&destination.rel, &name),
+            [source.class, class],
+            &body.stop(),
+            server::rename_noreplace,
+        )
     }
 
     /// Renames `from` to `to` with `rename`; `classes` are the source's
@@ -1275,11 +1344,18 @@ impl Files {
         &self,
         from: &Path,
         to: &Path,
-        folder: &[String],
-        name: &str,
+        location: (&[String], &str),
         classes: [Class; 2],
+        stop: &Stop,
         rename: fn(&Path, &Path) -> io::Result<()>,
     ) -> Response {
+        let (folder, name) = location;
+        if let Err(response) = self.admit_source_mutation(&[from, to]) {
+            return response;
+        }
+        if let Err(e) = stop.check() {
+            return super::upload::read_error(e);
+        }
         let affects = self.affects(&[from, to]);
         match rename(from, to) {
             Ok(()) => {}
@@ -1293,6 +1369,9 @@ impl Files {
         log::info!("web app: moved {} → {}", from.display(), to.display());
         self.wrote(&classes);
         self.changed(affects);
+        if crate::store::acknowledge_removal(from).and_then(|()| crate::store::acknowledge_removal(to)).is_err() {
+            return self.space.publication_uncertain(&to.to_string_lossy(), "Files");
+        }
         let mut rel = folder.to_vec();
         rel.push(name.to_owned());
         match self.existing(&join(&rel)) {
@@ -1304,6 +1383,7 @@ impl Files {
     /// `DELETE /api/files?path=…[&confirm=2]`: KOReader and library folders
     /// need `confirm=2` (asked twice in the page), `428` otherwise.
     pub fn delete(&self, request: &Request, stop: &Stop) -> Response {
+        let _ownership = self.store.lock_books();
         let target = match self.movable(&request.param("path").unwrap_or_default()) {
             Ok(target) => target,
             Err(response) => return response,
@@ -1320,12 +1400,40 @@ impl Files {
         };
         // The entry itself, never what a link points to.
         let path = parent.canon.join(target.name());
+        if let Err(response) = self.admit_source_mutation(&[&target.canon, &path]) {
+            return response;
+        }
+        if let Err(e) = stop.check() {
+            return super::upload::read_error(e);
+        }
         let affects = self.affects(&[&target.canon, &path]);
+        // Never wait for dictionary Close while holding the lock its pack
+        // owner needs. Revalidate the selected physical entry after the wait.
+        use std::os::unix::fs::MetadataExt;
+        let entry_key =
+            |path: &Path| fs::symlink_metadata(path).map(|m| (m.dev(), m.ino(), m.len(), m.modified().ok()));
+        let receipt = match entry_key(&path) {
+            Ok(receipt) => receipt,
+            Err(_) => return err(409, "Source changed; select it again."),
+        };
+        drop(_ownership);
         let closed = if affects.dictionaries { self.close_dictionaries(&[&target.canon, &path]) } else { Vec::new() };
+        let ownership = self.store.lock_books();
+        if entry_key(&path).ok() != Some(receipt) {
+            return err(409, "Source changed; select it again.");
+        }
+        if let Err(response) = self.admit_source_mutation(&[&target.canon, &path]) {
+            return response;
+        }
+        if let Err(e) = stop.check() {
+            return super::upload::read_error(e);
+        }
         let removed = if target.dir && !target.link { remove_tree(&path, stop) } else { fs::remove_file(&path) };
         // Even a partial delete changed things.
         self.wrote(&[target.class]);
         self.changed(affects);
+        let acknowledgement = if removed.is_ok() { crate::store::acknowledge_removal(&path) } else { Ok(()) };
+        drop(ownership);
         // As in the Dictionaries tab: closed again once gone, in case a
         // lookup opened one meanwhile, and then the cached index goes.
         let cache = self.store.dictionary_cache();
@@ -1342,6 +1450,9 @@ impl Files {
                 log::warn!("web app: deleting {}: {e}", path.display());
                 return err(500, &format!("Couldn't delete it completely: {e}"));
             }
+        }
+        if acknowledgement.is_err() {
+            return self.space.publication_uncertain(&path.to_string_lossy(), "Files");
         }
         log::info!("web app: deleted {} (files)", path.display());
         self.activity.push(Activity::Deleted { name: target.name().to_owned() });

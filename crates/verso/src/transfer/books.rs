@@ -194,7 +194,7 @@ impl Books {
         let display_stem = crate::library::format::split_name(&name).0.to_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
         let (target, metadata, fingerprint, uncertain) =
-            match receive_book(body, &mut buf, first_len, &mut reserved, &dest_dir, &name, format) {
+            match receive_book(&self.store, body, &mut buf, first_len, &mut reserved, (&dest_dir, &name), format) {
                 Ok(received) => received,
                 Err(response) => return response,
             };
@@ -290,7 +290,7 @@ impl Books {
     }
 
     /// `DELETE /api/books/<id>`
-    pub fn delete(&self, id: &str) -> Response {
+    pub fn delete(&self, id: &str, stop: &super::http::Stop) -> Response {
         if let Some(locked) = self.locked() {
             return locked;
         }
@@ -298,13 +298,14 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id).cloned() else {
             return err(404, "Book not found.");
         };
-        let deletion = match files::delete_book(&book.id, &book.path, &self.store) {
-            Ok(deletion) => deletion,
-            Err(e) => {
-                log::warn!("web app: deleting {}: {e:#}", book.path.display());
-                return err(500, &format!("Couldn't delete the book: {e:#}"));
-            }
-        };
+        let deletion =
+            match files::delete_book_checked(&book.id, &book.path, &self.store, || stop.check().map_err(Into::into)) {
+                Ok(deletion) => deletion,
+                Err(e) => {
+                    log::warn!("web app: deleting {}: {e:#}", book.path.display());
+                    return err(500, &format!("Couldn't delete the book: {e:#}"));
+                }
+            };
         self.library.apply_sync(deletion.changes);
         self.activity.push(Activity::Deleted { name: book.metadata.title.clone() });
         let mut errors = Vec::new();
@@ -591,19 +592,26 @@ fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Response> {
 /// free name in `dir`, once it reads as a book the way the library scanner
 /// reads it. Its path, metadata and SHA-256 fingerprint.
 fn receive_book(
+    store: &Store,
     body: &mut Body<'_>,
     buf: &mut [u8],
     first_len: usize,
     reserved: &mut Reservation,
-    dir: &Path,
-    name: &str,
+    destination: (&Path, &str),
     format: BookFormat,
 ) -> Result<(PathBuf, library::Metadata, String, bool), Response> {
+    let (dir, name) = destination;
     // A hidden `.verso-upload*.part` name, so a part file left by a crash
     // or power loss is recognized and swept like the Files tab's.
     super::files::sweep_stale_parts(dir);
-    let mut part =
-        create_part(dir, super::files::UPLOAD_PART).map_err(|e| write_error("Couldn't start saving the book", e))?;
+    let (identity, mut part) = {
+        let _ownership = store.lock_books();
+        let identity =
+            files::Identity::read(dir).map_err(|e| write_error("Destination changed", io::Error::other(e)))?;
+        let part = create_part(dir, super::files::UPLOAD_PART)
+            .map_err(|e| write_error("Couldn't start saving the book", e))?;
+        (identity, part)
+    };
     let mut hasher = Sha256::new();
     hasher.update(&buf[..first_len]);
     part.write_all(&buf[..first_len]).map_err(|e| write_error("Couldn't write the book", e))?;
@@ -630,8 +638,11 @@ fn receive_book(
         }
     }?;
     body.stop().check().map_err(read_error)?;
+    let _ownership = store.lock_books();
+    identity.validate().map_err(|e| write_error("Destination changed", io::Error::other(e)))?;
+    body.stop().check().map_err(read_error)?;
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
-    let (target, uncertain) = match finish_book_part(&mut part, dir, name) {
+    let (target, uncertain) = match finish_book_part_checked(&mut part, dir, name, || body.stop().check()) {
         Ok(target) => (target, false),
         Err(_) if part.published().is_some() => (part.published().unwrap().to_owned(), true),
         Err(e) => return Err(write_error("Couldn't save the book", e)),
@@ -717,7 +728,12 @@ fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat, nam
 
 /// Renames `part` to `name` in `dir`, or `Name (2).<ext>`, `Name (3).<ext>`, …
 /// on a clash (including an orphan `.sdr` sidecar), never overwriting.
-fn finish_book_part(part: &mut PartFile, dir: &Path, name: &str) -> io::Result<PathBuf> {
+fn finish_book_part_checked(
+    part: &mut PartFile,
+    dir: &Path,
+    name: &str,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<PathBuf> {
     let plain = dir.join(name);
     for _ in 0..32 {
         let candidate = if files::target_free(&plain, true).map_err(io::Error::other)? {
@@ -725,7 +741,7 @@ fn finish_book_part(part: &mut PartFile, dir: &Path, name: &str) -> io::Result<P
         } else {
             files::next_free_name(dir, OsStr::new(name), true).map_err(io::Error::other)?
         };
-        match part.try_finish_noreplace(&candidate) {
+        match part.try_finish_noreplace_checked(&candidate, &check) {
             Ok(()) => return Ok(candidate),
             Err(e) if part.published().is_none() && e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

@@ -455,7 +455,8 @@ impl Dictionaries {
     }
 
     /// `DELETE /api/dictionaries?id=…`
-    pub fn delete(&self, request: &Request) -> Response {
+    pub fn delete(&self, request: &Request, stop: &Stop) -> Response {
+        let _ownership = self.store.lock_books();
         let Some(id) = request.param("id").filter(|s| !s.is_empty()) else {
             return err(400, "Missing dictionary id.");
         };
@@ -478,6 +479,24 @@ impl Dictionaries {
             );
         }
 
+        let Some(base) = basename(&dict.path) else {
+            return err(500, "Couldn't determine dictionary files to remove.");
+        };
+        let mut protected: Vec<_> = COMPANION_EXTS.iter().map(|ext| sibling(&base, ext)).collect();
+        if let Some(parent) = dict.path.parent() {
+            protected.push(parent.join("res"));
+        }
+        let paths: Vec<_> = protected.iter().map(|p| p.as_path()).collect();
+        if let Err(e) = crate::library::files::admit_unmanaged_mutation(&self.store, &paths) {
+            return err(409, &e.to_string());
+        }
+        // Snapshot all selected companions/resources, including absence.
+        // Close can wait behind another owner, so .ifo alone is insufficient.
+        let receipt = match resource_receipt(&protected) {
+            Ok(receipt) => receipt,
+            Err(_) => return err(409, "Dictionary source changed; select it again."),
+        };
+        drop(_ownership);
         // Ask the dictionary service to close any open index/definitions handles
         // and wait for confirmation before deleting files (important on FUSE).
         let service = self.store.dictionary_service.get();
@@ -485,6 +504,19 @@ impl Dictionaries {
             service.close_sync(&dict.id);
         }
 
+        if let Err(e) = stop.check() {
+            return super::upload::read_error(e);
+        }
+        let ownership = self.store.lock_books();
+        if resource_receipt(&protected).ok() != Some(receipt) {
+            return err(409, "Dictionary source changed; select it again.");
+        }
+        if let Err(e) = crate::library::files::admit_unmanaged_mutation(&self.store, &paths) {
+            return err(409, &e.to_string());
+        }
+        if let Err(e) = stop.check() {
+            return super::upload::read_error(e);
+        }
         // Remove the dictionary's companion files.
         let Some(base) = basename(&dict.path) else {
             return err(500, "Couldn't determine dictionary files to remove.");
@@ -501,14 +533,11 @@ impl Dictionaries {
         // A lookup queued before the files went may have opened them again
         // and built the index: once the service has closed them a second
         // time (and so will rescan), the cached index goes.
-        if let Some(service) = service {
-            service.close_sync(&dict.id);
-        }
-        dictionary::remove_cache(&dict.path, &self.store.dictionary_cache());
 
         // If the parent directory inside data/dictionaries/ has no other
         // dictionaries, remove its `res/` folder and prune empty folders up to
         // data/dictionaries/.
+        let mut cleanup_error = None;
         let dict_root = self.store.dictionary_dir();
         if let Some(parent) = dict.path.parent()
             && parent != dict_root
@@ -517,12 +546,29 @@ impl Dictionaries {
         {
             let res_dir = parent.join("res");
             if res_dir.is_dir() {
-                let _ = fs::remove_dir_all(&res_dir);
+                cleanup_error = fs::remove_dir_all(&res_dir).err();
             }
             prune_empty_dirs(parent, &dict_root);
         }
 
+        let acknowledged = protected.iter().try_for_each(|path| crate::store::acknowledge_removal(path));
+        drop(ownership);
+        if let Some(service) = service {
+            service.close_sync(&dict.id);
+        }
+        dictionary::remove_cache(&dict.path, &self.store.dictionary_cache());
         self.changed.store(true, Ordering::SeqCst);
+        if let Some(error) = cleanup_error {
+            return err(
+                500,
+                &format!(
+                    "Dictionary files changed, but resource cleanup failed: {error}. Review the remaining files before retrying."
+                ),
+            );
+        }
+        if acknowledged.is_err() {
+            return self.space.publication_uncertain(&dict.id, "Dictionaries");
+        }
         self.activity.push(Activity::Deleted { name: dict.name.clone() });
         log::info!("web app: deleted dictionary {} ({})", dict.name, dict.id);
         Response::json(200, &json!({ "ok": true }))
@@ -1338,4 +1384,33 @@ fn publish_barriers() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Arc<std
     static BARRIERS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Arc<std::sync::Barrier>>>> =
         std::sync::OnceLock::new();
     BARRIERS.get_or_init(std::sync::Mutex::default).lock_unpoisoned()
+}
+
+/// In-memory physical receipt only; no persistent journal or resource identity.
+type ResourceEntry = (PathBuf, Option<(u64, u64, u64, Option<std::time::SystemTime>)>);
+fn resource_receipt(paths: &[PathBuf]) -> io::Result<Vec<ResourceEntry>> {
+    use std::os::unix::fs::MetadataExt;
+    fn walk(path: &Path, rows: &mut Vec<ResourceEntry>) -> io::Result<()> {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                rows.push((path.to_owned(), None));
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        rows.push((path.to_owned(), Some((meta.dev(), meta.ino(), meta.len(), meta.modified().ok()))));
+        if meta.is_dir() {
+            for entry in fs::read_dir(path)? {
+                walk(&entry?.path(), rows)?;
+            }
+        }
+        Ok(())
+    }
+    let mut rows = Vec::new();
+    for path in paths {
+        walk(path, &mut rows)?;
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(rows)
 }
