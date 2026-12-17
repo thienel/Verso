@@ -631,6 +631,14 @@ if [ -n "$VERSO_TEST_AUTHORITY" ]; then
             [ -f "$U/staged/staged.json" ] || fail "lost stage"
         done
     done
+    begin "component plans cannot replace a custom data namespace"
+    fresh
+    stage_v2
+    (export VERSO_DATA="$R/verso-redesign/fonts"
+     launch)
+    runs_are ""
+    [ -f "$U/staged/staged.json" ] || fail "lost stage"
+    installed_is 1
     for damage in missing corrupt; do
         begin "refuse $damage trial authority twice and retry after repair"
         fresh
