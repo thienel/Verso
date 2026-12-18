@@ -248,8 +248,8 @@ pub(crate) fn seed_legacy(store: &crate::store::Store, _owner: &BookWrite) -> Re
         }
         row.finished = true;
         if !row.finished_dates.contains(&day) {
+            // Archive the exact v1 sequence. Only the projection is sorted.
             row.finished_dates.push(day);
-            row.finished_dates.sort();
         }
         changed = true;
     }

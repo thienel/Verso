@@ -1179,6 +1179,13 @@ fn installed_fork_disallows_developer_replacement_of_activation_owners() {
         assert_eq!(env.post("rename", json!({"path":rel,"name":"other"})).0, 403);
         crate::store::preservation_evidence(&format!("r04-files-{leaf}"), b"owner", &fs::read(&path).unwrap());
     }
+    for entry in ["documents/Verso Redesign.sh", "extensions/verso-redesign/menu.json"] {
+        let before = fs::read(env.root.join(entry)).unwrap();
+        assert!(matches!(env.put(entry, true, b"replacement").0, 403 | 404));
+        assert!(matches!(env.delete(entry, true).0, 403 | 404));
+        assert!(matches!(env.post("rename", json!({"path":entry,"name":"other"})).0, 403 | 404));
+        crate::store::preservation_evidence(entry, &before, &fs::read(env.root.join(entry)).unwrap());
+    }
     assert_eq!(env.delete("verso-redesign/update", true).0, 403);
     assert_eq!(env.put("verso-redesign/data/exports/ok.txt", false, b"ordinary").0, 201);
     assert_eq!(env.put("verso-redesign/note.bin", false, b"ordinary").0, 201);

@@ -108,7 +108,7 @@ export VERSO_STARTED_MARKER="${STARTED}"
 # These constants belong to the separately installed bootstrap. They describe
 # reviewed builds that implement locked legacy admission. No slot, filename,
 # environment variable or installed.json supplies capabilities.
-LEGACY_ARM=d2235b0609fb262623b69afeea98f6b27b4da08ecde33183ed9c3e98766f27ba
+LEGACY_ARM=UNBOUND_PREVIOUS
 CURRENT_ARM=UNBOUND_CURRENT
 APP_IMAGE="$APP_DIR/verso-redesign"
 BACKUP_IMAGE="$PREVIOUS/files/verso-redesign/verso-redesign"

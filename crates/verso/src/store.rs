@@ -701,7 +701,7 @@ impl Store {
         library: Option<(&crate::library::Book, u64, bool)>,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
     ) -> Result<(BookState, BookState)> {
-        let mut lock = if library.is_some() { self.lock_sources() } else { self.lock_books() };
+        let lock = if library.is_some() { self.lock_sources() } else { self.lock_books() };
         if let Some((book, since, _)) = library {
             anyhow::ensure!(!self.book_removed_since(id, since), "Book was removed; select it again");
             if let Some(worker) = &lock.worker {
@@ -711,6 +711,19 @@ impl Store {
                 crate::library::files::check_status_source(row)?;
             }
         }
+        self.edit_owned(lock, id, claim_status, library.and_then(|(book, _, history)| history.then_some(book)), edit)
+    }
+
+    // A Library worker already owns its index. Never upgrade the worker's
+    // weak handle on that thread or recapture the queued removal baseline.
+    pub(crate) fn edit_owned(
+        &self,
+        mut lock: BookWrite,
+        id: &str,
+        claim_status: bool,
+        history: Option<&crate::library::Book>,
+        edit: impl FnOnce(&mut BookState) -> Result<()>,
+    ) -> Result<(BookState, BookState)> {
         let old = self.book_checked(id)?;
         let mut state = old.clone();
         edit(&mut state)?;
@@ -722,7 +735,7 @@ impl Store {
         }
         result?;
         self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
-        if let Some((book, _, true)) = library
+        if let Some(book) = history
             && let Some(effect) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset)
         {
             self.record_finished(&[(effect, Some(crate::stats::Title::of(book)))]);
@@ -1252,6 +1265,10 @@ impl Store {
     }
     pub fn wordforms_dir(&self) -> PathBuf {
         self.wordforms.clone()
+    }
+    pub(crate) fn admission_folders(&self) -> Vec<PathBuf> {
+        let projection = settings::settings_snapshot(&self.root.join("settings.json")).unwrap_or_default();
+        folder_paths(normalize_settings(projection), std::env::var_os("VERSO_BOOKS"))
     }
     pub fn library_folders(&self) -> Vec<PathBuf> {
         folder_paths(self.settings(), std::env::var_os("VERSO_BOOKS"))

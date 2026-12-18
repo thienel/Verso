@@ -629,6 +629,13 @@ pub(super) fn read_settings(path: &Path) -> anyhow::Result<Settings> {
     if let Err(error) = super::drawer::preserve_original(path) {
         log::warn!("preserving original drawer preferences: {error:#}");
     }
+    settings_snapshot(path)
+}
+
+/// Startup path validation precedes writer admission. No archival, chmod,
+/// repair or settings cache population is allowed on that path.
+pub(super) fn settings_snapshot(path: &Path) -> anyhow::Result<Settings> {
+    anyhow::ensure!(verso_update::identity::writable(path), "unsafe settings path");
     let Some(mut fields) = read_checked::<serde_json::Map<String, serde_json::Value>>(path)? else {
         return Ok(Settings::default());
     };

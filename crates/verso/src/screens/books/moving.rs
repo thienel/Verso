@@ -950,6 +950,33 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_enrollment_blocks_the_move_before_source_or_sidecar_changes() -> anyhow::Result<()> {
+        let (mut b, store, root, t, screen) = fixture("admission-failure")?;
+        let destination = root.join("Library/Destination");
+        with_cx(&t, screen, |cx| {
+            b.start_move(vec![Target::Book("0".into())], cx);
+            wait_deleting(&mut b, cx);
+            b.navigate(Some(destination.clone()), cx);
+            b.probe_destination();
+            wait_deleting(&mut b, cx);
+            let index = store.root().join("library.json");
+            let backup = store.root().join("library.saved");
+            std::fs::rename(&index, &backup).unwrap();
+            std::fs::create_dir(&index).unwrap();
+            b.start_paste(cx);
+            wait_deleting(&mut b, cx);
+            assert!(root.join("Library/Source/A.epub").is_file());
+            assert!(root.join("Library/Source/A.sdr/metadata.epub.lua").is_file());
+            assert!(!destination.join("A.epub").exists());
+            std::fs::remove_dir(&index).unwrap();
+            std::fs::rename(&backup, &index).unwrap();
+        });
+        drop(b);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn move_persistence_failure_keeps_physical_result_and_blocks_quit_until_retry() -> anyhow::Result<()> {
         for cancelled in [false, true] {
             let (mut b, store, root, t, screen) =
@@ -961,9 +988,8 @@ mod tests {
                 b.navigate(Some(destination.clone()), cx);
                 b.probe_destination();
                 wait_deleting(&mut b, cx);
-                let index = store.root().join("library.json");
-                let backup = store.root().join("library.saved");
-                std::fs::rename(&index, &backup).unwrap();
+                // Keep enrollment readable and fail only the post-mutation publication.
+                let index = store.root().join("library.json.tmp");
                 std::fs::create_dir(&index).unwrap();
                 b.start_paste(cx);
                 if cancelled {
@@ -979,7 +1005,6 @@ mod tests {
                 assert!(b.library.check_mutations_saved().is_err());
                 assert!(b.on_quit().is_err());
                 std::fs::remove_dir(&index).unwrap();
-                std::fs::rename(&backup, &index).unwrap();
                 b.overlay = None;
                 b.library.rescan();
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1073,9 +1098,8 @@ mod tests {
             b.start_move(vec![Target::Book("0".into())], cx);
             wait_deleting(&mut b, cx);
             b.end_selection(cx);
-            let index = store.root().join("library.json");
-            let backup = store.root().join("library.saved");
-            std::fs::rename(&index, &backup).unwrap();
+            // Keep enrollment readable and fail only the post-mutation publication.
+            let index = store.root().join("library.json.tmp");
             std::fs::create_dir(&index).unwrap();
             b.start_name(NameOperation::Create(parent.clone()), &t);
             b.on_text_input(&TextInput::Insert("Retained draft".into()), cx);
@@ -1087,7 +1111,6 @@ mod tests {
             assert!(sheet.pending_save);
             assert!(b.on_quit().is_err());
             std::fs::remove_dir(&index).unwrap();
-            std::fs::rename(&backup, &index).unwrap();
             b.submit_name(cx);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while b.name_sheet().is_some() {

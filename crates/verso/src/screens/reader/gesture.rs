@@ -632,7 +632,7 @@ impl Reader {
                         self.did_not_finish = false;
                         self.persistence.status(Status::Unfinished(crate::update::unix_now()));
                         if self.store.durable_finished() {
-                            cx.toast("Undo applies only to this completion. Earlier history is kept.", None);
+                            cx.toast("Undo requested. History without a matching completion will be kept.", None);
                         } else {
                             cx.toast("Undo changes book status only. Reading history is kept.", None);
                         }
