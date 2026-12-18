@@ -856,6 +856,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         // A partly finished folder offers "Mark all finished"; the book menu follows each book.
         books.mark_book(&ids[0], true, cx);
         assert!(!books.pending_marks.is_empty(), "the content check belongs to the Library worker");
+        assert!(books.on_quit().is_err(), "Exit must wait for single status acknowledgement");
         wait_marking(&mut books, cx);
         assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
         assert!(store.book(&ids[0]).status_at > 0, "Mark finished dates the book");
@@ -880,6 +881,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.run_pending_work(cx);
         assert!(!books.has_pending_work());
         assert!(!books.pending_marks.is_empty(), "the confirmed batch is pending its worker reply");
+        assert!(books.on_quit().is_err(), "Exit must wait for batch acknowledgement");
         assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while marking");
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_some(), "the sheet ignores touches while marking");
@@ -904,6 +906,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         store.save_book(&ids[3], &BookState { status_at: 1, rereading: true, ..store.book(&ids[3]) }).unwrap();
         books.mark_book(&ids[3], false, cx);
         assert!(!books.pending_marks.is_empty(), "the content check belongs to the Library worker");
+        assert!(books.on_quit().is_err(), "Exit must wait for single status acknowledgement");
         wait_marking(&mut books, cx);
         let unmarked = store.book(&ids[3]);
         assert!(!unmarked.finished && !unmarked.rereading && unmarked.status_at > 1);

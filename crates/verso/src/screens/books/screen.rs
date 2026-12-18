@@ -1081,7 +1081,10 @@ impl Screen for Books {
             || self.reader.as_ref().is_some_and(|r| r.owns_save_recovery())
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(self.pending_deletes.is_empty(), "A Library operation is still running. Wait and retry.");
+        anyhow::ensure!(
+            self.pending_deletes.is_empty() && self.pending_marks.is_empty(),
+            "A Library operation is still running. Wait and retry."
+        );
         self.persist_paste();
         self.library.check_mutations_saved()?;
         // A failed navigation save is shown but doesn't keep the app open.
