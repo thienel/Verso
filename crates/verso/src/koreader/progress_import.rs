@@ -936,4 +936,58 @@ mod tests {
         assert_eq!(fixture.preview()?.attention.get(&Attention::Malformed), Some(&1));
         Ok(())
     }
+
+    /// Deterministic scheduler checkpoint from the D7-L1 reproduction.
+    pub(crate) struct ImportProbe {
+        pub dir: tempfile::TempDir,
+        pub store: Store,
+        pub worker: Worker,
+        pub job: Job,
+        pub id: String,
+        pub entered: mpsc::Receiver<()>,
+        pub resume: mpsc::Sender<()>,
+        pub done: mpsc::Receiver<Imported>,
+    }
+
+    impl Job {
+        pub(crate) fn d7_probe(waker: Waker) -> Result<ImportProbe> {
+            let f = Fixture::fixed(&["book", "second"])?;
+            let preview = f.preview()?;
+            ensure!(preview.ready() == 2, "probe must have two consented imports");
+            let id = preview.entries[0].book.id.clone();
+            let store = f.store.clone();
+            let worker = f.worker.clone();
+            let (entered_tx, entered) = mpsc::channel();
+            let (resume, resume_rx) = mpsc::channel();
+            let (done_tx, done) = mpsc::channel();
+            let job = Self::spawn(waker, move |cancel| {
+                let first = std::cell::Cell::new(true);
+                let result = execute(&store, &worker, preview, None, &|| {
+                    let sampled = cancel.load(Ordering::Acquire);
+                    if first.replace(false) {
+                        entered_tx.send(()).unwrap();
+                        resume_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                    }
+                    sampled
+                });
+                done_tx.send(result.clone()).unwrap();
+                Event::Imported(result)
+            });
+            Ok(ImportProbe { dir: f._dir, store: f.store, worker: f.worker, job, id, entered, resume, done })
+        }
+
+        pub(crate) fn paused_preview(waker: Waker) -> (Self, mpsc::Sender<()>) {
+            let (resume, rx) = mpsc::channel();
+            let job = Self::spawn(waker, move |_| {
+                rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                Event::Preview(Err("isolated preview read failure".into()))
+            });
+            (job, resume)
+        }
+
+        pub(crate) fn stopped_without_result() -> Self {
+            let (_, events) = mpsc::channel();
+            Self { cancel: Arc::new(AtomicBool::new(false)), events, thread: None }
+        }
+    }
 }

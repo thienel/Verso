@@ -1099,7 +1099,9 @@ KOReader's files.
   evidence of newer reading. Books open in Reader, Finished, rereading or DNF
   remain protected. Only consented positions change: annotations, reading status,
   recent/opened times, pins and reading statistics stay as they were. Cancellation
-  keeps completed writes. Retry prepares a fresh preview. Source files stay intact.
+  keeps completed writes. Wait for the preview or import result before going Back
+  or exiting Verso. During import, **Cancel remaining books** stops after the current
+  book. Retry prepares a fresh preview. Source files stay intact.
   Sidecars without sufficient identity, time or version evidence need attention.
   Changed EPUB, FB2 and text-file locations also need attention: Library import
   cannot safely verify their exact document locations. Their saved Verso positions

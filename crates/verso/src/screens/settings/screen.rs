@@ -723,6 +723,16 @@ impl<P: Page> Screen for SettingsPage<P> {
         self.page.on_sleep();
     }
 
+    fn check_quit(&self) -> anyhow::Result<()> {
+        self.page.check_quit()
+    }
+
+    fn on_quit(&mut self) -> anyhow::Result<()> {
+        self.check_quit()?;
+        self.on_sleep();
+        Ok(())
+    }
+
     fn after_present(&mut self) {
         self.page.after_present();
     }
@@ -772,6 +782,34 @@ pub(super) mod tests {
             (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default());
         s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
         canvas
+    }
+
+    #[test]
+    fn default_page_quit_preflight_keeps_the_existing_sleep_lifecycle() {
+        struct Ordinary(std::rc::Rc<std::cell::Cell<usize>>);
+        impl Page for Ordinary {
+            fn id(&self) -> PageId {
+                PageId::Reading
+            }
+            fn sections(&self) -> Vec<Section> {
+                vec![]
+            }
+            fn on_row(&mut self, _: RowId, _: RowEvent, _: &mut EventCx) -> Action {
+                Action::None
+            }
+            fn on_sleep(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let sleeps = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut screen =
+            SettingsPage::new(&Theme::for_dpi(167), Rect::new(0, 0, 600, 800), store, Ordinary(sleeps.clone()));
+        assert!(screen.check_quit().is_ok());
+        assert_eq!(sleeps.get(), 0);
+        assert!(screen.on_quit().is_ok());
+        assert_eq!(sleeps.get(), 1);
     }
 
     #[test]

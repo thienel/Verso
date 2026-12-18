@@ -352,6 +352,10 @@ pub(super) trait Page {
     fn can_leave(&self) -> bool {
         true
     }
+    /// Read-only shutdown preflight; unrelated pages keep their usual lifecycle.
+    fn check_quit(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Called after this page's pixels reach the screen. A page that times
     /// something starts its window here, so its own draw and diff fall
     /// outside the measurement.
