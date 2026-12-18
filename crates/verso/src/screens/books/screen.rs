@@ -1085,6 +1085,10 @@ impl Screen for Books {
             self.pending_deletes.is_empty() && self.pending_marks.is_empty(),
             "A Library operation is still running. Wait and retry."
         );
+        anyhow::ensure!(
+            !self.failure_report_active && self.failure_reports.is_empty(),
+            "Review and close the Library operation report before exiting."
+        );
         self.persist_paste();
         self.library.check_mutations_saved()?;
         // A failed navigation save is shown but doesn't keep the app open.

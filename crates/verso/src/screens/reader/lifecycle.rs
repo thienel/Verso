@@ -92,11 +92,28 @@ impl Reader {
         // before sleep/close may not have reached the display yet.
         let result = self.persistence.flush();
         self.persistence.drain().for_each(drop);
+        self.collect_history_notice();
         self.save_error = result.as_ref().err().map(|e| format!("{e:#}"));
         if let Err(e) = &result {
             log::error!("completing position saves: {e:#}");
         }
         result.map_err(|e| anyhow::anyhow!("Couldn't save your place: {e:#}"))
+    }
+    /// Optional history feedback survives a required-save barrier. A later
+    /// successful position/status operation cannot clear an earlier omission.
+    pub(super) fn collect_history_notice(&mut self) {
+        for outcome in self.persistence.drain_history() {
+            if outcome.notice().is_some() {
+                self.history_notice = Some(self.history_notice.map_or(outcome, |old| old.max(outcome)));
+            }
+        }
+    }
+    pub(super) fn finish_history_notice(&mut self) -> anyhow::Result<()> {
+        self.collect_history_notice();
+        match self.history_notice.take() {
+            Some(outcome) => Err(outcome.into()),
+            None => Ok(()),
+        }
     }
     /// Sleep, close and quit: drops what is under way over the page, so no
     /// reply lands on a reader that has stopped.
@@ -153,6 +170,9 @@ impl Reader {
         let saved = self.save_all_and_dictionary();
         self.sync_closed();
         saved?;
+        // Reuse ordinary close feedback once; no required save failed and no
+        // automatic history recovery is promised by another Close/Exit.
+        self.finish_history_notice()?;
         // Retain only already-presented context after the required durable gate.
         // Home must not keep the page buffers or infer context from a saved index.
         self.closed_home = self.home_reading();
@@ -172,7 +192,8 @@ impl Reader {
         let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
         let result = self.save_all_and_dictionary();
         self.overlay = overlay;
-        result
+        result?;
+        self.finish_history_notice()
     }
 }
 

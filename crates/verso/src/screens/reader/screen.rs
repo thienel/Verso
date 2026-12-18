@@ -829,6 +829,13 @@ impl Screen for Reader {
         for result in self.persistence.drain() {
             self.save_error = result.err().map(|e| format!("{e:#}"));
         }
+        self.collect_history_notice();
+        if self.save_error.is_none()
+            && self.recovery.is_none()
+            && let Some(outcome) = self.history_notice.take()
+        {
+            cx.toast(outcome.to_string(), None);
+        }
         self.offer_presented();
         // Recovery owns actionable save feedback, including the persistent Not saved
         // affordance after Stay. Do not layer a toast over it. A later successful
@@ -1011,7 +1018,7 @@ impl Screen for Reader {
     }
     fn before_settings(&mut self) -> anyhow::Result<()> {
         let result = self.save_for_relayout();
-        if result.is_err() {
+        if result.as_ref().is_err_and(|e| e.downcast_ref::<crate::stats::store::HistoryOutcome>().is_none()) {
             self.show_save_recovery(recovery::Intent::Settings);
         }
         result
@@ -1020,7 +1027,7 @@ impl Screen for Reader {
         // Rotation flushes applied state; the tool retains the unapplied draft.
         self.stop_pending();
         let result = self.save_for_relayout();
-        if result.is_err() {
+        if result.as_ref().is_err_and(|e| e.downcast_ref::<crate::stats::store::HistoryOutcome>().is_none()) {
             self.show_save_recovery(recovery::Intent::Rebuild);
         }
         result
@@ -1038,6 +1045,7 @@ impl Screen for Reader {
             // an application exit when a retry completes that shared barrier.
             self.show_save_recovery(recovery::Intent::Barrier);
         }
-        result
+        result?;
+        self.finish_history_notice()
     }
 }
