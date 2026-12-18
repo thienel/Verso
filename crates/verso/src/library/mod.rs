@@ -677,6 +677,11 @@ mod identity_tests {
         entry.id = "library-stable-identity".into();
         let mut index = LibraryIndex { books: vec![entry.clone()], ..Default::default() };
         assert_eq!(direct_open_book(&index, &path)?.id, "library-stable-identity");
+        for fingerprint in ["", "legacy-checksum"] {
+            index.books[0].fingerprint = fingerprint.into();
+            assert!(direct_open_book(&index, &path).is_err(), "weak Direct Open: {fingerprint:?}");
+        }
+        index.books[0] = entry.clone();
         assert!(direct_open_book(&LibraryIndex::default(), &path).is_err());
         index.books.push(entry);
         assert!(direct_open_book(&index, &path).is_err());
@@ -734,6 +739,7 @@ mod identity_tests {
         seed[2].legacy_id = "leg-tomb".into();
         seed[3].legacy_id = "leg-nofp".into();
         seed[3].stamp = Stamp { size: 42, modified_secs: 100, modified_nanos: 0 };
+        seed[3].metadata.identifier.clear();
         assign_ids(&mut seed, &[]);
         seed[2].available = false;
         let base = LibraryIndex { books: seed, empty_folders: vec!["/a/empty".into()], ..Default::default() };
@@ -779,12 +785,25 @@ mod identity_tests {
         no_fp_diff.metadata.identifier = "different".into();
         cases.push(("empty fp diff stamp", no_fp_diff));
 
+        // Empty identifiers intentionally preserve same-path edited-source
+        // continuity too, even before a fingerprint has been obtained.
+        for fingerprint in ["", "edited-legacy-checksum"] {
+            let mut edited = book("/a/no-fp.epub", fingerprint);
+            edited.metadata.identifier.clear();
+            edited.stamp = Stamp { size: 99, modified_secs: 200, modified_nanos: 0 };
+            cases.push(("empty identifiers edited weak row", edited));
+        }
+
         // Check each case independently against `base`, and also sequentially.
         for (name, b) in &cases {
             let mut inc = base.clone();
             let mut full = base.clone();
             let a = inc.add_book(b.clone());
             let e = add_via_assign_ids(&mut full, b.clone());
+            if *name == "empty identifiers edited weak row" {
+                assert_eq!(a.id, "leg-nofp", "approved reading continuity");
+                assert_eq!(e.id, "leg-nofp", "approved reading continuity");
+            }
             assert_eq!(a, e, "{name}");
             assert_eq!(inc, full, "{name}");
         }

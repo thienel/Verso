@@ -1238,3 +1238,151 @@ fn unreadable_open_never_starts_default_layout_and_retry_rereads_authority() -> 
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn weak_library_open_close_and_readd_keep_authority_with_pending_results() -> anyhow::Result<()> {
+    use crate::document::{Position, thread::Page};
+    use crate::library::worker::{fingerprint_for_test, scan};
+    use std::sync::Arc;
+
+    // Only the engine's replies are controlled: Open, after_present, Close,
+    // source deletion, index assignment and the position FIFO are real owners.
+    fn render(books: &mut Books, t: &Theme, screen: Rect, number: usize) {
+        let generation = books.generation;
+        with_cx(t, screen, |cx| {
+            books.reader_reply(
+                Reply::Opened {
+                    generation,
+                    metadata: Default::default(),
+                    toc: vec![],
+                    page_map: Default::default(),
+                    pages: 10,
+                    current: number,
+                    part: 0,
+                    lost: false,
+                    pdf: None,
+                    contents_pending: false,
+                    flows: vec![],
+                    starts: vec![],
+                },
+                cx,
+            );
+            books.reader_reply(
+                Reply::Page(Arc::new(Page {
+                    generation,
+                    number,
+                    part: 0,
+                    parts: 1,
+                    color: crate::gfx::ColorMode::Gray8,
+                    pixels: vec![255; (screen.w * screen.h) as usize].into(),
+                    position: Position(format!("page-{number}")),
+                    progress: number as u32 * 1000,
+                    offset: None,
+                    images: false,
+                    annotation_revision: 0,
+                    contrast: 0,
+                    dark: false,
+                    annotations: vec![],
+                    painted: vec![],
+                    links: vec![],
+                    image_rects: vec![],
+                })),
+                cx,
+            );
+        });
+    }
+
+    for fingerprint in ["", "legacy-checksum"] {
+        for metadata_pending in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path().join("library");
+            std::fs::create_dir(&root)?;
+            let path = root.join("notes.md");
+            let source = "# Notes\n\nA paragraph to read.\n";
+            std::fs::write(&path, source)?;
+            let store = Store::at(dir.path().join("data"));
+            store.save_library_folders(vec![root.clone()])?;
+            let mut checkpoint = None;
+            let full = scan(&root, &Default::default(), false, &|| false, |index| checkpoint = Some(index.clone()))
+                .unwrap()
+                .index;
+            let mut index = if metadata_pending { checkpoint.unwrap() } else { full.clone() };
+            index.books[0].fingerprint = fingerprint.into();
+            assert_eq!(index.books[0].metadata_pending, metadata_pending);
+            let id = index.books[0].id.clone();
+            store.save_library(&index)?;
+            let saved = BookState {
+                position: Position("retained-anchor".into()),
+                progress: 2500,
+                pinned_at: 17,
+                extra: [("future".into(), serde_json::json!({"opaque": 7}))].into(),
+                ..Default::default()
+            };
+            store.save_book(&id, &saved)?;
+            let record = store.root().join("books").join(format!("{id}.json"));
+            let before = std::fs::read(&record)?;
+            let (t, screen) = (Theme::for_dpi(150), Rect::new(0, 0, 600, 800));
+            let (worker, commands) = Worker::recording_stub();
+            let mut books = browsing_books(&t, screen, Rc::new(worker), store.clone());
+            with_cx(&t, screen, |cx| books.open(id.clone(), cx));
+            assert!(
+                commands.try_iter().any(|c| matches!(c, Command::Open { position, .. } if position == saved.position))
+            );
+            render(&mut books, &t, screen, 1);
+            assert_eq!(std::fs::read(&record)?, before, "rendering is not presentation");
+            books.after_present();
+            with_cx(&t, screen, |cx| {
+                books.on_top_drawer_book(TopDrawerBookAction::CloseBook, cx);
+            });
+            assert!(books.reader.is_none());
+            let state = store.book_checked(&id)?;
+            assert_eq!(state.position.0, "page-1");
+            assert_eq!(state.pinned_at, 17);
+            assert_eq!(state.extra, saved.extra);
+            let before_enrollment = std::fs::read(&record)?;
+
+            // Reopen while enrollment is still weak; its completed metadata/hash
+            // publication arrives only after this Reader has captured ownership.
+            with_cx(&t, screen, |cx| books.open(id.clone(), cx));
+            let mut enrolled = full;
+            assert_eq!(enrolled.books[0].id, id);
+            enrolled.books[0].fingerprint = fingerprint_for_test(&path)?;
+            store.save_library(&enrolled)?;
+            with_cx(&t, screen, |cx| {
+                books.receive(Snapshot { index: enrolled.clone(), revision: 1, ..Default::default() }, cx);
+            });
+            assert_eq!(books.open_book_id(), Some(id.as_str()));
+            assert_eq!(
+                std::fs::read(&record)?,
+                before_enrollment,
+                "metadata/hash publication cannot replace BookState"
+            );
+            render(&mut books, &t, screen, 2); // frame still awaits presentation
+            let deleted = crate::library::files::delete_book(&id, &path, &store)?;
+            assert!(deleted.state_error.is_none() && deleted.sidecar_error.is_none());
+            assert!(!record.exists());
+            for change in deleted.changes {
+                change.apply(&mut enrolled);
+            }
+            std::fs::write(&path, source)?;
+            let readded = scan(&root, &enrolled, false, &|| false, |_| {}).unwrap().index;
+            assert_eq!(readded.books[0].id, id, "same legacy ID deliberately exercises removal ABA");
+            store.save_library(&readded)?;
+            let mut fresh = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+            with_cx(&t, screen, |cx| fresh.open(id.clone(), cx));
+            render(&mut fresh, &t, screen, 3);
+            fresh.after_present();
+            fresh.reader.as_mut().unwrap().close()?;
+            assert_eq!(store.book_checked(&id)?.position.0, "page-3");
+            let replacement = std::fs::read(&record)?;
+            books.after_present();
+            books.reader.as_mut().unwrap().close()?;
+            assert_eq!(
+                std::fs::read(&record)?,
+                replacement,
+                "late old frame/Close cannot overwrite re-added authority"
+            );
+        }
+    }
+    Ok(())
+}
