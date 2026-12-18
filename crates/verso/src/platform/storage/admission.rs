@@ -81,7 +81,7 @@ impl WriterAdmission {
             matches!(competing.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
             "Writer exclusion unavailable in this namespace"
         );
-        reject_unsupported_records(&root, crate::store::FINISHED_WRITER)?;
+        reject_unsupported_records(&root)?;
         Ok(owner)
     }
 }
@@ -269,10 +269,9 @@ mod tests {
     }
 }
 
-/// Only the compiled writer profile may select supported versions. This
-/// structural pass never migrates or replays. Per-book source, sequence and
-/// ledger reconciliation remain mandatory before the first mutation.
-fn reject_unsupported_records(root: &Path, protocol: bool) -> Result<()> {
+/// Read-only legacy format admission. Preserve and refuse versioned or malformed
+/// authorities; this pass never migrates, replays or repairs records.
+fn reject_unsupported_records(root: &Path) -> Result<()> {
     let directory = |path: &Path| -> Result<bool> {
         match std::fs::symlink_metadata(path) {
             Ok(m) => {
@@ -292,7 +291,7 @@ fn reject_unsupported_records(root: &Path, protocol: bool) -> Result<()> {
                 let raw = crate::store::read_authority(&path)?.context("Book record disappeared")?;
                 let id = path.file_stem().and_then(|s| s.to_str()).context("Invalid Library record spelling")?;
                 ensure!(crate::store::valid_record_id(id), "Invalid Library identity");
-                if protocol { crate::store::finished::decode_book(id, raw) } else { crate::store::legacy_book(raw) }
+                crate::store::legacy_book(raw)
                     .with_context(|| format!("Unsupported persistent protocol: {}", path.display()))?;
             }
         }
@@ -306,12 +305,8 @@ fn reject_unsupported_records(root: &Path, protocol: bool) -> Result<()> {
                 "Ambiguous Books record spelling"
             );
         }
-        if protocol {
-            crate::stats::store::ledger::replay_snapshot(root, false)?;
-        } else {
-            crate::stats::store::legacy_books(&stats.join("books.json"))
-                .context("Unsupported persistent protocol: Statistics Books")?;
-        }
+        crate::stats::store::legacy_books(&stats.join("books.json"))
+            .context("Unsupported persistent protocol: Statistics Books")?;
     }
     Ok(())
 }
@@ -392,7 +387,7 @@ mod format_tests {
 }"###;
             std::fs::write(&path, bytes)?;
             assert!(WriterAdmission::acquire(dir.path()).is_err());
-            reject_unsupported_records(dir.path(), true)?;
+            assert!(reject_unsupported_records(dir.path()).is_err());
             crate::store::preservation_evidence("r03-synthetic-protocol-0", bytes, &std::fs::read(&path)?);
         }
         {
@@ -431,7 +426,7 @@ mod format_tests {
 }"###;
             std::fs::write(&path, bytes)?;
             assert!(WriterAdmission::acquire(dir.path()).is_err());
-            reject_unsupported_records(dir.path(), true)?;
+            assert!(reject_unsupported_records(dir.path()).is_err());
             crate::store::preservation_evidence("r03-synthetic-protocol-1", bytes, &std::fs::read(&path)?);
         }
         let legacy = tempfile::tempdir()?;

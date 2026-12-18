@@ -1,3 +1,20 @@
+## I5.2.B-A2 — scoped cleanup, owner review pending
+
+The owner accepts A1 native `83f660975f7b047d1d5f802d7bf06dbbaed7b777` /
+specifications `1d42175ccf42`, recorded prospectively at specifications
+`c38e29f24fad805c9dbc2b3b5c2974d50b8123cb`.
+[Acceptance](<../Verso Reader Redesign/specs/persistence-b-a1/acceptance.md>)
+and [A2 report](<../Verso Reader Redesign/specs/persistence-b-a2/README.md>)
+supersede historical pending-A1/no-A2 wording only. Option A stays legacy-only.
+Dormant v1/v2 producers, ledger, replay and protocol Retry are retired; retain
+checked reads/refusal, FIFO/BookWrite/ABA, sources, annotations, namespace exclusion,
+A1 best-effort history feedback/bounded retry and conservative legacy Undo.
+The R05 launcher, exact hashes and recovery guards remain unchanged; a new build
+is not automatically admitted. A2, R01–R05 and overall I5.2.B are NOT ACCEPTED.
+Preserve owner edits, historical evidence, independent D7/D8/physical gates,
+166 IDs, 292 feedback records and NETWORK_UPDATES=false. No I5.2.C, PPW5, push,
+PR, packaging or deployment. Stop for owner review after the scoped verification.
+
 ## I5.2.B-A1 — legacy Finished history, owner review pending
 
 The owner prospectively approves Option A from simplification review `68a8167`.

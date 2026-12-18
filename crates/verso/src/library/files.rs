@@ -366,15 +366,6 @@ pub(crate) fn check_tree(
         let current = checked_source(index, &row.id, &row.path)?;
         ensure!(current.fingerprint == row.fingerprint, "Library enrollment changed. Rescan before changing files.");
     }
-    if store.durable_finished() {
-        for row in index.books.iter().filter(|row| row.path.starts_with(path)) {
-            let saved = checked_source(&durable, &row.id, &row.path)?;
-            ensure!(
-                saved.fingerprint == row.fingerprint,
-                "Unconfirmed Library enrollment. Rescan before changing files."
-            );
-        }
-    }
     Ok(())
 }
 

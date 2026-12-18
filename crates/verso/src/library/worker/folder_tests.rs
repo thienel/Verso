@@ -378,7 +378,7 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
         since: before,
         sources: [(added.id.clone(), (added.path.clone(), added.fingerprint.clone(), crate::stats::Title::of(&added)))]
             .into(),
-        occurred_at: 1797465600u64.into(),
+        occurred_at: 1797465600u64,
     });
     loop {
         if let Some(result) = b.take_mark_finished() {
