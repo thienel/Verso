@@ -30,12 +30,11 @@ owned_path() {
 component_destination() {
     owned_path "$1" || return 1
     case "$1" in
-        verso-redesign/verso-redesign | verso-redesign/verso-redesign.sh | verso-redesign/installed.json | \
-        verso-redesign/LICENSE | verso-redesign/NOTICE.md | verso-redesign/bin/* | verso-redesign/tools/* | \
+        verso-redesign/verso-redesign | verso-redesign/installed.json | \
+        verso-redesign/LICENSE | verso-redesign/NOTICE.md | \
         verso-redesign/data/cre/* | verso-redesign/cre/* | verso-redesign/fonts/* | \
         verso-redesign/licenses/* | verso-redesign/wordforms/*) return 0 ;;
-        verso-redesign/*) return 1 ;;
-        *) return 0 ;;
+        *) return 1 ;;
     esac
 }
 
@@ -105,6 +104,114 @@ export VERSO_LAUNCHER_PID=$$
 # What this launcher understands (crates/verso-update/src/launcher.rs).
 export VERSO_LAUNCHER_PROTOCOL=4
 export VERSO_STARTED_MARKER="${STARTED}"
+
+# These constants belong to the separately installed bootstrap. They describe
+# reviewed builds that implement locked legacy admission. No slot, filename,
+# environment variable or installed.json supplies capabilities.
+LEGACY_ARM=d2235b0609fb262623b69afeea98f6b27b4da08ecde33183ed9c3e98766f27ba
+CURRENT_ARM=UNBOUND_CURRENT
+APP_IMAGE="$APP_DIR/verso-redesign"
+BACKUP_IMAGE="$PREVIOUS/files/verso-redesign/verso-redesign"
+STAGE_IMAGE="$STAGED/app/verso-redesign"
+PRIVATE_DIR=
+VERIFIED=
+PINNED_DIGEST=
+WRITER_OPEN=
+REFUSED=
+
+refuse_writer() {
+    REFUSED=yes
+    log "Writer admission refused ($1). Keep both slots and data. Close other instances or restore a reviewed compatible installation offline."
+    return 1
+}
+
+image_hash() {
+    [ -f "$1" ] && no_links "$1" || return 1
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum="$(sha256sum <"$1")" || return 1
+    else
+        sum="$(shasum -a 256 <"$1")" || return 1
+    fi
+    sum="${sum%% *}"
+    [ "${#sum}" -eq 64 ] || return 1
+    case "$sum" in *[!0-9a-f]*) return 1 ;; esac
+    printf '%s\n' "$sum"
+}
+
+# TMP is the launcher's trusted runtime area. Neither slot controls it.
+# Keep the verified copy alive for prelayout, Wi-Fi and framebuffer helpers.
+pin_image() {
+    [ -f "$1" ] && [ -x "$1" ] && no_links "$1" && no_links "$TMP" || return 1
+    if [ -z "$PRIVATE_DIR" ]; then
+        PRIVATE_DIR="$(mktemp -d "$TMP/writer.XXXXXXXX")" || return 1
+    fi
+    VERIFIED="$PRIVATE_DIR/verso-redesign"
+    cp "$1" "$PRIVATE_DIR/new" && chmod 500 "$PRIVATE_DIR/new" || return 1
+    digest="$(image_hash "$PRIVATE_DIR/new")" || return 1
+    case "$DEVICE:$digest" in
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM") ;;
+        *) return 1 ;;
+    esac
+    [ "$(image_hash "$1")" = "$digest" ] && mv -f "$PRIVATE_DIR/new" "$VERIFIED" || return 1
+    PINNED_DIGEST="$digest"
+}
+
+# First preflight locks this open file description. The shell retains it
+# through slot changes, child exit and restarts. The executable verifies the
+# device/inode, lock contention and effective namespace again on every entry.
+admit_image() {
+    activation_layout || { refuse_writer "unsupported launcher data root"; return 1; }
+    pin_image "$1" || { refuse_writer "missing or unreviewed executable"; return 1; }
+    if [ -z "$WRITER_OPEN" ]; then
+        writer_root="${VERSO_DATA-$APP_DIR/data}"
+        case "$writer_root" in /*) ;; *) refuse_writer "relative namespace"; return 1 ;; esac
+        writer_lock="$writer_root/.writer.lock"
+        no_links "$writer_lock" && { [ ! -e "$writer_lock" ] || [ -f "$writer_lock" ]; } &&
+            mkdir -p "$writer_root" || { refuse_writer "unsafe lock path"; return 1; }
+        exec 9>>"$writer_lock"
+        WRITER_OPEN=yes
+    fi
+    reply="$("$VERIFIED" --check-writer 2>>"$LOG")" && [ "$reply" = writer-locked ] &&
+        [ "$(image_hash "$1")" = "$digest" ] || { refuse_writer "ownership, data or executable changed"; return 1; }
+}
+
+# Keep the original slot until journal cleanup. A cut after publication can
+# repeat the same operation without guessing whether a missing slot was moved.
+publish_image() {
+    dest="$1"
+    no_links "$dest" && no_links "$dest.tmp" && [ ! -d "$dest" ] && [ ! -d "$dest.tmp" ] &&
+        mkdir -p "${dest%/*}" && rm -f "$dest.tmp" && cp "$VERIFIED" "$dest.tmp" &&
+        chmod 755 "$dest.tmp" && [ "$(image_hash "$dest.tmp")" = "$digest" ] &&
+        sync && mv -f "$dest.tmp" "$dest" && sync && [ "$(image_hash "$dest")" = "$digest" ]
+}
+
+select_image() {
+    validate_plan "$1" || { refuse_writer "unsafe or incomplete plan"; return 1; }
+    if grep -q "^install${TAB}verso-redesign/update/staged/app/verso-redesign${TAB}verso-redesign/verso-redesign$" "$1"; then
+        case "$2" in
+            rollback) admit_image "$BACKUP_IMAGE" ;;
+            install)
+                if [ -f "$STAGE_IMAGE" ]; then
+                    admit_image "$STAGE_IMAGE"
+                else
+                    refuse_writer "missing installation image"
+                fi ;;
+        esac
+    else
+        if [ "$2" = rollback ] && [ -e "$BACKUP_IMAGE" ]; then
+            refuse_writer "inconsistent rollback plan"
+            return 1
+        fi
+        admit_image "$APP_IMAGE"
+    fi
+}
+
+verified_helper() {
+    if [ -z "$VERIFIED" ] || [ -z "$PINNED_DIGEST" ] || [ "$(image_hash "$VERIFIED")" != "$PINNED_DIGEST" ]; then
+        pin_image "$APP_IMAGE" || return 1
+    fi
+    "$VERIFIED" "$@" 9>&-
+}
 
 # Run from a copy in /tmp. If this file were replaced on the storage (by a
 # deploy or an update) while running, the rest of this run could break.
@@ -213,6 +320,8 @@ take_lock() {
 }
 
 release_lock() {
+    if [ -n "$PRIVATE_DIR" ]; then rm -rf "$PRIVATE_DIR"; fi
+    if [ -n "$WRITER_OPEN" ]; then exec 9>&-; fi
     if [ "$(cat "${LOCKFILE}" 2>/dev/null)" = "$$" ]; then
         rm -f "${LOCKFILE}"
     fi
@@ -233,12 +342,15 @@ rotate_log() {
 restore_fb() {
     [ -f "$1" ] || return 0
     orig="$(cat "$1" 2>/dev/null)"
-    rm -f "$1"
     case "${orig}" in
         '' | *[!0-9]*) ;;
         *)
-            "${APP_DIR}/verso-redesign" "$2" "${orig}" >>"${LOG}" 2>&1 || true
-            log "restored framebuffer $3 to ${orig} after exit"
+            if verified_helper "$2" "${orig}" >>"${LOG}" 2>&1; then
+                rm -f "$1"
+                log "restored framebuffer $3 to ${orig} after exit"
+            else
+                log "could not restore framebuffer $3; retaining recovery marker"
+            fi
             ;;
     esac
 }
@@ -316,14 +428,25 @@ validate_plan() {
             if (NF!=2 || (NR==3 && $1!="version") || $2 !~ /^[0-9][0-9a-zA-Z.+-]*$/) exit 1
             next
         }
-        $1=="remove" && NF==2 && $2!="" { next }
+        metadata { exit 1 }
+        $1=="remove" && NF==2 && $2!="" {
+            if ($2=="verso-redesign/verso-redesign" || $2=="verso-redesign/installed.json" || dest[tolower($2)]++) exit 1
+            next
+        }
         ($1=="install" || $1=="replace") && NF==3 && $2!="" && $3!="" {
-            if ($2=="verso-redesign/update/staged/installed.json" && $3=="verso-redesign/installed.json") next
+            if (src[tolower($2)]++ || dest[tolower($3)]++) exit 1
+            if ($3=="verso-redesign/installed.json") {
+                if ($1!="install" || $2!="verso-redesign/update/staged/installed.json") exit 1
+                metadata=1
+                next
+            }
+            if ($3=="verso-redesign/verso-redesign" &&
+                ($1!="install" || $2!="verso-redesign/update/staged/app/verso-redesign")) exit 1
             if ($2 !~ /^verso-redesign\/update\/staged\/[a-z0-9][a-z0-9-]*\/.+/) exit 1
             next
         }
         { exit 1 }
-        END { if (NR<3) exit 1 }
+        END { if (NR<4 || !metadata) exit 1 }
     ' "$1" || return 1
     [ -z "$(tail -c 1 "$1")" ] || return 1
     while IFS="$TAB" read -r op a b extra; do
@@ -363,7 +486,7 @@ set_journal() {
 }
 
 end_journal() {
-    rm -f "${UPDATE_DIR}/journal-install" "${UPDATE_DIR}/journal-rollback" "${UPDATE_DIR}/journal-cleanup"
+    rm -f "${UPDATE_DIR}/journal-install" "${UPDATE_DIR}/journal-rollback" "${UPDATE_DIR}/journal-cleanup" || return 1
     sync
 }
 
@@ -397,6 +520,11 @@ install_moves() {
         case "${op}" in install | replace) ;; *) continue ;; esac
         [ -f "${ROOT}/${a}" ] || continue
         old="${PREVIOUS}/files/${b}"
+        if [ "$b" = verso-redesign/verso-redesign ]; then
+            [ -f "$old" ] && [ "$(image_hash "$STAGE_IMAGE")" = "$digest" ] &&
+                publish_image "$APP_IMAGE" || return 1
+            continue
+        fi
         if [ -f "${ROOT}/${b}" ] && [ ! -f "${old}" ] && [ ! -f "${PREVIOUS}/added/${b}" ]; then
             if [ "${op}" = replace ]; then
                 { mkdir -p "${old%/*}" && cp -p "${ROOT}/${b}" "${old}.tmp" && sync &&
@@ -420,6 +548,10 @@ rollback_moves() {
         case "${op}" in install | replace) ;; *) continue ;; esac
         old="${PREVIOUS}/files/${b}"
         added="${PREVIOUS}/added/${b}"
+        if [ "$b" = verso-redesign/verso-redesign ]; then
+            publish_image "$APP_IMAGE" || return 1
+            continue
+        fi
         if [ -f "${old}" ]; then
             if [ -f "${ROOT}/${a}" ] && [ -f "${ROOT}/${b}" ] && cmp -s "${old}" "${ROOT}/${b}" 2>/dev/null; then
                 rm -f "${old}" 2>>"${LOG}" || return 1
@@ -434,6 +566,9 @@ rollback_moves() {
     done <"${plan}"
     while IFS="${TAB}" read -r op a b; do
         if [ "${op}" = remove ] && [ -f "${PREVIOUS}/files/${a}" ]; then
+            if [ -f "$ROOT/$a" ] && cmp -s "$PREVIOUS/files/$a" "$ROOT/$a"; then
+                continue
+            fi
             put "${PREVIOUS}/files/${a}" "${ROOT}/${a}" || return 1
         fi
     done <"${plan}"
@@ -455,19 +590,14 @@ install_update() {
     activation_layout || return 1
     [ -f "${STAGED}/staged.json" ] || return 1
     validate_plan "${STAGED}/plan.txt" || { log "refusing a foreign or redirected staged plan"; return 1; }
-    if [ "$(head -n 1 "${STAGED}/plan.txt" 2>/dev/null)" != "verso-plan${TAB}1" ]; then
-        log "the staged update has no plan this launcher can read; removing it"
-        rm -rf "${STAGED}"
-        return 1
-    fi
+    admit_image "$APP_IMAGE" && select_image "$STAGED/plan.txt" install || return 1
     # Every staged file must be there before anything moves: the moves take
     # a missing one for moved already. A power loss soon after staging can
     # lose files whose folders weren't written out yet.
     while IFS="${TAB}" read -r op a b; do
         case "${op}" in install | replace) ;; *) continue ;; esac
         if [ ! -f "${ROOT}/${a}" ]; then
-            log "the staged update is missing ${a}; removing it"
-            rm -rf "${STAGED}"
+            log "the staged update is missing ${a}; retaining it for recovery"
             return 1
         fi
     done <"${STAGED}/plan.txt"
@@ -484,16 +614,26 @@ install_update() {
         return 1
     fi
     finish_install
-    return 0
 }
 
 finish_install() {
+    select_image "$PREVIOUS/plan.txt" install || return 1
+    # Back up the app before *any* resource moves. Even an error moving
+    # the first removed resource must have a provable fallback image.
+    if [ -f "$STAGE_IMAGE" ] && [ ! -f "$BACKUP_IMAGE" ] &&
+        grep -q "^install${TAB}verso-redesign/update/staged/app/verso-redesign${TAB}verso-redesign/verso-redesign$" "$PREVIOUS/plan.txt"; then
+        admit_image "$APP_IMAGE" && publish_image "$BACKUP_IMAGE" || return 1
+        admit_image "$STAGE_IMAGE" || return 1
+    fi
     if ! install_moves; then
+        [ -z "$REFUSED" ] || return 1
         log "switching the update in failed; going back"
         go_back install ""
         return
     fi
     sync
+    [ "$(image_hash "$APP_IMAGE")" = "$digest" ] || { refuse_writer "installed image differs from target"; return 1; }
+    admit_image "$APP_IMAGE" || return 1
     # On trial until it has started (see run_verso); a version that can't be
     # on trial isn't run.
     if ! write_file "${TRIAL}" 0; then
@@ -501,11 +641,10 @@ finish_install() {
         go_back install ""
         return
     fi
-    # Past this point the update is in: nothing left may hold the journal
-    # (and every launch with it). A staged folder left behind is refused
-    # by the check above.
+    # Retire the activation marker first. Keep the exact selected target
+    # available for comparison until the journal is durably retired.
+    rm -f "$STAGED/staged.json" && sync && end_journal || return 1
     rm -rf "${STAGED}" 2>>"${LOG}" || log "couldn't remove the staged update's folder"
-    end_journal
     log "installed Verso $(plan_value version "${PREVIOUS}/plan.txt")"
 }
 
@@ -523,9 +662,10 @@ go_back() {
     fi
     validate_plan "$plan" || { log "cannot verify rollback plan; retaining both slots"; return 1; }
     grep -q "^install$TAB" "$plan" || { log "rollback has no installation record"; return 1; }
+    select_image "$plan" rollback || return 1
     from="$(plan_value version "$plan")"
     to="$(plan_value from "${plan}")"
-    rollback_note "$1" "$2" "${from}" "${to}" >"${ROLLBACK}.new"
+    rollback_note "$1" "$2" "${from}" "${to}" >"${ROLLBACK}.new" || return 1
     log "going back from Verso ${from} to ${to:-the previous version} ($1${2:+ $2})"
     # A later update staged on top of this version doesn't fit the old one.
     # (For a failed install, finish_cleanup removes staged/ once rollback finishes.)
@@ -536,6 +676,7 @@ go_back() {
 }
 
 finish_rollback() {
+    select_image "$PREVIOUS/plan.txt" rollback || return 1
     if ! rollback_moves; then
         log "going back failed; the next launch tries again"
         return 1
@@ -545,15 +686,14 @@ finish_rollback() {
 }
 
 finish_cleanup() {
+    select_image "$PREVIOUS/plan.txt" rollback || return 1
+    [ "$(image_hash "$APP_IMAGE")" = "$digest" ] || { refuse_writer "rollback image differs from target"; return 1; }
     if [ -f "${ROLLBACK}.new" ]; then
         mv -f "${ROLLBACK}.new" "${ROLLBACK}"
     fi
-    # The old files are back. Only the trial and the plan must go, or a
-    # later launch would go back again; the rest isn't worth holding the
-    # journal (and every launch) for.
-    rm -rf "${TRIAL}" "${TRIAL}.tmp" "${PREVIOUS}/plan.txt" || return 1
-    rm -rf "${PREVIOUS}" "${STAGED}" 2>>"${LOG}" || log "couldn't remove all of the update's files"
-    end_journal
+    # Keep the plan and exact rollback target through cleanup recovery.
+    rm -rf "$TRIAL" "$TRIAL.tmp" "$STAGED" && sync && end_journal || return 1
+    rm -rf "$PREVIOUS" 2>>"$LOG" || log "couldn't remove the previous slot"
     log "went back"
 }
 
@@ -605,6 +745,7 @@ prepare() {
             validate_plan "${candidate}" || { log "refusing unsafe update state"; return 1; }
         fi
     done
+    admit_image "$APP_IMAGE" || return 1
     if [ -f "${HAND_INSTALL}" ]; then
         log "installed from zip; clearing old update state"
         rm -rf "${STAGED}" "${UPDATE_DIR}/download" "${PREVIOUS}" "${TRIAL}" "${ROLLBACK}" "${ROLLBACK}.new" "${UPDATE_DIR}"/journal-*
@@ -627,8 +768,8 @@ prepare() {
         LOG_SIZE=0 # Quote the end of the log from the launches cut short.
         go_back interrupted "" || return 1
     fi
-    if [ ! -f "${TRIAL}" ]; then
-        install_update
+    if [ ! -f "${TRIAL}" ] && [ -f "$STAGED/staged.json" ]; then
+        install_update || return 1
         [ -z "$(journal_job)" ] || return 1
     fi
     return 0
@@ -685,6 +826,7 @@ signal_name() {
 # Runs Verso until it exits; RC is its exit status. A version on trial
 # counts an attempt first (a power loss during it counts too).
 run_verso() {
+    admit_image "$APP_IMAGE" || { RC=1; return 1; }
     ON_TRIAL=no
     rm -f "${STARTED}" "${HUNG}"
     if [ -f "${TRIAL}" ]; then
@@ -704,10 +846,10 @@ run_verso() {
     START_EPOCH="$(date +%s 2>/dev/null || echo 0)"
     log "starting Verso${VER:+ (${VER})}"
     VERSO_LOG_START="$(stat -c %s "${LOG}" 2>/dev/null || echo 0)"
-    ./verso-redesign >>"${LOG}" 2>&1 &
+    "$VERIFIED" --run-writer >>"${LOG}" 2>&1 &
     VERSO_PID=$!
     if [ "${ON_TRIAL}" = yes ]; then
-        watch_start &
+        watch_start 9>&- &
         WATCHER=$!
     fi
     # If we're asked to stop, pass it on to Verso and wait for it to finish, so
@@ -823,7 +965,7 @@ run_loop() {
                 if install_update; then
                     [ -z "$(journal_job)" ] && continue
                 else
-                    log "no update to install"
+                    log "no admissible update to install"
                 fi
                 ;;
             "${EXIT_GO_BACK}")
@@ -839,4 +981,5 @@ run_loop() {
         esac
         break
     done
+    if [ -n "$REFUSED" ]; then RC=1; fi
 }

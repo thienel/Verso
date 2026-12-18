@@ -74,6 +74,11 @@ make_app() {
     printf '#!/bin/sh\n# Fake Verso %s (scripts/test-launcher.sh)\nV=%s\n' "$1" "$1"
     cat <<'EOF'
 T="${VERSO_TEST_DIR}"
+if [ "${1:-}" = "--check-writer" ]; then
+    : >&9 || exit 1
+    echo writer-locked
+    exit 0
+fi
 if [ "${1:-}" = "--version" ]; then
     echo "version-probe" >>"${T}/calls"
     echo "Verso ${V} (fake)"
@@ -324,12 +329,12 @@ install_files() {
         echo "installed 0.1.0" >"${d}/verso-redesign/installed.json"
     else
         make_app 0.2.0 >"${d}/verso-redesign/verso-redesign"
-        cp "${W}/launcher-2.sh" "${d}/verso-redesign/verso-redesign.sh"
+        cp "${W}/launcher-1.sh" "${d}/verso-redesign/verso-redesign.sh"
         echo A2 >"${d}/verso-redesign/fonts/A.ttf"
         echo C2 >"${d}/verso-redesign/fonts/C.ttf"
         echo hyph2 >"${d}/verso-redesign/cre/hyph"
-        echo menu2 >"${d}/extensions/verso-redesign/menu.json"
-        echo scriptlet2 >"${d}/documents/Verso Redesign.sh"
+        echo menu1 >"${d}/extensions/verso-redesign/menu.json"
+        echo scriptlet1 >"${d}/documents/Verso Redesign.sh"
         echo "installed 0.2.0" >"${d}/verso-redesign/installed.json"
     fi
     chmod 755 "${d}/verso-redesign/verso-redesign" "${d}/verso-redesign/verso-redesign.sh" "${d}/documents/Verso Redesign.sh"
@@ -338,27 +343,21 @@ install_files() {
 # Version 2, staged the way Verso stages it (crates/verso-update/src/stage.rs).
 stage_v2() {
     s="${U}/staged"
-    mkdir -p "${s}/app" "${s}/launcher" "${s}/fonts" "${s}/crengine-data" "${s}/kual" "${s}/scriptlet"
+    mkdir -p "${s}/app" "${s}/fonts" "${s}/crengine-data"
     make_app 0.2.0 >"${s}/app/verso-redesign"
-    cp "${W}/launcher-2.sh" "${s}/launcher/verso-redesign.sh"
-    echo scriptlet2 >"${s}/scriptlet/Verso Redesign.sh"
-    chmod 755 "${s}/app/verso-redesign" "${s}/launcher/verso-redesign.sh" "${s}/scriptlet/Verso Redesign.sh"
+    chmod 755 "${s}/app/verso-redesign"
     echo A2 >"${s}/fonts/A.ttf"
     echo C2 >"${s}/fonts/C.ttf"
     echo hyph2 >"${s}/crengine-data/hyph"
-    echo menu2 >"${s}/kual/menu.json"
     echo "installed 0.2.0" >"${s}/installed.json"
     {
         printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.2.0\nfrom\t0.1.0\n'
         printf 'remove\tverso-redesign/cre/hyph/a.pat\nremove\tverso-redesign/fonts/B.ttf\n'
         p="verso-redesign/update/staged"
         printf 'install\t%s/app/verso-redesign\tverso-redesign/verso-redesign\n' "${p}"
-        printf 'replace\t%s/launcher/verso-redesign.sh\tverso-redesign/verso-redesign.sh\n' "${p}"
         printf 'install\t%s/fonts/A.ttf\tverso-redesign/fonts/A.ttf\n' "${p}"
         printf 'install\t%s/fonts/C.ttf\tverso-redesign/fonts/C.ttf\n' "${p}"
         printf 'install\t%s/crengine-data/hyph\tverso-redesign/cre/hyph\n' "${p}"
-        printf 'replace\t%s/kual/menu.json\textensions/verso-redesign/menu.json\n' "${p}"
-        printf 'replace\t%s/scriptlet/Verso Redesign.sh\tdocuments/Verso Redesign.sh\n' "${p}"
         printf 'install\t%s/installed.json\tverso-redesign/installed.json\n' "${p}"
     } >"${s}/plan.txt"
     echo '{"format":1}' >"${s}/staged.json"
@@ -406,7 +405,7 @@ fi
 snapshot() {
     (
         cd "$1" || exit 1
-        files="$(find . -type f ! -path './verso-redesign/update/*' ! -path './verso-redesign/reports/*' ! -name 'verso-redesign.log*' | sort)"
+        files="$(find . -type f ! -path './verso-redesign/update/*' ! -path './verso-redesign/reports/*' ! -name 'verso-redesign.log*' ! -path './verso-redesign/data/.writer.lock' | sort)"
         [ -z "${files}" ] || printf '%s\n' "${files}" | while IFS= read -r file; do cksum "$file"; done
     )
 }
@@ -559,7 +558,15 @@ ui_restored_once() {
 
 # --- Setup ---------------------------------------------------------------------
 
-cp "${LAUNCHER}" "${W}/launcher-1.sh"
+# Bind just the two exact fake images in the fixture launchers. Production
+# accepts no runtime override. The real Rust fd contract is tested separately.
+fixture_launcher() {
+    first="$(make_app 0.1.0 | shasum -a 256 | cut -d' ' -f1)"
+    second="$(make_app 0.2.0 | shasum -a 256 | cut -d' ' -f1)"
+    sed -e "s/^LEGACY_ARM=.*/LEGACY_ARM=$first/" -e "s/^CURRENT_ARM=.*/CURRENT_ARM=$second/" \
+        -e "s/\"Kindle:\\$/\"$2:\\$/g" "$1" >"${W}/launcher-1.sh"
+}
+fixture_launcher "$LAUNCHER" Kindle
 # Version 2's launcher says so in the log.
 sed '/^trap restore EXIT$/a\
 log "launcher version 2"' "${LAUNCHER}" >"${W}/launcher-2.sh"
@@ -576,13 +583,10 @@ snapshot "${W}/v2" >"${W}/expect-2.snap"
     mkdir -p "${W}/prev/verso-redesign/fonts" "${W}/prev/verso-redesign/cre/hyph" "${W}/prev/extensions/verso-redesign" "${W}/prev/documents"
     cd "${W}/prev" || exit 1
     make_app 0.1.0 >verso-redesign/verso-redesign
-    cp "${W}/launcher-1.sh" verso-redesign/verso-redesign.sh
-    echo scriptlet1 >"documents/Verso Redesign.sh"
-    chmod 755 verso-redesign/verso-redesign verso-redesign/verso-redesign.sh "documents/Verso Redesign.sh"
+    chmod 755 verso-redesign/verso-redesign
     echo A1 >verso-redesign/fonts/A.ttf
     echo B1 >verso-redesign/fonts/B.ttf
     echo pattern >verso-redesign/cre/hyph/a.pat
-    echo menu1 >extensions/verso-redesign/menu.json
     echo "installed 0.1.0" >verso-redesign/installed.json
     find . -type f | sort | while IFS= read -r file; do cksum "$file"; done
 ) >"${W}/expect-prev.snap"
@@ -629,6 +633,30 @@ if [ -n "${VERSO_TEST_AUTHORITY:-}" ]; then
             runs_are ""
             [ "$(cat "$path")" = retained ] || fail "modified protected destination"
             [ -f "$U/staged/staged.json" ] || fail "lost stage"
+        done
+    done
+    for target in verso-redesign/verso-redesign.sh verso-redesign/bin/helper verso-redesign/tools/report.sh \
+        'documents/Verso Redesign.sh' extensions/verso-redesign/menu.json nm/verso-redesign kfmon/config/verso-redesign.ini; do
+        for owner in staged install rollback; do
+            begin "protected bootstrap $target against $owner"
+            fresh
+            stage_v2
+            sed '$d' "$U/staged/plan.txt" >"$W/plan"
+            printf 'replace\tverso-redesign/update/staged/launcher/new\t%s\n' "$target" >>"$W/plan"
+            tail -n 1 "$U/staged/plan.txt" >>"$W/plan"
+            cp "$W/plan" "$U/staged/plan.txt"
+            mkdir -p "$U/staged/launcher"
+            echo untrusted >"$U/staged/launcher/new"
+            if [ "$owner" != staged ]; then
+                mkdir -p "$U/previous"
+                cp "$W/plan" "$U/previous/plan.txt"
+                : >"$U/journal-$owner"
+            fi
+            launch
+            runs_are ""
+            installed_is 1
+            cmp "$W/plan" "$U/staged/plan.txt" || fail "lost plan"
+            [ "$owner" = staged ] || present "$U/journal-$owner"
         done
     done
     begin "component plans cannot replace a custom data namespace"
@@ -1276,11 +1304,11 @@ absent "${U}/rollback.json"
 ui_restored_once
 grep -q "installed Verso 0.2.0" "${R}/verso-redesign/verso-redesign.log" || fail "no 'installed' line in the log"
 grep -q "launcher version 2" "${R}/verso-redesign/verso-redesign.log" && fail "the new launcher ran in the same session"
-# The next start runs the new launcher, and nothing more is installed.
+# The next start must still use the same trusted bootstrap.
 : >"${W}/runs"
 launch
 runs_are "0.2.0"
-grep -q "launcher version 2" "${R}/verso-redesign/verso-redesign.log" || fail "the new launcher didn't take over"
+cmp "${W}/launcher-1.sh" "${R}/verso-redesign/verso-redesign.sh" || fail "trusted launcher replaced on restart"
 installed_is 2
 previous_is_v1
 
@@ -1298,9 +1326,9 @@ fresh
 stage_v2
 rm "${U}/staged/crengine-data/hyph"
 launch
-runs_are "0.1.0"
+runs_are ""
 installed_is 1
-no_update_state
+present "$U/staged/staged.json" "$U/staged/plan.txt"
 absent "${U}/previous"
 grep -q "the staged update is missing" "${R}/verso-redesign/verso-redesign.log" || fail "no 'missing' line in the log"
 
@@ -1343,7 +1371,7 @@ absent "${U}/previous"
 rollback_says '"from":"0.2.0"' '"to":"0.1.0"' '"reason":"exit"' '"status":139' 'fake Verso 0.2.0 running'
 ui_restored_once
 
-begin "rollback removes first-time scriptlet addition"
+begin "rollback never adds an absent scriptlet"
 fresh
 rm -f "${R}/documents/Verso Redesign.sh"
 echo stage >"${W}/queue-0.1.0"
@@ -1594,7 +1622,7 @@ begin "hand install clears old update state"
 fresh
 stage_v2
 mkdir -p "${U}/previous" "${U}/download"
-printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.1.0\nfrom\t0.0.9\n' >"${U}/previous/plan.txt"
+printf 'verso-plan\t1\nidentity\tverso-redesign\nversion\t0.1.0\nfrom\t0.0.9\ninstall\tverso-redesign/update/staged/installed.json\tverso-redesign/installed.json\n' >"${U}/previous/plan.txt"
 printf '2\n' >"${U}/trial"
 printf '{"format":1,"from":"0.2.0","to":"0.1.0","reason":"hang","status":null,"time":0,"log":[]}\n' >"${U}/rollback.json"
 : >"${U}/journal-install"
@@ -1610,9 +1638,9 @@ if [ "$(id -u)" != 0 ]; then
     begin "install fails halfway"
     fresh
     echo stage >"${W}/queue-0.1.0"
-    chmod 555 "${R}/extensions/verso-redesign"
+    chmod 555 "${R}/verso-redesign/fonts"
     launch
-    chmod 755 "${R}/extensions/verso-redesign"
+    chmod 755 "${R}/verso-redesign/fonts"
     runs_are "0.1.0 0.1.0"
     installed_is 1
     no_update_state
@@ -1639,14 +1667,14 @@ if [ "$(id -u)" != 0 ]; then
     : >"${W}/runs"
     : >"${W}/calls"
     : >"${U}/journal-rollback" # going back was under way
-    chmod 555 "${R}/extensions/verso-redesign"
+    chmod 555 "${R}/verso-redesign/fonts"
     launch
     runs_are ""
     present "${U}/journal-rollback"
     grep -q "^eips_v2 text --scale 5 -x 60 -y 160 Verso could not finish$" "${W}/calls" || fail "the screen didn't say why"
     ls "${R}/verso-redesign/reports/"*report* >/dev/null 2>&1 || fail "no problem report"
     ui_restored_once
-    chmod 755 "${R}/extensions/verso-redesign"
+    chmod 755 "${R}/verso-redesign/fonts"
     : >"${W}/calls"
     launch
     runs_are "0.1.0"
@@ -1962,7 +1990,7 @@ if [ -n "${KOBO_LAUNCHER:-}" ]; then
     U="${R}/verso-redesign/update"
     conf="${W}/onboard/.kobo/Kobo/Kobo eReader.conf"
     exclude='ExcludeSyncFolders=(\\.(?!kobo|adobe).+|([^.][^/]*/)+\\..+)'
-    cp "${KOBO_LAUNCHER}" "${W}/launcher-1.sh"
+    fixture_launcher "$KOBO_LAUNCHER" Kobo
     sed '/^trap restore EXIT$/a\
 log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
     grep -q 'launcher version 2' "${W}/launcher-2.sh" || {
