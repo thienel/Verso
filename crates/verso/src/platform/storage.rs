@@ -97,7 +97,7 @@ pub fn validate_session() -> Result<()> {
     }
     let store = crate::store::Store::new();
     anyhow::ensure!(verso_update::identity::writable(&store.root()), "unsafe effective data root");
-    for path in store.library_folders() {
+    for path in store.admission_folders() {
         anyhow::ensure!(verso_update::identity::writable(&path), "unsafe library folder: {}", path.display());
         #[cfg(any(feature = "kindle", feature = "kobo"))]
         anyhow::ensure!(path.starts_with(p.app()), "library must contain copied books inside the fork install");

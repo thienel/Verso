@@ -101,6 +101,9 @@ trait Backend: Send + 'static {
     fn sync_seen(&mut self, _seen: &crate::sync::Seen) -> Result<()> {
         Ok(())
     }
+    fn ordered_status(&self) -> bool {
+        false
+    }
     fn status_time(&mut self, _time: super::finished::OriginalTime) {}
     fn status(&mut self, _status: Status) -> Result<()> {
         Ok(())
@@ -183,6 +186,13 @@ impl StoreBackend {
             return Ok(None);
         }
         let lock = self.store.lock_books();
+        // An acknowledged Delete invalidates the old handle, including when
+        // the physical source has disappeared or has already been replaced.
+        let current = lock.revision(&self.store.book_path(&self.id));
+        if current.removal != self.revision.removal {
+            self.removed = true;
+            return Ok(None);
+        }
         if let Some(source) = &self.source {
             source.validate()?;
             if !self.source_verified {
@@ -203,11 +213,6 @@ impl StoreBackend {
             anyhow::ensure!(!self.store.durable_finished(), "No checked Reader source. Reopen the book.");
         }
         let generation = self.store.book_saves();
-        let current = lock.revision(&self.store.book_path(&self.id));
-        if current.removal != self.revision.removal {
-            self.removed = true;
-            return Ok(None);
-        }
         anyhow::ensure!(
             current.position == self.revision.position,
             "saved position revision changed; refusing stale Reader write"
@@ -423,6 +428,9 @@ impl Backend for StoreBackend {
         state.hidden_sections = sections.to_vec();
         self.write(state, generation, lock, false)
     }
+    fn ordered_status(&self) -> bool {
+        self.store.durable_finished()
+    }
     fn status_time(&mut self, time: super::finished::OriginalTime) {
         self.status_time = Some(time);
     }
@@ -553,18 +561,25 @@ fn write_stats(backend: &mut impl Backend, failed: &mut Vec<Sitting>, sittings: 
         Err(e) => log::warn!("saving reading statistics: {e:#}"),
     }
 }
-/// Retries the failed position save and the failed status change,
-/// forgetting each once it's written. Returns the first error.
-fn retry(backend: &mut impl Backend, failed: &mut Option<Presented>, failed_status: &mut Option<Status>) -> Result<()> {
+type StatusQueue = std::collections::VecDeque<(Status, super::finished::OriginalTime)>;
+
+/// Preserve the head's exact operation and occurrence time across barriers.
+/// An unacknowledged finish cannot be overwritten by a queued reread or Undo.
+fn drain_status(backend: &mut impl Backend, queue: &mut StatusQueue) -> Result<()> {
+    while let Some(&(status, time)) = queue.front() {
+        backend.status_time(time);
+        backend.status(status)?;
+        queue.pop_front();
+    }
+    Ok(())
+}
+
+fn retry(backend: &mut impl Backend, failed: &mut Option<Presented>, failed_status: &mut StatusQueue) -> Result<()> {
     let saved = failed.as_ref().map_or(Ok(()), |p| backend.save(p));
     if saved.is_ok() {
         *failed = None;
     }
-    let status = failed_status.map_or(Ok(()), |s| backend.status(s));
-    if status.is_ok() {
-        *failed_status = None;
-    }
-    saved.and(status)
+    saved.and(drain_status(backend, failed_status))
 }
 fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<Command>) -> Command {
     while matches!(c, Command::Save(_)) {
@@ -662,7 +677,7 @@ impl Writer {
             .name("verso-position".into())
             .spawn(move || {
                 let mut failed = None;
-                let mut failed_status = None;
+                let mut failed_status = StatusQueue::new();
                 let mut failed_stats = Vec::new();
                 let mut was_error = false;
                 let mut pending = None;
@@ -706,12 +721,15 @@ impl Writer {
                         Command::Save(p) => {
                             let result = backend.save(&p);
                             failed = result.is_err().then_some(p);
-                            report(result, &mut was_error, failed_status.is_none());
+                            report(result, &mut was_error, failed_status.is_empty());
                         }
                         Command::Status(status, time) => {
-                            backend.status_time(time);
-                            let result = backend.status(status);
-                            failed_status = result.is_err().then_some(status);
+                            if !backend.ordered_status() {
+                                // Legacy status is a projection. An explicit later tap supersedes it.
+                                failed_status.clear();
+                            }
+                            failed_status.push_back((status, time));
+                            let result = drain_status(&mut backend, &mut failed_status);
                             report(result, &mut was_error, failed.is_none());
                         }
                         Command::Flush(done) => {

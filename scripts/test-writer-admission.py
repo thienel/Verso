@@ -111,6 +111,29 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir="/private/tmp") as 
             exit_code = subprocess.run(args, env=env, cwd=app, capture_output=True, timeout=30).returncode
             assert exit_code != 0 and before == snapshot()
             cases.append(dict(name="contender " + Path(args[0]).name, code=exit_code, before=before, after=snapshot()))
+    # Both exact candidates must be read-only before ownership, even with
+    # a copied preference file that would trigger the usual archive + chmod.
+    settings = data / "settings.json"
+    for label, raw in [("copied", b'{"future":true}'), ("malformed", b'{')]:
+        settings.write_bytes(raw)
+        settings.chmod(0o644)
+        modes = {p: p.stat().st_mode for p in [settings, data]}
+        run(label + " locked preflight", "prepare", True)
+        with lock.open("rb") as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run_direct = [image, backup]
+            for candidate in run_direct:
+                before = snapshot()
+                code = subprocess.run([str(candidate)], env=env, cwd=app, capture_output=True, timeout=30).returncode
+                assert code != 0 and before == snapshot()
+                cases.append(dict(name=label + " denied " + str(candidate.relative_to(app)), code=code,
+                                  before=before, after=snapshot()))
+        book.write_text('{"version":1}')
+        run(label + " incompatible preflight", "prepare", False)
+        run(label + " incompatible Go back", "go_back requested ''", False)
+        assert all(p.stat().st_mode == mode for p, mode in modes.items())
+        settings.unlink()
+        setup()
     run("corrupt bootstrap binding", "prepare", False, replace=(current, "0" * 64))
     poison = b'#!/bin/sh\ntouch "$VERSO_STORAGE/../UNVERIFIED"\nexit 0\n'
     for name, path, command in [

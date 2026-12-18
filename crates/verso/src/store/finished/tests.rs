@@ -1018,3 +1018,80 @@ fn integrated_queued_origin_does_not_consult_the_retry_timezone() -> Result<()> 
     assert_eq!(f.row()["finish_stream"]["events"], json!([original]));
     Ok(())
 }
+
+#[test]
+fn integrated_unseeded_legacy_keeps_unsorted_duplicates_before_new_day() -> Result<()> {
+    let f = Fixture::integrated()?;
+    publish(&f.state, &json!({"finished":true,"status_at":AT}))?;
+    publish(
+        &f.stats,
+        &json!({"version":1,"seeded":false,"books":{ID:{
+            "finished":false,"finished_dates":["2025-02-01","2025-01-02","2025-01-02"]
+        }}}),
+    )?;
+    let mut lock = f.store.lock_books();
+    f.store.change_status(&mut lock, &f.book, Change::Library(false, AT), AT)?;
+    let day = Day::of(AT, crate::clock::utc_offset(AT).unwrap()).to_string();
+    assert_eq!(f.row()["legacy_finished_dates"], json!(["2025-02-01", "2025-01-02", "2025-01-02", day]));
+    assert_eq!(f.row()["finished_dates"], json!(["2025-01-02", "2025-01-02", "2025-02-01", day]));
+    Ok(())
+}
+
+#[test]
+fn legacy_reader_honors_acknowledged_removal_before_checking_missing_source() -> Result<()> {
+    use crate::store::position::{Presented, Writer};
+    let f = Fixture::new()?;
+    let (state, revision) = f.store.open_book_state(ID)?;
+    let source = files::Identity::read(&f.book.path)?;
+    let writer = Writer::with_source(
+        f.store.clone(),
+        ID.into(),
+        crate::platform::Waker::new(|| {}),
+        state.position,
+        revision,
+        Some((f.book.clone(), source)),
+    );
+    fs::remove_file(&f.book.path)?;
+    f.store.remove_book(ID)?;
+    writer.save(Presented {
+        position: crate::document::Position("/stale".into()),
+        page: 1,
+        progress: 1,
+        raw_progress: None,
+        hidden_sections: None,
+        speed: None,
+        at: AT,
+    })?;
+    writer.status(Status::Finished(AT));
+    writer.flush()?;
+    drop(writer);
+    assert!(!f.state.exists() && !f.stats.exists());
+    Ok(())
+}
+
+#[test]
+fn integrated_reader_fifo_retains_failed_finish_before_reread_and_undo() -> Result<()> {
+    use crate::store::position::Writer;
+    let f = Fixture::integrated()?;
+    let (initial, rev) = f.store.open_book_state(ID)?;
+    let writer = Writer::at_open(f.store.clone(), ID.into(), crate::platform::Waker::new(|| {}), initial.position, rev);
+    let blocked = f.state.with_extension("json.tmp");
+    fs::create_dir(&blocked)?;
+    let before = f.snapshot("A", "fifo-before");
+    writer.status(Status::Finished(AT));
+    writer.status(Status::Rereading);
+    writer.status(Status::Finished(AT + 1));
+    writer.status(Status::Unfinished(AT + 2));
+    assert!(writer.flush().is_err());
+    assert_eq!(before, f.snapshot("A", "fifo-refused"));
+    fs::remove_dir(&blocked)?;
+    writer.flush()?;
+    drop(writer);
+    let events = &f.row()["finish_stream"]["events"];
+    assert_eq!(events.as_array().unwrap().len(), 3);
+    assert_eq!(events[0]["occurred_at"], AT);
+    assert_eq!(events[1]["occurred_at"], AT + 1);
+    assert_eq!(events[2]["undoes"], events[1]["id"]);
+    f.snapshot("A", "fifo-repaired");
+    Ok(())
+}

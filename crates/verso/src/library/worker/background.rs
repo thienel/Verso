@@ -263,8 +263,9 @@ impl Background {
         } else if did_not_finish {
             let result = (|| -> anyhow::Result<_> {
                 let id = ids.first().ok_or_else(|| anyhow::anyhow!("Missing selected book"))?;
+                let lock = self.store.lock_books();
                 admit(id)?;
-                let (_, state) = self.store.library_status(rows[id.as_str()], false, |state| {
+                let (_, state) = self.store.edit_owned(lock, id, true, None, |state| {
                     state.mark_did_not_finish(true, occurred_at);
                     Ok(())
                 })?;
@@ -298,7 +299,14 @@ impl Background {
     /// applies the returned index changes.
     fn delete_files(&mut self, request: DeleteRequest) {
         let seq = request.seq;
-        if (self.index_unread.is_some() || self.unsaved)
+        // Dirty cover metadata alone does not invalidate a checked legacy
+        // enrollment. Block unpublished path changes and every unconfirmed
+        // index when protocol history depends on the durable fingerprint.
+        let path_pending = {
+            let state = self.channel.lock();
+            state.persisted_revision < state.revision
+        };
+        if (self.index_unread.is_some() || path_pending || (self.unsaved && self.store.durable_finished()))
             && !matches!(
                 request.operation,
                 DeleteOperation::Destination { .. }
