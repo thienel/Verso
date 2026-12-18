@@ -261,6 +261,18 @@ pub(crate) enum Change<'a> {
     Import(&'a crate::koreader::Sidecar, Option<u64>, Option<&'a str>),
 }
 
+// Only an explicit retry from the same producer may reuse an unpublished
+// allocation. The caller must first revalidate the user selection or import
+// preview. No scan, shutdown hook or unrelated writer may run this request.
+#[derive(PartialEq)]
+pub(super) enum Request {
+    Library(bool),
+    Dnf,
+    Import(crate::koreader::Sidecar, Option<u64>, Option<String>),
+}
+
+pub(super) type RetainedStatus = std::sync::Arc<std::sync::Mutex<BTreeMap<String, (Request, Operation)>>>;
+
 /// Owned by the caller through acknowledgement. An uncertain first write
 /// keeps its allocated event, previous projection and original source claim.
 pub(super) struct Operation {
@@ -583,7 +595,7 @@ impl Store {
             return Ok(());
         }
         let ids = self.book_state_ids().context("Cannot enumerate pending history")?;
-        let snapshot = ledger::replay_snapshot(&self.root())?;
+        let snapshot = ledger::replay_snapshot(&self.root(), true)?;
         let mut first_error = None;
         for id in ids {
             if cancelled() {
@@ -666,10 +678,38 @@ impl Store {
         };
         if !changed {
             self.ack_status(lock, book)?;
+            self.retained_status.lock_unpoisoned().remove(&book.id);
             return self.book_checked(&book.id);
         }
-        let mut op = Operation::start(self, lock, book, change, at.into())?;
-        op.retry(self, lock)?;
+        let request = match &change {
+            Change::Library(finished, _) => Request::Library(*finished),
+            Change::Dnf(_) => Request::Dnf,
+            Change::Import(sidecar, opened, day) => {
+                Request::Import((*sidecar).clone(), *opened, day.map(str::to_owned))
+            }
+            Change::Reader(_) => anyhow::bail!("Reader must use its position FIFO"),
+        };
+        let revision = lock.revision(&self.book_path(&book.id));
+        let prior = {
+            let mut retained = self.retained_status.lock_unpoisoned();
+            let matches = retained.get(&book.id).is_some_and(|(kind, op)| {
+                *kind == request
+                    && op.book.path == book.path
+                    && op.book.fingerprint == book.fingerprint
+                    && revision.removal == op.removal
+                    && revision.status == op.status
+            });
+            if matches { retained.remove(&book.id) } else { None }
+        };
+        let mut op = match prior {
+            Some((_, previous)) => previous,
+            None => Operation::start(self, lock, book, change, at.into())?,
+        };
+        if let Err(error) = op.retry(self, lock) {
+            self.retained_status.lock_unpoisoned().insert(book.id.clone(), (request, op));
+            return Err(error);
+        }
+        self.retained_status.lock_unpoisoned().remove(&book.id);
         if op.legacy_undo {
             log::info!("Legacy completion history retained for {}", book.id);
         }

@@ -246,9 +246,10 @@ pub struct Store {
     /// Query seqlock for authoritative writes, including the position FIFO.
     /// Odd means a write is in flight; even identifies a completed read generation.
     book_reads_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// Each removed book record and the `book_saves` count its removal made,
-    /// so a position writer opened before it knows not to bring it back.
+    /// Explicit retries from Library and KOReader share the original allocation.
+    retained_status: finished::RetainedStatus,
     pending_unlinks: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, finished::UnlinkReceipt>>>,
+    /// A Reader opened before removal must not bring the record back.
     removed_books: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     /// Counts bulk state writes (the KOReader import), so the library
     /// reloads every cached state when it comes back from Settings.
@@ -330,6 +331,7 @@ impl Store {
             book_saves: Default::default(),
             book_reads_revision: Default::default(),
             removed_books: Default::default(),
+            retained_status: Default::default(),
             pending_unlinks: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
@@ -1020,6 +1022,7 @@ impl Store {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
                 self.pending_unlinks.lock_unpoisoned().remove(id);
+                self.retained_status.lock_unpoisoned().remove(id);
                 lock.removed(&self.book_path(id));
                 let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
                 self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
@@ -1327,6 +1330,7 @@ impl Store {
             book_saves: Default::default(),
             book_reads_revision: Default::default(),
             removed_books: Default::default(),
+            retained_status: Default::default(),
             pending_unlinks: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),

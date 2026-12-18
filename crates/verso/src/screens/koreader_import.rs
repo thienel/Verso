@@ -65,8 +65,8 @@ impl Flow {
         else {
             return;
         };
-        self.stage = if scan.preview.changes > 0 {
-            Stage::Importing(ImportPhase::Progress, 0, scan.preview.changes)
+        self.stage = if scan.preview.changes > 0 || scan.preview.pending_history > 0 {
+            Stage::Importing(ImportPhase::Progress, 0, scan.preview.changes.max(scan.preview.pending_history))
         } else {
             Stage::Importing(ImportPhase::Highlights, 0, scan.preview.highlight_books + scan.preview.restyle_books)
         };
@@ -330,6 +330,9 @@ fn failed_text(i: &Imported) -> String {
     if i.highlights_total > 0 {
         parts.push(format!("{} of {}' annotations", i.highlights_written, counted(i.highlights_total, "book")));
     }
+    if parts.is_empty() {
+        return "Checked reading history".into();
+    }
     format!("Imported {}", parts.join(" and "))
 }
 
@@ -364,6 +367,9 @@ fn preview_text(p: &Preview) -> (String, &'static str) {
         (f, 0) => lines.push(format!("    {f} marked finished")),
         (0, d) => lines.push(format!("    {d} marked did not finish")),
         (f, d) => lines.push(format!("    {f} marked finished, {d} did not finish")),
+    }
+    if p.pending_history > 0 {
+        lines.push(format!("Retry saving reading history for {}", counted(p.pending_history, "book")));
     }
     if p.highlight_books > 0 {
         let kinds: Vec<_> = [(p.highlights, "highlight"), (p.notes, "note"), (p.bookmarks, "bookmark")]
@@ -407,6 +413,7 @@ fn fullest_preview() -> Preview {
         unreadable: 5,
         unreadable_books: (0..3).map(|i| format!("/mnt/us/documents/A long book title {i}.epub").into()).collect(),
         changes: 133,
+        pending_history: 0,
         highlight_books: 37,
         highlights: 412,
         notes: 58,

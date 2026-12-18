@@ -189,7 +189,7 @@ pub(super) fn name_one(path: &Path, id: &str, title: &super::Title) -> Result<()
 // A validated snapshot can skip expensive source reads for settled entries.
 // It can never authorize publication. Reconciliation reopens the ledger
 // under BookWrite then Statistics for every actual repair.
-pub(crate) fn replay_snapshot(root: &Path) -> Result<Option<Value>> {
+pub(crate) fn replay_snapshot(root: &Path, reacknowledge: bool) -> Result<Option<Value>> {
     let _guard = lock();
     let path = dir(root).join("books.json");
     let Some(books) = read_authority(&path)? else { return Ok(None) };
@@ -198,6 +198,12 @@ pub(crate) fn replay_snapshot(root: &Path) -> Result<Option<Value>> {
         return Ok(None);
     }
     validate(&books)?;
+    // Metadata-only transitions may have no pending event. Sync once per
+    // background pass before relying on this snapshot for clean projections.
+    // Startup structural inspection must remain entirely read-only.
+    if reacknowledge {
+        acknowledge(&path)?;
+    }
     Ok(Some(books))
 }
 pub(crate) fn agrees(snapshot: Option<&Value>, id: &str, state: &crate::store::BookState) -> bool {
