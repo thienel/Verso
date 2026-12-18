@@ -244,6 +244,7 @@ pub struct Store {
     book_reads_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Each removed book record and the `book_saves` count its removal made,
     /// so a position writer opened before it knows not to bring it back.
+    pending_unlinks: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, finished::UnlinkReceipt>>>,
     removed_books: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     /// Counts bulk state writes (the KOReader import), so the library
     /// reloads every cached state when it comes back from Settings.
@@ -325,6 +326,7 @@ impl Store {
             book_saves: Default::default(),
             book_reads_revision: Default::default(),
             removed_books: Default::default(),
+            pending_unlinks: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),
@@ -1000,6 +1002,7 @@ impl Store {
         let result = match std::fs::remove_file(self.book_path(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
+                self.pending_unlinks.lock_unpoisoned().remove(id);
                 lock.removed(&self.book_path(id));
                 let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
                 self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
@@ -1303,6 +1306,7 @@ impl Store {
             book_saves: Default::default(),
             book_reads_revision: Default::default(),
             removed_books: Default::default(),
+            pending_unlinks: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),

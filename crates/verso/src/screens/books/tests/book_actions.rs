@@ -855,6 +855,8 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     with_cx(&t, screen, |cx| {
         // A partly finished folder offers "Mark all finished"; the book menu follows each book.
         books.mark_book(&ids[0], true, cx);
+        assert!(!books.pending_marks.is_empty(), "the content check belongs to the Library worker");
+        wait_marking(&mut books, cx);
         assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
         assert!(store.book(&ids[0]).status_at > 0, "Mark finished dates the book");
         assert!(status(&store.book(&ids[0])).starts_with("Finished · "), "Details shows the date");
@@ -901,6 +903,8 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         let before = store.book(&ids[3]).position.clone();
         store.save_book(&ids[3], &BookState { status_at: 1, rereading: true, ..store.book(&ids[3]) }).unwrap();
         books.mark_book(&ids[3], false, cx);
+        assert!(!books.pending_marks.is_empty(), "the content check belongs to the Library worker");
+        wait_marking(&mut books, cx);
         let unmarked = store.book(&ids[3]);
         assert!(!unmarked.finished && !unmarked.rereading && unmarked.status_at > 1);
         assert_eq!(store.book(&ids[3]).position, before);

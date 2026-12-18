@@ -392,6 +392,12 @@ pub fn import(
                         && crate::library::worker::fingerprint(&book.path, &|| false)? == book.fingerprint,
                     "Book changed. Rescan before importing."
                 );
+                // A previous attempt can have published CompleteOnly before
+                // its ledger acknowledgement. Drain before reducing even an
+                // apparent no-op, otherwise Retry could report false success.
+                if !lock.reading(&store.book_path(id)) {
+                    store.drain_history(&lock, book)?;
+                }
             }
         }
         Ok(())
@@ -406,6 +412,7 @@ pub fn import(
         };
     }
     let mut finishes = Vec::new();
+    let mut read_error = None;
     let states: Vec<(String, BookState)> = scan
         .entries
         .iter()
@@ -417,6 +424,7 @@ pub fn import(
                 Ok(old) => old,
                 Err(err) => {
                     log::warn!("leaving book {} out of the KOReader import: {err:#}", e.id);
+                    read_error.get_or_insert(err);
                     return None;
                 }
             };
@@ -471,7 +479,7 @@ pub fn import(
         save_annotations(store, &scan.annotations, &mut |done, total| progress(ImportPhase::Highlights, done, total));
     drop(lock);
     let annotations_ms = annotations_started.elapsed().as_millis();
-    let error = error.or(highlights_error);
+    let error = error.or(read_error).or(highlights_error);
     if written > 0 {
         let roots = store.library_folders();
         let text_files = store.settings().text_files();

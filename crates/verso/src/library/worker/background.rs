@@ -225,7 +225,7 @@ impl Background {
             {
                 return Err(stale());
             }
-            files::check_status_source(row)
+            if row.fingerprint.len() == 64 { files::verify_status_source(row) } else { files::check_status_source(row) }
         };
         let mut history_kept = !finished;
         let (changed, error) = if self.store.durable_finished() {
@@ -258,6 +258,20 @@ impl Background {
                 self.store.sync_home(id, state);
             }
             (changed, result.err())
+        } else if did_not_finish {
+            let result = (|| -> anyhow::Result<_> {
+                let id = ids.first().ok_or_else(|| anyhow::anyhow!("Missing selected book"))?;
+                admit(id)?;
+                let (_, state) = self.store.library_status(rows[id.as_str()], false, |state| {
+                    state.mark_did_not_finish(true, occurred_at);
+                    Ok(())
+                })?;
+                Ok((id.clone(), state))
+            })();
+            match result {
+                Ok(row) => (vec![row], None),
+                Err(e) => (vec![], Some(e)),
+            }
         } else {
             self.store.set_finished_checked(
                 &ids,
@@ -282,7 +296,7 @@ impl Background {
     /// applies the returned index changes.
     fn delete_files(&mut self, request: DeleteRequest) {
         let seq = request.seq;
-        if self.index_unread.is_some()
+        if (self.index_unread.is_some() || self.unsaved)
             && !matches!(
                 request.operation,
                 DeleteOperation::Destination { .. }
@@ -324,6 +338,7 @@ impl Background {
                 let result = (|| {
                     identity.validate()?;
                     if let files::NameOperation::Rename(path) = &operation {
+                        files::check_tree(&store, &ownership, &self.index, path)?;
                         for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
                             store.admit_book_mutation(&mut ownership, book)?;
                         }
@@ -378,6 +393,7 @@ impl Background {
                     );
                     source.validate()?;
                     crate::transfer::protect_upload_source(item.path())?;
+                    files::check_tree(&store, &ownership, &self.index, item.path())?;
                     for book in
                         self.index.books.iter().filter(|b| b.path == item.path() || b.path.starts_with(item.path()))
                     {
@@ -551,6 +567,7 @@ impl Background {
                 |checkpoint| {
                     if !unread && let Err(e) = store.save_library(checkpoint) {
                         push_error(&mut errors, format!("Couldn't save library: {e}"));
+                        return;
                     }
                     let collections = hierarchy(built, checkpoint, roots);
                     let groups = groups(grouped, checkpoint, roots, &collections);

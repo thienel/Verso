@@ -342,6 +342,42 @@ pub(crate) fn check_status_source(row: &super::Book) -> Result<()> {
     Ok(())
 }
 
+/// Worker-only content check. A cached stamp cannot distinguish two
+/// different files of equal size restored with the same modification time.
+pub(crate) fn verify_status_source(row: &super::Book) -> Result<()> {
+    let receipt = Identity::read(&row.path)?;
+    check_status_source(row)?;
+    ensure!(
+        !row.fingerprint.is_empty() && super::worker::fingerprint(&row.path, &|| false)? == row.fingerprint,
+        "Book content changed. Rescan Library."
+    );
+    receipt.validate()
+}
+
+/// Never let a failed/partial scan silently omit affected durable rows.
+pub(crate) fn check_tree(
+    store: &Store,
+    _lock: &crate::store::BookWrite,
+    index: &LibraryIndex,
+    path: &Path,
+) -> Result<()> {
+    let durable = store.library_to_edit()?;
+    for row in durable.books.iter().filter(|row| row.path.starts_with(path)) {
+        let current = checked_source(index, &row.id, &row.path)?;
+        ensure!(current.fingerprint == row.fingerprint, "Library enrollment changed. Rescan before changing files.");
+    }
+    if store.durable_finished() {
+        for row in index.books.iter().filter(|row| row.path.starts_with(path)) {
+            let saved = checked_source(&durable, &row.id, &row.path)?;
+            ensure!(
+                saved.fingerprint == row.fingerprint,
+                "Unconfirmed Library enrollment. Rescan before changing files."
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn checked_source<'a>(index: &'a LibraryIndex, id: &str, path: &Path) -> Result<&'a super::Book> {
     let mut matches = index.books.iter().filter(|book| book.id == id || book.path == path);
     let book = matches.next().context("Library source is missing; select the book again")?;
@@ -383,7 +419,7 @@ pub(crate) fn delete_book_checked(
     store.admit_book_mutation(&mut lock, book)?;
     protect_book_source(path, store)?;
     check()?;
-    remove_file_acknowledged(path)?;
+    store.unlink_admitted(&lock, id, path)?;
     log::info!("deleted {}", path.display());
     // The confirmation promises the reading progress goes too, and a
     // leftover sidecar would hide a folder this delete just emptied.
@@ -443,6 +479,9 @@ pub(crate) fn delete_folder_locked(
             error: Some(anyhow::anyhow!("Application data is frozen")),
             state_errors: Vec::new(),
         };
+    }
+    if let Err(error) = check_tree(store, lock, index, path) {
+        return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
     }
     for book in index.books.iter().filter(|b| b.path.starts_with(path)) {
         if let Err(error) =
@@ -551,10 +590,11 @@ pub(crate) fn delete_selection_locked(
         }
         let error = match item {
             DeleteItem::Book { id, .. } => {
-                match checked_source(index, id, path)
+                match check_tree(store, lock, index, path)
+                    .and_then(|()| checked_source(index, id, path))
                     .and_then(|row| store.admit_book_mutation(lock, row))
                     .and_then(|_| protect_book_source(path, store))
-                    .and_then(|()| remove_file_acknowledged(path))
+                    .and_then(|()| store.unlink_admitted(lock, id, path))
                 {
                     Err(error) => Some(error),
                     Ok(()) => {

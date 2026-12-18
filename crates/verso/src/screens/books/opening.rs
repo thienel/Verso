@@ -179,6 +179,12 @@ impl Books {
     ) -> anyhow::Result<()> {
         // Read before changing the prior Reader, Home selection or Library pause.
         // Read failures cannot seed a default layout or discard an owned session.
+        let receipt = if self.store.durable_finished() || book.fingerprint.len() == 64 {
+            let source = crate::library::files::Identity::read(&book.path)?;
+            Some((book.clone(), source))
+        } else {
+            None
+        };
         let (saved, revision) = self.store.open_book_state(&book.id)?;
         let id = book.id.clone();
         let path = book.path.clone();
@@ -211,6 +217,7 @@ impl Books {
             self.fonts.clone(),
             saved.position.clone(),
             revision,
+            receipt,
         ));
         self.reader_path = Some(path.clone());
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);

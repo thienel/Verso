@@ -136,6 +136,8 @@ struct StoreBackend {
     revision: super::BookRevision,
     pending_status: Option<(Status, u64)>,
     opened_book: Option<Box<crate::library::Book>>,
+    source: Option<crate::library::files::Identity>,
+    source_verified: bool,
     pending_operation: Option<Box<super::finished::Operation>>,
     /// `Store::book_saves` when the book opened: a removal after it (the
     /// book was deleted, from the web app say) is one to respect.
@@ -149,7 +151,7 @@ impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let mut stats = Recorder::new(store.root(), id.clone());
         stats.durable_finished = store.durable_finished();
-        let opened_book = store.selected_home_book().filter(|b| b.id == id).map(Box::new);
+
         let opened_at = store.book_saves();
         let revision = store.lock_books().revision(&store.book_path(&id));
         Self {
@@ -161,7 +163,9 @@ impl StoreBackend {
             expected_position: None,
             revision,
             pending_status: None,
-            opened_book,
+            opened_book: None,
+            source: None,
+            source_verified: false,
             pending_operation: None,
             opened_at,
             removed: false,
@@ -176,6 +180,25 @@ impl StoreBackend {
             return Ok(None);
         }
         let lock = self.store.lock_books();
+        if let Some(source) = &self.source {
+            source.validate()?;
+            if !self.source_verified {
+                let book = self.opened_book.as_deref().context("Missing Reader enrollment")?;
+                let index = self.store.library_to_edit()?;
+                let row = crate::library::files::checked_source(&index, &self.id, &book.path)?;
+                anyhow::ensure!(
+                    row.available
+                        && !row.fingerprint.is_empty()
+                        && row.fingerprint == book.fingerprint
+                        && crate::library::worker::fingerprint(&book.path, &|| false)? == row.fingerprint,
+                    "Reader source changed. Reopen the original Library book."
+                );
+                source.validate()?;
+                self.source_verified = true;
+            }
+        } else {
+            anyhow::ensure!(!self.store.durable_finished(), "No checked Reader source. Reopen the book.");
+        }
         let generation = self.store.book_saves();
         let current = lock.revision(&self.store.book_path(&self.id));
         if current.removal != self.revision.removal {
@@ -564,6 +587,7 @@ impl Writer {
     pub fn new(store: Store, id: String, waker: Waker) -> Self {
         Self::with_position(store, id, waker, None)
     }
+    #[cfg(test)]
     pub(crate) fn at_open(
         store: Store,
         id: String,
@@ -571,7 +595,25 @@ impl Writer {
         position: Position,
         revision: super::BookRevision,
     ) -> Self {
+        let receipt = store
+            .selected_home_book()
+            .filter(|b| b.id == id)
+            .and_then(|b| crate::library::files::Identity::read(&b.path).ok().map(|src| (b, src)));
+        Self::with_source(store, id, waker, position, revision, receipt)
+    }
+    pub(crate) fn with_source(
+        store: Store,
+        id: String,
+        waker: Waker,
+        position: Position,
+        revision: super::BookRevision,
+        receipt: Option<(crate::library::Book, crate::library::files::Identity)>,
+    ) -> Self {
         let mut backend = StoreBackend::new(store.clone(), id.clone());
+        if let Some((book, source)) = receipt {
+            backend.opened_book = Some(Box::new(book));
+            backend.source = Some(source);
+        }
         backend.expected_position = Some(position);
         backend.revision = revision;
         store.lock_books().reader(&store.book_path(&id), true);
