@@ -628,11 +628,14 @@ finish_install() {
             # Only a fresh install knows for certain that the installed
             # image predates the journal. On recovery identical bytes can
             # also mean publication already happened and the backup was lost.
-            if [ "${1:-}" != fresh ] && [ "$(image_hash "$APP_IMAGE")" = "$digest" ]; then
+            # Compare admitted copies. A read error never proves inequality.
+            staged_digest="$digest"
+            admit_image "$APP_IMAGE" || return 1
+            if [ "${1:-}" != fresh ] && [ "$digest" = "$staged_digest" ]; then
                 refuse_writer "lost pre-install image"
                 return 1
             fi
-            admit_image "$APP_IMAGE" && publish_image "$BACKUP_IMAGE" || return 1
+            publish_image "$BACKUP_IMAGE" || return 1
         fi
         admit_image "$STAGE_IMAGE" || return 1
     fi

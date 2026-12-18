@@ -191,6 +191,15 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir="/private/tmp") as 
     run("missing fallback after publication", "prepare", False)
     run("missing fallback after publication repeated", "prepare", False)
     assert "Writer admission refused (lost pre-install image)" in log.read_text()
+    # Inject a single read failure for the installed executable. Failure
+    # must not count as evidence that the two applications are different.
+    run("one failed installed hash during recovery", "prepare", False,
+        replace=("image_hash() {", """image_hash() {
+    if [ "$1" = "$APP_IMAGE" ] && [ ! -f "$TMP/fault" ]; then
+        touch "$TMP/fault"
+        return 1
+    fi"""))
+    assert (root / "tmp/fault").is_file()
     setup()
     (update / "journal-install").touch()
     put(old, image)
