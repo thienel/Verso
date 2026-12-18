@@ -602,7 +602,9 @@ impl Store {
                 if state.extra["finish_protocol"]["pending"] == json!([])
                     && ledger::agrees(snapshot.as_ref(), &id, &state)
                 {
-                    return Ok(());
+                    // A crash may follow the cleanup rename but precede its
+                    // acknowledgement. A clean projection cannot prove sync.
+                    return acknowledge(&self.book_path(&id));
                 }
                 Record::drain(self, &lock, book).context("Could not reconcile history. Restore the source and rescan.")
             })();

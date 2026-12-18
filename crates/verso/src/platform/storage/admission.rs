@@ -5,7 +5,19 @@ use std::fs::{File, OpenOptions};
 use std::path::Path;
 
 pub struct WriterAdmission {
-    _file: File,
+    file: File,
+    direct: bool,
+}
+
+impl Drop for WriterAdmission {
+    fn drop(&mut self) {
+        // A transient fork may retain a duplicate until exec. End a direct
+        // owner's lease explicitly after shutdown or refused admission.
+        // Unlocking an inherited description would also unlock the launcher.
+        if self.direct {
+            let _ = self.file.unlock();
+        }
+    }
 }
 impl WriterAdmission {
     pub fn acquire(root: &Path) -> Result<Self> {
@@ -48,6 +60,7 @@ impl WriterAdmission {
             .context("Could not open the application writer lock")?;
         ensure!(file.metadata()?.is_file(), "Invalid application writer lock");
         let check = file;
+        let direct = inherited.is_none();
         let file = match inherited {
             Some(shared) => {
                 use std::os::unix::fs::MetadataExt;
@@ -61,6 +74,7 @@ impl WriterAdmission {
             None => check.try_clone()?,
         };
         file.try_lock().context("Application data is already in use, or writer ownership is unavailable. Close the other Redesign instance before retrying")?;
+        let owner = Self { file, direct };
         // Verify that this filesystem actually excludes an independent open.
         let competing = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW).open(&path)?;
         ensure!(
@@ -68,7 +82,7 @@ impl WriterAdmission {
             "Writer exclusion unavailable in this namespace"
         );
         reject_unsupported_records(&root, crate::store::FINISHED_WRITER)?;
-        Ok(Self { _file: file })
+        Ok(owner)
     }
 }
 use std::os::unix::fs::OpenOptionsExt;
