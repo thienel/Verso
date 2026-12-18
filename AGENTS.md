@@ -1,3 +1,23 @@
+## I5.2.B after R04 — R05 evidence, partial and blocked
+
+[Review checkpoint](<../Verso Reader Redesign/specs/persistence-b-r05/README.md>) for application `fde73889a687d9a0eaba422d1be663f8558169f7`,
+previous `4ba238faf8b6ae47eac0ab72f383f7882fbb67e9` and
+bootstrap `6f0219b4278bd9183b675e88485e1a8bbd982b0b`.
+The owner approved the trusted bootstrap lifecycle subject to its stated
+limits. Two reviewed Kindle application hashes admit only legacy formats.
+Keep the trusted entry set outside slot changes. Rebuilds need fresh review.
+No activation of Finished, no acceptance of I5.2.B or R01–R04. Production
+rejects BookState v1 and Books v2. The gated application owners run on
+disposable fixtures. Close D7, retry identity, admission and lifecycle gaps
+before activation. Stop for owner review before I5.2.C or PPW5.
+
+Current workspace 2170/0/7, focused 617/0/3. Desktop and Kindle builds,
+read-only ELF, strict Clippy and fmt passed. Nine inherited ARM warnings.
+Host release probes 67/0. Launcher fork paths 22/0 and authority 43/0.
+Sampled legacy baseline 102 cases with 11 inherited failed assertions.
+Preserve all physical, provider, Linux, migration and distribution gates,
+166 canonical design IDs, 292 immutable feedback records and NETWORK_UPDATES=false.
+
 ## I5.2.B-R04 — partial, blocked / NOT accepted
 
 Tested native source `f7463d18cefed84d02b133aacf3da26fceb38b3a`.
