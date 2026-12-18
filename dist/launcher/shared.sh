@@ -171,7 +171,7 @@ admit_image() {
         exec 9>>"$writer_lock"
         WRITER_OPEN=yes
     fi
-    reply="$("$VERIFIED" --check-writer 2>>"$LOG")" && [ "$reply" = writer-locked ] &&
+    reply="$(cd "$APP_DIR" && "$VERIFIED" --check-writer 2>>"$LOG")" && [ "$reply" = writer-locked ] &&
         [ "$(image_hash "$1")" = "$digest" ] || { refuse_writer "ownership, data or executable changed"; return 1; }
 }
 
@@ -620,9 +620,13 @@ finish_install() {
     select_image "$PREVIOUS/plan.txt" install || return 1
     # Back up the app before *any* resource moves. Even an error moving
     # the first removed resource must have a provable fallback image.
-    if [ -f "$STAGE_IMAGE" ] && [ ! -f "$BACKUP_IMAGE" ] &&
-        grep -q "^install${TAB}verso-redesign/update/staged/app/verso-redesign${TAB}verso-redesign/verso-redesign$" "$PREVIOUS/plan.txt"; then
-        admit_image "$APP_IMAGE" && publish_image "$BACKUP_IMAGE" || return 1
+    if grep -q "^install${TAB}verso-redesign/update/staged/app/verso-redesign${TAB}verso-redesign/verso-redesign$" "$PREVIOUS/plan.txt"; then
+        if [ -e "$BACKUP_IMAGE" ]; then
+            # A journal may have survived while its fallback bytes did not.
+            admit_image "$BACKUP_IMAGE" || return 1
+        else
+            admit_image "$APP_IMAGE" && publish_image "$BACKUP_IMAGE" || return 1
+        fi
         admit_image "$STAGE_IMAGE" || return 1
     fi
     if ! install_moves; then
@@ -654,14 +658,14 @@ finish_install() {
 # was nothing to go back to, or if going back failed (the journal stays,
 # and the next launch tries again).
 go_back() {
-    activation_layout || return 1
+    activation_layout || { refuse_writer "unsafe activation layout"; return 1; }
     plan="${PREVIOUS}/plan.txt"
     if [ ! -f "${plan}" ]; then
-        log "no previous plan; retaining trial and installed files for recovery"
+        refuse_writer "missing rollback plan"
         return 1
     fi
-    validate_plan "$plan" || { log "cannot verify rollback plan; retaining both slots"; return 1; }
-    grep -q "^install$TAB" "$plan" || { log "rollback has no installation record"; return 1; }
+    validate_plan "$plan" || { refuse_writer "invalid rollback plan"; return 1; }
+    grep -q "^install$TAB" "$plan" || { refuse_writer "rollback has no installation record"; return 1; }
     select_image "$plan" rollback || return 1
     from="$(plan_value version "$plan")"
     to="$(plan_value from "${plan}")"
@@ -754,7 +758,7 @@ prepare() {
     # Validate before even clearing hand-install state or moving journals.
     for candidate in "${STAGED}/plan.txt" "${PREVIOUS}/plan.txt"; do
         if [ -e "${candidate}" ] || [ -L "${candidate}" ]; then
-            validate_plan "${candidate}" || { log "refusing unsafe update state"; return 1; }
+            validate_plan "${candidate}" || { refuse_writer "unsafe update state"; return 1; }
         fi
     done
     # An explicit recovery decision owns the target. An installed legacy
@@ -770,12 +774,12 @@ prepare() {
     fi
     if [ -e "$TRIAL" ] && [ -z "$(journal_job)" ]; then
         [ -f "$TRIAL" ] && [ -f "$PREVIOUS/plan.txt" ] || {
-            log "missing trial recovery metadata; retaining installed files"
+            refuse_writer "missing trial recovery metadata"
             return 1
         }
         case "$(cat "$TRIAL" 2>/dev/null)" in
             0 | 1 | 2) ;;
-            *) log "invalid trial metadata; retaining installed files"; return 1 ;;
+            *) refuse_writer "invalid trial metadata"; return 1 ;;
         esac
     fi
     recover || return 1

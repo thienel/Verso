@@ -121,8 +121,7 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir="/private/tmp") as 
         run(label + " locked preflight", "prepare", True)
         with lock.open("rb") as owner:
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            run_direct = [image, backup]
-            for candidate in run_direct:
+            for candidate in (image, backup):
                 before = snapshot()
                 code = subprocess.run([str(candidate)], env=env, cwd=app, capture_output=True, timeout=30).returncode
                 assert code != 0 and before == snapshot()
@@ -172,6 +171,23 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir="/private/tmp") as 
     setup()
     plan.unlink()
     run("missing rollback plan", "prepare && go_back requested ''", False)
+    assert "Writer admission refused (missing rollback plan)" in log.read_text()
+    setup()
+    trial.write_text("bad")
+    run("malformed trial metadata", "prepare", False)
+    assert "Writer admission refused (invalid trial metadata)" in log.read_text()
+    setup()
+    (update / "journal-install").touch()
+    put(new, stage)
+    put(old, image)
+    backup.write_bytes(poison)
+    run("install recovery with corrupt fallback", "prepare", False)
+    setup()
+    # Device entry calls prepare before changing the working directory.
+    # Refuse if the build observes a different relative Library root.
+    (app / "relative-shelf").mkdir()
+    (root / "relative-shelf").symlink_to(root / "shelf")
+    run("preflight from the launcher directory", 'cd "$ROOT" && export VERSO_BOOKS=relative-shelf && prepare', True)
     setup()
     backup.unlink()
     run("missing rollback image", "prepare && go_back requested ''", False)
