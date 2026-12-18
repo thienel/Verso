@@ -15,7 +15,6 @@
 //! sitting went (its own session, or the one it continued) and what it last
 //! added to `BookState.stats`, so sending a sitting again never counts it
 //! twice and a failed write is simply retried.
-pub(crate) mod ledger;
 use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
 use crate::lock::MutexExt;
 use crate::store::BookState;
@@ -346,17 +345,6 @@ pub fn sync_books(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
     let path = dir(&store.root()).join("books.json");
-    if store.durable_finished() {
-        if cancelled() {
-            return Ok(());
-        }
-        ledger::seed_legacy(store, &store.lock_books())?;
-        return ledger::name_existing(&path, |id, record| {
-            if let Some(book) = index.books.iter().find(|b| b.id == id) {
-                name_book(record, book);
-            }
-        });
-    }
     let _book_guard;
     let mut guard = lock();
     let mut books = legacy_books(&path)?;
@@ -452,7 +440,6 @@ pub struct Recorder {
     root: PathBuf,
     book_id: String,
     title: Option<Title>,
-    pub(crate) durable_finished: bool,
     /// `title` is in `books.json`: checkpoints don't read it again.
     named: bool,
     applied: HashMap<u64, Applied>,
@@ -467,7 +454,6 @@ impl Recorder {
             root,
             book_id,
             title: None,
-            durable_finished: false,
             named: false,
             applied: HashMap::new(),
             derived_due: false,
@@ -604,13 +590,9 @@ impl Recorder {
             return Ok(());
         }
         if let Some(title) = self.title.as_ref().filter(|_| !self.named) {
-            if self.durable_finished {
-                ledger::name_one(&dir(&self.root).join("books.json"), &self.book_id, title)?;
-            } else {
-                update_books(&self.root, |books| {
-                    name(books.books.entry(self.book_id.clone()).or_default(), title);
-                })?;
-            }
+            update_books(&self.root, |books| {
+                name(books.books.entry(self.book_id.clone()).or_default(), title);
+            })?;
             self.named = true;
         }
         let now = (self.now)();

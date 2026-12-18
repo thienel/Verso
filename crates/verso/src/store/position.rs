@@ -54,7 +54,7 @@ enum Command {
     ImportProgress(Box<crate::koreader::progress_import::WriteRequest>, mpsc::Sender<Result<bool>>),
     /// Saved in order with positions, so a page-turn save never writes back
     /// an older label.
-    Status(Status, super::finished::OriginalTime),
+    Status(Status),
     /// The global reading speed that seeds books opened for the first time.
     Seed(ReadingSpeed),
     /// The book's detected language, saved in order with its positions so
@@ -102,13 +102,9 @@ trait Backend: Send + 'static {
     fn sync_seen(&mut self, _seen: &crate::sync::Seen) -> Result<()> {
         Ok(())
     }
-    fn ordered_status(&self) -> bool {
-        false
-    }
     fn take_history(&mut self) -> Option<crate::stats::store::HistoryOutcome> {
         None
     }
-    fn status_time(&mut self, _time: super::finished::OriginalTime) {}
     fn status(&mut self, _status: Status) -> Result<()> {
         Ok(())
     }
@@ -144,11 +140,9 @@ struct StoreBackend {
     revision: super::BookRevision,
     pending_status: Option<(Status, u64)>,
     history: Option<crate::stats::store::HistoryOutcome>,
-    status_time: Option<super::finished::OriginalTime>,
     opened_book: Option<Box<crate::library::Book>>,
     source: Option<crate::library::files::Identity>,
     source_verified: bool,
-    pending_operation: Option<Box<super::finished::Operation>>,
     /// `Store::book_saves` when the book opened: a removal after it (the
     /// book was deleted, from the web app say) is one to respect.
     opened_at: u64,
@@ -159,8 +153,7 @@ struct StoreBackend {
 }
 impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
-        let mut stats = Recorder::new(store.root(), id.clone());
-        stats.durable_finished = store.durable_finished();
+        let stats = Recorder::new(store.root(), id.clone());
 
         let opened_at = store.book_saves();
         let revision = store.lock_books().revision(&store.book_path(&id));
@@ -174,11 +167,9 @@ impl StoreBackend {
             revision,
             pending_status: None,
             history: None,
-            status_time: None,
             opened_book: None,
             source: None,
             source_verified: false,
-            pending_operation: None,
             opened_at,
             removed: false,
             stats,
@@ -215,8 +206,6 @@ impl StoreBackend {
                 source.validate()?;
                 self.source_verified = true;
             }
-        } else {
-            anyhow::ensure!(!self.store.durable_finished(), "No checked Reader source. Reopen the book.");
         }
         let generation = self.store.book_saves();
         anyhow::ensure!(
@@ -434,21 +423,14 @@ impl Backend for StoreBackend {
         state.hidden_sections = sections.to_vec();
         self.write(state, generation, lock, false)
     }
-    fn ordered_status(&self) -> bool {
-        self.store.durable_finished()
-    }
     fn take_history(&mut self) -> Option<crate::stats::store::HistoryOutcome> {
         self.history.take()
-    }
-    fn status_time(&mut self, time: super::finished::OriginalTime) {
-        self.status_time = Some(time);
     }
     fn status(&mut self, status: Status) -> Result<()> {
         // Capture before checked I/O: a failed read still belongs to this
         // operation and must not acquire a newer status owner's authority.
         let retrying = self.pending_status.is_some_and(|(pending, _)| pending == status);
         if !retrying {
-            self.pending_operation = None;
             let revision = self.store.lock_books().revision(&self.store.book_path(&self.id));
             self.pending_status = Some((status, revision.status));
         }
@@ -470,38 +452,6 @@ impl Backend for StoreBackend {
             }
             Status::Resumed(at) => state.mark_did_not_finish(false, at),
         };
-        if self.store.durable_finished() {
-            use super::finished::{Change, Operation};
-            let mut lock = lock;
-            let book = self.opened_book.as_deref().context("Reopen the original Library book to save its status")?;
-            if changed && self.pending_operation.is_none() {
-                let at = match status {
-                    Status::Finished(at) | Status::Unfinished(at) | Status::Resumed(at) => at,
-                    Status::Rereading => 0,
-                };
-                self.pending_operation = Some(Box::new(Operation::start(
-                    &self.store,
-                    &lock,
-                    book,
-                    Change::Reader(status),
-                    self.status_time.unwrap_or_else(|| at.into()),
-                )?));
-            }
-            let result = match &mut self.pending_operation {
-                Some(op) => op.retry(&self.store, &mut lock),
-                None => self.store.ack_status(&mut lock, book),
-            };
-            self.revision = lock.revision(&self.store.book_path(&self.id));
-            self.pending_status = Some((status, self.revision.status));
-            result.context("Reading history incomplete. Retry before leaving the book.")?;
-            let current = self.store.book_checked(&self.id)?;
-            self.pending_status = None;
-            self.pending_operation = None;
-            drop(lock);
-            self.store.sync_home(&self.id, &current);
-            self.cached = Some((current, self.store.book_saves()));
-            return Ok(());
-        }
         if !changed {
             if retrying {
                 // A matching post-rename value isn't an acknowledgement.
@@ -570,13 +520,11 @@ fn write_stats(backend: &mut impl Backend, failed: &mut Vec<Sitting>, sittings: 
         Err(e) => log::warn!("saving reading statistics: {e:#}"),
     }
 }
-type StatusQueue = std::collections::VecDeque<(Status, super::finished::OriginalTime)>;
+type StatusQueue = std::collections::VecDeque<Status>;
 
-/// Preserve the head's exact operation and occurrence time across barriers.
-/// An unacknowledged finish cannot be overwritten by a queued reread or Undo.
+/// Retry the retained legacy status with its original timestamp and revision fence.
 fn drain_status(backend: &mut impl Backend, queue: &mut StatusQueue) -> Result<()> {
-    while let Some(&(status, time)) = queue.front() {
-        backend.status_time(time);
+    while let Some(&status) = queue.front() {
         backend.status(status)?;
         queue.pop_front();
     }
@@ -740,12 +688,10 @@ impl Writer {
                             failed = result.is_err().then_some(p);
                             report(result, &mut was_error, failed_status.is_empty());
                         }
-                        Command::Status(status, time) => {
-                            if !backend.ordered_status() {
-                                // Legacy status is a projection. An explicit later tap supersedes it.
-                                failed_status.clear();
-                            }
-                            failed_status.push_back((status, time));
+                        Command::Status(status) => {
+                            // Legacy status is a projection. An explicit later tap supersedes it.
+                            failed_status.clear();
+                            failed_status.push_back(status);
                             let result = drain_status(&mut backend, &mut failed_status);
                             report(result, &mut was_error, failed.is_none());
                         }
@@ -859,11 +805,7 @@ impl Writer {
     /// A failure shows like a failed position save and is retried at the
     /// next flush.
     pub fn status(&self, status: Status) {
-        let at = match status {
-            Status::Finished(at) | Status::Unfinished(at) | Status::Resumed(at) => at,
-            Status::Rereading => 0,
-        };
-        let _ = self.tx.send(Command::Status(status, at.into()));
+        let _ = self.tx.send(Command::Status(status));
     }
     /// Queues sittings for the reading statistics; nothing waits for them.
     pub fn stats(&self, sittings: Vec<Sitting>) {

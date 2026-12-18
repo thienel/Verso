@@ -78,3 +78,124 @@ pub(crate) fn legacy_book(raw: Value) -> Result<BookState> {
     ensure!(raw.get("version").is_none() && raw.get("finish_protocol").is_none(), "unsupported book state schema");
     Ok(serde_json::from_value(raw)?)
 }
+
+impl super::Store {
+    /// Checked legacy authority and source identity before a physical mutation.
+    pub(crate) fn admit_book_mutation(&self, _lock: &mut super::BookWrite, book: &crate::library::Book) -> Result<()> {
+        self.book_checked(&book.id)?;
+        if book.fingerprint.len() == 64
+            && !std::fs::symlink_metadata(&book.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            crate::library::files::verify_status_source(book)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn unlink_admitted(&self, _lock: &super::BookWrite, _id: &str, path: &Path) -> Result<()> {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        super::acknowledge_removal(path)
+    }
+}
+
+#[cfg(test)]
+mod physical_tests {
+    use super::*;
+    use crate::{
+        library::{Book, LibraryIndex, files},
+        store::{Store, position::Status},
+    };
+    use anyhow::Result;
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    use std::{fs, fs::File, path::PathBuf};
+    const AT: u64 = 1_797_465_600;
+    const ID: &str = "7";
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        store: Store,
+        book: Book,
+        state: PathBuf,
+        stats: PathBuf,
+    }
+    impl Fixture {
+        fn new() -> Result<Self> {
+            let dir = tempfile::tempdir()?;
+            let store = Store::at(dir.path().join("data"));
+            let mut book = crate::library::selection_tests::book(7);
+            book.path = dir.path().join("a.epub");
+            fs::write(&book.path, b"book")?;
+            book.fingerprint = format!("{:x}", Sha256::digest(b"book"));
+            book.stamp = crate::library::worker::stamp(&fs::metadata(&book.path)?)?;
+            store.save_library(&LibraryIndex { books: vec![book.clone()], ..LibraryIndex::default() })?;
+            store.select_home_book(&book);
+            let state = store.book_path(ID);
+            let stats = store.root().join("stats/books.json");
+            crate::store::atomic(&state, &json!({"position":"/p","format":{"nested":[1,true]}}))?;
+            Ok(Self { _dir: dir, store, book, state, stats })
+        }
+        fn state(&self) -> Value {
+            read_authority(&self.state).unwrap().unwrap()
+        }
+    }
+    #[test]
+    fn legacy_reader_honors_acknowledged_removal_before_checking_missing_source() -> Result<()> {
+        use crate::store::position::{Presented, Writer};
+        let f = Fixture::new()?;
+        let (state, revision) = f.store.open_book_state(ID)?;
+        let source = files::Identity::read(&f.book.path)?;
+        let writer = Writer::with_source(
+            f.store.clone(),
+            ID.into(),
+            crate::platform::Waker::new(|| {}),
+            state.position,
+            revision,
+            Some((f.book.clone(), source)),
+        );
+        fs::remove_file(&f.book.path)?;
+        f.store.remove_book(ID)?;
+        writer.save(Presented {
+            position: crate::document::Position("/stale".into()),
+            page: 1,
+            progress: 1,
+            raw_progress: None,
+            hidden_sections: None,
+            speed: None,
+            at: AT,
+        })?;
+        writer.status(Status::Finished(AT));
+        writer.flush()?;
+        drop(writer);
+        assert!(!f.state.exists() && !f.stats.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn reader_refuses_same_stamp_replacement_before_first_presented_write() -> Result<()> {
+        use crate::store::position::{Presented, Writer};
+        let f = Fixture::new()?;
+        let stamp = fs::metadata(&f.book.path)?.modified()?;
+        fs::write(&f.book.path, b"fake")?;
+        File::options().write(true).open(&f.book.path)?.set_modified(stamp)?;
+        let initial = f.state();
+        let (saved, revision) = f.store.open_book_state(ID)?;
+        let writer =
+            Writer::at_open(f.store.clone(), ID.into(), crate::platform::Waker::new(|| {}), saved.position, revision);
+        writer.save(Presented {
+            position: crate::document::Position("/wrong".into()),
+            page: 4,
+            progress: 5000,
+            raw_progress: None,
+            hidden_sections: None,
+            speed: None,
+            at: AT,
+        })?;
+        assert!(writer.flush().is_err());
+        drop(writer);
+        assert_eq!(initial, f.state());
+        Ok(())
+    }
+}

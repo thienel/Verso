@@ -208,9 +208,7 @@ impl Background {
 
     /// Reads and writes the whole batch here; the UI only absorbs its reply.
     fn mark_finished(&self, request: MarkFinishedRequest) {
-        let MarkFinishedRequest { seq, name, ids, finished, did_not_finish, sources, since, occurred_at: time } =
-            request;
-        let occurred_at = time.at;
+        let MarkFinishedRequest { seq, name, ids, finished, did_not_finish, sources, since, occurred_at } = request;
         let rows: HashMap<_, _> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
         let unique_paths: std::collections::HashSet<_> = self.index.books.iter().map(|b| &b.path).collect();
         let admit = |id: &str| {
@@ -229,39 +227,9 @@ impl Background {
             }
             if row.fingerprint.len() == 64 { files::verify_status_source(row) } else { files::check_status_source(row) }
         };
-        let mut history_kept = !finished;
+        let history_kept = !finished;
         let mut history = crate::stats::store::HistoryOutcome::Saved;
-        let (changed, error) = if self.store.durable_finished() {
-            use crate::store::finished::Change;
-            let mut lock = self.store.lock_books();
-            let mut changed = Vec::new();
-            history_kept = false;
-            let result = ids.iter().try_for_each(|id| -> anyhow::Result<()> {
-                admit(id)?;
-                let book = rows[id.as_str()];
-                let before = self.store.book_checked(id)?;
-                let change =
-                    if did_not_finish { Change::Dnf(occurred_at) } else { Change::Library(finished, occurred_at) };
-                let state = self.store.change_status(&mut lock, book, change, time)?;
-                if !finished
-                    && before.finished
-                    && before.extra.get("finish_protocol").is_none_or(|p| !p["current_finish"].is_string())
-                {
-                    history_kept = true;
-                }
-                if (before.finished, before.rereading, before.did_not_finish)
-                    != (state.finished, state.rereading, state.did_not_finish)
-                {
-                    changed.push((id.clone(), state));
-                }
-                Ok(())
-            });
-            drop(lock);
-            for (id, state) in &changed {
-                self.store.sync_home(id, state);
-            }
-            (changed, result.err())
-        } else if did_not_finish {
+        let (changed, error) = if did_not_finish {
             let result = (|| -> anyhow::Result<_> {
                 let id = ids.first().ok_or_else(|| anyhow::anyhow!("Missing selected book"))?;
                 let lock = self.store.lock_books();
@@ -304,13 +272,12 @@ impl Background {
     fn delete_files(&mut self, request: DeleteRequest) {
         let seq = request.seq;
         // Dirty cover metadata alone does not invalidate a checked legacy
-        // enrollment. Block unpublished path changes and every unconfirmed
-        // index when protocol history depends on the durable fingerprint.
+        // enrollment. Block unpublished path changes and unreadable indexes.
         let path_pending = {
             let state = self.channel.lock();
             state.persisted_revision < state.revision
         };
-        if (self.index_unread.is_some() || path_pending || (self.unsaved && self.store.durable_finished()))
+        if (self.index_unread.is_some() || path_pending)
             && !matches!(
                 request.operation,
                 DeleteOperation::Destination { .. }
@@ -679,9 +646,6 @@ impl Background {
         self.save(&mut errors, "library");
         if std::mem::take(&mut self.home_stale) {
             self.refresh_home_metadata();
-        }
-        if !unread && let Err(error) = self.store.replay_history(&self.index, &|| self.channel.stopped()) {
-            errors.push(format!("Reading history incomplete. Restore the book and rescan Library. {error:#}"));
         }
         self.publish();
         self.set_status(false, false, &errors);

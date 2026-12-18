@@ -17,7 +17,6 @@ mod compatibility;
 pub mod credentials;
 mod dictionary_folders;
 mod drawer;
-pub(crate) mod finished;
 mod home;
 pub mod navigation;
 pub mod position;
@@ -203,16 +202,9 @@ pub(crate) fn book_edit_reads() -> usize {
     BOOK_EDIT_READS.with(std::cell::Cell::get)
 }
 
-// A separately verified bootstrap and complete lifecycle proof are
-// prerequisites for changing the live writer profile. No runtime override.
-pub(crate) const FINISHED_WRITER: bool = false;
-
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
-    // Activation belongs to startup admission alone. No preference, slot,
-    // environment variable or caller can enable this on a live namespace.
-    durable_finished: bool,
     /// The user's sleep pictures and their prepared copies: the device's
     /// folders, or beside `root` when it is overridden (isolated state, tests).
     sleep_pictures: PathBuf,
@@ -249,9 +241,6 @@ pub struct Store {
     /// Query seqlock for authoritative writes, including the position FIFO.
     /// Odd means a write is in flight; even identifies a completed read generation.
     book_reads_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// Explicit retries from Library and KOReader share the original allocation.
-    retained_status: finished::RetainedStatus,
-    pending_unlinks: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, finished::UnlinkReceipt>>>,
     /// A Reader opened before removal must not bring the record back.
     removed_books: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     /// Counts bulk state writes (the KOReader import), so the library
@@ -320,7 +309,6 @@ impl Store {
         };
         Self {
             root,
-            durable_finished: FINISHED_WRITER,
             sleep_pictures,
             sleep_cache,
             wordforms,
@@ -334,8 +322,6 @@ impl Store {
             book_saves: Default::default(),
             book_reads_revision: Default::default(),
             removed_books: Default::default(),
-            retained_status: Default::default(),
-            pending_unlinks: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),
@@ -666,9 +652,7 @@ impl Store {
     /// Like `book_to_edit`, but None when the book has no record.
     pub(crate) fn book_state_to_edit(&self, id: &str) -> Result<Option<BookState>> {
         anyhow::ensure!(valid_record_id(id), "Unsafe Library record identity");
-        read_authority(&self.book_path(id))?
-            .map(|raw| if self.durable_finished { finished::decode_book(id, raw) } else { legacy_book(raw) })
-            .transpose()
+        read_authority(&self.book_path(id))?.map(legacy_book).transpose()
     }
     /// Changes whenever an external caller writes or removes a book record.
     pub(crate) fn book_saves(&self) -> u64 {
@@ -773,20 +757,20 @@ impl Store {
     /// Store handles. Its small in-memory position/removal epochs fence stale
     /// Reader handles even after A -> B -> A or remove/recreate.
     pub(crate) fn lock_books(&self) -> BookWrite {
-        BookWrite { drained: Default::default(), guard: book_writer().lock_unpoisoned(), worker: None }
+        BookWrite { guard: book_writer().lock_unpoisoned(), worker: None }
     }
     /// Dropping the last Worker joins its thread, which can itself need
     /// BookWrite. Upgrade before locking and release it only after unlocking.
     pub(crate) fn lock_sources(&self) -> BookWrite {
         let worker = self.running_library_worker();
-        BookWrite { drained: Default::default(), guard: book_writer().lock_unpoisoned(), worker }
+        BookWrite { guard: book_writer().lock_unpoisoned(), worker }
     }
     /// Writes authoritative state while the caller still owns its checked read.
     pub(crate) fn write_book(&self, lock: &mut BookWrite, id: &str, s: &BookState) -> Result<()> {
         let path = self.book_path(id);
         let before = self.book_checked(id)?;
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        let result = if self.durable_finished { finished::write_fields(&path, &before, s) } else { atomic(&path, s) };
+        let result = atomic(&path, s);
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
         if result.is_ok() || result.as_ref().is_err_and(|e| e.downcast_ref::<IndeterminateWrite>().is_some()) {
             lock.published(&path, &before, s);
@@ -1013,21 +997,12 @@ impl Store {
     }
     pub(crate) fn remove_book_locked(&self, lock: &mut BookWrite, id: &str) -> Result<()> {
         anyhow::ensure!(!frozen(&self.book_path(id)), "Application data is frozen; no source mutation admitted");
-        let state = self.book_checked(id)?;
-        if state.extra.contains_key("finish_protocol") {
-            let path = self.book_path(id);
-            anyhow::ensure!(
-                lock.drained.get(&path) == read_authority(&path)?.as_ref() && lock.drained.contains_key(&path),
-                "History needs reconciliation before removal. Restore the original book and retry."
-            );
-        }
+        self.book_checked(id)?;
         anyhow::ensure!(verso_update::identity::writable(&self.book_path(id)), "unsafe record path");
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let result = match std::fs::remove_file(self.book_path(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
-                self.pending_unlinks.lock_unpoisoned().remove(id);
-                self.retained_status.lock_unpoisoned().remove(id);
                 lock.removed(&self.book_path(id));
                 let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
                 self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
@@ -1096,13 +1071,7 @@ impl Store {
     pub fn save_library(&self, index: &LibraryIndex) -> Result<()> {
         self.save_library_owned(index, None)
     }
-    pub(crate) fn save_library_owned(&self, index: &LibraryIndex, owner: Option<&BookWrite>) -> Result<()> {
-        // A scan can reassign an ID by a metadata match. Check the proposed
-        // index against the last durable enrollment before it becomes authority.
-        let _guard = (self.durable_finished && owner.is_none()).then(|| self.lock_books());
-        if self.durable_finished {
-            self.check_enrollments(index)?;
-        }
+    pub(crate) fn save_library_owned(&self, index: &LibraryIndex, _owner: Option<&BookWrite>) -> Result<()> {
         let started = std::time::Instant::now();
         let result = atomic(&self.root.join("library.json"), index);
         // Every batch of covers saves the index: only a slow or failed save
@@ -1326,7 +1295,6 @@ impl Store {
             dictionary_downloads_dir: root.join("dictionary-downloads"),
             dictionary_downloads: Default::default(),
             root,
-            durable_finished: false,
             selected_home: Default::default(),
             opened_leader: Default::default(),
             settings_saves: Default::default(),
@@ -1335,8 +1303,6 @@ impl Store {
             book_saves: Default::default(),
             book_reads_revision: Default::default(),
             removed_books: Default::default(),
-            retained_status: Default::default(),
-            pending_unlinks: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),
@@ -1377,7 +1343,6 @@ fn book_writer() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf,
 }
 /// Proof that `Store::lock_books` is held.
 pub(crate) struct BookWrite {
-    drained: std::collections::HashMap<PathBuf, serde_json::Value>,
     guard: std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, BookRevision>>,
     pub(crate) worker: Option<crate::library::worker::Worker>,
 }

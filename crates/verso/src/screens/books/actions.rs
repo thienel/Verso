@@ -147,7 +147,7 @@ impl Books {
             return;
         };
         self.store.select_home_book(book);
-        if self.store.durable_finished() || book.fingerprint.len() == 64 {
+        if book.fingerprint.len() == 64 {
             let title = book.metadata.title.clone();
             self.queue_marks(&title, &[id.to_owned()], finished, false);
             return;
@@ -178,7 +178,7 @@ impl Books {
             return;
         };
         self.store.select_home_book(book);
-        if self.store.durable_finished() || book.fingerprint.len() == 64 {
+        if book.fingerprint.len() == 64 {
             let title = book.metadata.title.clone();
             self.queue_marks(&title, &[id.to_owned()], false, true);
             return;
@@ -385,7 +385,7 @@ impl Books {
             did_not_finish,
             sources,
             since: self.store.book_saves(),
-            occurred_at: crate::update::unix_now().into(),
+            occurred_at: crate::update::unix_now(),
         });
     }
     /// Applies a finished-state worker reply on the UI thread, including the
