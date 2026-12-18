@@ -1301,6 +1301,12 @@ impl App {
     /// Refuse a normal exit if durable saves failed, so the error remains
     /// visible and the reader can retry rather than silently losing its place.
     pub fn on_quit(&mut self) -> bool {
+        // A pending owner can refuse Exit without leaving earlier screens
+        // (notably the Reader below Settings) partially shut down.
+        if let Some(e) = self.stack.iter().find_map(|s| s.check_quit().err()) {
+            self.refuse_exit(e.to_string(), false);
+            return false;
+        }
         if let Some((e, recovery_owned)) =
             self.stack.iter_mut().find_map(|s| s.on_quit().err().map(|e| (e, s.owns_save_recovery())))
         {

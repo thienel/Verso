@@ -322,6 +322,10 @@ pub trait Screen {
     fn before_settings(&mut self) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Read-only normal-exit preflight, before any screen starts shutdown.
+    fn check_quit(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Save before a normal shutdown.
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.on_sleep();
