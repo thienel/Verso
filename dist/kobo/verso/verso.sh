@@ -212,13 +212,13 @@ note_framebuffer() {
 restore_found_framebuffer() {
     now_rotate="$(cat "${FB_SYSFS}/rotate" 2>/dev/null)"
     if [ -n "${FOUND_ROTATE}" ] && [ -n "${now_rotate}" ] && [ "${now_rotate}" != "${FOUND_ROTATE}" ]; then
-        "${APP_DIR}/verso-redesign" --restore-fb-rotate "${FOUND_ROTATE}" >>"${LOG}" 2>&1 || true
-        log "put framebuffer rotation ${now_rotate} back to ${FOUND_ROTATE}"
+        verified_helper --restore-fb-rotate "${FOUND_ROTATE}" >>"${LOG}" 2>&1 &&
+            log "put framebuffer rotation ${now_rotate} back to ${FOUND_ROTATE}"
     fi
     now_bpp="$(cat "${FB_SYSFS}/bits_per_pixel" 2>/dev/null)"
     if [ -n "${FOUND_BPP}" ] && [ -n "${now_bpp}" ] && [ "${now_bpp}" != "${FOUND_BPP}" ]; then
-        "${APP_DIR}/verso-redesign" --restore-fb-bpp "${FOUND_BPP}" >>"${LOG}" 2>&1 || true
-        log "put framebuffer depth ${now_bpp} back to ${FOUND_BPP}"
+        verified_helper --restore-fb-bpp "${FOUND_BPP}" >>"${LOG}" 2>&1 &&
+            log "put framebuffer depth ${now_bpp} back to ${FOUND_BPP}"
     fi
 }
 
@@ -372,7 +372,7 @@ restore() {
         log "Nickel is still running; not starting another"
     elif [ "${NICKEL_STOPPED}" = yes ]; then
         wifi_off
-        start_nickel
+        start_nickel 9>&-
     else
         wifi_off
         log "Nickel wasn't running at launch; leaving it stopped"
@@ -387,6 +387,8 @@ unlock_with_device_ui() {
     log "passcode exit on a Kobo; ending"
     return 1
 }
+# A trusted installation must supply reviewed Kobo bytes before takeover.
+pin_image "$APP_IMAGE" || { refuse_writer "no reviewed Kobo image"; exit 1; }
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 

@@ -291,7 +291,7 @@ unlock_with_device_ui() {
     log "passcode: showing the Kindle's PIN dialog"
     # Listening before the dialog can show, so the unlock can't be missed.
     # It prints only the event's arguments; 0 says the event came.
-    lipc-wait-event com.lab126.powerd outOfScreenSaver >/dev/null 2>>"${LOG}" &
+    lipc-wait-event com.lab126.powerd outOfScreenSaver >/dev/null 2>>"${LOG}" 9>&- &
     WATCHER=$!
     resume_drawing
     [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
@@ -468,7 +468,11 @@ killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plu
 # Update files move only while USB can't take the storage away. Each launch
 # tries to finish the job again; until one does, the files may be half one
 # version and half the other, so Verso doesn't start, and the screen says why.
+writer_message() {
+    show_message "Verso cannot start safely." "Keep both versions and data." "Close other instances or" "restore a reviewed compatible" "installation offline."
+}
 if ! prepare; then
+    if [ -n "$REFUSED" ]; then writer_message; exit 1; fi
     log "the files of an update are in an unfinished state; not starting Verso"
     save_report
     show_message "Verso could not finish" "switching versions, so it" "cannot start." "" \
@@ -479,4 +483,5 @@ fi
 cd "${APP_DIR}" || exit 1
 log_env
 run_loop
+if [ -n "$REFUSED" ]; then writer_message; fi
 exit "${RC}"
