@@ -135,6 +135,8 @@ struct StoreBackend {
     expected_position: Option<Position>,
     revision: super::BookRevision,
     pending_status: Option<(Status, u64)>,
+    opened_book: Option<Box<crate::library::Book>>,
+    pending_operation: Option<Box<super::finished::Operation>>,
     /// `Store::book_saves` when the book opened: a removal after it (the
     /// book was deleted, from the web app say) is one to respect.
     opened_at: u64,
@@ -145,7 +147,9 @@ struct StoreBackend {
 }
 impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
-        let stats = Recorder::new(store.root(), id.clone());
+        let mut stats = Recorder::new(store.root(), id.clone());
+        stats.durable_finished = store.durable_finished();
+        let opened_book = store.selected_home_book().filter(|b| b.id == id).map(Box::new);
         let opened_at = store.book_saves();
         let revision = store.lock_books().revision(&store.book_path(&id));
         Self {
@@ -157,6 +161,8 @@ impl StoreBackend {
             expected_position: None,
             revision,
             pending_status: None,
+            opened_book,
+            pending_operation: None,
             opened_at,
             removed: false,
             stats,
@@ -396,6 +402,7 @@ impl Backend for StoreBackend {
         // operation and must not acquire a newer status owner's authority.
         let retrying = self.pending_status.is_some_and(|(pending, _)| pending == status);
         if !retrying {
+            self.pending_operation = None;
             let revision = self.store.lock_books().revision(&self.store.book_path(&self.id));
             self.pending_status = Some((status, revision.status));
         }
@@ -417,6 +424,33 @@ impl Backend for StoreBackend {
             }
             Status::Resumed(at) => state.mark_did_not_finish(false, at),
         };
+        if self.store.durable_finished() {
+            use super::finished::{Change, Operation};
+            let mut lock = lock;
+            let book = self.opened_book.as_deref().context("Reopen the original Library book to save its status")?;
+            if changed && self.pending_operation.is_none() {
+                let at = match status {
+                    Status::Finished(at) | Status::Unfinished(at) | Status::Resumed(at) => at,
+                    Status::Rereading => 0,
+                };
+                self.pending_operation =
+                    Some(Box::new(Operation::start(&self.store, &lock, book, Change::Reader(status), at)?));
+            }
+            let result = match &mut self.pending_operation {
+                Some(op) => op.retry(&self.store, &mut lock),
+                None => self.store.ack_status(&mut lock, book),
+            };
+            self.revision = lock.revision(&self.store.book_path(&self.id));
+            self.pending_status = Some((status, self.revision.status));
+            result.context("Reading history incomplete. Retry before leaving the book.")?;
+            let current = self.store.book_checked(&self.id)?;
+            self.pending_status = None;
+            self.pending_operation = None;
+            drop(lock);
+            self.store.sync_home(&self.id, &current);
+            self.cached = Some((current, self.store.book_saves()));
+            return Ok(());
+        }
         if !changed {
             if retrying {
                 // A matching post-rename value isn't an acknowledgement.

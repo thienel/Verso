@@ -1,5 +1,4 @@
-//! Books v2 owner. Compiled only in the disposable protocol tests until
-//! launcher admission and every writer can participate in the same protocol.
+//! Books v2 ledger. Callers hold BookWrite before taking the Statistics lock.
 use super::{BookRecord, dir, legacy_books, lock, valid_date};
 use crate::store::{
     BookWrite,
@@ -53,7 +52,7 @@ fn projection(id: &str, row: &Value) -> Result<Vec<String>> {
     Ok(dates)
 }
 
-fn validate(books: &Value) -> Result<()> {
+pub(crate) fn validate(books: &Value) -> Result<()> {
     ensure!(books["version"] == BOOKS_VERSION && books["seeded"].is_boolean(), "Unsupported Statistics Books");
     let mut streams = std::collections::HashSet::new();
     for (id, row) in books["books"].as_object().context("Missing books")? {
@@ -136,4 +135,53 @@ pub(crate) fn reconcile(
         }
     }
     Ok(())
+}
+
+// Title maintenance cannot seed dates or migrate a journal. Only mutate
+// the two naming fields of a validated raw row, never the ledger or cursor.
+fn names(path: &Path, add: Option<&str>, mut edit: impl FnMut(&str, &mut BookRecord)) -> Result<()> {
+    let _guard = lock();
+    let before = read_authority(path)?;
+    let Some(mut raw) = before.clone().or_else(|| add.map(|_| json!({"version":1,"seeded":false,"books":{}}))) else {
+        return Ok(());
+    };
+    let v2 = raw["version"] == BOOKS_VERSION;
+    if v2 {
+        validate(&raw)?;
+    } else {
+        legacy_books(path)?;
+    }
+    let rows = raw["books"].as_object_mut().context("Missing books")?;
+    if let Some(id) = add {
+        rows.entry(id).or_insert_with(|| {
+            let mut row = json!(BookRecord::default());
+            if v2 {
+                row["legacy_finished_dates"] = json!([]);
+            }
+            row
+        });
+    }
+    for (id, row) in rows {
+        let mut typed: BookRecord = serde_json::from_value(row.clone())?;
+        edit(id, &mut typed);
+        row["title"] = json!(typed.title);
+        row["authors"] = json!(typed.authors);
+    }
+    if v2 {
+        validate(&raw)?;
+    }
+    if before.as_ref() != Some(&raw) {
+        publish(path, &raw)?;
+    }
+    Ok(())
+}
+pub(super) fn name_existing(path: &Path, edit: impl FnMut(&str, &mut BookRecord)) -> Result<()> {
+    names(path, None, edit)
+}
+pub(super) fn name_one(path: &Path, id: &str, title: &super::Title) -> Result<()> {
+    names(path, Some(id), |key, row| {
+        if key == id {
+            super::name(row, title);
+        }
+    })
 }

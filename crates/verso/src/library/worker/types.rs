@@ -181,6 +181,7 @@ pub struct MarkFinishedRequest {
     pub name: String,
     pub ids: Vec<String>,
     pub finished: bool,
+    pub did_not_finish: bool,
     pub sources: HashMap<String, (PathBuf, String, crate::stats::Title)>,
     pub since: u64,
     pub occurred_at: u64,
@@ -191,6 +192,8 @@ pub struct MarkFinishedResult {
     pub seq: u64,
     pub name: String,
     pub finished: bool,
+    pub did_not_finish: bool,
+    pub history_kept: bool,
     pub changed: Vec<(String, BookState)>,
     pub error: Option<anyhow::Error>,
 }

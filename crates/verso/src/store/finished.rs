@@ -1,5 +1,5 @@
-//! Ordered Finished protocol. The entire module is test-only until admission
-//! and all status, projection and removal owners can switch together.
+//! Ordered Finished protocol under BookWrite. Production activation is
+//! controlled at Store construction, never by the contents of an input record.
 use super::{BookState, BookWrite, Store, acknowledge_directory, atomic, frozen, read_authority};
 use crate::{
     library::{Book, files},
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
+#[cfg(test)]
 mod tests;
 
 pub(crate) fn acknowledge(path: &Path) -> Result<()> {
@@ -230,7 +231,7 @@ impl Record {
     }
 }
 
-enum Change<'a> {
+pub(crate) enum Change<'a> {
     Reader(super::position::Status),
     Library(bool, u64),
     Dnf(u64),
@@ -239,7 +240,7 @@ enum Change<'a> {
 
 /// Owned by the caller through acknowledgement. An uncertain first write
 /// keeps its allocated event, previous projection and original source claim.
-struct Operation {
+pub(super) struct Operation {
     book: Book,
     source: files::Identity,
     removal: u64,
@@ -319,24 +320,7 @@ impl Operation {
             protocol.append(effect, origin)?;
         }
         let mut after = record.raw.clone();
-        // Keep untouched raw fields, including formatting and future metadata.
-        let prior = json!(old);
-        for (key, value) in json!(new).as_object().unwrap() {
-            if prior.get(key) != Some(value) {
-                if let (Some(object), Some(fields)) = (after[key].as_object_mut(), value.as_object()) {
-                    for (k, v) in fields {
-                        object.insert(k.clone(), v.clone());
-                    }
-                } else {
-                    after[key] = value.clone();
-                }
-            }
-        }
-        for key in prior.as_object().unwrap().keys() {
-            if json!(new).get(key).is_none() {
-                after.as_object_mut().unwrap().remove(key);
-            }
-        }
+        merge_fields(&mut after, &json!(old), &json!(new));
         after["version"] = json!(1);
         after["finished"] = json!(new.finished);
         after["status_at"] = json!(new.status_at);
@@ -382,9 +366,13 @@ impl Operation {
             self.after = merged;
             let state: BookState = serde_json::from_value(self.after.clone())?;
             Protocol::decode(&self.after, &self.book.id, &state)?;
+            store.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             let result = publish(&path, &self.after);
+            store.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
             if result.is_ok() || read_authority(&path)?.as_ref() == Some(&self.after) {
+                lock.published(&path, &current.state, &state);
                 lock.status_claim(&path);
+                store.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
                 self.status = lock.revision(&path).status;
             }
             result?;
@@ -402,8 +390,206 @@ impl Operation {
         Ok(())
     }
 
-    fn retry(&mut self, store: &Store, lock: &mut BookWrite) -> Result<()> {
+    pub(super) fn retry(&mut self, store: &Store, lock: &mut BookWrite) -> Result<()> {
         self.write(store, lock)?;
         Record::drain(store, lock, &self.book)
+    }
+}
+
+pub(super) fn decode_book(id: &str, raw: Value) -> Result<BookState> {
+    let state: BookState = serde_json::from_value(raw.clone())?;
+    ensure!(!(state.finished && state.did_not_finish) && (!state.rereading || state.finished), "Invalid book status");
+    Protocol::decode(&raw, id, &state)?;
+    Ok(state)
+}
+
+// Apply only the typed delta to the latest raw projection. A change in one
+// nested field must not normalize unrelated future fields or defaults.
+fn merge_fields(raw: &mut Value, old: &Value, new: &Value) {
+    if old == new {
+        return;
+    }
+    if let (Some(dst), Some(before), Some(after)) = (raw.as_object_mut(), old.as_object(), new.as_object()) {
+        for key in before.keys().filter(|k| !after.contains_key(*k)) {
+            dst.remove(key);
+        }
+        for (k, v) in after {
+            if before.get(k) == Some(v) {
+                continue;
+            }
+            if let (Some(current), Some(prior)) = (dst.get_mut(k), before.get(k)) {
+                merge_fields(current, prior, v);
+            } else {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    } else {
+        *raw = new.clone();
+    }
+}
+
+fn same_status(a: &BookState, b: &BookState) -> bool {
+    a.finished == b.finished
+        && a.status_at == b.status_at
+        && a.rereading == b.rereading
+        && a.did_not_finish == b.did_not_finish
+}
+
+pub(super) fn write_fields(path: &Path, old: &BookState, new: &BookState) -> Result<()> {
+    ensure!(
+        same_status(old, new)
+            && ["version", "finish_protocol"].iter().all(|key| old.extra.get(*key) == new.extra.get(*key)),
+        "Use the ordered status writer"
+    );
+    let mut raw = read_authority(path)?.unwrap_or_else(|| json!({}));
+    merge_fields(&mut raw, &json!(old), &json!(new));
+    super::atomic(path, &raw)
+}
+
+impl Store {
+    pub(crate) fn durable_finished(&self) -> bool {
+        self.durable_finished
+    }
+
+    pub(super) fn check_enrollments(&self, index: &crate::library::LibraryIndex) -> Result<()> {
+        let prior = self.library_to_edit()?;
+        let rows = |books: &[Book]| -> Result<BTreeMap<String, String>> {
+            let mut identities = BTreeMap::new();
+            for book in books {
+                ensure!(
+                    super::valid_record_id(&book.id)
+                        && identities.insert(book.id.clone(), book.fingerprint.clone()).is_none(),
+                    "Ambiguous Library identity"
+                );
+            }
+            Ok(identities)
+        };
+        let old = rows(&prior.books)?;
+        let next = rows(&index.books)?;
+        for id in old.keys().chain(next.keys()) {
+            if old.get(id) != next.get(id) {
+                let state = self.book_checked(id)?;
+                ensure!(
+                    !state.extra.contains_key("finish_protocol"),
+                    "Cannot transfer Finished history to a different enrollment. Restore the original source and rescan."
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Called by every physical mutation before unlink, move or rename.
+    /// Keep a receipt only for this exact clean record and this guard lifetime.
+    pub(crate) fn admit_book_mutation(&self, lock: &mut BookWrite, book: &Book) -> Result<()> {
+        let state = self.book_checked(&book.id)?;
+        if !self.durable_finished {
+            return Ok(());
+        }
+        let path = self.book_path(&book.id);
+        ensure!(!lock.reading(&path), "Close the Reader before changing this source");
+        if state.extra.contains_key("finish_protocol") {
+            Record::drain(self, lock, book).context("History incomplete. Preserve this book and retry.")?;
+            let clean = read_authority(&path)?.context("Missing reconciled book")?;
+            ensure!(clean["finish_protocol"]["pending"] == json!([]), "Unacknowledged Finished history");
+            lock.drained.insert(path, clean);
+        } else {
+            ledger::reconcile(lock, &self.root(), book, None, state.finished, false)?;
+        }
+        Ok(())
+    }
+
+    /// Background Library pass. Only durable index members may be replayed.
+    /// An indexed path alone never authorizes orphan adoption.
+    pub(crate) fn replay_history(
+        &self,
+        index: &crate::library::LibraryIndex,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        if !self.durable_finished {
+            return Ok(());
+        }
+        let ids = self.book_state_ids().context("Cannot enumerate pending history")?;
+        for id in ids {
+            if cancelled() {
+                break;
+            }
+            let lock = self.lock_books();
+            let Some(raw) = read_authority(&self.book_path(&id))? else { continue };
+            if raw.get("finish_protocol").is_none() && raw.get("version").is_none() {
+                continue;
+            }
+            decode_book(&id, raw)?;
+            let row = index.books.iter().find(|b| b.id == id).context("History needs its original Library entry")?;
+            let book = files::checked_source(index, &id, &row.path)?;
+            Record::drain(self, &lock, book).context("Could not reconcile history. Restore the source and rescan.")?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn import_checked(
+        &self,
+        lock: &mut BookWrite,
+        book: &Book,
+        next: &BookState,
+        change: Change<'_>,
+    ) -> Result<()> {
+        ensure!(self.durable_finished && !lock.reading(&self.book_path(&book.id)), "Import unavailable");
+        let old = self.book_checked(&book.id)?;
+        if same_status(&old, next) {
+            // Position-only imports preserve even an outstanding intent.
+            let current = Record::read(self, book)?;
+            current.history(self, lock, book, false)?;
+            self.write_book(lock, &book.id, next)?;
+            self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        } else {
+            self.change_status(lock, book, change, next.status_at)?;
+        }
+        self.bulk_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+
+    pub(super) fn ack_status(&self, lock: &mut BookWrite, book: &Book) -> Result<()> {
+        Record::drain(self, lock, book)?;
+        lock.status_claim(&self.book_path(&book.id));
+        Ok(())
+    }
+
+    pub(crate) fn change_status(
+        &self,
+        lock: &mut BookWrite,
+        book: &Book,
+        change: Change<'_>,
+        at: u64,
+    ) -> Result<BookState> {
+        ensure!(self.durable_finished, "Protocol writer unavailable");
+        let before = self.book_checked(&book.id)?;
+        let mut desired = before.clone();
+        let changed = match &change {
+            Change::Library(value, when) => desired.mark_finished(*value, *when),
+            Change::Dnf(when) => desired.mark_did_not_finish(true, *when),
+            _ => true,
+        };
+        if !changed {
+            self.ack_status(lock, book)?;
+            return self.book_checked(&book.id);
+        }
+        let mut op = Operation::start(self, lock, book, change, at)?;
+        op.retry(self, lock)?;
+        if op.legacy_undo {
+            log::info!("Legacy completion history retained for {}", book.id);
+        }
+        self.book_checked(&book.id)
+    }
+}
+
+impl Operation {
+    pub(super) fn start(store: &Store, lock: &BookWrite, book: &Book, change: Change<'_>, at: u64) -> Result<Self> {
+        ensure!(store.durable_finished, "Protocol writer unavailable");
+        let origin = if at == 0 {
+            Origin { occurred_at: None, utc_offset_minutes: None, local_day: None }
+        } else {
+            Origin::at(at, crate::clock::utc_offset(at).and_then(|sec| i16::try_from(sec / 60).ok()))?
+        };
+        Self::prepare(store, lock, book, change, origin)
     }
 }
