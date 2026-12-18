@@ -34,7 +34,10 @@ use atomic::atomic_batch_with_progress;
 #[cfg(test)]
 pub(crate) use atomic::{Fault as AtomicFault, batch_sync_count, inject as inject_atomic_fault};
 pub(crate) use atomic::{IndeterminateWrite, atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit};
+pub(crate) use atomic::{acknowledge_bytes, atomic_bytes_observed};
 pub(crate) use atomic::{acknowledge_directory, acknowledge_removal, frozen};
+#[cfg(test)]
+pub(crate) use atomic::{inject_sequence as inject_atomic_sequence, take_injected_faults};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
@@ -678,7 +681,7 @@ impl Store {
         id: &str,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
     ) -> Result<(BookState, BookState)> {
-        self.edit_book(id, false, None, edit)
+        self.edit_book(id, false, None, edit).map(|(old, state, _)| (old, state))
     }
     #[cfg(test)]
     pub(crate) fn update_book_status(
@@ -686,14 +689,14 @@ impl Store {
         id: &str,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
     ) -> Result<(BookState, BookState)> {
-        self.edit_book(id, true, None, edit)
+        self.edit_book(id, true, None, edit).map(|(old, state, _)| (old, state))
     }
     pub(crate) fn library_status(
         &self,
         book: &crate::library::Book,
         history: bool,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
-    ) -> Result<(BookState, BookState)> {
+    ) -> Result<(BookState, BookState, crate::stats::store::HistoryOutcome)> {
         self.edit_book(&book.id, true, Some((book, self.book_saves(), history)), edit)
     }
     fn edit_book(
@@ -702,7 +705,7 @@ impl Store {
         claim_status: bool,
         library: Option<(&crate::library::Book, u64, bool)>,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
-    ) -> Result<(BookState, BookState)> {
+    ) -> Result<(BookState, BookState, crate::stats::store::HistoryOutcome)> {
         let lock = if library.is_some() { self.lock_sources() } else { self.lock_books() };
         if let Some((book, since, _)) = library {
             anyhow::ensure!(!self.book_removed_since(id, since), "Book was removed; select it again");
@@ -725,7 +728,7 @@ impl Store {
         claim_status: bool,
         history: Option<&crate::library::Book>,
         edit: impl FnOnce(&mut BookState) -> Result<()>,
-    ) -> Result<(BookState, BookState)> {
+    ) -> Result<(BookState, BookState, crate::stats::store::HistoryOutcome)> {
         let old = self.book_checked(id)?;
         let mut state = old.clone();
         edit(&mut state)?;
@@ -737,14 +740,16 @@ impl Store {
         }
         result?;
         self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
-        if let Some(book) = history
+        let history = if let Some(book) = history
             && let Some(effect) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset)
         {
-            self.record_finished(&[(effect, Some(crate::stats::Title::of(book)))]);
-        }
+            self.record_finished(&[(effect, Some(crate::stats::Title::of(book)))])
+        } else {
+            crate::stats::store::HistoryOutcome::Saved
+        };
         drop(lock);
         self.sync_home(id, &state);
-        Ok((old, state))
+        Ok((old, state, history))
     }
     /// Captures the checked Open projection and its process-local ownership
     /// together. No persistent revision or external-writer CAS is implied.
@@ -808,7 +813,9 @@ impl Store {
         finished: bool,
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
-        self.set_finished_checked(ids, finished, title, crate::update::unix_now(), &|_| Ok(()))
+        let (changed, error, _) =
+            self.set_finished_checked(ids, finished, title, crate::update::unix_now(), &|_| Ok(()));
+        (changed, error)
     }
 
     pub(crate) fn set_finished_checked(
@@ -818,7 +825,7 @@ impl Store {
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
         now: u64,
         admit: &dyn Fn(&str) -> Result<()>,
-    ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
+    ) -> (Vec<(String, BookState)>, Option<anyhow::Error>, crate::stats::store::HistoryOutcome) {
         let mut changed = Vec::new();
         let mut files = Vec::new();
         let mut finishes = Vec::new();
@@ -890,12 +897,12 @@ impl Store {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
         self.book_reads_revision.fetch_add(1, std::sync::atomic::Ordering::Release);
-        self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
+        let history = self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
         drop(lock);
         if let Err(e) = self.update_shown_after_saves(&changed) {
             log::warn!("updating Home summary: {e:#}");
         }
-        (changed, error)
+        (changed, error, history)
     }
     /// Writes many books' states in one pass (the KOReader import), stopping
     /// at the first failure. Home and the opened order aren't updated per
@@ -957,15 +964,13 @@ impl Store {
         }
         (written, error)
     }
-    /// Records finished changes in the statistics. Best effort: the
-    /// books' states already hold them.
-    pub(crate) fn record_finished(&self, changes: &[(crate::stats::store::Finish, Option<crate::stats::Title>)]) {
-        if changes.is_empty() {
-            return;
-        }
-        if let Err(e) = crate::stats::store::record_finished(&self.root, changes) {
-            log::warn!("saving finished dates in the statistics: {e:#}");
-        }
+    /// Optional history, after required state publication. Its result must reach
+    /// the producer's feedback; it never turns a saved status into a failed save.
+    pub(crate) fn record_finished(
+        &self,
+        changes: &[(crate::stats::store::Finish, Option<crate::stats::Title>)],
+    ) -> crate::stats::store::HistoryOutcome {
+        crate::stats::store::record_finished_bounded(&self.root, changes)
     }
     /// Changes whenever `save_books` wrote something; compare to notice it.
     pub fn bulk_saves(&self) -> u64 {

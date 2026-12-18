@@ -112,7 +112,20 @@ fn sync_batch_data(dir: &Path) -> Result<()> {
 /// Every record under the data folder is written here (or by `atomic` /
 /// `atomic_batch`), so `Store::freeze` stops all of them at once.
 pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    atomic_bytes_inner(path, bytes, None)
+}
+
+/// The history owner needs to distinguish definite nonpublication from any
+/// attempted rename. Existing callers retain their original error contract.
+pub(crate) fn atomic_bytes_observed(path: &Path, bytes: &[u8]) -> (bool, Result<()>) {
+    let mut rename_started = false;
+    let result = atomic_bytes_inner(path, bytes, Some(&mut rename_started));
+    (rename_started, result)
+}
+
+fn atomic_bytes_inner(path: &Path, bytes: &[u8], mut rename_started: Option<&mut bool>) -> Result<()> {
     if frozen(path) {
+        anyhow::ensure!(rename_started.is_none(), "History storage is unavailable");
         return Ok(());
     }
     anyhow::ensure!(verso_update::identity::writable(path), "unsafe record path: {}", path.display());
@@ -141,7 +154,13 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
-    if let Err(e) = fault(path, Fault::Rename).and_then(|()| std::fs::rename(&tmp, path)) {
+    let renamed = fault(path, Fault::Rename).and_then(|()| {
+        if let Some(started) = rename_started.as_mut() {
+            **started = true;
+        }
+        std::fs::rename(&tmp, path)
+    });
+    if let Err(e) = renamed {
         drop(f);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
@@ -155,6 +174,21 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     fault(path, Fault::DirectorySync)
         .and_then(|()| sync_dir(parent, known).map_err(std::io::Error::other))
         .map_err(|_| IndeterminateWrite.into())
+}
+
+/// Positively acknowledge only the exact candidate still present. The caller
+/// holds its record-owner lock throughout publication, read-back and sync.
+/// An unsupported directory sync is not positive acknowledgement here.
+pub(crate) fn acknowledge_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Read;
+    anyhow::ensure!(!frozen(path) && verso_update::identity::writable(path), "History storage is unavailable");
+    let mut file = std::fs::File::open(path)?;
+    let mut current = Vec::new();
+    Read::by_ref(&mut file).take(bytes.len() as u64 + 1).read_to_end(&mut current)?;
+    anyhow::ensure!(current == bytes, "History candidate changed");
+    fault(path, Fault::PostRename).and_then(|()| file.sync_all())?;
+    fault(path, Fault::DirectorySync).and_then(|()| std::fs::File::open(path.parent().unwrap())?.sync_all())?;
+    Ok(())
 }
 
 /// Acknowledge edits inside a directory even when retry found no entries left.
@@ -421,15 +455,23 @@ pub(crate) enum Fault {
     DirectorySync,
 }
 #[cfg(test)]
-thread_local! { static FAULT: std::cell::RefCell<Option<(PathBuf, Fault)>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { static FAULT: std::cell::RefCell<std::collections::VecDeque<(PathBuf, Fault)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) }; }
 #[cfg(test)]
 pub(crate) fn inject(path: PathBuf, stage: Fault) {
-    FAULT.with(|f| *f.borrow_mut() = Some((path, stage)));
+    inject_sequence(&[(path, stage)]);
+}
+#[cfg(test)]
+pub(crate) fn inject_sequence(faults: &[(PathBuf, Fault)]) {
+    FAULT.with(|f| *f.borrow_mut() = faults.iter().cloned().collect());
+}
+#[cfg(test)]
+pub(crate) fn take_injected_faults() -> std::collections::VecDeque<(PathBuf, Fault)> {
+    FAULT.with(|f| std::mem::take(&mut *f.borrow_mut()))
 }
 fn fault(_path: &Path, _stage: Fault) -> std::io::Result<()> {
     #[cfg(test)]
-    if FAULT.with(|f| f.borrow().as_ref().is_some_and(|(path, stage)| path == _path && *stage == _stage)) {
-        FAULT.with(|f| *f.borrow_mut() = None);
+    if FAULT.with(|f| f.borrow().front().is_some_and(|(path, stage)| path == _path && *stage == _stage)) {
+        FAULT.with(|f| f.borrow_mut().pop_front());
         return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
     }
     Ok(())

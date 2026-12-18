@@ -139,6 +139,7 @@ pub struct Reader {
     save_pending: bool,
     persistence: Writer,
     save_error: Option<String>,
+    history_notice: Option<crate::stats::store::HistoryOutcome>,
     /// A required lifecycle barrier failed; retained until that barrier succeeds.
     required_save_failed: bool,
     recovery: Option<recovery::SaveRecovery>,
@@ -522,6 +523,7 @@ impl Reader {
             turned: false,
             save_pending: false,
             save_error: None,
+            history_notice: None,
             required_save_failed: false,
             recovery: None,
             unsaved_hit: None,

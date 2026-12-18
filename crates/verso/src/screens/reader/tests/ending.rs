@@ -1055,3 +1055,43 @@ fn recovery_covering_unpresented_end_defers_completion_until_the_sheet_shows() -
     remove_store(name);
     Ok(())
 }
+
+#[test]
+fn a1_history_failure_is_feedback_without_required_save_recovery() -> anyhow::Result<()> {
+    let theme = Theme::for_dpi(150);
+    let (mut reader, _commands) = test_reader("a1-history-feedback");
+    let path = reader.store.root().join("stats/books.json.tmp");
+    std::fs::create_dir_all(&path)?;
+    reader.persistence.status(crate::store::position::Status::Finished(1797552000));
+    reader.persistence.flush()?;
+    test_cx(&theme, |cx| {
+        reader.on_background(cx);
+        let message = &cx.toast.as_ref().expect("partial result feedback").text;
+        assert!(message.starts_with("Status saved; history save failed."), "{message}");
+        assert!(!reader.unsaved() && reader.recovery.is_none());
+    });
+    assert!(reader.store.book_checked("book")?.finished);
+    std::fs::remove_dir(path)?;
+    reader.on_quit()?;
+    assert!(!reader.store.root().join("stats/books.json").exists(), "Exit must not invent history recovery");
+    Ok(())
+}
+
+#[test]
+fn a1_quit_cannot_discard_unseen_history_feedback_or_retry_the_status() -> anyhow::Result<()> {
+    let (mut reader, _commands) = test_reader("a1-history-exit");
+    let path = reader.store.root().join("stats/books.json.tmp");
+    std::fs::create_dir_all(&path)?;
+    reader.persistence.status(crate::store::position::Status::Finished(1797552000));
+    // No on_background: quit's barrier must still consume the optional reply.
+    let error = reader.on_quit().expect_err("show history feedback before exiting");
+    assert!(error.downcast_ref::<crate::stats::store::HistoryOutcome>().is_some());
+    assert!(error.to_string().starts_with("Status saved; history save failed."));
+    assert!(!reader.unsaved() && reader.recovery.is_none());
+    let before = std::fs::read(reader.store.root().join("books/book.json"))?;
+    std::fs::remove_dir(path)?;
+    reader.on_quit()?; // feedback is consumed; required saves already succeeded
+    assert_eq!(std::fs::read(reader.store.root().join("books/book.json"))?, before);
+    assert!(!reader.store.root().join("stats/books.json").exists());
+    Ok(())
+}

@@ -194,6 +194,7 @@ pub struct MarkFinishedResult {
     pub finished: bool,
     pub did_not_finish: bool,
     pub history_kept: bool,
+    pub history: crate::stats::store::HistoryOutcome,
     pub changed: Vec<(String, BookState)>,
     pub error: Option<anyhow::Error>,
 }

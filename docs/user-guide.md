@@ -163,6 +163,12 @@ finishes without recorded reading time keep their known dates without invented t
 A book's *Details* also show its stats, and the **Finished** sheet shows how
 long you spent reading the book.
 
+Finished status and its history are saved separately. If history saving fails or
+its outcome is uncertain, the message distinguishes that from an unsaved status.
+Do not mark the book again just to retry history. A storage failure or an unexpected
+stop between the saves can leave a missing history entry; automatic recovery is
+not pending. **Mark unfinished** and **Undo** keep existing history dates.
+
 ### Folder browser
 
 Verso looks for books in the folders chosen during setup (or

@@ -1094,3 +1094,54 @@ fn independent_durable_failure_reports_wait_for_explicit_acknowledgement() {
         assert!(books.overlay.is_none());
     });
 }
+
+#[test]
+fn a1_library_history_failure_preserves_saved_rows_and_exit_feedback() -> anyhow::Result<()> {
+    use crate::library::worker::MarkFinishedResult;
+    use crate::stats::store::HistoryOutcome;
+    let (store, root) = collection_fixture("a1-history-feedback")?;
+    let theme = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&theme, screen, Rc::new(Worker::stub()), store.clone());
+    for outcome in [HistoryOutcome::Failed, HistoryOutcome::Uncertain] {
+        let at = 1797552000;
+        let blocked = store.root().join("stats/books.json.tmp");
+        std::fs::create_dir_all(&blocked)?;
+        let (changed, error, history) = store.set_finished_checked(&["0".into()], true, &|_| None, at, &|_| Ok(()));
+        assert!(error.is_none());
+        if outcome == HistoryOutcome::Failed {
+            assert_eq!(history, outcome);
+            assert_eq!(changed.len(), 1);
+        }
+        let state = store.book_checked("0")?;
+        books.pending_marks.push_back(91);
+        with_cx(&theme, screen, |cx| {
+            books.apply_mark_finished(
+                MarkFinishedResult {
+                    seq: 91,
+                    name: "Fixture".into(),
+                    finished: true,
+                    did_not_finish: false,
+                    history_kept: false,
+                    history: outcome,
+                    changed: vec![("0".into(), state)],
+                    error: None,
+                },
+                cx,
+            );
+            assert!(books.is_finished("0"));
+            let text = &books.details().expect("existing retained report").content;
+            assert!(text.starts_with(outcome.notice().unwrap()), "{text}");
+            assert!(!text.contains("Couldn't save book status"));
+            assert!(cx.toast.is_none(), "no full-success toast");
+            assert!(books.on_quit().is_err(), "an error reply must stay visible before Exit");
+            books.overlay = None;
+            books.acknowledge_failure_report();
+        });
+        std::fs::remove_dir(blocked)?;
+        books.on_quit()?;
+    }
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

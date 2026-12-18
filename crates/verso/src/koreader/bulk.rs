@@ -351,6 +351,7 @@ pub struct Imported {
     /// Books whose highlights were written, of the books to write.
     pub highlights_written: usize,
     pub highlights_total: usize,
+    pub history: crate::stats::store::HistoryOutcome,
     /// What stopped the rest. Running the import again finishes them.
     pub error: Option<anyhow::Error>,
 }
@@ -419,6 +420,7 @@ pub fn import(
             highlights_written: 0,
             highlights_total: scan.annotations.len(),
             error: Some(error),
+            history: Default::default(),
         };
     }
     let mut finishes = Vec::new();
@@ -480,9 +482,11 @@ pub fn import(
             (f, title)
         })
         .collect();
-    if !store.durable_finished() {
-        store.record_finished(&finishes);
-    }
+    let history = if !store.durable_finished() {
+        store.record_finished(&finishes)
+    } else {
+        crate::stats::store::HistoryOutcome::Saved
+    };
     let books_ms = started.elapsed().as_millis();
     let annotations_started = Instant::now();
     let (highlights_written, records_written, highlights_error) =
@@ -508,7 +512,14 @@ pub fn import(
         error.is_some(),
         started.elapsed().as_millis()
     );
-    Imported { written, total: states.len(), highlights_written, highlights_total: scan.annotations.len(), error }
+    Imported {
+        written,
+        total: states.len(),
+        highlights_written,
+        highlights_total: scan.annotations.len(),
+        history,
+        error,
+    }
 }
 
 /// Adds each book's new records to its collection, restyles earlier imports,

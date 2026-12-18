@@ -219,24 +219,99 @@ impl Finish {
 }
 
 /// Applies finished changes to `books.json`, naming books whose name is given.
+#[cfg(test)]
 pub fn record_finished(root: &Path, changes: &[(Finish, Option<Title>)]) -> Result<()> {
-    update_books(root, |books| {
-        for (change, title) in changes {
-            let record = books.books.entry(change.id.clone()).or_default();
-            if let Some(title) = title {
-                name(record, title);
-            }
-            record.finished = change.finished;
-            // Legacy occurrences have no exact undo identity. Even an exact
-            // day match can be an unrelated completion of a same-day reread.
-            if change.finished
-                && let Some(day) = change.day
-            {
-                record.finished_dates.push(day.to_string());
-                record.finished_dates.sort();
+    update_books(root, |books| apply_finished(books, changes))
+}
+
+/// Optional history is separate from the required BookState result. No retry
+/// obligation survives this call or process termination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum HistoryOutcome {
+    #[default]
+    Saved,
+    Failed,
+    Uncertain,
+}
+impl HistoryOutcome {
+    pub(crate) fn notice(self) -> Option<&'static str> {
+        match self {
+            Self::Saved => None,
+            Self::Failed => Some("Status saved; history save failed. Reading history may be incomplete."),
+            Self::Uncertain => Some("Status saved; history outcome uncertain. No further history retry was made."),
+        }
+    }
+}
+impl std::fmt::Display for HistoryOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.notice().unwrap_or("Status and history saved"))
+    }
+}
+impl std::error::Error for HistoryOutcome {}
+
+/// Hold the incumbent Statistics lock across reduction, bounded publication and
+/// exact acknowledgement. Never run the reducer twice, even after a rename error.
+pub(crate) fn record_finished_bounded(root: &Path, changes: &[(Finish, Option<Title>)]) -> HistoryOutcome {
+    use crate::store::{IndeterminateWrite, acknowledge_bytes, atomic_bytes_observed};
+    if changes.is_empty() {
+        return HistoryOutcome::Saved;
+    }
+    let result = (|| -> Result<()> {
+        let _lock = lock();
+        let path = dir(root).join("books.json");
+        let before = legacy_books(&path)?;
+        let mut candidate = before.clone();
+        apply_finished(&mut candidate, changes);
+        candidate.version = VERSION;
+        if candidate == before {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec(&candidate)?;
+        for attempt in 0..2 {
+            let (rename_started, result) = atomic_bytes_observed(&path, &bytes);
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error) if rename_started => {
+                    log::warn!("Finished history publication needs acknowledgement: {error:#}");
+                    // Exact bytes plus positive sync, not the boolean or day,
+                    // establish this operation's result. Never publish again.
+                    return acknowledge_bytes(&path, &bytes).map_err(|_| IndeterminateWrite.into());
+                }
+                Err(error) if attempt == 1 => return Err(error),
+                Err(_) => {} // Definitely before rename: retry the same bytes once.
             }
         }
-    })
+        unreachable!()
+    })();
+    match result {
+        Ok(()) => HistoryOutcome::Saved,
+        Err(error) => {
+            log::warn!("saving finished dates in the statistics: {error:#}");
+            if error.downcast_ref::<IndeterminateWrite>().is_some() {
+                HistoryOutcome::Uncertain
+            } else {
+                HistoryOutcome::Failed
+            }
+        }
+    }
+}
+
+fn apply_finished(books: &mut Books, changes: &[(Finish, Option<Title>)]) {
+    for (change, title) in changes {
+        let record = books.books.entry(change.id.clone()).or_default();
+        if let Some(title) = title {
+            name(record, title);
+        }
+        record.finished = change.finished;
+        // Legacy occurrences have no exact undo identity. Even an exact
+        // day match can be an unrelated completion of a same-day reread.
+        if change.finished
+            && let Some(day) = change.day
+        {
+            record.finished_dates.push(day.to_string());
+            record.finished_dates.sort();
+        }
+    }
 }
 
 fn name(record: &mut BookRecord, title: &Title) -> bool {
@@ -582,6 +657,109 @@ impl Recorder {
 mod tests {
     use super::*;
     use crate::stats::Dated;
+
+    #[test]
+    fn a1_bounded_history_publication_and_acknowledgement() -> Result<()> {
+        use crate::store::{AtomicFault as Fault, inject_atomic_sequence as inject_sequence};
+        use HistoryOutcome::{Failed, Saved, Uncertain};
+        let cases: &[(&[Fault], HistoryOutcome, usize)] = &[
+            (&[], Saved, 1),
+            (&[Fault::Write], Saved, 1),
+            (&[Fault::Sync], Saved, 1),
+            (&[Fault::Rename], Saved, 1), // injected before the rename syscall
+            (&[Fault::Write, Fault::Write], Failed, 0),
+            (&[Fault::PostRename], Saved, 1),
+            (&[Fault::DirectorySync], Saved, 1),
+            (&[Fault::PostRename, Fault::PostRename], Uncertain, 1),
+            (&[Fault::DirectorySync, Fault::DirectorySync], Uncertain, 1),
+            (&[Fault::Write, Fault::PostRename, Fault::PostRename], Uncertain, 1),
+        ];
+        for (faults, expected, count) in cases {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("stats/books.json");
+            inject_sequence(&faults.iter().map(|f| (path.clone(), *f)).collect::<Vec<_>>());
+            let change = Finish { id: "book".into(), finished: true, day: Day::parse("2026-12-18") };
+            assert_eq!(record_finished_bounded(dir.path(), &[(change, None)]), *expected);
+            let books = read_books(dir.path());
+            assert_eq!(books.books.get("book").map_or(0, |b| b.finished_dates.len()), *count);
+            assert!(crate::store::take_injected_faults().is_empty(), "bounded attempts exercised");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a1_uncertain_publication_never_attempts_another_write() -> Result<()> {
+        use crate::store::{AtomicFault as Fault, inject_atomic_sequence};
+        for acknowledge in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("stats/books.json");
+            let mut faults = vec![(path.clone(), Fault::PostRename)];
+            if !acknowledge {
+                faults.push((path.clone(), Fault::PostRename));
+            }
+            faults.push((path.clone(), Fault::Write)); // sentinel: a forbidden second publication
+            inject_atomic_sequence(&faults);
+            let change = Finish { id: "b".into(), finished: true, day: Day::parse("2026-12-18") };
+            assert_eq!(
+                record_finished_bounded(dir.path(), &[(change, None)]),
+                if acknowledge { HistoryOutcome::Saved } else { HistoryOutcome::Uncertain }
+            );
+            let remaining = crate::store::take_injected_faults();
+            assert_eq!(remaining.len(), 1, "no write after the first attempted rename");
+            assert!(remaining[0].1 == Fault::Write);
+            assert_eq!(read_books(dir.path()).books["b"].finished_dates, ["2026-12-18"]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a1_acknowledgement_refuses_a_changed_candidate_without_mutation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("books.json");
+        let candidate = br#"{"version":1,"books":{}}"#;
+        std::fs::write(&path, candidate)?;
+        crate::store::acknowledge_bytes(&path, candidate)?;
+        let other = br#"{"version":1,"books":{},"seeded":true}"#;
+        std::fs::write(&path, other)?;
+        assert!(crate::store::acknowledge_bytes(&path, candidate).is_err());
+        assert_eq!(std::fs::read(path)?, other);
+        Ok(())
+    }
+
+    #[test]
+    fn a1_bounded_history_preserves_same_day_multiplicity_and_legacy_undo() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut change = Finish { id: "book".into(), finished: true, day: Day::parse("2026-12-18") };
+        let apply = |change| record_finished_bounded(dir.path(), &[(change, None)]);
+        assert_eq!(apply(change.clone()), HistoryOutcome::Saved);
+        assert_eq!(apply(change.clone()), HistoryOutcome::Saved);
+        change.finished = false;
+        assert_eq!(apply(change), HistoryOutcome::Saved);
+        let record = &read_books(dir.path()).books["book"];
+        assert!(!record.finished);
+        assert_eq!(record.finished_dates, ["2026-12-18", "2026-12-18"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a1_bounded_history_refuses_unsupported_or_malformed_records() -> Result<()> {
+        for bytes in [
+            br#"{"version":2,"books":{}}"#.as_slice(),
+            br#"{"version":1,"books":{"b":{"finish_stream":"newer"}}}"#,
+            br#"{"version":1,"books":{"b":{"finished_dates":["bad-date"]}}}"#,
+            b"{broken",
+        ] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("stats/books.json");
+            std::fs::create_dir(path.parent().unwrap())?;
+            std::fs::write(&path, bytes)?;
+            let change = Finish { id: "b".into(), finished: true, day: None };
+            assert_eq!(record_finished_bounded(dir.path(), &[(change, None)]), HistoryOutcome::Failed);
+            assert_eq!(std::fs::read(&path)?, bytes);
+            assert!(!path.with_extension("json.tmp").exists());
+        }
+        Ok(())
+    }
 
     fn sitting(key: u64, day: &str, start: u64, end: u64, secs: u64) -> Sitting {
         let day = Day::parse(day).unwrap();

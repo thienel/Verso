@@ -1,3 +1,17 @@
+## I5.2.B-A1 — legacy Finished history, owner review pending
+
+The owner prospectively approves Option A from simplification review `68a8167`.
+[Separate decision](<../Verso Reader Redesign/specs/persistence-b-a1/owner-decision.md>)
+`44bb4f1` supersedes historical mandatory lossless/protocol policies below only
+prospectively. A1 separates required status from optional history results and
+bounds retry to definite nonpublication or exact positive acknowledgement.
+[Report and evidence](<../Verso Reader Redesign/specs/persistence-b-a1/README.md>):
+628 focused / 2181 workspace pass, 0 failures; 3 / 7 ignored. fmt, strict workspace
+Clippy, desktop/Kindle release and read-only ELF pass; nine inherited ARM warnings.
+Protocol remains off; launcher policy is unchanged. Independent reading, annotation,
+source and namespace protections remain. A1, R01–R05 and I5.2.B are NOT ACCEPTED.
+Stop for owner review; no A2, I5.2.C, PPW5 or distribution. Earlier receipts stay historical.
+
 ## I5.2.B after R04 — R05 evidence, partial and blocked
 
 [Review checkpoint](<../Verso Reader Redesign/specs/persistence-b-r05/README.md>) for application `fde73889a687d9a0eaba422d1be663f8558169f7`,

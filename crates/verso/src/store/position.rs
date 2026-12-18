@@ -1,8 +1,9 @@
 //! One FIFO for presented positions. Barriers retry the latest failed save and
 //! acknowledge only after the durable write; speculative pages never enter it.
 //! Reading statistics ride the same FIFO, best effort: a failed write is
-//! logged and retried at the next barrier, never reported. Their derived
-//! files wait until the queue is idle, after the barrier's acknowledgement.
+//! logged and retried at the next barrier, never reported. Finished history
+//! reports its optional outcome separately; it never retries the required status
+//! solely for history. Derived files wait until idle, after acknowledgement.
 use super::{BookState, BookWrite, HiddenSection, Store};
 use crate::lock::MutexExt;
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
@@ -104,6 +105,9 @@ trait Backend: Send + 'static {
     fn ordered_status(&self) -> bool {
         false
     }
+    fn take_history(&mut self) -> Option<crate::stats::store::HistoryOutcome> {
+        None
+    }
     fn status_time(&mut self, _time: super::finished::OriginalTime) {}
     fn status(&mut self, _status: Status) -> Result<()> {
         Ok(())
@@ -139,6 +143,7 @@ struct StoreBackend {
     expected_position: Option<Position>,
     revision: super::BookRevision,
     pending_status: Option<(Status, u64)>,
+    history: Option<crate::stats::store::HistoryOutcome>,
     status_time: Option<super::finished::OriginalTime>,
     opened_book: Option<Box<crate::library::Book>>,
     source: Option<crate::library::files::Identity>,
@@ -168,6 +173,7 @@ impl StoreBackend {
             expected_position: None,
             revision,
             pending_status: None,
+            history: None,
             status_time: None,
             opened_book: None,
             source: None,
@@ -271,7 +277,7 @@ impl StoreBackend {
                     && std::fs::File::open(&path).and_then(|f| f.sync_all()).is_ok()
                     && super::acknowledge_directory(path.parent().unwrap()).is_ok()
                 {
-                    self.store.record_finished(&[(effect, self.stats.title().cloned())]);
+                    self.history = Some(self.store.record_finished(&[(effect, self.stats.title().cloned())]));
                 }
                 if self.expected_position.is_some() {
                     self.expected_position = Some(state.position.clone());
@@ -281,7 +287,7 @@ impl StoreBackend {
         }
         self.revision = lock.revision(&self.store.book_path(&self.id));
         if let Some(finish) = finish {
-            self.store.record_finished(&[(finish, self.stats.title().cloned())]);
+            self.history = Some(self.store.record_finished(&[(finish, self.stats.title().cloned())]));
         }
         drop(lock);
         if self.expected_position.is_some() {
@@ -430,6 +436,9 @@ impl Backend for StoreBackend {
     }
     fn ordered_status(&self) -> bool {
         self.store.durable_finished()
+    }
+    fn take_history(&mut self) -> Option<crate::stats::store::HistoryOutcome> {
+        self.history.take()
     }
     fn status_time(&mut self, time: super::finished::OriginalTime) {
         self.status_time = Some(time);
@@ -605,6 +614,7 @@ fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<C
 pub struct Writer {
     tx: mpsc::Sender<Command>,
     results: mpsc::Receiver<Result<()>>,
+    history: mpsc::Receiver<crate::stats::store::HistoryOutcome>,
     join: Option<JoinHandle<()>>,
     reader_owner: Option<(Store, String)>,
 }
@@ -673,9 +683,16 @@ impl Writer {
     fn start_backend(waker: Waker, mut backend: impl Backend) -> Self {
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
+        let (history, history_rx) = mpsc::channel();
         let join = std::thread::Builder::new()
             .name("verso-position".into())
             .spawn(move || {
+                let report_history = |backend: &mut _| {
+                    if let Some(outcome) = Backend::take_history(backend) {
+                        let _ = history.send(outcome);
+                        waker.wake();
+                    }
+                };
                 let mut failed = None;
                 let mut failed_status = StatusQueue::new();
                 let mut failed_stats = Vec::new();
@@ -744,6 +761,7 @@ impl Writer {
                             if let Err(e) = &result {
                                 report(Err(anyhow::anyhow!("{e:#}")), &mut was_error, false);
                             }
+                            report_history(&mut backend);
                             let _ = done.send(result);
                         }
                         // Best effort: a missing seed only delays time left for a new book.
@@ -806,14 +824,16 @@ impl Writer {
                             if failed.is_none() {
                                 backend.flush_home();
                             }
+                            report_history(&mut backend);
                             break;
                         }
                     }
+                    report_history(&mut backend);
                 }
                 backend.idle();
             })
             .expect("start position thread");
-        Self { tx, results: rx, join: Some(join), reader_owner: None }
+        Self { tx, results: rx, history: history_rx, join: Some(join), reader_owner: None }
     }
     /// One conditional import, acknowledged after its atomic write. Only a job worker waits.
     pub fn import_progress(
@@ -886,6 +906,9 @@ impl Writer {
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()
     }
+    pub(crate) fn drain_history(&self) -> impl Iterator<Item = crate::stats::store::HistoryOutcome> + '_ {
+        self.history.try_iter()
+    }
     pub fn flush(&self) -> Result<()> {
         let (done, result) = mpsc::channel();
         self.tx.send(Command::Flush(done)).context("position worker stopped")?;
@@ -920,6 +943,71 @@ mod tests {
             at: 42,
         }
     }
+    #[test]
+    fn a1_legacy_termination_gap_has_no_restart_replay() -> Result<()> {
+        const CHILD_ROOT: &str = "VERSO_A1_TERMINATION_FIXTURE";
+        if let Some(root) = std::env::var_os(CHILD_ROOT) {
+            let store = Store::at(root.into());
+            // The acknowledged BookState boundary, immediately before the
+            // optional history call. Deliberately leave without that call.
+            store.save_book("book", &BookState { finished: true, status_at: 1797552000, ..Default::default() })?;
+            std::process::exit(0);
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("stats/books.json");
+        let seed = crate::stats::store::Books { version: 1, seeded: true, ..Default::default() };
+        super::super::atomic(&path, &seed)?;
+        let before = std::fs::read(&path)?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "store::position::tests::a1_legacy_termination_gap_has_no_restart_replay", "--nocapture"])
+            .env(CHILD_ROOT, dir.path())
+            .status()?;
+        assert!(status.success());
+        let reopened = Store::at(dir.path().into());
+        assert!(reopened.book_checked("book")?.finished);
+        crate::stats::store::sync_books(&reopened, &crate::library::LibraryIndex::default(), &|| false)?;
+        assert_eq!(std::fs::read(path)?, before, "the one-time seed is not history replay");
+        Ok(())
+    }
+
+    #[test]
+    fn a1_status_result_is_independent_of_optional_history_and_retry() -> Result<()> {
+        use super::super::atomic::{Fault, inject_sequence};
+        use crate::stats::store::HistoryOutcome;
+        for (faults, expected) in [
+            (vec![], HistoryOutcome::Saved),
+            (vec![Fault::Write, Fault::Write], HistoryOutcome::Failed),
+            (vec![Fault::PostRename, Fault::PostRename], HistoryOutcome::Uncertain),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let store = Store::at(dir.path().into());
+            let mut backend = StoreBackend::new(store.clone(), "book".into());
+            let path = dir.path().join("stats/books.json");
+            inject_sequence(&faults.iter().map(|f| (path.clone(), *f)).collect::<Vec<_>>());
+            backend.status(Status::Finished(1797552000))?;
+            assert_eq!(backend.take_history(), Some(expected));
+            assert!(store.book_checked("book")?.finished);
+            assert!(backend.pending_status.is_none(), "history alone must never retry BookState");
+            let before = std::fs::read(store.book_path("book"))?;
+            retry(&mut backend, &mut None, &mut StatusQueue::new())?;
+            assert_eq!(std::fs::read(store.book_path("book"))?, before);
+            assert!(backend.take_history().is_none(), "Flush cannot claim history recovery");
+            assert_eq!(
+                crate::stats::store::read_books(dir.path()).books.get("book").map_or(0, |b| b.finished_dates.len()),
+                usize::from(expected != HistoryOutcome::Failed)
+            );
+        }
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().into());
+        let mut backend = StoreBackend::new(store.clone(), "book".into());
+        super::super::inject_atomic_fault(store.book_path("book"), Fault::Write);
+        assert!(backend.status(Status::Finished(1797552000)).is_err());
+        assert!(!store.book_checked("book")?.finished);
+        assert!(backend.take_history().is_none());
+        assert!(!dir.path().join("stats/books.json").exists());
+        Ok(())
+    }
+
     #[test]
     fn published_book_totals_failure_retries_without_adding_the_sitting_again() -> Result<()> {
         let dir = tempfile::tempdir()?;

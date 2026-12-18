@@ -230,6 +230,7 @@ impl Background {
             if row.fingerprint.len() == 64 { files::verify_status_source(row) } else { files::check_status_source(row) }
         };
         let mut history_kept = !finished;
+        let mut history = crate::stats::store::HistoryOutcome::Saved;
         let (changed, error) = if self.store.durable_finished() {
             use crate::store::finished::Change;
             let mut lock = self.store.lock_books();
@@ -265,7 +266,7 @@ impl Background {
                 let id = ids.first().ok_or_else(|| anyhow::anyhow!("Missing selected book"))?;
                 let lock = self.store.lock_books();
                 admit(id)?;
-                let (_, state) = self.store.edit_owned(lock, id, true, None, |state| {
+                let (_, state, _) = self.store.edit_owned(lock, id, true, None, |state| {
                     state.mark_did_not_finish(true, occurred_at);
                     Ok(())
                 })?;
@@ -276,13 +277,15 @@ impl Background {
                 Err(e) => (vec![], Some(e)),
             }
         } else {
-            self.store.set_finished_checked(
+            let (changed, error, outcome) = self.store.set_finished_checked(
                 &ids,
                 finished,
                 &|id| sources.get(id).map(|s| s.2.clone()),
                 occurred_at,
                 &admit,
-            )
+            );
+            history = outcome;
+            (changed, error)
         };
         self.channel.mark_finished(MarkFinishedResult {
             seq,
@@ -290,6 +293,7 @@ impl Background {
             finished,
             did_not_finish,
             history_kept,
+            history,
             changed,
             error,
         });

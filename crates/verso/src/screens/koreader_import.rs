@@ -96,6 +96,12 @@ impl Flow {
             Event::Imported(result) => match &result.error {
                 None => {
                     let text = imported_text(&result);
+                    if let Some(notice) = result.history.notice() {
+                        self.stage = Stage::Failed(format!(
+                            "{text}.\n\n{notice}\nDo not repeat the import just to retry history. No automatic recovery is pending."
+                        ));
+                        return None;
+                    }
                     self.stage = Stage::Done(text.clone());
                     Some(text)
                 }
@@ -105,6 +111,11 @@ impl Flow {
                         "{}, then couldn't save: {e}.\n\nRun the import again to finish the rest.",
                         failed_text(&result),
                     ));
+                    if let Some(notice) = result.history.notice()
+                        && let Stage::Failed(text) = &mut self.stage
+                    {
+                        text.push_str(&format!("\n\n{notice} Do not repeat saved changes just to retry history."));
+                    }
                     None
                 }
             },
@@ -453,6 +464,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a1_import_history_warning_does_not_offer_false_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        for history in [crate::stats::store::HistoryOutcome::Failed, crate::stats::store::HistoryOutcome::Uncertain] {
+            let mut flow = Flow {
+                store: Store::at(dir.path().into()),
+                waker: Waker::new(|| {}),
+                stage: Stage::Scanning(0, 0),
+                job: None,
+            };
+            let result =
+                Imported { written: 1, total: 1, highlights_written: 0, highlights_total: 0, history, error: None };
+            assert!(flow.apply(Event::Imported(result)).is_none());
+            let (text, _) = flow.text();
+            assert!(text.starts_with("Imported KOReader progress for 1 book."), "{text}");
+            assert!(text.contains(history.notice().unwrap()));
+            assert!(!text.contains("Run the import again"));
+        }
+    }
+
+    #[test]
     fn preview_text_names_counts_and_unreadable_books() {
         let mut full = fullest_preview();
         let (text, note) = preview_text(&full);
@@ -496,6 +527,7 @@ mod tests {
         assert_eq!(flow.text(), ("Importing annotations… 22 of 22".into(), ""));
 
         let done = flow.apply(Event::Imported(Imported {
+            history: Default::default(),
             written: 26,
             total: 26,
             highlights_written: 22,

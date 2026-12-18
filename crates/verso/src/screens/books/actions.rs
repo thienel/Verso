@@ -158,10 +158,12 @@ impl Books {
             Ok(())
         });
         match result {
-            Ok((_, state)) => {
+            Ok((_, state, history)) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                if !finished {
+                if let Some(notice) = history.notice() {
+                    cx.toast(notice, None);
+                } else if !finished {
                     cx.toast("Marked unfinished. Reading history kept.", None);
                 } else if !self.status_result_visible(id) {
                     cx.toast("Marked finished", None);
@@ -187,7 +189,7 @@ impl Books {
             Ok(())
         });
         match result {
-            Ok((_, state)) => {
+            Ok((_, state, _)) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
                 if !self.status_result_visible(id) {
@@ -397,7 +399,7 @@ impl Books {
             .overlay
             .take_if(|o| matches!(o, Overlay::Confirm(c) if c.working && matches!(c.target, ConfirmRequest::Mark(..))))
             .is_some();
-        let MarkFinishedResult { name, finished, did_not_finish, history_kept, changed, error, .. } = result;
+        let MarkFinishedResult { name, finished, did_not_finish, history_kept, history, changed, error, .. } = result;
         let count = changed.len();
         for (id, state) in changed {
             self.set_book_state(id, state);
@@ -417,10 +419,13 @@ impl Books {
         };
         if let Some(error) = error {
             let report = format!(
-                "Couldn't save book status: {error:#}. {} marked.\n\nGroup: {name}\nCompleted changes stay saved. Close this report and review the current book states before explicitly marking the remaining books again.",
-                counted(count, "book")
+                "Couldn't save book status: {error:#}. {} marked.\n{}\nGroup: {name}\nCompleted changes stay saved. Close this report and review the current book states before explicitly marking the remaining books again.",
+                counted(count, "book"),
+                history.notice().unwrap_or("")
             );
             self.retain_failure_report("Book status incomplete", report, cx);
+        } else if let Some(notice) = history.notice() {
+            self.retain_failure_report("Reading history incomplete", format!("{notice}\n\n{} marked {word}.\nGroup: {name}\nDo not mark the books again just to retry history. No automatic recovery is pending.", counted(count, "book")), cx);
         } else {
             let kept = if history_kept { ". Reading history kept." } else { "" };
             cx.toast(format!("Marked {} in “{name}” {word}{kept}", counted(count, "book")), None);

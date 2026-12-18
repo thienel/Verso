@@ -149,7 +149,11 @@ impl Reader {
             }
             Err(e) => {
                 log::error!("closing book: {e:#}");
-                self.show_save_recovery(recovery::Intent::Close(leave));
+                if e.downcast_ref::<crate::stats::store::HistoryOutcome>().is_some() {
+                    cx.toast(e.to_string(), None);
+                } else {
+                    self.show_save_recovery(recovery::Intent::Close(leave));
+                }
                 cx.redraw();
                 Action::None
             }
