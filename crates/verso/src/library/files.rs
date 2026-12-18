@@ -379,8 +379,8 @@ pub(crate) fn delete_book_checked(
         worker.check_mutations_saved()?;
     }
     let index = store.library_to_edit()?;
-    checked_source(&index, id, path)?;
-    store.book_checked(id)?;
+    let book = checked_source(&index, id, path)?;
+    store.admit_book_mutation(&mut lock, book)?;
     protect_book_source(path, store)?;
     check()?;
     remove_file_acknowledged(path)?;
@@ -445,7 +445,9 @@ pub(crate) fn delete_folder_locked(
         };
     }
     for book in index.books.iter().filter(|b| b.path.starts_with(path)) {
-        if let Err(error) = checked_source(index, &book.id, &book.path).and_then(|_| store.book_checked(&book.id)) {
+        if let Err(error) =
+            checked_source(index, &book.id, &book.path).and_then(|row| store.admit_book_mutation(lock, row))
+        {
             return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
         }
     }
@@ -550,7 +552,7 @@ pub(crate) fn delete_selection_locked(
         let error = match item {
             DeleteItem::Book { id, .. } => {
                 match checked_source(index, id, path)
-                    .and_then(|_| store.book_checked(id))
+                    .and_then(|row| store.admit_book_mutation(lock, row))
                     .and_then(|_| protect_book_source(path, store))
                     .and_then(|()| remove_file_acknowledged(path))
                 {

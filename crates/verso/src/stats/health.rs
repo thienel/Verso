@@ -51,7 +51,9 @@ fn read<T: DeserializeOwned>(path: &Path, bytes: &mut u64) -> Result<T, String> 
     }
     let raw: serde_json::Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     let version = raw.get("version").and_then(|v| v.as_u64()).ok_or("missing journal schema")?;
-    if version > u64::from(store::VERSION) {
+    if version == 2 && path.file_name().is_some_and(|n| n == "books.json") {
+        store::ledger::validate(&raw).map_err(|e| e.to_string())?;
+    } else if version > u64::from(store::VERSION) {
         return Err(format!("unsupported journal schema {version}"));
     }
     // Serde's legacy defaults remain appropriate for old writers, but cannot

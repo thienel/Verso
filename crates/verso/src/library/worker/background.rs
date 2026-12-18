@@ -208,32 +208,74 @@ impl Background {
 
     /// Reads and writes the whole batch here; the UI only absorbs its reply.
     fn mark_finished(&self, request: MarkFinishedRequest) {
-        let MarkFinishedRequest { seq, name, ids, finished, sources, since, occurred_at } = request;
+        let MarkFinishedRequest { seq, name, ids, finished, did_not_finish, sources, since, occurred_at } = request;
         let rows: HashMap<_, _> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
         let unique_paths: std::collections::HashSet<_> = self.index.books.iter().map(|b| &b.path).collect();
-        let (changed, error) = self.store.set_finished_checked(
-            &ids,
-            finished,
-            &|id| sources.get(id).map(|s| s.2.clone()),
-            occurred_at,
-            &|id| {
-                let stale = || anyhow::anyhow!("Library identity changed. Review the selection and try again.");
-                let row = rows.get(id).ok_or_else(stale)?;
-                let (path, fingerprint, _) = sources.get(id).ok_or_else(stale)?;
-                if self.index_unread.is_some()
-                    || rows.len() != self.index.books.len()
-                    || unique_paths.len() != self.index.books.len()
-                    || !row.available
-                    || &row.path != path
-                    || &row.fingerprint != fingerprint
-                    || self.store.book_removed_since(id, since)
+        let admit = |id: &str| {
+            let stale = || anyhow::anyhow!("Library identity changed. Review the selection and try again.");
+            let row = rows.get(id).ok_or_else(stale)?;
+            let (path, fingerprint, _) = sources.get(id).ok_or_else(stale)?;
+            if self.index_unread.is_some()
+                || rows.len() != self.index.books.len()
+                || unique_paths.len() != self.index.books.len()
+                || !row.available
+                || &row.path != path
+                || &row.fingerprint != fingerprint
+                || self.store.book_removed_since(id, since)
+            {
+                return Err(stale());
+            }
+            files::check_status_source(row)
+        };
+        let mut history_kept = !finished;
+        let (changed, error) = if self.store.durable_finished() {
+            use crate::store::finished::Change;
+            let mut lock = self.store.lock_books();
+            let mut changed = Vec::new();
+            history_kept = false;
+            let result = ids.iter().try_for_each(|id| -> anyhow::Result<()> {
+                admit(id)?;
+                let book = rows[id.as_str()];
+                let before = self.store.book_checked(id)?;
+                let change =
+                    if did_not_finish { Change::Dnf(occurred_at) } else { Change::Library(finished, occurred_at) };
+                let state = self.store.change_status(&mut lock, book, change, occurred_at)?;
+                if !finished
+                    && before.finished
+                    && before.extra.get("finish_protocol").is_none_or(|p| !p["current_finish"].is_string())
                 {
-                    return Err(stale());
+                    history_kept = true;
                 }
-                files::check_status_source(row)
-            },
-        );
-        self.channel.mark_finished(MarkFinishedResult { seq, name, finished, changed, error });
+                if (before.finished, before.rereading, before.did_not_finish)
+                    != (state.finished, state.rereading, state.did_not_finish)
+                {
+                    changed.push((id.clone(), state));
+                }
+                Ok(())
+            });
+            drop(lock);
+            for (id, state) in &changed {
+                self.store.sync_home(id, state);
+            }
+            (changed, result.err())
+        } else {
+            self.store.set_finished_checked(
+                &ids,
+                finished,
+                &|id| sources.get(id).map(|s| s.2.clone()),
+                occurred_at,
+                &admit,
+            )
+        };
+        self.channel.mark_finished(MarkFinishedResult {
+            seq,
+            name,
+            finished,
+            did_not_finish,
+            history_kept,
+            changed,
+            error,
+        });
     }
 
     /// Walks and removes folder trees here; the UI only builds sheets and
@@ -283,7 +325,7 @@ impl Background {
                     identity.validate()?;
                     if let files::NameOperation::Rename(path) = &operation {
                         for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
-                            store.book_checked(&book.id)?;
+                            store.admit_book_mutation(&mut ownership, book)?;
                         }
                     }
                     let roots = self.store.library_folders();
@@ -339,7 +381,7 @@ impl Background {
                     for book in
                         self.index.books.iter().filter(|b| b.path == item.path() || b.path.starts_with(item.path()))
                     {
-                        store.book_checked(&book.id)?;
+                        store.admit_book_mutation(&mut ownership, book)?;
                     }
                     destination_identity.validate()?;
                     files::watched_path(item.path(), &roots, true)?;
@@ -607,6 +649,9 @@ impl Background {
         if std::mem::take(&mut self.home_stale) {
             self.refresh_home_metadata();
         }
+        if !unread && let Err(error) = self.store.replay_history(&self.index, &|| self.channel.stopped()) {
+            errors.push(format!("Reading history incomplete. Restore the book and rescan Library. {error:#}"));
+        }
         self.publish();
         self.set_status(false, false, &errors);
         self.last_errors = errors;
@@ -775,7 +820,7 @@ impl Background {
         self.unsaved = true;
         self.unpublished = true;
         let mut errors = Vec::new();
-        self.save(&mut errors, "library");
+        self.save_owned(&mut errors, "library", ownership.as_deref());
         if !errors.is_empty() {
             errors.iter().for_each(|e| log::warn!("{e}"));
             let mut all = self.status.errors.clone();
@@ -850,10 +895,13 @@ impl Background {
         }
     }
     pub(super) fn save(&mut self, errors: &mut Vec<String>, what: &str) {
+        self.save_owned(errors, what, None);
+    }
+    fn save_owned(&mut self, errors: &mut Vec<String>, what: &str, owner: Option<&crate::store::BookWrite>) {
         if !self.unsaved || self.index_unread.is_some() {
             return;
         }
-        match self.store.save_library(&self.index) {
+        match self.store.save_library_owned(&self.index, owner) {
             Ok(()) => {
                 self.unsaved = false;
                 self.channel.lock().persisted_revision = self.revision;

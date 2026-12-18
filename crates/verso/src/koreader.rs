@@ -170,6 +170,8 @@ pub fn read_sidecar(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<
 /// What the bulk import reads from a metadata file in one parse.
 pub struct Metadata {
     pub sidecar: Option<Sidecar>,
+    /// Retain the literal summary day from the same parse as the preview.
+    pub status_day_text: Option<String>,
     /// KOReader's modern `annotations` table (none in the legacy format).
     pub annotations: Option<lua::Value>,
 }
@@ -181,7 +183,13 @@ pub fn read_all(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Meta
     let wanted = if is_paged(path) { PROGRESS.to_vec() } else { [PROGRESS.as_slice(), &["annotations"]].concat() };
     let Some((modified, mut fields)) = fields(path, &wanted, cancelled)? else { return Ok(None) };
     let annotations = fields.remove("annotations");
-    Ok(Some(Metadata { sidecar: progress_of(modified, &fields, is_paged(path)), annotations }))
+    let status_day_text = fields
+        .get("summary")
+        .and_then(|v| v.table().ok())
+        .and_then(|s| s.get("modified")?.string())
+        .filter(|s| crate::clock::LocalDateTime::midnight(s).is_some())
+        .map(str::to_owned);
+    Ok(Some(Metadata { sidecar: progress_of(modified, &fields, is_paged(path)), annotations, status_day_text }))
 }
 
 /// The `wanted` top-level fields of a metadata file and its modified time.

@@ -371,6 +371,7 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
     store.remove_book(&added.id)?;
     b.mark_finished(MarkFinishedRequest {
         seq: 91,
+        did_not_finish: false,
         name: "Queued".into(),
         ids: vec![added.id.clone()],
         finished: true,

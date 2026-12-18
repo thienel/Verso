@@ -147,6 +147,11 @@ impl Books {
             return;
         };
         self.store.select_home_book(book);
+        if self.store.durable_finished() {
+            let title = book.metadata.title.clone();
+            self.queue_marks(&title, &[id.to_owned()], finished, false);
+            return;
+        }
         let at = crate::update::unix_now();
         let result = self.store.library_status(book, true, |state| {
             state.mark_finished(finished, at);
@@ -171,6 +176,11 @@ impl Books {
             return;
         };
         self.store.select_home_book(book);
+        if self.store.durable_finished() {
+            let title = book.metadata.title.clone();
+            self.queue_marks(&title, &[id.to_owned()], false, true);
+            return;
+        }
         let at = crate::update::unix_now();
         let result = self.store.library_status(book, false, |state| {
             state.mark_did_not_finish(true, at);
@@ -349,6 +359,9 @@ impl Books {
     /// Dispatches the whole batch to the library worker. Only titles are
     /// resolved here; all directory and record I/O belongs to the worker.
     pub(super) fn mark_books(&mut self, name: &str, ids: &[String], finished: bool) {
+        self.queue_marks(name, ids, finished, false);
+    }
+    fn queue_marks(&mut self, name: &str, ids: &[String], finished: bool, did_not_finish: bool) {
         // A folder's subfolders and a group's books aren't all shown: name
         // them from the index for the reading statistics.
         let indexed: HashMap<&str, &Book> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
@@ -367,6 +380,7 @@ impl Books {
             name: name.to_owned(),
             ids: ids.to_vec(),
             finished,
+            did_not_finish,
             sources,
             since: self.store.book_saves(),
             occurred_at: crate::update::unix_now(),
@@ -383,7 +397,7 @@ impl Books {
             .overlay
             .take_if(|o| matches!(o, Overlay::Confirm(c) if c.working && matches!(c.target, ConfirmRequest::Mark(..))))
             .is_some();
-        let MarkFinishedResult { name, finished, changed, error, .. } = result;
+        let MarkFinishedResult { name, finished, did_not_finish, history_kept, changed, error, .. } = result;
         let count = changed.len();
         for (id, state) in changed {
             self.set_book_state(id, state);
@@ -394,7 +408,13 @@ impl Books {
         if closed {
             cx.redraw();
         }
-        let word = if finished { "finished" } else { "unfinished" };
+        let word = if did_not_finish {
+            "did not finish"
+        } else if finished {
+            "finished"
+        } else {
+            "unfinished"
+        };
         if let Some(error) = error {
             let report = format!(
                 "Couldn't save book status: {error:#}. {} marked.\n\nGroup: {name}\nCompleted changes stay saved. Close this report and review the current book states before explicitly marking the remaining books again.",
@@ -402,7 +422,7 @@ impl Books {
             );
             self.retain_failure_report("Book status incomplete", report, cx);
         } else {
-            let kept = if finished { "" } else { ". Reading history kept." };
+            let kept = if history_kept { ". Reading history kept." } else { "" };
             cx.toast(format!("Marked {} in “{name}” {word}{kept}", counted(count, "book")), None);
         }
     }

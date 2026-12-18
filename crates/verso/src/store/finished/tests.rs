@@ -39,7 +39,7 @@ impl Fixture {
     fn snapshot(&self, case: &str, stage: &str) -> Value {
         let hash = |p: &Path| fs::read(p).ok().map(|b| format!("{:x}", Sha256::digest(b)));
         let value = json!({"state":hash(&self.state),"ledger":hash(&self.stats),"source":hash(&self.book.path)});
-        eprintln!("I52R04 {}", json!({"case":case,"stage":stage,"observed":value}));
+        eprintln!("I52R05 {}", json!({"case":case,"stage":stage,"observed":value}));
         value
     }
     fn state(&self) -> Value {
@@ -596,5 +596,288 @@ fn metadata_and_unknown_time_never_invent_a_date() -> Result<()> {
     assert!(f.row()["finish_stream"]["events"][0]["occurred_at"].is_null());
     assert_eq!(f.row()["finished_dates"], json!([]));
     assert_eq!(f.row()["finished"], true);
+    Ok(())
+}
+
+impl Fixture {
+    // Explicitly exercise the real Store owners on a disposable namespace.
+    // Store::new and startup admission never use this test constructor.
+    fn integrated() -> Result<Self> {
+        let mut f = Self::new()?;
+        f.store.durable_finished = true;
+        f.book.stamp = crate::library::worker::stamp(&fs::metadata(&f.book.path)?)?;
+        f.index()?;
+        f.store.select_home_book(&f.book);
+        Ok(f)
+    }
+}
+
+#[test]
+fn integrated_reader_fifo_reread_exact_undo_and_projection() -> Result<()> {
+    use crate::store::position::{Presented, Writer};
+    let f = Fixture::integrated()?;
+    let (initial, rev) = f.store.open_book_state(ID)?;
+    let writer = Writer::at_open(f.store.clone(), ID.into(), crate::platform::Waker::new(|| {}), initial.position, rev);
+    writer.status(Status::Finished(AT));
+    writer.save(Presented {
+        position: crate::document::Position("/next".into()),
+        page: 4,
+        progress: 5000,
+        raw_progress: None,
+        hidden_sections: None,
+        speed: None,
+        at: AT,
+    })?;
+    writer.status(Status::Rereading);
+    writer.status(Status::Finished(AT));
+    writer.status(Status::Unfinished(AT));
+    writer.flush()?;
+    drop(writer);
+    let row = f.row();
+    let events = &row["finish_stream"]["events"];
+    assert_eq!(events.as_array().unwrap().len(), 3);
+    assert_ne!(events[0]["id"], events[1]["id"]);
+    assert_eq!(events[2]["undoes"], events[1]["id"]);
+    assert_eq!(row["finished_dates"].as_array().unwrap().len(), 1);
+    assert_eq!(f.state()["position"], "/next");
+    assert_eq!(f.state()["format"]["nested"], json!([1, true]));
+    assert_eq!(f.state()["finish_protocol"]["pending"], json!([]));
+    let lock = f.store.lock_books();
+    assert!(!lock.reading(&f.state));
+    f.snapshot("G", "fifo");
+    Ok(())
+}
+
+#[test]
+fn integrated_pending_blocks_physical_delete_and_reenrollment() -> Result<()> {
+    let f = Fixture::integrated()?;
+    {
+        let mut lock = f.store.lock_books();
+        fail(f.stats.clone(), Fault::Write);
+        assert!(f.store.change_status(&mut lock, &f.book, Change::Library(true, AT), AT).is_err());
+    }
+    let before = f.snapshot("H", "pending");
+    fail(f.stats.clone(), Fault::Sync);
+    assert!(files::delete_book(ID, &f.book.path, &f.store).is_err());
+    assert_eq!(before, f.snapshot("H", "refused"));
+    assert!(f.store.remove_book(ID).is_err());
+    let outcome = files::delete_book(ID, &f.book.path, &f.store)?;
+    assert!(outcome.state_error.is_none() && outcome.sidecar_error.is_none());
+    assert!(!f.state.exists() && !f.book.path.exists());
+    let row = f.row();
+    assert_eq!(row["finish_stream"]["last_sequence"], 1);
+    f.snapshot("H", "actual-delete");
+    fs::write(&f.book.path, b"book")?;
+    let mut lock = f.store.lock_books();
+    assert!(f.store.change_status(&mut lock, &f.book, Change::Library(true, AT), AT).is_err());
+    assert_eq!(f.row(), row);
+    assert!(!f.state.exists());
+    Ok(())
+}
+
+#[test]
+fn integrated_restart_and_naming_replay_only_authoritative_pending() -> Result<()> {
+    let f = Fixture::integrated()?;
+    let index = f.store.library_to_edit()?;
+    {
+        let mut lock = f.store.lock_books();
+        fail(f.stats.clone(), Fault::PostRename);
+        assert!(f.store.change_status(&mut lock, &f.book, Change::Library(true, AT), AT).is_err());
+    }
+    let original = f.state()["finish_protocol"].clone();
+    assert_eq!(original["pending"].as_array().unwrap().len(), 1);
+    f.store.update_book(ID, |s| {
+        s.hide_notes = Some(true);
+        Ok(())
+    })?;
+    assert_eq!(original, f.state()["finish_protocol"]);
+    assert!(
+        f.store
+            .update_book(ID, |s| {
+                s.finished = false;
+                Ok(())
+            })
+            .is_err()
+    );
+    let mut restarted = Store::at(f.store.root());
+    restarted.durable_finished = true;
+    let before = f.snapshot("E", "pending");
+    assert!(restarted.replay_history(&LibraryIndex::default(), &|| false).is_err());
+    assert_eq!(before, f.snapshot("E", "orphan"));
+    restarted.replay_history(&index, &|| false)?;
+    let after = f.snapshot("E", "acknowledged");
+    restarted.replay_history(&index, &|| false)?;
+    assert_eq!(after, f.snapshot("F", "repeat"));
+    assert_eq!(f.state()["hide_notes"], true);
+    assert_eq!(f.row()["finish_stream"]["events"], original["pending"]);
+    let mut renamed = index;
+    renamed.books[0].metadata.title = "New title".into();
+    crate::stats::store::sync_books(&restarted, &renamed, &|| false)?;
+    assert_eq!(f.row()["title"], "New title");
+    assert_eq!(f.row()["finish_stream"]["events"], original["pending"]);
+    Ok(())
+}
+
+#[test]
+fn integrated_bulk_import_preserves_original_day_and_increments_anchor_revision() -> Result<()> {
+    use crate::koreader::bulk;
+    let f = Fixture::integrated()?;
+    let index = f.store.library_to_edit()?;
+    let sidecar = crate::koreader::metadata_path(&f.book.path).unwrap();
+    fs::create_dir_all(sidecar.parent().unwrap())?;
+    fs::write(
+        &sidecar,
+        "return { last_xpointer='/imported', percent_finished=0.5, summary={status='complete', modified='2026-11-17'} }",
+    )?;
+    let history = f.store.root().join("no-history");
+    let scan = bulk::scan(&f.store, &index, &history, None, &|| false, &mut |_, _| {}).unwrap();
+    let before = f.store.lock_books().revision(&f.state);
+    let result = bulk::import(&f.store, &scan, &index, &mut |_, _, _| {});
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(result.written, 1);
+    assert_eq!(f.state()["position"], "/imported");
+    let after = f.store.lock_books().revision(&f.state);
+    assert!(after.status > before.status && after.position > before.position);
+    let row = f.row();
+    assert_eq!(row["finished_dates"], json!(["2026-11-17"]));
+    assert!(row["finish_stream"]["events"][0]["occurred_at"].is_null());
+    let again = bulk::import(&f.store, &scan, &index, &mut |_, _, _| {});
+    assert!(again.error.is_none());
+    assert_eq!(f.row(), row);
+    Ok(())
+}
+
+#[test]
+fn integrated_reindex_cannot_transfer_a_pending_stream_to_replacement_bytes() -> Result<()> {
+    let f = Fixture::integrated()?;
+    {
+        let mut lock = f.store.lock_books();
+        fail(f.stats.clone(), Fault::Sync);
+        assert!(f.store.change_status(&mut lock, &f.book, Change::Library(true, AT), AT).is_err());
+    }
+    let t = fs::metadata(&f.book.path)?.modified()?;
+    fs::write(&f.book.path, b"fake")?;
+    File::options().write(true).open(&f.book.path)?.set_modified(t)?;
+    let index = f.store.library_to_edit()?;
+    files::check_status_source(&index.books[0])?;
+    let before = f.snapshot("H", "same-stamp-replacement");
+    assert!(f.store.replay_history(&index, &|| false).is_err());
+    assert!(files::delete_book(ID, &f.book.path, &f.store).is_err());
+    let mut replaced = index;
+    replaced.books[0].fingerprint = crate::library::worker::fingerprint_for_test(&f.book.path)?;
+    assert!(f.store.save_library(&replaced).is_err());
+    assert!(f.store.save_library(&LibraryIndex::default()).is_err());
+    assert_eq!(f.store.library_to_edit()?.books[0].fingerprint, f.book.fingerprint);
+    assert_eq!(before, f.snapshot("H", "reassignment-refused"));
+    Ok(())
+}
+
+#[test]
+fn integrated_library_worker_mark_dnf_move_rename_and_pending_failure() -> Result<()> {
+    use crate::library::worker::{DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest};
+    use std::time::{Duration, Instant};
+    let mut f = Fixture::integrated()?;
+    let library = f._dir.path().join("shelf");
+    let target = library.join("target");
+    fs::create_dir_all(&target)?;
+    let path = library.join("a.epub");
+    fs::rename(&f.book.path, &path)?;
+    f.book.path = path.clone();
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"), &path)?;
+    f.book.fingerprint = crate::library::worker::fingerprint_for_test(&path)?;
+    f.book.stamp = crate::library::worker::stamp(&fs::metadata(&path)?)?;
+    f.index()?;
+    f.store.save_library_folders(vec![library.clone()])?;
+    let worker = f.store.library_worker(crate::platform::Waker::new(|| {}));
+    fn wait<T>(mut take: impl FnMut() -> Option<T>) -> T {
+        let start = Instant::now();
+        loop {
+            if let Some(v) = take() {
+                return v;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "worker did not complete");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    wait(|| worker.take_status().filter(|s| !s.working));
+    let mark = |seq, finished, did_not_finish| {
+        worker.mark_finished(MarkFinishedRequest {
+            seq,
+            name: "fixture".into(),
+            ids: vec![ID.into()],
+            finished,
+            did_not_finish,
+            sources: [(ID.to_string(), (path.clone(), f.book.fingerprint.clone(), crate::stats::Title::of(&f.book)))]
+                .into(),
+            since: f.store.book_saves(),
+            occurred_at: AT,
+        });
+        wait(|| worker.take_mark_finished())
+    };
+    let marked = mark(1, true, false);
+    assert!(marked.error.is_none(), "{:?}", marked.error);
+    assert_eq!(marked.changed.len(), 1);
+    let dnf = mark(2, false, true);
+    assert!(dnf.error.is_none(), "{:?}", dnf.error);
+    assert!(f.store.book_checked(ID)?.did_not_finish);
+    assert_eq!(f.row()["finished_dates"].as_array().unwrap().len(), 1);
+    {
+        let mut lock = f.store.lock_books();
+        fail(f.stats.clone(), Fault::Sync);
+        assert!(f.store.change_status(&mut lock, &f.book, Change::Library(true, AT), AT).is_err());
+    }
+    let action = |seq, operation| {
+        worker.delete_files(DeleteRequest { seq, operation, receipt: None });
+        wait(|| worker.take_delete())
+    };
+    let move_book = || -> Result<DeleteOperation> {
+        Ok(DeleteOperation::Move {
+            item: files::MoveItem::Book(path.clone()),
+            destination: target.clone(),
+            source: files::Identity::read(&path)?,
+            destination_identity: files::Identity::read(&target)?,
+            roots: vec![library.clone()],
+            choice: None,
+        })
+    };
+    let moved = target.join("a.epub");
+    let backup = fs::read(&f.stats)?;
+    fs::write(&f.stats, b"{")?;
+    let pending = f.snapshot("H", "blocked-move");
+    assert!(matches!(action(3, move_book()?), DeleteResult::Moved { result: Err(_), .. }));
+    assert_eq!(pending, f.snapshot("H", "preserved-move"));
+    fs::write(&f.stats, backup)?;
+    assert!(matches!(
+        action(4, move_book()?),
+        DeleteResult::Moved { result: Ok(files::MoveOutcome::Moved(_)), save_error: None, .. }
+    ));
+    assert!(moved.exists() && !path.exists());
+    assert_eq!(f.row()["finish_stream"]["last_sequence"], 2);
+    f.book.path = moved.clone();
+    {
+        let mut lock = f.store.lock_books();
+        fail(f.stats.clone(), Fault::Write);
+        assert!(f.store.change_status(&mut lock, &f.book, Change::Library(false, AT), AT).is_err());
+    }
+    let rename = || -> Result<DeleteOperation> {
+        Ok(DeleteOperation::Name {
+            operation: files::NameOperation::Rename(target.clone()),
+            name: "renamed".into(),
+            identity: files::Identity::read(&target)?,
+        })
+    };
+    let backup = fs::read(&f.stats)?;
+    fs::write(&f.stats, b"{")?;
+    assert!(matches!(action(5, rename()?), DeleteResult::Named { result: Err(_), .. }));
+    assert!(moved.exists());
+    fs::write(&f.stats, backup)?;
+    assert!(matches!(action(6, rename()?), DeleteResult::Named { result: Ok(_), save_error: None, .. }));
+    assert!(library.join("renamed/a.epub").exists());
+    assert_eq!(
+        f.store.library_to_edit()?.books.iter().find(|b| b.id == ID).unwrap().path,
+        library.join("renamed/a.epub")
+    );
+    assert_eq!(f.row()["finish_stream"]["last_sequence"], 3);
+    assert_eq!(f.state()["finish_protocol"]["pending"], json!([]));
     Ok(())
 }

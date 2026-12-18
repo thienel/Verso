@@ -106,6 +106,7 @@ impl Preview {
 struct Entry {
     id: String,
     sidecar: Sidecar,
+    status_day_text: Option<String>,
     /// KOReader's last open of the file, from `history.lua`.
     opened: Option<u64>,
 }
@@ -256,6 +257,7 @@ pub fn scan(
             }
             scan.annotations.push((book.annotation_id.clone(), records));
         }
+        let status_day_text = found.status_day_text;
         let Some(found) = found.sidecar else { continue };
         let opened = times.get(&normalize(&book.path)).copied();
         let state = match store.book_checked(&book.id) {
@@ -284,7 +286,7 @@ pub fn scan(
         }
         if decision.state.is_some() {
             preview.changes += 1;
-            scan.entries.push(Entry { id: book.id.clone(), sidecar: found, opened });
+            scan.entries.push(Entry { id: book.id.clone(), sidecar: found, opened, status_day_text });
         }
     }
     let records: usize = scan.annotations.iter().map(|(_, r)| r.records.len()).sum();
@@ -384,6 +386,13 @@ pub fn import(
             );
             crate::library::files::check_status_source(book)?;
             source.check()?;
+            if store.durable_finished() {
+                anyhow::ensure!(
+                    !book.fingerprint.is_empty()
+                        && crate::library::worker::fingerprint(&book.path, &|| false)? == book.fingerprint,
+                    "Book changed. Rescan before importing."
+                );
+            }
         }
         Ok(())
     };
@@ -416,8 +425,31 @@ pub fn import(
             Some((e.id.clone(), state))
         })
         .collect();
-    let (written, error) =
-        store.save_books_locked(&mut lock, &states, &mut |done, total| progress(ImportPhase::Progress, done, total));
+    let (written, error) = if store.durable_finished() {
+        use crate::store::finished::Change;
+        let entries: HashMap<_, _> = scan.entries.iter().map(|e| (&e.id, e)).collect();
+        let mut done = 0;
+        let result = states.iter().try_for_each(|(id, next)| -> anyhow::Result<()> {
+            let entry = entries[id];
+            let book = index
+                .books
+                .iter()
+                .find(|b| &b.id == id)
+                .ok_or_else(|| anyhow::anyhow!("Missing import source. Rescan Library."))?;
+            store.import_checked(
+                &mut lock,
+                book,
+                next,
+                Change::Import(&entry.sidecar, entry.opened, entry.status_day_text.as_deref()),
+            )?;
+            done += 1;
+            progress(ImportPhase::Progress, done, states.len());
+            Ok(())
+        });
+        (done, result.err())
+    } else {
+        store.save_books_locked(&mut lock, &states, &mut |done, total| progress(ImportPhase::Progress, done, total))
+    };
     // The statistics keep the finished dates of the books written (a prefix).
     let written_ids: std::collections::HashSet<&str> = states[..written].iter().map(|(id, _)| id.as_str()).collect();
     let titles: std::collections::HashMap<&str, &crate::library::Book> =
@@ -430,7 +462,9 @@ pub fn import(
             (f, title)
         })
         .collect();
-    store.record_finished(&finishes);
+    if !store.durable_finished() {
+        store.record_finished(&finishes);
+    }
     let books_ms = started.elapsed().as_millis();
     let annotations_started = Instant::now();
     let (highlights_written, records_written, highlights_error) =
