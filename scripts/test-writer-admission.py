@@ -183,6 +183,22 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir="/private/tmp") as 
     backup.write_bytes(poison)
     run("install recovery with corrupt fallback", "prepare", False)
     setup()
+    # A cut after app publication plus loss of the old image must not
+    # relabel the installed new binary as the previous one.
+    (update / "journal-install").touch()
+    put(new, stage)
+    backup.unlink()
+    run("missing fallback after publication", "prepare", False)
+    run("missing fallback after publication repeated", "prepare", False)
+    assert "Writer admission refused (lost pre-install image)" in log.read_text()
+    setup()
+    (update / "journal-install").touch()
+    put(old, image)
+    put(new, stage)
+    backup.unlink()
+    run("recovery before first backup", "prepare", True, False)
+    assert sha(image) == current and sha(backup) == previous
+    setup()
     # Device entry calls prepare before changing the working directory.
     # Refuse if the build observes a different relative Library root.
     (app / "relative-shelf").mkdir()

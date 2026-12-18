@@ -613,7 +613,7 @@ install_update() {
         rm -rf "${PREVIOUS}"
         return 1
     fi
-    finish_install
+    finish_install fresh
 }
 
 finish_install() {
@@ -625,6 +625,13 @@ finish_install() {
             # A journal may have survived while its fallback bytes did not.
             admit_image "$BACKUP_IMAGE" || return 1
         else
+            # Only a fresh install knows for certain that the installed
+            # image predates the journal. On recovery identical bytes can
+            # also mean publication already happened and the backup was lost.
+            if [ "${1:-}" != fresh ] && [ "$(image_hash "$APP_IMAGE")" = "$digest" ]; then
+                refuse_writer "lost pre-install image"
+                return 1
+            fi
             admit_image "$APP_IMAGE" && publish_image "$BACKUP_IMAGE" || return 1
         fi
         admit_image "$STAGE_IMAGE" || return 1
