@@ -307,7 +307,7 @@ fn reject_unsupported_records(root: &Path, protocol: bool) -> Result<()> {
             );
         }
         if protocol {
-            crate::stats::store::ledger::replay_snapshot(root)?;
+            crate::stats::store::ledger::replay_snapshot(root, false)?;
         } else {
             crate::stats::store::legacy_books(&stats.join("books.json"))
                 .context("Unsupported persistent protocol: Statistics Books")?;

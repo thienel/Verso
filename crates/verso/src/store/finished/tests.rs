@@ -918,6 +918,14 @@ fn integrated_koreader_complete_only_retry_cannot_skip_an_unacknowledged_event()
     fail(f.stats.clone(), Fault::Sync);
     assert!(attempt().error.is_some());
     assert_eq!(f.state()["finish_protocol"]["pending"], json!([event]));
+    // UI drops the consumed Scan on failure. A fresh preview must still
+    // offer recovery even when no progress or annotations would change.
+    let fresh = bulk::scan(&f.store, &index, &history, None, &|| false, &mut |_, _| {}).unwrap();
+    assert_eq!(fresh.preview.changes, 0);
+    assert!(fresh.preview.importable());
+    let recovered = bulk::import(&f.store, &fresh, &index, &mut |_, _, _| {});
+    assert!(recovered.error.is_none());
+    assert_eq!(recovered.written, 0);
     assert!(attempt().error.is_none());
     assert_eq!(f.state()["finish_protocol"]["pending"], json!([]));
     assert_eq!(f.row()["finish_stream"]["events"], json!([event]));
@@ -1104,10 +1112,39 @@ fn integrated_replay_reacknowledges_clean_publication_before_reporting_recovery(
     let mut reopened = Store::at(f.store.root());
     reopened.durable_finished = true;
     let index = reopened.library_to_edit()?;
+    fail(f.stats.parent().unwrap().to_owned(), Fault::DirectorySync);
+    assert!(reopened.replay_history(&index, &|| false).is_err());
+    assert_eq!(settled, f.snapshot("cleanup", "ledger-reack-failed"));
     fail(f.state.parent().unwrap().to_owned(), Fault::DirectorySync);
     assert!(reopened.replay_history(&index, &|| false).is_err());
     assert_eq!(settled, f.snapshot("cleanup", "reack-failed"));
     reopened.replay_history(&index, &|| false)?;
     assert_eq!(settled, f.snapshot("cleanup", "reack-recovered"));
+    Ok(())
+}
+
+#[test]
+fn integrated_library_and_import_retry_reuse_the_exact_unpublished_intent() -> Result<()> {
+    for library in [true, false] {
+        let f = Fixture::integrated()?;
+        let mut lock = f.store.lock_books();
+        let sidecar = crate::koreader::Sidecar::Complete { modified: AT, status_day: None };
+        let attempt = |store: &Store, lock: &mut BookWrite, time| {
+            let change = if library { Change::Library(true, time) } else { Change::Import(&sidecar, None, None) };
+            store.change_status(lock, &f.book, change, time)
+        };
+        let before = f.snapshot("A", "worker-before");
+        fail(f.state.clone(), Fault::Rename);
+        assert!(attempt(&f.store, &mut lock, AT).is_err());
+        assert_eq!(before, f.snapshot("A", "worker-refused"));
+        let event = f.store.retained_status.lock_unpoisoned()[ID].1.after["finish_protocol"]["pending"][0].clone();
+        assert!(event["id"].is_string());
+        fail(f.state.clone(), Fault::Write);
+        assert!(attempt(&f.store.clone(), &mut lock, AT + 60).is_err());
+        attempt(&f.store.clone(), &mut lock, AT + 120)?;
+        assert_eq!(f.row()["finish_stream"]["events"], json!([event]));
+        assert!(f.store.retained_status.lock_unpoisoned().is_empty());
+        f.snapshot("A", "worker-repaired");
+    }
     Ok(())
 }

@@ -73,6 +73,8 @@ pub struct Preview {
     pub unreadable_books: Vec<PathBuf>,
     /// Books whose state the import changes.
     pub changes: usize,
+    /// Reconciliation can be the only remaining effect of an interrupted import.
+    pub pending_history: usize,
     /// Books with new highlights, notes or page bookmarks, and how many of
     /// each: a highlight with a note counts as a note.
     pub highlight_books: usize,
@@ -87,7 +89,7 @@ pub struct Preview {
 impl Preview {
     /// Whether the import would write anything.
     pub fn importable(&self) -> bool {
-        self.changes > 0 || self.highlight_books > 0 || self.restyle_books > 0
+        self.changes > 0 || self.pending_history > 0 || self.highlight_books > 0 || self.restyle_books > 0
     }
     /// Books with KOReader progress: a position, counted in one of the four
     /// rows, or only a `complete`/`abandoned` status.
@@ -270,6 +272,15 @@ pub fn scan(
         };
         let decision = super::import(&state, &found, opened);
         let preview = &mut scan.preview;
+        if store.durable_finished()
+            && state
+                .extra
+                .get("finish_protocol")
+                .and_then(|p| p["pending"].as_array())
+                .is_some_and(|events| !events.is_empty())
+        {
+            preview.pending_history += 1;
+        }
         match decision.found {
             Found::NotStarted => preview.not_started += 1,
             Found::NewerInKoreader => preview.newer_in_koreader += 1,
@@ -395,9 +406,8 @@ pub fn import(
                 // A previous attempt can have published CompleteOnly before
                 // its ledger acknowledgement. Drain before reducing even an
                 // apparent no-op, otherwise Retry could report false success.
-                if !lock.reading(&store.book_path(id)) {
-                    store.drain_history(&lock, book)?;
-                }
+                anyhow::ensure!(!lock.reading(&store.book_path(id)), "Close the book before reconciling history.");
+                store.drain_history(&lock, book)?;
             }
         }
         Ok(())
