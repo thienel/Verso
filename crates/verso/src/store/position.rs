@@ -53,7 +53,7 @@ enum Command {
     ImportProgress(Box<crate::koreader::progress_import::WriteRequest>, mpsc::Sender<Result<bool>>),
     /// Saved in order with positions, so a page-turn save never writes back
     /// an older label.
-    Status(Status),
+    Status(Status, super::finished::OriginalTime),
     /// The global reading speed that seeds books opened for the first time.
     Seed(ReadingSpeed),
     /// The book's detected language, saved in order with its positions so
@@ -101,6 +101,7 @@ trait Backend: Send + 'static {
     fn sync_seen(&mut self, _seen: &crate::sync::Seen) -> Result<()> {
         Ok(())
     }
+    fn status_time(&mut self, _time: super::finished::OriginalTime) {}
     fn status(&mut self, _status: Status) -> Result<()> {
         Ok(())
     }
@@ -135,6 +136,7 @@ struct StoreBackend {
     expected_position: Option<Position>,
     revision: super::BookRevision,
     pending_status: Option<(Status, u64)>,
+    status_time: Option<super::finished::OriginalTime>,
     opened_book: Option<Box<crate::library::Book>>,
     source: Option<crate::library::files::Identity>,
     source_verified: bool,
@@ -163,6 +165,7 @@ impl StoreBackend {
             expected_position: None,
             revision,
             pending_status: None,
+            status_time: None,
             opened_book: None,
             source: None,
             source_verified: false,
@@ -420,6 +423,9 @@ impl Backend for StoreBackend {
         state.hidden_sections = sections.to_vec();
         self.write(state, generation, lock, false)
     }
+    fn status_time(&mut self, time: super::finished::OriginalTime) {
+        self.status_time = Some(time);
+    }
     fn status(&mut self, status: Status) -> Result<()> {
         // Capture before checked I/O: a failed read still belongs to this
         // operation and must not acquire a newer status owner's authority.
@@ -456,8 +462,13 @@ impl Backend for StoreBackend {
                     Status::Finished(at) | Status::Unfinished(at) | Status::Resumed(at) => at,
                     Status::Rereading => 0,
                 };
-                self.pending_operation =
-                    Some(Box::new(Operation::start(&self.store, &lock, book, Change::Reader(status), at)?));
+                self.pending_operation = Some(Box::new(Operation::start(
+                    &self.store,
+                    &lock,
+                    book,
+                    Change::Reader(status),
+                    self.status_time.unwrap_or_else(|| at.into()),
+                )?));
             }
             let result = match &mut self.pending_operation {
                 Some(op) => op.retry(&self.store, &mut lock),
@@ -697,7 +708,8 @@ impl Writer {
                             failed = result.is_err().then_some(p);
                             report(result, &mut was_error, failed_status.is_none());
                         }
-                        Command::Status(status) => {
+                        Command::Status(status, time) => {
+                            backend.status_time(time);
                             let result = backend.status(status);
                             failed_status = result.is_err().then_some(status);
                             report(result, &mut was_error, failed.is_none());
@@ -809,7 +821,11 @@ impl Writer {
     /// A failure shows like a failed position save and is retried at the
     /// next flush.
     pub fn status(&self, status: Status) {
-        let _ = self.tx.send(Command::Status(status));
+        let at = match status {
+            Status::Finished(at) | Status::Unfinished(at) | Status::Resumed(at) => at,
+            Status::Rereading => 0,
+        };
+        let _ = self.tx.send(Command::Status(status, at.into()));
     }
     /// Queues sittings for the reading statistics; nothing waits for them.
     pub fn stats(&self, sittings: Vec<Sitting>) {

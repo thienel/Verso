@@ -184,7 +184,7 @@ pub struct MarkFinishedRequest {
     pub did_not_finish: bool,
     pub sources: HashMap<String, (PathBuf, String, crate::stats::Title)>,
     pub since: u64,
-    pub occurred_at: u64,
+    pub occurred_at: crate::store::finished::OriginalTime,
 }
 
 /// The durable changes and partial error of a [`MarkFinishedRequest`].

@@ -272,6 +272,10 @@ pub fn sync_books(
 ) -> Result<()> {
     let path = dir(&store.root()).join("books.json");
     if store.durable_finished() {
+        if cancelled() {
+            return Ok(());
+        }
+        ledger::seed_legacy(store, &store.lock_books())?;
         return ledger::name_existing(&path, |id, record| {
             if let Some(book) = index.books.iter().find(|b| b.id == id) {
                 name_book(record, book);

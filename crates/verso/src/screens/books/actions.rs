@@ -383,7 +383,7 @@ impl Books {
             did_not_finish,
             sources,
             since: self.store.book_saves(),
-            occurred_at: crate::update::unix_now(),
+            occurred_at: crate::update::unix_now().into(),
         });
     }
     /// Applies a finished-state worker reply on the UI thread, including the

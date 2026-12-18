@@ -214,3 +214,49 @@ pub(crate) fn agrees(snapshot: Option<&Value>, id: &str, state: &crate::store::B
                 .and_then(|a| a.last())
                 .is_some_and(|e| e["kind"] == "finish" && e["id"] == protocol["current_finish"]))
 }
+
+// Preserve the existing one-time legacy seed before changing the first
+// unversioned status. Never infer a protocol event or date from a boolean.
+// Only a legacy status with its own usable timestamp can contribute a day.
+pub(crate) fn seed_legacy(store: &crate::store::Store, _owner: &BookWrite) -> Result<()> {
+    let _guard = lock();
+    let path = dir(&store.root()).join("books.json");
+    if let Some(raw) = read_authority(&path)?
+        && raw["version"] == BOOKS_VERSION
+    {
+        validate(&raw)?;
+        return Ok(());
+    }
+    let mut legacy = legacy_books(&path)?;
+    if legacy.seeded {
+        return Ok(());
+    }
+    let mut changed = false;
+    for id in store.book_state_ids().context("Cannot inspect legacy history")? {
+        let state = store.book_checked(&id)?;
+        if state.extra.contains_key("finish_protocol")
+            || !state.finished
+            || state.status_at < crate::stats::FINISHES_SINCE
+        {
+            continue;
+        }
+        let Some(offset) = crate::clock::utc_offset(state.status_at) else { continue };
+        let day = crate::stats::Day::of(state.status_at, offset).to_string();
+        let row = legacy.books.entry(id).or_default();
+        if row.finished {
+            continue;
+        }
+        row.finished = true;
+        if !row.finished_dates.contains(&day) {
+            row.finished_dates.push(day);
+            row.finished_dates.sort();
+        }
+        changed = true;
+    }
+    if changed {
+        legacy.version = super::VERSION;
+        legacy.seeded = true;
+        publish(&path, &json!(legacy))?;
+    }
+    Ok(())
+}

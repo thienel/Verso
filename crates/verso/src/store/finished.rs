@@ -50,6 +50,19 @@ struct Origin {
     local_day: Option<String>,
 }
 
+/// Captured by the producer before queuing. Even an unknown offset must
+/// stay unknown on retry after a change to the machine timezone.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OriginalTime {
+    pub(crate) at: u64,
+    minutes: Option<i16>,
+}
+impl From<u64> for OriginalTime {
+    fn from(at: u64) -> Self {
+        Self { at, minutes: crate::clock::utc_offset(at).and_then(|sec| i16::try_from(sec / 60).ok()) }
+    }
+}
+
 impl Origin {
     fn at(at: u64, minutes: Option<i16>) -> Result<Self> {
         ensure!((1..=253402300799).contains(&at), "Invalid original time");
@@ -406,7 +419,7 @@ impl Operation {
     }
 }
 
-pub(super) fn decode_book(id: &str, raw: Value) -> Result<BookState> {
+pub(crate) fn decode_book(id: &str, raw: Value) -> Result<BookState> {
     let state: BookState = serde_json::from_value(raw.clone())?;
     ensure!(!(state.finished && state.did_not_finish) && (!state.rereading || state.finished), "Invalid book status");
     Protocol::decode(&raw, id, &state)?;
@@ -639,7 +652,7 @@ impl Store {
         lock: &mut BookWrite,
         book: &Book,
         change: Change<'_>,
-        at: u64,
+        at: impl Into<OriginalTime>,
     ) -> Result<BookState> {
         ensure!(self.durable_finished, "Protocol writer unavailable");
         let before = self.book_checked(&book.id)?;
@@ -653,7 +666,7 @@ impl Store {
             self.ack_status(lock, book)?;
             return self.book_checked(&book.id);
         }
-        let mut op = Operation::start(self, lock, book, change, at)?;
+        let mut op = Operation::start(self, lock, book, change, at.into())?;
         op.retry(self, lock)?;
         if op.legacy_undo {
             log::info!("Legacy completion history retained for {}", book.id);
@@ -663,13 +676,25 @@ impl Store {
 }
 
 impl Operation {
-    pub(super) fn start(store: &Store, lock: &BookWrite, book: &Book, change: Change<'_>, at: u64) -> Result<Self> {
+    pub(super) fn start(
+        store: &Store,
+        lock: &BookWrite,
+        book: &Book,
+        change: Change<'_>,
+        time: OriginalTime,
+    ) -> Result<Self> {
+        let OriginalTime { at, minutes } = time;
         ensure!(store.durable_finished, "Protocol writer unavailable");
         let origin = if at < crate::stats::FINISHES_SINCE {
             Origin { occurred_at: None, utc_offset_minutes: None, local_day: None }
         } else {
-            Origin::at(at, crate::clock::utc_offset(at).and_then(|sec| i16::try_from(sec / 60).ok()))?
+            Origin::at(at, minutes)?
         };
+        let source = Record::read(store, book)?;
+        source.history(store, lock, book, false)?;
+        if source.protocol.is_none() {
+            ledger::seed_legacy(store, lock)?;
+        }
         Self::prepare(store, lock, book, change, origin)
     }
 }
