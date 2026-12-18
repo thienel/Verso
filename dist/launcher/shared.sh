@@ -665,6 +665,7 @@ go_back() {
     select_image "$plan" rollback || return 1
     from="$(plan_value version "$plan")"
     to="$(plan_value from "${plan}")"
+    check_note_paths || return 1
     rollback_note "$1" "$2" "${from}" "${to}" >"${ROLLBACK}.new" || return 1
     log "going back from Verso ${from} to ${to:-the previous version} ($1${2:+ $2})"
     # A later update staged on top of this version doesn't fit the old one.
@@ -677,6 +678,7 @@ go_back() {
 
 finish_rollback() {
     select_image "$PREVIOUS/plan.txt" rollback || return 1
+    check_note_paths || return 1
     if ! rollback_moves; then
         log "going back failed; the next launch tries again"
         return 1
@@ -685,11 +687,21 @@ finish_rollback() {
     set_journal cleanup && finish_cleanup
 }
 
+check_note_paths() {
+    for note in "$ROLLBACK" "$ROLLBACK.new"; do
+        no_links "$note" && { [ ! -e "$note" ] || [ -f "$note" ]; } || {
+            refuse_writer "unsafe rollback note"
+            return 1
+        }
+    done
+}
+
 finish_cleanup() {
+    check_note_paths || return 1
     select_image "$PREVIOUS/plan.txt" rollback || return 1
     [ "$(image_hash "$APP_IMAGE")" = "$digest" ] || { refuse_writer "rollback image differs from target"; return 1; }
     if [ -f "${ROLLBACK}.new" ]; then
-        mv -f "${ROLLBACK}.new" "${ROLLBACK}"
+        mv -f "${ROLLBACK}.new" "${ROLLBACK}" && sync || return 1
     fi
     # Keep the plan and exact rollback target through cleanup recovery.
     rm -rf "$TRIAL" "$TRIAL.tmp" "$STAGED" && sync && end_journal || return 1
@@ -745,7 +757,11 @@ prepare() {
             validate_plan "${candidate}" || { log "refusing unsafe update state"; return 1; }
         fi
     done
-    admit_image "$APP_IMAGE" || return 1
+    # An explicit recovery decision owns the target. An installed legacy
+    # reader may already be unable to open the namespace at this point.
+    if [ -f "$HAND_INSTALL" ] || { [ -z "$(journal_job)" ] && [ "$(cat "$TRIAL" 2>/dev/null)" != 2 ]; }; then
+        admit_image "$APP_IMAGE" || return 1
+    fi
     if [ -f "${HAND_INSTALL}" ]; then
         log "installed from zip; clearing old update state"
         rm -rf "${STAGED}" "${UPDATE_DIR}/download" "${PREVIOUS}" "${TRIAL}" "${ROLLBACK}" "${ROLLBACK}.new" "${UPDATE_DIR}"/journal-*
