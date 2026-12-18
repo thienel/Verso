@@ -1095,3 +1095,19 @@ fn integrated_reader_fifo_retains_failed_finish_before_reread_and_undo() -> Resu
     f.snapshot("A", "fifo-repaired");
     Ok(())
 }
+
+#[test]
+fn integrated_replay_reacknowledges_clean_publication_before_reporting_recovery() -> Result<()> {
+    let f = Fixture::integrated()?;
+    f.store.change_status(&mut f.store.lock_books(), &f.book, Change::Library(true, AT), AT)?;
+    let settled = f.snapshot("cleanup", "clean-visible");
+    let mut reopened = Store::at(f.store.root());
+    reopened.durable_finished = true;
+    let index = reopened.library_to_edit()?;
+    fail(f.state.parent().unwrap().to_owned(), Fault::DirectorySync);
+    assert!(reopened.replay_history(&index, &|| false).is_err());
+    assert_eq!(settled, f.snapshot("cleanup", "reack-failed"));
+    reopened.replay_history(&index, &|| false)?;
+    assert_eq!(settled, f.snapshot("cleanup", "reack-recovered"));
+    Ok(())
+}
