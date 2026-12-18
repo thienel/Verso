@@ -810,7 +810,7 @@ fn integrated_library_worker_mark_dnf_move_rename_and_pending_failure() -> Resul
             sources: [(ID.to_string(), (path.clone(), f.book.fingerprint.clone(), crate::stats::Title::of(&f.book)))]
                 .into(),
             since: f.store.book_saves(),
-            occurred_at: AT,
+            occurred_at: AT.into(),
         });
         wait(|| worker.take_mark_finished())
     };
@@ -984,5 +984,37 @@ fn integrated_unset_clock_creates_no_1970_date() -> Result<()> {
     f.store.change_status(&mut f.store.lock_books(), &f.book, Change::Library(true, 123), 123)?;
     assert_eq!(f.row()["finished_dates"], json!([]));
     assert!(f.row()["finish_stream"]["events"][0]["occurred_at"].is_null());
+    Ok(())
+}
+
+#[test]
+fn integrated_seed_retains_known_legacy_occurrence_and_never_creates_an_undo_target() -> Result<()> {
+    let f = Fixture::integrated()?;
+    publish(&f.state, &json!({"finished":true,"status_at":AT,"format":{"nested":[1,true]}}))?;
+    publish(&f.stats, &json!({"version":1,"seeded":false,"books":{},"future":{"keep":true}}))?;
+    let mut lock = f.store.lock_books();
+    f.store.change_status(&mut lock, &f.book, Change::Library(false, AT), AT)?;
+    let row = f.row();
+    let day = Day::of(AT, crate::clock::utc_offset(AT).unwrap()).to_string();
+    assert_eq!(row["legacy_finished_dates"], json!([day]));
+    assert_eq!(row["finished_dates"], json!([day]));
+    assert!(row["finish_stream"]["events"][0]["undoes"].is_null());
+    assert_eq!(f.books()["future"], json!({"keep":true}));
+    Ok(())
+}
+
+#[test]
+fn integrated_queued_origin_does_not_consult_the_retry_timezone() -> Result<()> {
+    let f = Fixture::integrated()?;
+    let time = OriginalTime { at: AT, minutes: Some(-600) };
+    let mut lock = f.store.lock_books();
+    fail(f.stats.clone(), Fault::Write);
+    assert!(f.store.change_status(&mut lock, &f.book, Change::Library(true, AT), time).is_err());
+    let original = f.state()["finish_protocol"]["pending"][0].clone();
+    assert_eq!(original["utc_offset_minutes"], -600);
+    assert_eq!(original["local_day"], Day::of(AT, -36000).to_string());
+    drop(lock);
+    f.store.replay_history(&f.store.library_to_edit()?, &|| false)?;
+    assert_eq!(f.row()["finish_stream"]["events"], json!([original]));
     Ok(())
 }

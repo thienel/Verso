@@ -67,7 +67,7 @@ impl WriterAdmission {
             matches!(competing.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
             "Writer exclusion unavailable in this namespace"
         );
-        reject_unsupported_records(&root)?;
+        reject_unsupported_records(&root, crate::store::FINISHED_WRITER)?;
         Ok(Self { _file: file })
     }
 }
@@ -255,9 +255,10 @@ mod tests {
     }
 }
 
-/// This binary is a legacy writer, not a protocol-capable R04 writer. Scan only
-/// incumbent authoritative record locations before any service is admitted.
-fn reject_unsupported_records(root: &Path) -> Result<()> {
+/// Only the compiled writer profile may select supported versions. This
+/// structural pass never migrates or replays. Per-book source, sequence and
+/// ledger reconciliation remain mandatory before the first mutation.
+fn reject_unsupported_records(root: &Path, protocol: bool) -> Result<()> {
     let directory = |path: &Path| -> Result<bool> {
         match std::fs::symlink_metadata(path) {
             Ok(m) => {
@@ -275,7 +276,9 @@ fn reject_unsupported_records(root: &Path) -> Result<()> {
             if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
                 ensure!(path.extension().is_some_and(|e| e == "json"), "Ambiguous book record spelling");
                 let raw = crate::store::read_authority(&path)?.context("Book record disappeared")?;
-                crate::store::legacy_book(raw)
+                let id = path.file_stem().and_then(|s| s.to_str()).context("Invalid Library record spelling")?;
+                ensure!(crate::store::valid_record_id(id), "Invalid Library identity");
+                if protocol { crate::store::finished::decode_book(id, raw) } else { crate::store::legacy_book(raw) }
                     .with_context(|| format!("Unsupported persistent protocol: {}", path.display()))?;
             }
         }
@@ -289,8 +292,12 @@ fn reject_unsupported_records(root: &Path) -> Result<()> {
                 "Ambiguous Books record spelling"
             );
         }
-        crate::stats::store::legacy_books(&stats.join("books.json"))
-            .context("Unsupported persistent protocol: Statistics Books")?;
+        if protocol {
+            crate::stats::store::ledger::replay_snapshot(root)?;
+        } else {
+            crate::stats::store::legacy_books(&stats.join("books.json"))
+                .context("Unsupported persistent protocol: Statistics Books")?;
+        }
     }
     Ok(())
 }
@@ -371,6 +378,7 @@ mod format_tests {
 }"###;
             std::fs::write(&path, bytes)?;
             assert!(WriterAdmission::acquire(dir.path()).is_err());
+            reject_unsupported_records(dir.path(), true)?;
             crate::store::preservation_evidence("r03-synthetic-protocol-0", bytes, &std::fs::read(&path)?);
         }
         {
@@ -409,6 +417,7 @@ mod format_tests {
 }"###;
             std::fs::write(&path, bytes)?;
             assert!(WriterAdmission::acquire(dir.path()).is_err());
+            reject_unsupported_records(dir.path(), true)?;
             crate::store::preservation_evidence("r03-synthetic-protocol-1", bytes, &std::fs::read(&path)?);
         }
         let legacy = tempfile::tempdir()?;

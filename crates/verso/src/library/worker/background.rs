@@ -208,7 +208,9 @@ impl Background {
 
     /// Reads and writes the whole batch here; the UI only absorbs its reply.
     fn mark_finished(&self, request: MarkFinishedRequest) {
-        let MarkFinishedRequest { seq, name, ids, finished, did_not_finish, sources, since, occurred_at } = request;
+        let MarkFinishedRequest { seq, name, ids, finished, did_not_finish, sources, since, occurred_at: time } =
+            request;
+        let occurred_at = time.at;
         let rows: HashMap<_, _> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
         let unique_paths: std::collections::HashSet<_> = self.index.books.iter().map(|b| &b.path).collect();
         let admit = |id: &str| {
@@ -239,7 +241,7 @@ impl Background {
                 let before = self.store.book_checked(id)?;
                 let change =
                     if did_not_finish { Change::Dnf(occurred_at) } else { Change::Library(finished, occurred_at) };
-                let state = self.store.change_status(&mut lock, book, change, occurred_at)?;
+                let state = self.store.change_status(&mut lock, book, change, time)?;
                 if !finished
                     && before.finished
                     && before.extra.get("finish_protocol").is_none_or(|p| !p["current_finish"].is_string())

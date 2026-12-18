@@ -200,6 +200,10 @@ pub(crate) fn book_edit_reads() -> usize {
     BOOK_EDIT_READS.with(std::cell::Cell::get)
 }
 
+// A separately verified bootstrap and complete lifecycle proof are
+// prerequisites for changing the live writer profile. No runtime override.
+pub(crate) const FINISHED_WRITER: bool = false;
+
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
@@ -312,7 +316,7 @@ impl Store {
         };
         Self {
             root,
-            durable_finished: false,
+            durable_finished: FINISHED_WRITER,
             sleep_pictures,
             sleep_cache,
             wordforms,
