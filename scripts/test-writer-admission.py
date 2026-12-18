@@ -1,7 +1,8 @@
 """Run from the native root with two reviewed macOS release builds and hashes.
 
-No production override. Only the two fixed ARM digest literals in a disposable
-copy of shared.sh are translated to the corresponding host test identities.
+No production override. The first two ARM literals in a disposable copy of
+shared.sh are translated to host test identities for the lifecycle cases.
+--pin-only IMAGE SHA256 UNBOUND_IMAGE checks real ARM bytes without executing them.
 """
 import fcntl
 import hashlib
@@ -17,6 +18,48 @@ import tempfile
 
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+if sys.argv[1:2] == ["--pin-only"]:
+    image, expected, unbound = sys.argv[2:]
+    image, unbound = Path(image).resolve(), Path(unbound).resolve()
+    assert sha(image) == expected and sha(unbound) != expected
+    shared = Path("dist/launcher/shared.sh").resolve()
+    cases = []
+    with tempfile.TemporaryDirectory(prefix="verso-pin-", dir="/private/tmp") as work:
+        root = Path(work)
+        changed = root / "changed"
+        data = bytearray(image.read_bytes())
+        data[-1] ^= 1
+        changed.write_bytes(data)
+        changed.chmod(0o700)
+        no_exec = root / "no-exec"
+        shutil.copyfile(image, no_exec)
+        no_exec.chmod(0o600)
+        link = root / "link"
+        link.symlink_to(image)
+        for name, source, device, allowed in [
+            ("exact D7 candidate", image, "Kindle", True),
+            ("one changed byte", changed, "Kindle", False),
+            ("unbound A2 image", unbound, "Kindle", False),
+            ("symlink image", link, "Kindle", False),
+            ("nonexecutable image", no_exec, "Kindle", False),
+            ("Kindle bytes on Kobo", image, "Kobo", False),
+        ]:
+            runtime = root / str(len(cases))
+            runtime.mkdir()
+            result = subprocess.run([
+                "/bin/sh", "-c",
+                'ROOT="$1"; TMP="$2"; DEVICE="$3"; . "$4"; '
+                'pin_image "$5" || exit 1; '
+                '[ "$PINNED_DIGEST" = "$6" ] && cmp -s "$VERIFIED" "$5"',
+                "pin-test", str(root), str(runtime), device, str(shared),
+                str(source), expected,
+            ], capture_output=True, text=True)
+            assert (result.returncode == 0) == allowed, (name, result)
+            cases.append({"case": name, "allowed": allowed, "exit_code": result.returncode})
+    print(json.dumps({"cases": cases, "passed": len(cases), "arm_execution": False}, indent=2))
+    sys.exit(0)
 
 
 old, new = map(lambda s: Path(s).resolve(), sys.argv[1:3])
