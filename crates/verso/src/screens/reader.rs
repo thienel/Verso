@@ -452,7 +452,7 @@ impl Reader {
         anchor: Position,
     ) -> Self {
         let (_, revision) = store.open_book_state(&id).expect("checked test Open");
-        Self::from_open(screen, worker, store, id, generation, settings, fonts, anchor, revision)
+        Self::from_open(screen, worker, store, id, generation, settings, fonts, anchor, revision, None)
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_open(
@@ -465,6 +465,7 @@ impl Reader {
         fonts: Vec<FontFace>,
         anchor: Position,
         revision: crate::store::BookRevision,
+        receipt: Option<(crate::library::Book, crate::library::files::Identity)>,
     ) -> Self {
         let mut cache = PageCache::default();
         cache.reset(generation);
@@ -475,7 +476,14 @@ impl Reader {
         Self {
             settings_seen: store.settings_saves(),
             screen,
-            persistence: Writer::at_open(store.clone(), id.clone(), worker.waker(), anchor.clone(), revision),
+            persistence: Writer::with_source(
+                store.clone(),
+                id.clone(),
+                worker.waker(),
+                anchor.clone(),
+                revision,
+                receipt,
+            ),
             worker,
             store,
             id,

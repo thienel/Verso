@@ -881,3 +881,108 @@ fn integrated_library_worker_mark_dnf_move_rename_and_pending_failure() -> Resul
     assert_eq!(f.state()["finish_protocol"]["pending"], json!([]));
     Ok(())
 }
+
+#[test]
+fn integrated_delete_after_unlink_failure_needs_exact_live_receipt() -> Result<()> {
+    let f = Fixture::integrated()?;
+    f.store.change_status(&mut f.store.lock_books(), &f.book, Change::Library(true, AT), AT)?;
+    fail(f.book.path.clone(), Fault::DirectorySync);
+    assert!(files::delete_book(ID, &f.book.path, &f.store).is_err());
+    assert!(!f.book.path.exists() && f.state.exists());
+    let residue = f.snapshot("H", "unconfirmed-unlink");
+    let mut reopened = Store::at(f.store.root());
+    reopened.durable_finished = true;
+    assert!(files::delete_book(ID, &f.book.path, &reopened).is_err());
+    assert_eq!(residue, f.snapshot("H", "restart-keeps-residue"));
+    let retry = files::delete_book(ID, &f.book.path, &f.store)?;
+    assert!(retry.state_error.is_none() && !f.state.exists());
+    assert_eq!(residue["ledger"], f.snapshot("H", "unlink-retry")["ledger"]);
+    Ok(())
+}
+
+#[test]
+fn integrated_koreader_complete_only_retry_cannot_skip_an_unacknowledged_event() -> Result<()> {
+    use crate::koreader::bulk;
+    let f = Fixture::integrated()?;
+    let index = f.store.library_to_edit()?;
+    let sidecar = crate::koreader::metadata_path(&f.book.path).unwrap();
+    fs::create_dir_all(sidecar.parent().unwrap())?;
+    fs::write(&sidecar, "return { summary={status='complete', modified='2026-11-17'} }")?;
+    let history = f.store.root().join("no-history");
+    let scan = bulk::scan(&f.store, &index, &history, None, &|| false, &mut |_, _| {}).unwrap();
+    let attempt = || bulk::import(&f.store, &scan, &index, &mut |_, _, _| {});
+    fail(f.stats.clone(), Fault::Write);
+    assert!(attempt().error.is_some());
+    let event = f.state()["finish_protocol"]["pending"][0].clone();
+    assert!(event.is_object());
+    fail(f.stats.clone(), Fault::Sync);
+    assert!(attempt().error.is_some());
+    assert_eq!(f.state()["finish_protocol"]["pending"], json!([event]));
+    assert!(attempt().error.is_none());
+    assert_eq!(f.state()["finish_protocol"]["pending"], json!([]));
+    assert_eq!(f.row()["finish_stream"]["events"], json!([event]));
+    Ok(())
+}
+
+#[test]
+fn integrated_reader_refuses_same_stamp_replacement_before_first_presented_write() -> Result<()> {
+    use crate::store::position::{Presented, Writer};
+    let f = Fixture::integrated()?;
+    let stamp = fs::metadata(&f.book.path)?.modified()?;
+    fs::write(&f.book.path, b"fake")?;
+    File::options().write(true).open(&f.book.path)?.set_modified(stamp)?;
+    let initial = f.state();
+    let (saved, revision) = f.store.open_book_state(ID)?;
+    let writer =
+        Writer::at_open(f.store.clone(), ID.into(), crate::platform::Waker::new(|| {}), saved.position, revision);
+    writer.save(Presented {
+        position: crate::document::Position("/wrong".into()),
+        page: 4,
+        progress: 5000,
+        raw_progress: None,
+        hidden_sections: None,
+        speed: None,
+        at: AT,
+    })?;
+    assert!(writer.flush().is_err());
+    drop(writer);
+    assert_eq!(initial, f.state());
+    Ok(())
+}
+
+#[test]
+fn integrated_bad_enrollment_cannot_remove_a_tree_or_starve_other_pending_books() -> Result<()> {
+    let mut f = Fixture::integrated()?;
+    let folder = f._dir.path().join("shelf");
+    fs::create_dir_all(&folder)?;
+    let moved = folder.join("book.epub");
+    fs::rename(&f.book.path, &moved)?;
+    f.book.path = moved;
+    f.index()?;
+    {
+        let mut lock = f.store.lock_books();
+        let mut op = f.finish(&lock)?;
+        op.write(&f.store, &mut lock)?;
+    }
+    let before = f.snapshot("H", "stale-index");
+    assert!(f.store.save_library(&LibraryIndex::default()).is_err());
+    let result = files::delete_folder(&folder, &LibraryIndex::default(), &f.store);
+    assert!(result.error.is_some() && result.books.is_empty());
+    assert_eq!(before, f.snapshot("H", "stale-index-refused"));
+    let corrupt = f.store.book_path("000-broken");
+    fs::write(&corrupt, b"{")?;
+    let index = f.store.library_to_edit()?;
+    assert!(f.store.replay_history(&index, &|| false).is_err());
+    f.settled();
+    assert_eq!(fs::read(&corrupt)?, b"{");
+    Ok(())
+}
+
+#[test]
+fn integrated_unset_clock_creates_no_1970_date() -> Result<()> {
+    let f = Fixture::integrated()?;
+    f.store.change_status(&mut f.store.lock_books(), &f.book, Change::Library(true, 123), 123)?;
+    assert_eq!(f.row()["finished_dates"], json!([]));
+    assert!(f.row()["finish_stream"]["events"][0]["occurred_at"].is_null());
+    Ok(())
+}

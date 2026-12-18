@@ -1,6 +1,7 @@
 //! Ordered Finished protocol under BookWrite. Production activation is
 //! controlled at Store construction, never by the contents of an input record.
 use super::{BookState, BookWrite, Store, acknowledge_directory, atomic, frozen, read_authority};
+use crate::lock::MutexExt;
 use crate::{
     library::{Book, files},
     stats::{
@@ -169,6 +170,15 @@ impl Protocol {
     }
 }
 
+// Process-local proof of a specific post-unlink acknowledgement failure.
+// A restart, replacement, reassignment or intervening edit invalidates it.
+pub(super) struct UnlinkReceipt {
+    path: std::path::PathBuf,
+    fingerprint: String,
+    revision: super::BookRevision,
+    raw: Value,
+}
+
 struct Record {
     raw: Value,
     state: BookState,
@@ -288,7 +298,7 @@ impl Operation {
                         // Never reinterpret parsed midnight in the retry zone.
                         let literal = original_day.context("Missing original KOReader day")?;
                         Origin { occurred_at: None, utc_offset_minutes: None, local_day: Some(literal.to_owned()) }
-                    } else if modified == 0 {
+                    } else if modified < crate::stats::FINISHES_SINCE {
                         Origin { occurred_at: None, utc_offset_minutes: None, local_day: None }
                     } else {
                         Origin::at(modified, origin.utc_offset_minutes)?
@@ -478,21 +488,72 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn unlink_admitted(&self, lock: &BookWrite, id: &str, path: &Path) -> Result<()> {
+        let removed = match std::fs::remove_file(path) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
+        let result = super::acknowledge_removal(path);
+        if removed
+            && result.is_err()
+            && let Some(clean) = lock.drained.get(&self.book_path(id))
+        {
+            let index = self.library_to_edit()?;
+            let row = files::checked_source(&index, id, path)?;
+            self.pending_unlinks.lock_unpoisoned().insert(
+                id.into(),
+                UnlinkReceipt {
+                    path: path.into(),
+                    fingerprint: row.fingerprint.clone(),
+                    revision: lock.revision(&self.book_path(id)),
+                    raw: clean.clone(),
+                },
+            );
+        }
+        result
+    }
+
     /// Called by every physical mutation before unlink, move or rename.
     /// Keep a receipt only for this exact clean record and this guard lifetime.
     pub(crate) fn admit_book_mutation(&self, lock: &mut BookWrite, book: &Book) -> Result<()> {
         let state = self.book_checked(&book.id)?;
         if !self.durable_finished {
+            if book.fingerprint.len() == 64
+                && !std::fs::symlink_metadata(&book.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                files::verify_status_source(book)?;
+            }
             return Ok(());
         }
         let path = self.book_path(&book.id);
         ensure!(!lock.reading(&path), "Close the Reader before changing this source");
         if state.extra.contains_key("finish_protocol") {
+            if std::fs::symlink_metadata(&book.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                let pending = self.pending_unlinks.lock_unpoisoned();
+                let receipt =
+                    pending.get(&book.id).context("Missing original source. Retain the reading state for recovery.")?;
+                ensure!(
+                    receipt.path == book.path
+                        && receipt.fingerprint == book.fingerprint
+                        && lock.owns(&path, receipt.revision)
+                        && read_authority(&path)?.as_ref() == Some(&receipt.raw),
+                    "This deletion no longer owns the record"
+                );
+                let protocol = Protocol::decode(&receipt.raw, &book.id, &state)?.context("Missing protocol")?;
+                ensure!(protocol.pending.is_empty(), "Pending history cannot be removed");
+                acknowledge(&path)?;
+                ledger::reconcile(lock, &self.root(), book, Some(&protocol), state.finished, true)?;
+                lock.drained.insert(path, receipt.raw.clone());
+                return Ok(());
+            }
+            self.pending_unlinks.lock_unpoisoned().remove(&book.id);
             Record::drain(self, lock, book).context("History incomplete. Preserve this book and retry.")?;
             let clean = read_authority(&path)?.context("Missing reconciled book")?;
             ensure!(clean["finish_protocol"]["pending"] == json!([]), "Unacknowledged Finished history");
             lock.drained.insert(path, clean);
         } else {
+            files::verify_status_source(book)?;
             ledger::reconcile(lock, &self.root(), book, None, state.finished, false)?;
         }
         Ok(())
@@ -509,21 +570,40 @@ impl Store {
             return Ok(());
         }
         let ids = self.book_state_ids().context("Cannot enumerate pending history")?;
+        let snapshot = ledger::replay_snapshot(&self.root())?;
+        let mut first_error = None;
         for id in ids {
             if cancelled() {
                 break;
             }
-            let lock = self.lock_books();
-            let Some(raw) = read_authority(&self.book_path(&id))? else { continue };
-            if raw.get("finish_protocol").is_none() && raw.get("version").is_none() {
-                continue;
+            let result = (|| -> Result<()> {
+                let lock = self.lock_books();
+                let Some(raw) = read_authority(&self.book_path(&id))? else { return Ok(()) };
+                if raw.get("finish_protocol").is_none() && raw.get("version").is_none() {
+                    return Ok(());
+                }
+                let state = decode_book(&id, raw)?;
+                let row =
+                    index.books.iter().find(|b| b.id == id).context("History needs its original Library entry")?;
+                let book = files::checked_source(index, &id, &row.path)?;
+                if state.extra["finish_protocol"]["pending"] == json!([])
+                    && ledger::agrees(snapshot.as_ref(), &id, &state)
+                {
+                    return Ok(());
+                }
+                Record::drain(self, &lock, book).context("Could not reconcile history. Restore the source and rescan.")
+            })();
+            if let Err(e) = result {
+                log::warn!("History recovery for {id}: {e:#}");
+                first_error.get_or_insert_with(|| e.context(format!("Book {id} needs history recovery")));
             }
-            decode_book(&id, raw)?;
-            let row = index.books.iter().find(|b| b.id == id).context("History needs its original Library entry")?;
-            let book = files::checked_source(index, &id, &row.path)?;
-            Record::drain(self, &lock, book).context("Could not reconcile history. Restore the source and rescan.")?;
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn drain_history(&self, lock: &BookWrite, book: &Book) -> Result<()> {
+        ensure!(self.durable_finished, "Protocol writer unavailable");
+        Record::drain(self, lock, book)
     }
 
     pub(crate) fn import_checked(
@@ -585,7 +665,7 @@ impl Store {
 impl Operation {
     pub(super) fn start(store: &Store, lock: &BookWrite, book: &Book, change: Change<'_>, at: u64) -> Result<Self> {
         ensure!(store.durable_finished, "Protocol writer unavailable");
-        let origin = if at == 0 {
+        let origin = if at < crate::stats::FINISHES_SINCE {
             Origin { occurred_at: None, utc_offset_minutes: None, local_day: None }
         } else {
             Origin::at(at, crate::clock::utc_offset(at).and_then(|sec| i16::try_from(sec / 60).ok()))?

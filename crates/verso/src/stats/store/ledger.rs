@@ -185,3 +185,32 @@ pub(super) fn name_one(path: &Path, id: &str, title: &super::Title) -> Result<()
         }
     })
 }
+
+// A validated snapshot can skip expensive source reads for settled entries.
+// It can never authorize publication. Reconciliation reopens the ledger
+// under BookWrite then Statistics for every actual repair.
+pub(crate) fn replay_snapshot(root: &Path) -> Result<Option<Value>> {
+    let _guard = lock();
+    let path = dir(root).join("books.json");
+    let Some(books) = read_authority(&path)? else { return Ok(None) };
+    if books["version"] != BOOKS_VERSION {
+        legacy_books(&path)?;
+        return Ok(None);
+    }
+    validate(&books)?;
+    Ok(Some(books))
+}
+pub(crate) fn agrees(snapshot: Option<&Value>, id: &str, state: &crate::store::BookState) -> bool {
+    let Some(books) = snapshot else { return false };
+    let row = &books["books"][id];
+    let stream = &row["finish_stream"];
+    let protocol = &state.extra["finish_protocol"];
+    stream["stream_id"] == protocol["stream_id"]
+        && stream["last_sequence"].as_u64().and_then(|n| n.checked_add(1)) == protocol["next_sequence"].as_u64()
+        && row["finished"] == state.finished
+        && (protocol["current_finish"].is_null()
+            || stream["events"]
+                .as_array()
+                .and_then(|a| a.last())
+                .is_some_and(|e| e["kind"] == "finish" && e["id"] == protocol["current_finish"]))
+}
