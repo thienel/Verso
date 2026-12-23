@@ -140,6 +140,15 @@ impl<P: Page> SettingsPage<P> {
         self.restored_page = Some(page);
     }
 
+    /// The server form pins its save action below the fields and their pager.
+    fn paged_area(&self, t: &Theme) -> Rect {
+        let mut area = self.content;
+        if self.page.id() == PageId::SyncServer {
+            area.h -= t.px(60.);
+        }
+        area
+    }
+
     /// The page's rows as they are now, and where they go.
     fn reference_pages(
         &self,
@@ -151,14 +160,12 @@ impl<P: Page> SettingsPage<P> {
             let layout = super::about::layout(t, self.content, self.two_columns);
             return vec![((0..layout.rows.len()).collect(), layout)];
         }
-        // Keep the profile action on every page, just above the bottom pager.
         // Only the fields scroll, including on the HTTP warning and recovery paths.
         let pin_profile = self.page.id() == PageId::SyncServer;
-        let mut area = self.content;
+        let area = self.paged_area(t);
         let fields = if pin_profile {
             let (action, fields) = sections.split_last().expect("profile action");
             debug_assert_eq!(action.rows[0].id, "save_profile");
-            area.h -= t.px(60.);
             fields
         } else {
             sections
@@ -173,7 +180,7 @@ impl<P: Page> SettingsPage<P> {
             &mut |id, w, text| self.page.custom_height(id, w, t, text),
         );
         if pin_profile {
-            let bottom = self.content.bottom() - if pages.len() > 1 { t.px(44.) } else { 0 };
+            let bottom = self.content.bottom();
             let rect = Rect::new(area.x, bottom - t.px(52.), area.w, t.px(44.));
             let (control, rest) = rect.split_right(t.px(128.));
             let note = Rect { w: rest.w - t.px(10.), ..rest };
@@ -472,7 +479,7 @@ impl<P: Page> Screen for SettingsPage<P> {
             let sections = self.page.sections();
             let (visible, layout) = if self.reference {
                 let all = self.reference_pages(t, cx.text, &sections);
-                self.pages.count_keep_page(self.content, all.len(), self.store.settings_saves(), t);
+                self.pages.count_keep_page(self.paged_area(t), all.len(), self.store.settings_saves(), t);
                 if let Some(i) = self.anchor.take() {
                     self.pages.anchor = i;
                     self.restored_page =
@@ -863,14 +870,15 @@ pub(super) mod tests {
         let count = page.pages.collection.bounds.available();
         assert!(count > 1);
         let save = page.control("save_profile");
-        assert!(save.bottom() <= page.content.bottom() - adapted.px(44.));
+        let pager_bottom = page.pages.list.bottom() + adapted.px(44.);
+        assert!(pager_bottom < save.y && save.bottom() <= page.content.bottom());
         for n in 1..=count {
             page.restore_page(n);
             draw(&mut page, &t, screen);
             let (&(id, action), fields) = page.placed.split_last().unwrap();
             assert_eq!(id, "save_profile");
             assert_eq!(action.control, save);
-            assert!(!fields.is_empty() && fields.iter().all(|(_, p)| p.rect.bottom() <= save.y));
+            assert!(!fields.is_empty() && fields.iter().all(|(_, p)| p.rect.bottom() <= page.pages.list.bottom()));
         }
     }
 
@@ -1339,7 +1347,7 @@ pub(super) mod tests {
                 let rows: Vec<_> = sections.iter().flat_map(|s| &s.rows).collect();
                 let mut errors = vec![];
                 for (visible, layout) in pages {
-                    let bottom = self.content.bottom() - if paged { t.px(44.) } else { 0 };
+                    let bottom = self.paged_area(&t).bottom() - if paged { t.px(44.) } else { 0 };
                     let mut targets = Vec::new();
                     for i in visible {
                         let placed = &layout.rows[i];
@@ -1352,7 +1360,12 @@ pub(super) mod tests {
                             Some(Widget::Link(l)) => targets.push(l.row_rect(0)),
                             None => (),
                         }
-                        if !self.content.contains_rect(&r) || r.bottom() > bottom {
+                        let fits = if rows[i].id == "save_profile" {
+                            r.y >= self.paged_area(&t).bottom()
+                        } else {
+                            r.bottom() <= bottom
+                        };
+                        if !self.content.contains_rect(&r) || !fits {
                             errors.push(format!(
                                 "{} at {}x{}: row {i} exceeds complete-row content {r:?}",
                                 self.page.id().title(),
@@ -1361,8 +1374,10 @@ pub(super) mod tests {
                             ));
                         }
                     }
-                    let body = Rect { h: bottom - self.content.y, ..self.content };
-                    crate::ui::fit::check_targets(&t, body, &targets);
+                    if paged {
+                        targets.push(Rect::new(self.content.x, bottom, self.content.w, t.px(44.)));
+                    }
+                    crate::ui::fit::check_targets(&t, self.content, &targets);
                 }
                 return errors;
             }
