@@ -142,10 +142,7 @@ impl Page for OrientationPage {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         let s = store.settings();
-        let mut direction = Row::custom("orientation", "Orientation").keywords(&["rotate", "landscape", "portrait"]);
-        if store.has_accelerometer() && s.auto_rotate.is_on() {
-            direction = direction.note("Choosing a direction locks it.");
-        }
+        let direction = Row::custom("orientation", "Orientation").keywords(&["rotate", "landscape", "portrait"]);
         let mut rows = vec![direction];
         if store.has_accelerometer() {
             rows.push(
@@ -155,7 +152,11 @@ impl Page for OrientationPage {
                     AutoRotate::ALL.map(AutoRotate::label).to_vec(),
                     AutoRotate::ALL.iter().position(|&m| m == s.auto_rotate),
                 )
-                .note("Portrait and Landscape allow upside-down turns. Off locks this direction.")
+                .note(if s.auto_rotate.is_on() {
+                    "Portrait and Landscape allow upside-down turns. Tap a preview to lock it."
+                } else {
+                    "Portrait and Landscape allow upside-down turns. Off locks this direction."
+                })
                 .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]),
             );
         }

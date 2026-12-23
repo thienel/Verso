@@ -821,6 +821,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn auto_rotate_stays_with_the_direction_grid_in_landscape() {
+        use super::super::display::OrientationPage;
+        use crate::store::AutoRotate;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data")).with_accelerometer(true);
+        let t = Theme::for_dpi(300);
+        for (w, h) in [(1680, 1264), (2480, 1860)] {
+            let screen = Rect::new(0, 0, w, h);
+            for mode in AutoRotate::ALL {
+                store.update_settings(|s| s.auto_rotate = mode).unwrap();
+                let mut page = SettingsPage::new(&t, screen, store.clone(), OrientationPage::new(env(&store)));
+                draw(&mut page, &t, screen);
+                assert_eq!(page.pages.collection.bounds.total(), Some(1), "{w}x{h} {mode:?}");
+                let grid = page.control("orientation");
+                let policy = page.control("auto_rotate");
+                crate::ui::fit::check_targets(&t, page.content, &[grid, policy]);
+                tap(&mut page, &t, screen, policy);
+                assert!(page.picker.is_some());
+            }
+        }
+    }
+
+    #[test]
     fn server_action_clears_recovery_rows_and_pager_on_every_landscape_page() {
         use super::super::progress_sync::SyncServerPage;
         let dir = tempfile::tempdir().unwrap();
