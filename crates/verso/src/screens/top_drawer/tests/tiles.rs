@@ -183,7 +183,7 @@ fn orientation_child_has_three_relative_targets_and_conditional_auto_policies() 
                 assert!(pair[0].right() < pair[1].x);
             }
         }
-        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 265 });
+        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 246 });
         let mut previous_right = d.rect().x;
         for mode in [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape] {
             let rect = d.auto_rotate_choice(mode).unwrap();

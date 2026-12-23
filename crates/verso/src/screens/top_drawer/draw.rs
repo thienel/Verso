@@ -201,7 +201,6 @@ impl TopDrawer {
             self.draw_reading_preview(cx, *option, i);
         }
         if let Some((label, cells, presses)) = &r.auto {
-            cx.fill(Rect::new(label.x, label.y - t.px(9.), label.w, t.px(1.)), colors.divider);
             cx.line(
                 "Auto-rotate",
                 t.text(TypeRole::Label).size(t.px_f32(12.)).gray(colors.label),
@@ -209,20 +208,21 @@ impl TopDrawer {
                 HAlign::Left,
             );
             for (i, mode) in ROTATION_POLICIES.into_iter().enumerate() {
-                let active = self.auto_rotate == Some(mode);
-                let style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(if active {
-                    Weight::SemiBold
-                } else {
-                    Weight::Regular
-                });
-                if presses[i].is_down() {
-                    cx.fill(cells[i], colors.row);
-                    cx.hint(cells[i], RefreshMode::Fast);
-                }
-                cx.line(mode.label(), style, cells[i], HAlign::Center);
+                let cell = cells[i];
+                let active = self.auto_rotate == Some(mode) || presses[i].is_down();
                 if active {
-                    let w = cx.text.width(mode.label(), style).ceil() as i32;
-                    cx.fill(Rect::new(cells[i].center().x - w / 2, cells[i].center().y + t.px(10.), w, t.px(1.)), INK);
+                    cx.canvas.fill_rounded_rect(cell, t.px_f32(3.), INK_FILL);
+                } else {
+                    cx.canvas.stroke_rounded_rect(cell, t.px_f32(3.), t.px_f32(1.), colors.outline);
+                }
+                let style = t.text(TypeRole::Label).size(t.px_f32(11.)).weight(Weight::Medium).gray(if active {
+                    PAPER
+                } else {
+                    INK
+                });
+                cx.line(mode.label(), style, cell, HAlign::Center);
+                if presses[i].is_down() {
+                    cx.hint(cell, RefreshMode::Fast);
                 }
             }
         }

@@ -1,11 +1,11 @@
 //! Display preferences reuse the native orientation, refresh and animation owners.
 //! Manual orientation always locks the chosen direction, even if it is already shown.
 use crate::geom::Rect;
-use crate::gfx::{HAlign, TextRenderer};
+use crate::gfx::TextRenderer;
 use crate::platform::Orientation;
 use crate::screens::{Action, EventCx};
 use crate::store::{AutoRotate, Settings, Store};
-use crate::ui::theme::{INK, PAPER, Theme, TypeRole};
+use crate::ui::theme::{INK, PAPER, Theme};
 use crate::ui::widgets::Button;
 use crate::ui::{gesture::Gesture, widget::DrawCx};
 
@@ -152,11 +152,6 @@ impl Page for OrientationPage {
                     AutoRotate::ALL.map(AutoRotate::label).to_vec(),
                     AutoRotate::ALL.iter().position(|&m| m == s.auto_rotate),
                 )
-                .note(if s.auto_rotate.is_on() {
-                    "Portrait and Landscape allow upside-down turns. Tap a preview to lock it."
-                } else {
-                    "Portrait and Landscape allow upside-down turns. Off locks this direction."
-                })
                 .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]),
             );
         }
@@ -173,7 +168,6 @@ impl Page for OrientationPage {
         let current = ORIENTATIONS.iter().position(|o| *o == self.shown).unwrap();
         let wide = self.viewport.w > self.viewport.h;
         let (base_w, base_h) = if wide { (76., 57.) } else { (72., 96.) };
-        let labels = ["Portrait", "Landscape", "Portrait\nupside down", "Landscape\nupside down"];
         let gap = t.px(8.);
         let grid = rect.inset(t.px(8.));
         let width = (grid.w - gap) / 2;
@@ -185,9 +179,7 @@ impl Page for OrientationPage {
             button.selected = self.shown == ORIENTATIONS[i];
             button.draw(cx);
             let ink = if button.selected || button.is_pressed() { PAPER } else { INK };
-            let inner = r.inset(t.px(8.));
-            let label = Rect::new(inner.x, inner.bottom() - t.px(34.), inner.w, t.px(34.));
-            let art = Rect::new(inner.x, inner.y, inner.w, label.y - t.px(8.) - inner.y);
+            let art = r.inset(t.px(10.));
             let scale = (art.w as f32 / t.px_f32(base_w)).min(art.h as f32 / t.px_f32(base_h));
             let frame = Rect::centered(art.center(), t.px(base_w * scale), t.px(base_h * scale));
             self.previews[i] = frame;
@@ -200,7 +192,6 @@ impl Page for OrientationPage {
                 ink,
                 if ink == PAPER { INK } else { PAPER },
             );
-            cx.paragraph(labels[i], t.text(TypeRole::Label).gray(ink), label, HAlign::Center);
         }
     }
     fn custom_pressed(&self) -> u32 {
@@ -273,19 +264,6 @@ mod tests {
                         assert!(screen.contains_rect(&b.hit_rect()));
                         assert!(b.hit_rect().w >= 151 && b.hit_rect().h >= 151);
                         assert!(b.hit_rect().bottom() <= screen.bottom() - t.px(44.));
-                        let reference = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-                        let label = ["Portrait", "Landscape", "Portrait\nupside down", "Landscape\nupside down"][i];
-                        assert!(
-                            TextRenderer::new()
-                                .measure(
-                                    label,
-                                    reference.text(TypeRole::Label),
-                                    Some((b.rect().w - reference.px(16.)) as f32)
-                                )
-                                .1
-                                <= reference.px(34.) as f32,
-                            "complete labels fit"
-                        );
                         let art = page.page.previews[i].inset(t.px(2.));
                         assert!(b.rect().contains_rect(&page.page.previews[i]));
                         let ink = if b.selected { PAPER } else { INK };
@@ -293,7 +271,7 @@ mod tests {
                             .flat_map(|y| (art.x..art.right()).map(move |x| (x, y)))
                             .filter(|(x, y)| canvas.gray_data()[(y * screen.w + x) as usize] == ink)
                             .count();
-                        assert!(pixels > t.px(60.) as usize, "each option has visible art above its label");
+                        assert!(pixels > t.px(60.) as usize, "each option has visible artwork");
                     }
                     let hit = page.page.choices[i].hit_rect();
                     assert!(matches!(tap(&mut page,&t,screen,hit).0, Action::Orientation(o) if o==target));
@@ -326,10 +304,7 @@ mod tests {
             let region = page.page.region;
             let cells = &page.page.choices;
             let art = &page.page.previews;
-            assert!(
-                screen.bottom() - region.bottom() <= t.px(44.),
-                "grid uses all body except retained guidance/insets"
-            );
+            assert!(screen.bottom() - region.bottom() <= t.px(44.), "grid fills the body inside the insets");
             assert!((cells[0].rect().x - region.x - t.px(8.)).abs() <= 1);
             assert!((region.right() - cells[3].rect().right() - t.px(8.)).abs() <= 1);
             assert!((region.bottom() - cells[3].rect().bottom() - t.px(8.)).abs() <= 1);
@@ -339,7 +314,7 @@ mod tests {
                 assert_eq!(r.w > r.h, current.is_landscape());
                 assert!((r.w * screen.h - r.h * screen.w).abs() <= screen.w.max(screen.h));
                 assert!(r.h >= t.px(if current.is_landscape() { 57. } else { 96. }), "large legible illustrations");
-                assert!(r.bottom() <= cells[i].rect().bottom() - t.px(50.) + 1);
+                assert_eq!(r.center(), cells[i].rect().center());
             }
             assert_eq!(serde_json::to_value(store.settings()).unwrap(), before);
         }

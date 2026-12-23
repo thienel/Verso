@@ -26,12 +26,20 @@ fn landscape_orientation_keeps_full_host_and_scales_three_equal_choice_regions()
             assert_eq!(d.rect(), ReferenceViewport::new(screen).rect(192., 0., 288., 360.));
             let rows = [Edge::Left, Edge::Bottom, Edge::Right].map(|e| d.rotation_arrow(e).unwrap());
             assert!((rows[0].y - t.px(44.)).abs() <= 1);
-            assert!((rows[2].bottom() - t.px(if auto.is_some() { 250. } else { 348. })).abs() <= 1);
+            assert!((rows[2].bottom() - t.px(if auto.is_some() { 262. } else { 348. })).abs() <= 1);
             assert!((rows[0].h - rows[2].h).abs() <= 1);
             assert!((rows[1].y - rows[0].bottom() - (rows[2].y - rows[1].bottom())).abs() <= 1);
             let mut canvas = Canvas::new(w as u32, h as u32);
             let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
             d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            if let Some((_, cells, _)) = &d.rotation.auto {
+                for (mode, cell) in ROTATION_POLICIES.into_iter().zip(cells) {
+                    let style = t.text(TypeRole::Label).size(t.px_f32(11.)).weight(Weight::Medium);
+                    assert!(text.width(mode.label(), style) <= (cell.w - t.px(8.)) as f32);
+                    let point = Point::new(cell.x + t.px(4.), cell.center().y);
+                    assert_eq!(canvas.gray_data()[(point.y * w + point.x) as usize] < 128, Some(mode) == auto);
+                }
+            }
             for r in rows {
                 assert!(d.rect().contains_rect(&r) && r.h >= t.px(44.));
                 let pixels: Vec<_> = (r.y..r.bottom())
