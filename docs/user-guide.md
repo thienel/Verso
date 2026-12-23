@@ -554,11 +554,12 @@ are deferred until they can be reconciled safely.
 
 The drawer's **Orientation** panel shows three reading previews: choose another
 edge to become the top. The outline stays still while the reading content turns.
-The Orientation page in Settings keeps its existing controls. Oasis Kindles and the Kindle Scribe 2
+Settings shows all four directions in a grid. The black tile marks the current direction.
+Oasis Kindles and the Kindle Scribe 2
 also have **Auto-rotate**, which turns the screen to follow the way you hold
 the Kindle. It has four choices:
 
-  - **Off** (the default) keeps the screen the way the arrows set it.
+  - **Off** (the default) locks the current direction.
   - **Portrait** keeps the screen tall and only turns it upside down. Use it
     to read lying on your side without the screen turning sideways.
   - **Landscape** keeps the screen wide and only turns it upside down.
@@ -570,8 +571,7 @@ Auto-rotate turns the screen while reading and on Home, Library, Stats and
 Settings. It waits while the Kindle lies flat or while a menu, sheet or
 keyboard is open. Choosing a reading preview turns Auto-rotate off. The drawer
 closes after successful application; a failed save or rotation retains the panel
-and reports the error. The widget reads **Portrait** or **Landscape** from the
-current display direction when locked, and **Auto** for any enabled sensor policy.
+and reports the error. The Orientation widget shows **Auto** when the sensor is active.
 
 **Automatic Wi-Fi** is on by default in **Settings → Connections → Wi-Fi
 policy** and in grouped **Connections → Wi-Fi policy**. Eligible lookup requests and active services keep the radio available.
@@ -1128,7 +1128,8 @@ imported, or bring back items you removed in Verso.
 ## 9. Syncing your reading position
 
 Progress sync is Off by default. Open Settings → Reading → Progress sync, then
-Server. Choose BookOrbit, KOReader or a custom server and save the profile.
+Server. Choose BookOrbit, KOReader or a custom server. **Save profile** stays
+at the bottom of each page, below the page controls when they appear.
 Username and password edits stay in the draft until Save. A changed server or
 account requires a new password. Saving stores the profile without testing it
 or enabling Sync. Test connection also works while Off and uploads no progress.
