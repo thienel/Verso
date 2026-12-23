@@ -1313,11 +1313,22 @@ pub(super) mod tests {
                 let sections = self.page.sections();
                 let pages = self.reference_pages(&t, &mut text, &sections);
                 let paged = pages.len() > 1;
+                let rows: Vec<_> = sections.iter().flat_map(|s| &s.rows).collect();
                 let mut errors = vec![];
                 for (visible, layout) in pages {
                     let bottom = self.content.bottom() - if paged { t.px(44.) } else { 0 };
+                    let mut targets = Vec::new();
                     for i in visible {
-                        let r = layout.rows[i].rect;
+                        let placed = &layout.rows[i];
+                        let r = placed.rect;
+                        // Use widget hits, including each segment, not the enclosing row or its note.
+                        match update(None, rows[i], placed, &t, true) {
+                            Some(Widget::Choice(s)) => targets.extend(s.segments()),
+                            Some(Widget::Switch(s)) => targets.push(s.hit_rect()),
+                            Some(Widget::Button(b)) => targets.push(b.hit_rect()),
+                            Some(Widget::Link(l)) => targets.push(l.row_rect(0)),
+                            None => (),
+                        }
                         if !self.content.contains_rect(&r) || r.bottom() > bottom {
                             errors.push(format!(
                                 "{} at {}x{}: row {i} exceeds complete-row content {r:?}",
@@ -1327,6 +1338,8 @@ pub(super) mod tests {
                             ));
                         }
                     }
+                    let body = Rect { h: bottom - self.content.y, ..self.content };
+                    crate::ui::fit::check_targets(&t, body, &targets);
                 }
                 return errors;
             }

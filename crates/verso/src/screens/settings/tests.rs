@@ -9,7 +9,7 @@ use super::screen::tests::{back, draw, env, tap};
 use super::*;
 use crate::screens::Action;
 use crate::store::{ProgressStyle, SleepShow, TranslateProvider};
-use crate::ui::fit::SCREENS;
+use crate::ui::fit::{check_targets, touch_screens};
 
 fn store(dir: &tempfile::TempDir) -> Store {
     Store::at(dir.path().join("data"))
@@ -31,9 +31,7 @@ pub(super) fn offer() -> verso_update::check::Offer {
     }
 }
 
-/// Every page in its fullest state: page buttons (on the 300 dpi screens,
-/// as only the Voyage and Oasis have them), a motion sensor (there too, as
-/// only the Oasis and Scribe 2 have one), two
+/// Stress the layout with optional controls on the 300 dpi profiles, two
 /// folders with long names, SSH running and reachable, an update and a
 /// version to go back to (and Go back without the update), developer
 /// mode, many sleep pictures, Translate with DeepL with and without a key.
@@ -52,7 +50,7 @@ fn every_page_fits_every_screen() {
         .unwrap();
     let key = Some("12345678-1234-1234-1234-1234567890ab:fx".to_owned());
     let mut errors = Vec::new();
-    for (w, h, dpi) in SCREENS {
+    for (w, h, dpi) in touch_screens() {
         let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
         let env = env(&store);
         let buttons = store.clone().with_page_buttons(dpi >= 300);
@@ -150,13 +148,12 @@ fn every_page_fits_every_screen() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Eight rows in one column held upright everywhere, two on a 6" screen
-/// held sideways; every row inside the margins and as high as a list row.
+/// Category rows keep their full targets in both orientations.
 #[test]
 fn the_list_fits_one_column_upright() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir);
-    for (w, h, dpi) in SCREENS {
+    for (w, h, dpi) in touch_screens() {
         let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
         let mut list = list::SettingsList::new(&t, screen, env(&store));
         draw(&mut list, &t, screen);
@@ -167,9 +164,10 @@ fn the_list_fits_one_column_upright() {
         if (w, h) == (800, 600) {
             assert_eq!(columns, 1, "{w}x{h}");
         }
-        for i in 0..PageId::CATEGORIES.len() {
-            let row = list.row_rect(i);
-            let reference = super::shell::theme(&t, screen);
+        let reference = super::shell::theme(&t, screen);
+        let rows: Vec<_> = (0..PageId::CATEGORIES.len()).map(|i| list.row_rect(i)).collect();
+        check_targets(&t, screen, &rows);
+        for (i, row) in rows.iter().enumerate() {
             assert!(row.y >= reference.top_bar && row.bottom() <= h, "{w}x{h}: row {i} {row:?}");
             assert_eq!(row.h, reference.px(48.));
         }
