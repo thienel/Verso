@@ -304,15 +304,18 @@ impl Books {
         self.home_view.library_card =
             if landscape { v.rect(428., 180., 46., 44.) } else { v.rect(181., 435., 70., 44.) };
         self.home_action.place(self.home_view.home_tab);
-        self.home_view.stats_card = if landscape { v.rect(342., 1., 44., 44.) } else { v.rect(222., 1., 44., 44.) };
+        let action = |index: f32| {
+            let right = if landscape { 452. } else { 332. };
+            v.rect(right - 19. - index * 38., 1., 38., 44.)
+        };
+        self.home_view.stats_card = action(2.);
         self.home_view.notice_rect =
             v.rect(15., if landscape { 45. } else { 435. }, if landscape { 393. } else { 90. }, 0.);
         self.battery_rect = v.rect(15., 1., 68., 44.);
-        self.search_action.place(if landscape { v.rect(298., 1., 44., 44.) } else { v.rect(178., 1., 44., 44.) });
-        let adjacent = if landscape { v.rect(386., 1., 44., 44.) } else { v.rect(266., 1., 44., 44.) };
+        self.search_action.place(action(3.));
         self.rescan_action.place(Rect::default());
-        self.transfer_action.place(adjacent);
-        self.exit.place(if landscape { v.rect(430., 1., 44., 44.) } else { v.rect(310., 1., 44., 44.) });
+        self.transfer_action.place(action(1.));
+        self.exit.place(action(0.));
         self.settings_action.place(Rect::default());
     }
     pub(super) fn reset_home_page(&mut self) {

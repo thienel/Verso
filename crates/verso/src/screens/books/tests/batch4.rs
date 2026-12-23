@@ -187,7 +187,14 @@ fn physical_qa_home_primary_recovers_after_library_and_toolbar_transfer_is_direc
         let t = Theme::for_dpi(300);
         let mut books = Books::with_library(&t, screen, Rc::new(Worker::stub()), store, Some(LibraryWorker::stub()));
         let header = books.transfer_action.rect();
-        assert!(header.w >= 151 && header.h >= 151);
+        let controls = [books.search_action.rect(), books.home_view.stats_card, header, books.exit.rect()];
+        crate::ui::fit::check_targets(&t, screen, &controls);
+        let reference = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        for pair in controls.windows(2) {
+            assert!((pair[1].center().x - pair[0].center().x - reference.px(38.)).abs() <= 1);
+            assert_eq!(pair[0].right(), pair[1].x);
+        }
+        assert!(header.h >= reference.px(44.) - 1);
         with_cx(&t, screen, |cx| {
             let p = books.home_view.library_card.center();
             tap(&mut books, p, cx);
