@@ -1,8 +1,12 @@
-# Agent guide for Verso
+# Agent guide for Verso Redesign
 
 Verso is a fast, modern e-reader for jailbroken Kindles, written in Rust:
 crengine for books, FBInk for the e-ink screen, and a desktop simulator for
-development. It is in public beta.
+development. This fork is under review. Keep upstream attribution and licenses.
+Keep network updates disabled, Sync opt-in and stock Verso and KOReader data
+separate. Preserve launcher admission, recovery, namespace locking and the
+existing on-disk formats. Changes to a book in a watched folder affect the
+actual file, so use disposable books for tests.
 
 ## What to read
 
@@ -39,6 +43,17 @@ don't link paths inside it from public files.
 | `scripts/` | Deploy, package, Kindle tools, `perf/`, simulator captures (`capture-*.py` on the shared `sim.py`) |
 | `crates/verso/tests/fixtures` | Original EPUB fixtures for tests and captures |
 
+## Redesign layout
+
+- Start with the 360 × 480 or 480 × 360 reference composition. Use the shared
+  viewport transform, native text measurement, grayscale palette and pixel
+  rounding. Keep UI coordinates independent of document font settings.
+- Separate visual bounds, hit targets and layout allocation. Check effective
+  targets against 7 × 7 mm after clipping in both orientations. Never overlap
+  adjacent targets to reach that size. Report constraints that prevent a fit.
+- Preserve approved pagination, footer placement and refresh ownership. Check
+  shared controls across their hosts before changing a layout.
+
 ## Commands
 
 | Command | What it does |
@@ -48,7 +63,7 @@ don't link paths inside it from public files.
 | `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` | Lint and format checks |
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |
 | `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
-| `scripts/deploy.sh [--no-run]` | Build, install on the Kindle, run through the launcher, stream the log |
+| `scripts/deploy.sh [--no-run]` | Disabled in this fork, including with `--no-run` |
 | `scripts/kindle-awake.sh on\|off\|status` | Keep the Kindle from sleeping during device work |
 | `scripts/kindle-screenshot.sh [out]` | PNG of the Kindle's screen (read-only) |
 | `scripts/test-launcher.sh` | Launcher update and rollback tests with fake Kindle commands |
@@ -81,21 +96,20 @@ don't link paths inside it from public files.
 
 ## On the Kindle
 
-It's someone's own reading device (`ssh kindle`). Follow the `verify` skill
-(`notes/skills/verify/`) for readiness, wake/app-closing and verification steps;
-these safety invariants always hold:
+Device access, packaging and installation need explicit authorization.
+Back up user files before any approved installation and verify restoration.
+Keep experiments isolated. Only use the fork paths defined in
+`crates/verso-update/src/identity.rs` for installation. Keep the original
+reader, its launcher and KOReader intact.
 
-- Write only inside `/mnt/us/verso`, `/mnt/us/extensions/verso` and `/tmp`, plus
-  `/mnt/us/documents/Verso.sh` (the library launcher). Writing `/dev/fb0` and
-  sending touches to `/dev/input/event1` while Verso has grabbed it are fine.
 - Never run `mntroot`, `dd`, a factory reset or a firmware update, and never
   touch `/var/local`, `/etc` or the jailbreak files.
-- Never kill or pause Amazon's UI by hand; only Verso's launcher pauses and
-  resumes it. Stopping a running Verso or KOReader cleanly (`SIGTERM`) is fine.
-- Keep the user's books, settings and reading state; experiment in isolated
-  state under `/mnt/us/verso/<name>-check`. When done, leave the Kindle UI
-  running, awake mode off, and the latest build installed
-  (`scripts/deploy.sh --no-run`).
+- Never kill or pause Amazon's UI by hand. Only the launcher handles handoff
+  and recovery. A rebuilt executable needs fresh verification and admission.
+- Keep books, settings, annotations and reading positions. Restore the Kindle
+  UI and turn off any temporary keep-awake setting after device work.
+- Keep raw captures, installation logs, host paths and device identifiers out
+  of Git. Store generated test output under `target/` or in a private directory.
 
 ## What goes where
 
