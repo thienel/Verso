@@ -53,6 +53,9 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Upstream report fixtures
+        run: python3 scripts/test-upstream-report.py
+
       - name: Fork paths
         run: VERSO_TEST_FORK_PATHS=1 scripts/test-launcher.sh
 

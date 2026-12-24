@@ -197,3 +197,51 @@ Keep verification focused and fast:
   explaining what changed and why (plus key measurements when relevant).
 - Never rewrite shared history or bump `third_party/` submodule pointers
   unintentionally.
+
+## Review upstream releases
+
+Use a separate fetch remote for the original project. For a fresh clone,
+run these once. If `upstream` exists, check both URLs with `git remote -v`
+before reusing it. The local push URL prevents accidental pushes through
+this remote name.
+
+```sh
+git remote add --no-tags -t master upstream https://github.com/ShaderCompilation/Verso.git
+git remote set-url --push upstream file:///dev/null
+```
+
+Fetch a release into a dedicated ref so fork tags remain independent.
+Verify the resolved commit against the intended upstream release before
+reviewing it. The first reviewed snapshot, v0.6.0, resolves to
+`a5980758228df40c68941e8637e15f48c34ae198`.
+
+```sh
+tag=v0.6.0
+ref="refs/remotes/upstream/releases/$tag"
+git fetch --no-tags --no-write-fetch-head --no-recurse-submodules upstream "refs/tags/$tag:$ref"
+git rev-parse --verify "$ref^{commit}"
+python3 scripts/upstream-report.py "$ref" --fork redesign
+```
+
+The report reads committed snapshots with local history. Its base is Verso
+v0.4.0 (`141e247a`). It lists release notes, recorded partial adaptations,
+path overlap by area and commit subjects. For the next release, repeat the
+fetch with its tag and add `--since refs/remotes/upstream/releases/v0.6.0`
+to review just that upstream interval. The fork comparison still starts
+at the common base. Keep a cumulative review for previously deferred work.
+
+- **shared** means both trees changed the path and the results differ.
+  Review these first. **same** includes paths deleted on both sides.
+  **upstream** means a differing path untouched by the fork since the base.
+  Renames count as removal and addition. Check dependencies, moved code
+  and later reversions even when there is no overlap.
+- Use a branch such as `integration/upstream/v0.6.0` off `redesign`.
+  Inspect each candidate with `git show`. Port a small coherent change at
+  a time. Review reader and UI behavior, storage compatibility, installation
+  identity, launcher recovery and network consent separately. Leave the
+  archived publishers and upstream signing credentials out of the fork.
+- Record source and destination commit IDs and the exact scope in
+  `ADAPTATIONS` in [the report script](scripts/upstream-report.py). A
+  recorded port is historical evidence, not proof of full feature parity.
+  Run `python3 scripts/test-upstream-report.py`, focused feature tests and
+  the usual workspace checks before integration.
