@@ -340,7 +340,12 @@ pictures are in `sleep/`; prepared copies and the last shown are in
 
 ### Updates and modules (`verso-update`, `update/`)
 
-- **Hosting:** `.github/workflows/updates-mirror.yml` copies each published
+Redesign keeps network updates disabled. Its first public build requires
+a separate signed update channel on the fork's GitHub Releases. The following
+describes the inherited infrastructure. Publication workflows are archived
+outside the Actions workflow directory.
+
+- **Upstream hosting:** `.github/upstream-workflows/updates-mirror.yml` copies each published
   GitHub Release to a public R2 bucket, `updates.verso-reader.app`: the
   Kindle's files at its root and the Kobo's under `kobo/`, archives first and
   manifests last, so a manifest never names a missing file. Manifests and

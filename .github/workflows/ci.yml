@@ -4,7 +4,7 @@ name: CI
 # package and dist/kindle/kpm/ is packaged whole.
 on:
   push:
-    branches: [master]
+    branches: [master, redesign, 'integration/upstream/**']
     paths-ignore: &docs-only
       - README.md
       - CONTRIBUTING.md
@@ -15,6 +15,9 @@ on:
       - .github/ISSUE_TEMPLATE/**
   pull_request:
     paths-ignore: *docs-only
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -29,6 +32,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup desktop environment
         uses: ./.github/actions/setup-desktop
@@ -47,12 +51,19 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
+          persist-credentials: false
 
-      - name: Launcher tests
-        run: scripts/test-launcher.sh
+      - name: Fork paths
+        run: VERSO_TEST_FORK_PATHS=1 scripts/test-launcher.sh
+
+      - name: Launcher admission
+        run: VERSO_TEST_AUTHORITY=1 scripts/test-launcher.sh
 
       - name: Release script guard
         run: scripts/test-release.sh
+
+      - name: Full launcher suite
+        run: scripts/test-launcher.sh
 
   kindle:
     name: Kindle and Kobo builds & ELF guard
@@ -63,6 +74,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup Kindle environment
         uses: ./.github/actions/setup-kindle
@@ -70,8 +82,7 @@ jobs:
       - name: Build & verify Kindle and Kobo artifacts
         # More codegen units for verso cut its single-threaded optimize time
         # (about 3 min here) by more than half. The ELF guard checks the target
-        # ABI, which doesn't depend on them; release.yml builds the shipped
-        # binary with the real profile.
+        # ABI, which does not depend on them.
         run: |
           cargo kindle-build --locked --config 'profile.release.package.verso.codegen-units=16'
           cargo kobo-build --locked --config 'profile.kobo.package.verso.codegen-units=16'

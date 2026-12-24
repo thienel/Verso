@@ -8,6 +8,25 @@ Before making architectural changes, read [docs/architecture.md](docs/architectu
 and [docs/kindle-notes.md](docs/kindle-notes.md). For user-facing behaviour, see
 [docs/user-guide.md](docs/user-guide.md).
 
+## Redesign branches and automation
+
+Work from `redesign`. Check the branch after cloning because the default
+branch may still point to the original Verso tree. CI runs on pull requests
+and on pushes to `redesign`, `integration/upstream/**` and `master`.
+It requests read-only repository access. The cross-build job remains
+specific to pushes to `master`.
+
+Only the CI workflow is active in this tree. The upstream release, update
+mirror, dictionary publisher and site hook are retained in
+[`.github/upstream-workflows/`](.github/upstream-workflows/) for reference.
+Do not run the inherited `release.sh` or `release-all.sh` commands for this
+fork. They can push tags or publish assets. Keep network updates disabled
+until the fork's own signed GitHub Releases path has been verified.
+
+Before publishing, check the remote default branch, existing workflows on
+other branches, repository permissions and secrets. Changing this checkout
+does not disable workflows on a different branch.
+
 ---
 
 ## 1. Setup
