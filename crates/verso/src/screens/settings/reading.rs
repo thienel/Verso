@@ -184,7 +184,8 @@ pub(in crate::screens) fn diagram(cx: &mut DrawCx, rect: Rect, zones: TapZones, 
         Rect::new(if previous.x == rect.x { previous.right() } else { previous.x }, rect.y, t.px(1.), rect.h),
         RULE,
     );
-    let style = t.text(TypeRole::Body).size(t.px_f32(9.));
+    let label_size = if rect.w >= t.px(150.) { 12. } else { 9. };
+    let style = t.text(TypeRole::Body).size(t.px_f32(label_size));
     cx.line("Prev", style, previous, HAlign::Center);
     cx.line("Next", style, next, HAlign::Center);
     for (region, words) in [(TapZones::drawer(rect), ["Top", "Drawer"]), (TapZones::menu(rect), ["Reading", "Menu"])] {
@@ -194,10 +195,10 @@ pub(in crate::screens) fn diagram(cx: &mut DrawCx, rect: Rect, zones: TapZones, 
             cx.line(&words.join(" "), style, region, HAlign::Center);
         } else {
             let (top, bottom) = region.split_top(region.h / 2);
-            // Two unchanged 9px lines share the narrow portrait region.
             let center = region.center().y;
-            cx.line(words[0], style, Rect { y: center - t.px(9.), h: t.px(9.), ..top }, HAlign::Center);
-            cx.line(words[1], style, Rect { y: center, h: t.px(9.), ..bottom }, HAlign::Center);
+            let h = t.px(label_size);
+            cx.line(words[0], style, Rect { y: center - h, h, ..top }, HAlign::Center);
+            cx.line(words[1], style, Rect { y: center, h, ..bottom }, HAlign::Center);
         }
     }
     cx.canvas.stroke_rounded_rect(rect, t.px_f32(2.), t.px_f32(1.), INK);
@@ -318,26 +319,41 @@ impl Page for TapZonesPage {
         Action::None
     }
     fn custom_height(&self, _: RowId, _: i32, t: &Theme, _: &mut TextRenderer) -> i32 {
-        t.px(if self.screen.w > self.screen.h { 140. } else { 192. })
+        // Keep space for hardware-specific switches and their explanations.
+        let landscape = self.screen.w > self.screen.h;
+        let mut height: f32 = if landscape { 208. } else { 320. };
+        if self.store.has_page_buttons() {
+            height -= 44.;
+        }
+        if self.store.has_page_animation() {
+            height -= if self.store.settings().dark_mode { 100. } else { 76. };
+        }
+        t.px(height.max(if landscape { 132. } else { 176. }))
     }
     fn draw_custom(&mut self, _: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
         let landscape = self.screen.w > self.screen.h;
-        let (w, h) = if landscape { (144., 108.) } else { (120., 160.) };
-        let picture = Rect::new(rect.x, rect.y + t.px(16.), t.px(w), t.px(h));
         let s = self.store.settings();
-        diagram(cx, picture, s.tap_zones, s.bookmark_corner);
-        let note = Rect::new(picture.right() + t.px(16.), rect.y, rect.right() - picture.right() - t.px(16.), rect.h);
-        cx.paragraph(
-            if s.bookmark_corner {
-                "Swipe to turn pages.\n\nTap the top-right corner to bookmark."
-            } else {
-                "Swipe to turn pages.\n\nThe top-right corner also turns pages."
-            },
-            t.text(TypeRole::Secondary).leading(1.5),
-            note,
-            HAlign::Left,
-        );
+        let style = t.text(TypeRole::Secondary).size(t.px_f32(12.));
+        let corner =
+            if s.bookmark_corner { "Tap the top right to bookmark." } else { "The top right also turns pages." };
+        // On short landscape pages use the two side margins for hints.
+        // This preserves the centered diagram even with an animation row.
+        let area = if landscape && rect.h < t.px(170.) {
+            let side = (rect.w - (rect.h - t.px(12.)) * 4 / 3) / 2;
+            let (left, rest) = rect.split_left(side);
+            let (right, center) = rest.split_right(side);
+            cx.paragraph("Swipe to turn pages.", style, left.inset_xy(t.px(12.), 0), HAlign::Center);
+            cx.paragraph(corner, style, right.inset_xy(t.px(12.), 0), HAlign::Center);
+            center
+        } else {
+            let (note, area) = rect.split_bottom(t.px(32.));
+            cx.line(&format!("Swipe to turn pages. {corner}"), style, note, HAlign::Center);
+            area
+        };
+        let h = area.h - t.px(12.);
+        let w = if landscape { h * 4 / 3 } else { h * 3 / 4 };
+        diagram(cx, area.center_box(w, h), s.tap_zones, s.bookmark_corner);
     }
     fn has_overlay(&self) -> bool {
         self.picker.is_some()

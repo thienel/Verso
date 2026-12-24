@@ -501,6 +501,7 @@ mod tests {
             PageId::Home,
             PageId::LibraryFolders,
             PageId::ProgressBars,
+            PageId::Pages,
         ] {
             assert!(!index.iter().any(|e| e.page == id), "legacy page {id:?} must not reappear through a fallback");
         }
