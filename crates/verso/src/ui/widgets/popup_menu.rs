@@ -417,12 +417,6 @@ impl PopupMenu {
         if self.reference {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));
             cx.fill(self.rect, PAPER);
-            cx.canvas.stroke_rounded_rect(
-                self.rect,
-                if self.browse_picker { t.px_f32(3.) } else { 0. },
-                t.hairline as f32,
-                if self.browse_picker { INK } else { crate::ui::theme::DIVIDER },
-            );
             if self.library_sort {
                 cx.line(
                     "Sort & view",
@@ -514,8 +508,9 @@ impl PopupMenu {
                 }
             }
             // Draw last so selected and pressed rows cannot cover an edge.
-            // Sort & view is a docked sheet and keeps its existing treatment.
-            if !self.library_sort {
+            if self.library_sort {
+                cx.docked_border(self.rect, cx.bounds(), t.hairline);
+            } else {
                 cx.popup_border(self.rect, if self.browse_picker { t.px_f32(3.) } else { 0. });
             }
             return;
@@ -604,6 +599,40 @@ mod tests {
                     let p = Point::new(screen.x + 1, screen.y + 1);
                     menu.on_gesture(&Gesture::Down(p), &t);
                     assert_eq!(menu.on_gesture(&Gesture::Tap(p), &t), Some(MenuEvent::Dismissed));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn docked_menus_keep_a_solid_black_edge_on_press_and_page_change() {
+        use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+        use crate::store::PaginationSwipe;
+        for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1236, 1648, 300), (1648, 1236, 300)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(dpi).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let items = vec![(None, "Action".into()); 10];
+            let swipe = PaginationSwipe::Both;
+            let mut text = TextRenderer::new();
+            let mut icons = IconRenderer::default();
+            for mut menu in [
+                PopupMenu::sort_view(items[..5].to_vec(), screen, &t, 0),
+                PopupMenu::book(items.clone(), "Book".into(), screen, t.px(70.), &t, swipe),
+                PopupMenu::folder(items.clone(), "Folder".into(), screen, t.px(70.), &t, swipe),
+            ] {
+                for index in [0, menu.items.len() - 1] {
+                    menu.restore_action(index);
+                    let p = menu.item_rects(&t)[index].center();
+                    menu.on_gesture(&Gesture::Down(p), &t);
+                    let mut canvas = Canvas::new(w as u32, h as u32);
+                    menu.draw_adaptive(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+                    let r = menu.rect();
+                    let edge = if w > h { Rect { w: t.hairline, ..r } } else { Rect { h: t.hairline, ..r } };
+                    for y in edge.y..edge.bottom() {
+                        for x in edge.x..edge.right() {
+                            assert_eq!(canvas.gray_data()[(y * w + x) as usize], INK, "{w}x{h} at {x},{y}");
+                        }
+                    }
                 }
             }
         }

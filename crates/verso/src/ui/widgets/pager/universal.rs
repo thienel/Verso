@@ -7,7 +7,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer, TextStyle};
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, DIVIDER, INK, PAPER, SECONDARY, Theme, TypeRole};
+use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, INK, PAPER, SECONDARY, Theme, TypeRole};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Keyboard, Slider, SliderEvent, TextField};
 
@@ -513,7 +513,7 @@ impl UniversalPagination {
         let geo = self.geometry;
         if !geo.bar.is_empty() {
             cx.fill(geo.bar, PAPER);
-            cx.fill(Rect::new(geo.bar.x, geo.bar.y, geo.bar.w, t.px(1.0)), DIVIDER);
+            cx.fill(Rect { h: t.hairline, ..geo.bar }, INK);
             self.slider.draw(cx);
             let row = Rect::new(geo.bar.x + t.px(16.0), geo.slider.y, t.px(28.0), geo.slider.h);
             cx.line("1", Self::style(t, 11.0, false).gray(SECONDARY), row, HAlign::Left);

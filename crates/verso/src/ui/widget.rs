@@ -23,6 +23,24 @@ pub struct DrawCx<'a> {
 }
 
 impl<'a> DrawCx<'a> {
+    /// Paint every edge facing content, including both sides of corner panels.
+    /// Draw last so pressed rows and internal dividers cannot break the line.
+    pub(crate) fn docked_border(&mut self, panel: Rect, screen: Rect, thickness: i32) {
+        use crate::ui::theme::INK;
+        if panel.y > screen.y {
+            self.fill(Rect { h: thickness, ..panel }, INK);
+        }
+        if panel.x > screen.x {
+            self.fill(Rect { w: thickness, ..panel }, INK);
+        }
+        if panel.bottom() < screen.bottom() {
+            self.fill(Rect { y: panel.bottom() - thickness, h: thickness, ..panel }, INK);
+        }
+        if panel.right() < screen.right() {
+            self.fill(Rect { x: panel.right() - thickness, w: thickness, ..panel }, INK);
+        }
+    }
+
     /// Floating menu containers share the Library overflow's black outline.
     /// Canvas strokes stay inside the allocation, including at screen edges.
     pub fn popup_border(&mut self, rect: Rect, radius: f32) {
@@ -258,6 +276,31 @@ mod tests {
         assert!(p.is_down(), "still pressed while held");
         assert_eq!(p.on_gesture(&Gesture::End(IN), AREA), Some(PressEvent::LongPressEnd));
         assert!(!p.is_down());
+    }
+
+    #[test]
+    fn docked_borders_only_separate_the_panel_from_exposed_content() {
+        use crate::ui::theme::{INK, PAPER};
+        let screen = Rect::new(0, 0, 32, 32);
+        let theme = Theme::for_dpi(167);
+        let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);
+        for (panel, interior) in [
+            (screen, screen),
+            (Rect::new(0, 0, 32, 12), Rect::new(0, 0, 32, 10)),
+            (Rect::new(0, 0, 12, 32), Rect::new(0, 0, 10, 32)),
+            (Rect::new(12, 12, 20, 20), Rect::new(14, 14, 18, 18)),
+        ] {
+            let mut canvas = Canvas::new(32, 32);
+            canvas.fill(PAPER);
+            DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints).docked_border(panel, screen, 2);
+            for y in 0..32 {
+                for x in 0..32 {
+                    let p = Point::new(x, y);
+                    let edge = panel.contains(p) && !interior.contains(p);
+                    assert_eq!(canvas.gray_data()[(y * 32 + x) as usize], if edge { INK } else { PAPER });
+                }
+            }
+        }
     }
 
     #[test]

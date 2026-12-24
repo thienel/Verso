@@ -348,7 +348,7 @@ impl ReaderMenu {
         let height = t.px(if self.nav.error.is_empty() { 72.0 } else { 96.0 });
         let panel = Rect::new(tray.x, tray.y - height, tray.w, height);
         cx.fill(panel, PAPER);
-        cx.fill(Rect { h: t.px(1.0), ..panel }, DIVIDER);
+        cx.fill(Rect { h: t.hairline, ..panel }, INK);
         let label = if self.kind == BookKind::Text { "Go to screen page" } else { "Go to page" };
         cx.line(
             label,

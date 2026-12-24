@@ -284,11 +284,7 @@ impl Sheet {
     /// Drawing last also protects the edge from pressed row backgrounds.
     pub fn draw_border(&self, cx: &mut DrawCx) {
         if self.reference.is_some() {
-            if self.rect.y > self.screen.y {
-                cx.fill(Rect { h: cx.theme.hairline, ..self.rect }, INK);
-            } else if self.rect.x > self.screen.x {
-                cx.fill(Rect { w: cx.theme.hairline, ..self.rect }, INK);
-            }
+            cx.docked_border(self.rect, self.screen, cx.theme.hairline);
         }
     }
 
@@ -299,9 +295,16 @@ impl Sheet {
             if interior.y > self.screen.y {
                 interior.y += cx.theme.hairline;
                 interior.h -= cx.theme.hairline;
-            } else if interior.x > self.screen.x {
+            }
+            if interior.x > self.screen.x {
                 interior.x += cx.theme.hairline;
                 interior.w -= cx.theme.hairline;
+            }
+            if interior.right() < self.screen.right() {
+                interior.w -= cx.theme.hairline;
+            }
+            if interior.bottom() < self.screen.bottom() {
+                interior.h -= cx.theme.hairline;
             }
         }
         if let Some(rect) = rect.intersect(&interior) {
@@ -313,11 +316,6 @@ impl Sheet {
         let t = cx.theme;
         if self.reference.is_some() {
             cx.fill(self.rect, PAPER);
-            if self.rect.y > self.screen.y {
-                cx.fill(Rect { h: t.hairline, ..self.rect }, INK);
-            } else if self.rect.x > self.screen.x {
-                cx.fill(Rect { w: t.hairline, ..self.rect }, INK);
-            }
             if let Some(title) = self.title_rect(t) {
                 cx.line(
                     &self.title,
@@ -332,8 +330,8 @@ impl Sheet {
                     back.draw_with_role(cx, TypeRole::Body);
                 }
                 self.divider(cx, Rect::new(self.rect.x, title.bottom() - t.hairline, self.rect.w, t.hairline), RULE);
-                self.draw_border(cx);
             }
+            self.draw_border(cx);
             return;
         }
         // Extend past the screen edges the panel touches, so only its free

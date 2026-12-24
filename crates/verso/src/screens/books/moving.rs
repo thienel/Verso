@@ -147,6 +147,7 @@ impl ClashSheet {
         );
         self.skip.draw(cx);
         self.keep.draw(cx);
+        self.sheet.draw_border(cx);
     }
     #[cfg(feature = "desktop")]
     pub(super) fn capture(&self) -> serde_json::Value {

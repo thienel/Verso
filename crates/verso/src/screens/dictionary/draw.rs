@@ -387,7 +387,11 @@ impl Lookup {
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let theme = self.reference_theme(cx.theme);
         let mut hints = vec![];
-        self.draw_local(&mut DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints));
+        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+        self.draw_local(&mut local);
+        if !self.keyboard.visible {
+            self.sheet.draw_border(&mut local);
+        }
         for hint in hints {
             cx.hint(hint.rect, hint.mode);
         }
@@ -402,7 +406,6 @@ impl Lookup {
         if self.keyboard.visible {
             let editor = self.editor_bounds(t);
             cx.fill(editor, PAPER);
-            cx.hline(editor.y, editor.x, editor.right(), t.hairline, LINE);
             cx.line(
                 "Edit query",
                 t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(12.)),
@@ -423,6 +426,7 @@ impl Lookup {
                 );
             }
             self.keyboard.draw(cx);
+            cx.docked_border(editor, self.screen, t.hairline);
             return;
         }
         self.sheet.draw(cx);

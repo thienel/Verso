@@ -15,7 +15,7 @@ use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{DIVIDER, FILL, INK, PAPER, RULE, Theme};
+use crate::ui::theme::{FILL, INK, PAPER, RULE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::IconButton;
 use picture::{Picture, ZOOMS};
@@ -219,10 +219,7 @@ impl ImageViewer {
         }
 
         if self.screen.w > self.screen.h {
-            cx.fill(Rect { w: t.hairline, ..self.bar }, DIVIDER);
             cx.fill(Rect::new(self.bar.x, self.bar.y + t.px(44.), self.bar.w, t.hairline), RULE);
-        } else {
-            cx.fill(Rect { h: t.hairline, ..self.bar }, DIVIDER);
         }
         if self.picture.zoom() == 0 && !self.fit.is_pressed() {
             cx.canvas.fill_rounded_rect(self.fit.rect(), t.radius, FILL);
@@ -255,6 +252,7 @@ impl ImageViewer {
             self.label,
             HAlign::Center,
         );
+        cx.docked_border(self.bar, self.screen, t.hairline);
     }
 }
 

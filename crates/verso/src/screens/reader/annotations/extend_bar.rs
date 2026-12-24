@@ -38,7 +38,6 @@ impl ExtendBar {
         cx.fill(self.rect, PAPER);
         let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
         self.origin.get_or_insert(page);
-        cx.fill(Rect::new(self.rect.x, self.rect.y, self.rect.w, t.hairline), crate::ui::theme::DIVIDER);
         cx.line(
             &format!("{} / {}", page + 1, pages),
             t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(12.)),
@@ -58,6 +57,7 @@ impl ExtendBar {
         for b in &self.buttons {
             b.draw(cx);
         }
+        cx.docked_border(self.rect, cx.bounds(), t.hairline);
     }
     /// Returns whether the bar owns this touch. Ownership is decided by where
     /// the touch starts, so a drag that began on a selection handle (which

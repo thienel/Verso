@@ -253,7 +253,6 @@ impl SelectionActions {
         if self.reference {
             let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
             cx.fill(self.rect, PAPER);
-            cx.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, LINE);
             for (i, ((glyph, label, _), cell)) in self.actions.iter().zip(self.cells).enumerate() {
                 let gray = if self.enabled(i) { INK } else { INK3 };
                 if self.pressed == Some(i) && self.press.is_down() {
@@ -281,6 +280,7 @@ impl SelectionActions {
                     if self.vertical { HAlign::Left } else { HAlign::Center },
                 );
             }
+            cx.docked_border(self.rect, cx.bounds(), t.hairline);
             return;
         }
         let t = cx.theme;

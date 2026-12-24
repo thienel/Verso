@@ -149,6 +149,7 @@ impl Footnote {
         if self.text.pager.visible() {
             local.hline(self.text.pager.rect().y, r.x, r.right(), self.theme.hairline, crate::ui::theme::DIVIDER);
         }
+        self.sheet.draw_border(&mut local);
         for hint in hints {
             cx.hint(hint.rect, hint.mode);
         }

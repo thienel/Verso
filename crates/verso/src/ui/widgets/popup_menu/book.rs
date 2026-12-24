@@ -214,7 +214,6 @@ impl PopupMenu {
         let mut hints = Vec::new();
         let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
         local.fill(self.rect, PAPER);
-        local.canvas.stroke_rounded_rect(self.rect, 0., t.hairline as f32, DIVIDER);
         local.line(&a.title, context_title(t, a.folder), a.header, HAlign::Left);
         let start = (a.collection.displayed - 1) * self.rows;
         for (row, k) in (start..self.items.len().min(start + self.rows)).enumerate() {
@@ -244,6 +243,7 @@ impl PopupMenu {
             local.hline(a.footer.y, self.rect.x, self.rect.right(), t.hairline, DIVIDER);
         }
         a.pagination.draw(&mut local, &a.collection);
+        local.docked_border(self.rect, a.screen, t.hairline);
         for h in hints {
             cx.hint(h.rect, h.mode);
         }
