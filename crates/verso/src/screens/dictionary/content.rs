@@ -4,8 +4,7 @@
 //! Types: `LookupEvent`, `Snapshot`, `Visit`, `WordPress`, `Choosing`.
 use super::*;
 
-const MISSING: &str = "No dictionaries found. Add a StarDict dictionary to Verso's dictionaries/ folder, \
-                       then open Dictionaries and tap Rescan.";
+const MISSING: &str = "No dictionaries found. Add a StarDict folder under Manage, then rescan.";
 const DISABLED: &str = "All dictionaries are disabled. Open Dictionaries to enable one.";
 const NO_RESULT: &str = "No definition found. Edit the word above, or switch dictionary sets.";
 /// Without the field, for text too long to edit.

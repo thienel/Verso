@@ -337,8 +337,13 @@ fn compact_orientations_page_many_sets_and_keep_editor_controls_above_keyboard()
         assert_eq!(s.list.page, 1);
         s.start_editor(Field::New, "Unsubmitted".into(), &t);
         let e = s.editor.as_ref().unwrap();
-        assert!(e.save.rect().bottom() < e.keyboard.rect().y);
-        assert!(e.hint.bottom() < e.keyboard.rect().y);
+        let theme = shell::theme(&t, screen);
+        assert_eq!(e.keyboard.rect().y - e.save.hit_rect().bottom(), theme.px(50.) - theme.target);
+        assert!(e.cancel.hit_rect().right() < e.save.hit_rect().x);
+        for action in [&e.cancel, &e.save] {
+            assert_eq!(action.hit_rect().h, theme.target);
+            assert!(e.hint.bottom() <= action.hit_rect().y);
+        }
         s.back(&t);
         assert_eq!(s.sets.len(), 21, "cancel never edits preferences");
         drop(s);
@@ -665,7 +670,7 @@ fn complete_multi_transfer_review_uses_shaped_pages_and_cancel_has_no_write() {
 }
 
 #[test]
-fn word_forms_actions_are_separate_full_targets() {
+fn word_forms_and_installed_actions_are_separate_full_targets() {
     for (w, h) in [(1236, 1648), (1648, 1236)] {
         let (root, store) = temp_store("wordforms-buttons");
         let t = Theme::for_dpi(300);
@@ -690,10 +695,13 @@ fn word_forms_actions_are_separate_full_targets() {
             )
             .unwrap();
         }
-        assert!(s.rescan.hit_rect().right() < s.folders.hit_rect().x);
-        for button in [&s.rescan, &s.folders] {
-            assert_eq!(button.hit_rect().h, shell::theme(&t, screen).px(44.));
-            assert!(screen.contains_rect(&button.hit_rect()));
+        let tools = [s.rescan.hit_rect(), s.folders.hit_rect()];
+        s.open(View::Installed, &t);
+        assert_eq!(tools, [s.rescan.hit_rect(), s.folders.hit_rect()]);
+        assert!(tools[0].right() < tools[1].x);
+        for hit in tools {
+            assert_eq!(hit.h, shell::theme(&t, screen).px(44.));
+            assert!(screen.contains_rect(&hit));
         }
         let at = s.folders.hit_rect().center();
         assert!(matches!(tap(&mut s, at, &t), Action::Push(_)));

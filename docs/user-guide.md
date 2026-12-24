@@ -930,7 +930,7 @@ all transfers together. Cancel keeps the assignments. **Installed dictionaries**
 shows actual resources and locations independently of these switches. Missing
 files retain their preferences until you confirm **Forget dictionary**, which
 removes those preferences from every set. **Folders** changes where Verso watches;
-removing a folder does not delete files. **Rescan dictionaries** reconciles the
+removing a folder does not delete files. **Rescan** in Installed dictionaries reconciles the
 resources without resetting existing order or flags. **Word forms** has its own
 entry under Dictionaries & translation.
 

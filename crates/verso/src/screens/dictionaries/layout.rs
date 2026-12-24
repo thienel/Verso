@@ -52,19 +52,11 @@ impl Dictionaries {
         let actions_h = if buttons.is_empty() { 0 } else { t.px(56.) };
         // Resource tools are action rows at the root. Word forms keeps contextual rescan.
         let tools_h = if matches!(self.view, View::WordForms | View::Installed) { t.px(44.) } else { 0 };
-        let forms = matches!(self.view, View::WordForms);
-        let kind = if forms { ButtonKind::Secondary } else { ButtonKind::Text };
-        self.rescan = Button::control(if forms { "Rescan" } else { "Rescan dictionaries" }, kind);
-        self.folders = Button::control("Folders", kind);
-        for (button, hit) in [&mut self.rescan, &mut self.folders]
-            .into_iter()
-            .zip(Rect::new(c.x, c.bottom() - tools_h, c.w, tools_h).columns(2, if forms { t.px(8.) } else { 0 }))
-        {
-            if forms {
-                button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
-            } else {
-                button.place(hit, &t);
-            }
+        self.rescan = Button::control("Rescan", ButtonKind::Secondary);
+        self.folders = Button::control("Folders", ButtonKind::Secondary);
+        let tools = Rect::new(c.x, c.bottom() - tools_h, c.w, tools_h);
+        for (button, hit) in [&mut self.rescan, &mut self.folders].into_iter().zip(tools.columns(2, t.px(8.))) {
+            button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
         }
         let notice = if self.pending {
             t.px(24.)

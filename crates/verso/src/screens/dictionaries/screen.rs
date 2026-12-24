@@ -47,9 +47,9 @@ impl Screen for Dictionaries {
             editor.save.label = if self.pending { "Saving…" } else { "Save" }.into();
             editor.input.draw(&mut cx);
             let hint = if matches!(editor.field, Field::Languages(_)) {
-                "Language codes, separated by commas: en, ru, fr. Empty clears them. Transfers are reviewed before saving."
+                "Separate codes with commas (en, ru). Leave blank to clear. Review transfers before saving."
             } else if matches!(editor.field, Field::New) {
-                "New sets start with every dictionary off. Turn them on in lookup order."
+                "Enable dictionaries in Lookup order after saving."
             } else {
                 "Choose a name for this dictionary set."
             };
@@ -115,8 +115,21 @@ impl Screen for Dictionaries {
                 && self.dictionaries.is_empty()
                 && matches!(self.view, View::Set(_) | View::Installed)
             {
-                let guidance = "No dictionaries found. Use Folders to choose dictionary locations, or Get dictionaries from Dictionaries to add resources.";
-                cx.paragraph(guidance, t.body, self.list_rect, HAlign::Left);
+                let guidance = if matches!(self.view, View::Installed) {
+                    "Choose a folder with StarDict files, then tap Rescan."
+                } else {
+                    "Choose a StarDict folder in Folders, then rescan."
+                };
+                let area = self.list_rect;
+                let height = cx.text.measure(guidance, t.small, Some(area.w as f32)).1.ceil() as i32;
+                let title = Rect { y: area.center().y - (height + t.px(24.)) / 2, h: t.px(24.), ..area };
+                cx.line("No dictionaries found", t.section, title, HAlign::Center);
+                cx.paragraph(
+                    guidance,
+                    t.small.gray(INK2),
+                    Rect { y: title.bottom(), h: height, ..area },
+                    HAlign::Center,
+                );
             }
             self.navigation.draw(&self.pager, self.pager.rect(), self.screen, &mut cx);
         }

@@ -58,6 +58,13 @@ fn frozen_cards_use_collision_avoidance_and_fixed_a07_without_moving_the_selecti
                     Tabs::offline(Tab::Dictionary),
                 );
                 lookup.expanded = expanded;
+                lookup.state = State::Missing;
+                lookup.pending = false;
+                lookup.place(&base);
+                let get = lookup.download.hit_rect();
+                let manage = lookup.manage.hit_rect();
+                assert!(get.right() < manage.x && get.h == t.target && manage.h == t.target);
+                assert!(manage.bottom() < if w > h { screen.bottom() } else { lookup.toolbar.y });
                 let default = if w > h {
                     screen.split_right(t.px(336.)).0
                 } else {

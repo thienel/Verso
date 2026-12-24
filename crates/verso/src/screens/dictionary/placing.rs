@@ -158,13 +158,19 @@ impl Lookup {
             self.download.label = format!("Download ({})", file_size(module.download));
         }
         if self.manage_shown() {
-            let manage = Rect::new(pane.x + t.px(16.), bottom - t.px(44.), pane.w - t.px(32.), t.px(44.));
+            let manage = Rect::new(pane.x + t.px(16.), bottom - t.px(50.), pane.w - t.px(32.), t.px(44.));
+            let place = |button: &mut Button, hit: Rect| {
+                button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
+            };
             if self.download_shown() {
-                let (first, second) = manage.split_left(manage.w / 2);
-                self.download.place(first, t);
-                self.manage.place(second, t);
+                let slots = manage.columns(2, t.px(8.));
+                self.manage.label = "Manage".into();
+                self.download.content_padding(t.px(4.));
+                place(&mut self.download, slots[0]);
+                place(&mut self.manage, slots[1]);
             } else {
-                self.manage.place(manage, t);
+                self.manage.label = "Manage dictionaries".into();
+                place(&mut self.manage, manage);
             }
             content_bottom = manage.y;
         }

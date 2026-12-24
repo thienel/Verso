@@ -5,7 +5,8 @@ use super::*;
 impl Editor {
     fn new(field: Field, value: String, t: &Theme, screen: Rect, layouts: &[KeyboardLayout]) -> Self {
         let t = &shell::theme(t, screen);
-        let area = shell::form_column(screen.split_top(t.top_bar).1.inset(t.margin), t);
+        let body = screen.split_top(t.top_bar).1;
+        let area = shell::form_column(body.inset_xy(t.px(16.), t.px(if screen.w > screen.h { 8. } else { 16. })), t);
         let mut input =
             TextField::new(if matches!(field, Field::Languages(_)) { "Language codes" } else { "Set name" });
         input.edit(&TextInput::Insert(value));
@@ -14,26 +15,20 @@ impl Editor {
         let mut keyboard = Keyboard::reference(layouts, None);
         keyboard.visible = true;
         keyboard.place(screen, t);
-        let y = area.y + t.target + t.mm(18.0);
-        let w = (area.w - t.mm(3.0)) / 2;
+        let actions = Rect::new(area.x, keyboard.rect().y - t.px(50.), area.w, t.target);
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(area.x, y, w, t.target), t);
         let mut save = Button::control("Save", ButtonKind::Primary);
-        save.place(Rect::new(area.right() - w, y, w, t.target), t);
-        if screen.w > screen.h {
-            let field_w = area.w * 3 / 5 - t.mm(3.0);
-            input.place(Rect::new(area.x, area.y, field_w, t.target));
-            let w = (area.w - field_w - 2 * t.mm(3.0)) / 2;
-            cancel.place(Rect::new(area.x + field_w + t.mm(3.0), area.y, w, t.target), t);
-            save.place(Rect::new(area.right() - w, area.y, w, t.target), t);
+        for (button, hit) in [&mut cancel, &mut save].into_iter().zip(actions.columns(2, t.px(10.))) {
+            button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
         }
+        let hint_y = area.y + t.target + t.px(6.);
         Self {
             field,
             input,
             keyboard,
             cancel,
             save,
-            hint: Rect::new(area.x, area.y + t.target + t.mm(2.0), area.w, t.mm(15.0)),
+            hint: Rect::new(area.x, hint_y, area.w, t.target.min(actions.y - hint_y)),
         }
     }
 }
