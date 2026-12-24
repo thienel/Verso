@@ -3,7 +3,7 @@
 from pathlib import Path
 import hashlib, json, shutil, subprocess
 import sim
-OUT = sim.out_dir('verso-i48c', clean=True, root='/private/tmp')
+OUT = sim.out_dir('verso-i48c', clean=True, root=sim.work_dir())
 LIB = sim.books(OUT / 'Library', 'selection.epub')
 DEFAULT = ['dark_mode', 'orientation', 'connections', 'refresh']
 NINE = [*DEFAULT, 'wifi', 'bluetooth', 'ssh', 'transfer', 'sleep']

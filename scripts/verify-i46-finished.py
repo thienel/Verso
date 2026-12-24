@@ -5,7 +5,7 @@ Exactly two review sheets are assembled separately; extra cases retain JSON only
 import hashlib,json,shutil
 from pathlib import Path
 import sim
-OUT=sim.out_dir('verso-i46-finished',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i46-finished',clean=True,root=sim.work_dir())
 LIB=OUT/'Library';LIB.mkdir()
 # Explicit source metadata, original text and no fabricated artwork or reading time.
 for name,title,index,authors in [

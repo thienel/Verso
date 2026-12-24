@@ -13,7 +13,7 @@ import sys
 import sim
 from PIL import Image, ImageDraw
 
-OUT = Path(os.environ.get('VERSO_I42_OUT', '/private/tmp/verso-i42/evidence'))
+OUT = Path(os.environ.get('VERSO_I42_OUT', str(sim.work_dir() / 'verso-i42/evidence')))
 OUT.mkdir(parents=True, exist_ok=True)
 (OUT/'tmp').mkdir(exist_ok=True)
 CORRECTION = '--save-correction-only' in sys.argv
@@ -127,7 +127,7 @@ def review():
         expect(a,overlay='finished',finished=True)
         assert a['next_book'] is not None
         REPORT['assertions']['landscape_picker_and_finished_compositions']=True
-    canonical=sim.ROOT.parent/'Verso Reader Redesign/artifacts/v6.3-checkpoint/after'
+    canonical=sim.design_root() / 'artifacts/v6.3-checkpoint/after'
     def ref(name): return canonical/(name+'.png')
     def native(name): return OUT/(name+'.png')
     def sheet(name,items):

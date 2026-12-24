@@ -29,7 +29,7 @@ manifest = {
     'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=sim.ROOT, text=True).strip(),
     'source_files_sha256': {n: hashlib.sha256((sim.ROOT / n).read_bytes()).hexdigest() for n in sorted(set(changed + added))},
     'design_checkpoint': 'c29c060',
-    'frozen_sources_sha256': {n: hashlib.sha256((sim.ROOT.parent / 'Verso Reader Redesign' / n).read_bytes()).hexdigest() for n in [
+    'frozen_sources_sha256': {n: hashlib.sha256((sim.design_root() / n).read_bytes()).hexdigest() for n in [
         'src/components/Primitives.tsx', 'src/components/TextKeyboard.tsx', 'src/components/PaginationMockups.tsx',
         'src/components/NoteEditorScreens.tsx', 'src/components/LifecycleScreens.tsx', 'src/components/Icons.tsx',
         'src/components/home-library/Panels.tsx', 'src/components/home-library/FilePanels.tsx',

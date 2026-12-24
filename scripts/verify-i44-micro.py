@@ -1,7 +1,8 @@
 from pathlib import Path
+import sim
 import os,sys,json
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-os.environ['VERSO_I44_REFINEMENT']='/private/tmp/verso-i44-micro'
+os.environ['VERSO_I44_REFINEMENT']=str(sim.work_dir() / 'verso-i44-micro')
 src=Path(__file__).with_name('verify-i44-refinement.py').read_text();exec(src[:src.index("if '--extra' not in")])
 for wide in [False,True]:
  suffix='landscape' if wide else 'portrait'

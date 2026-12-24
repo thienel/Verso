@@ -9,7 +9,7 @@ from pathlib import Path
 import sim
 from PIL import Image
 
-OUT=Path(os.environ.get('VERSO_I45_OUT','/private/tmp/verso-i45'))
+OUT=Path(os.environ.get('VERSO_I45_OUT',str(sim.work_dir() / 'verso-i45')))
 OUT.mkdir(parents=True,exist_ok=True)
 BOOKS=OUT/'fixtures';BOOKS.mkdir(exist_ok=True)
 BOOK=sim.epub(BOOKS/'lookup.epub','Lookup review',body='<p>leviathan, a creature of the deep, moved beyond the harbour. A whale followed the ship across the sea.</p>')
@@ -52,7 +52,7 @@ def fixture(name,wide=False,expanded=True,fixed=False,dictionaries=True,**extra)
 def run(name,steps,wide=False,expanded=True,fixed=False,dictionaries=True,book=BOOK,device='pw5',**extra):
     data=fixture(name,wide,expanded,fixed,dictionaries,**extra)
     png=OUT/(name+'.png');before=len(requests)
-    sim.run(png,['--book',str(book),'--settle',*steps,'--settle'],data,BOOKS,device=device,log=OUT/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':'/private/tmp','VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none','VERSO_WIKIPEDIA_URL':WIKI,'VERSO_TRANSLATE_URL':TRANSLATE})
+    sim.run(png,['--book',str(book),'--settle',*steps,'--settle'],data,BOOKS,device=device,log=OUT/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':str(sim.TEMP_DIR),'VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none','VERSO_WIKIPEDIA_URL':WIKI,'VERSO_TRANSLATE_URL':TRANSLATE})
     st=json.loads(png.with_suffix('.state.json').read_text())
     report['cases'].append({'name':name,'state':st,'provider_requests':requests[before:]})
     (OUT/'production.json').write_text(json.dumps(report,indent=2)+'\n')

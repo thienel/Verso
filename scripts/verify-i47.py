@@ -5,7 +5,7 @@ Additional health/navigation/goal/date cases emit structured receipts only.
 from pathlib import Path
 import datetime,hashlib,json,shutil
 import sim
-OUT=sim.out_dir('verso-i47',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i47',clean=True,root=sim.work_dir())
 LIB=OUT/'Library';LIB.mkdir()
 for name,title in [('a','The Quiet Harbour'),('b','Letters from the Lighthouse'),('c','An Atlas of Small Islands')]:
  (LIB/(name+'.md')).write_text('---\ntitle: '+title+'\nauthors: ["Ada North"]\n---\n\nAn original statistics verification text.\n')

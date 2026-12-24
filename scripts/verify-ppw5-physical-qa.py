@@ -11,7 +11,7 @@ only=a.only.split(',')if a.only else []
 sim.VERSO=a.binary.resolve()
 out=sim.ROOT / 'target/ppw5-qa/evidence' / a.phase
 out.mkdir(parents=True,exist_ok=True)
-root=pathlib.Path('/private/tmp/verso-physical-qa/storage')
+root=sim.work_dir() / 'verso-physical-qa/storage'
 books=root/'documents'
 books.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(sim.FIXTURES/'reader.epub',books/'Reader.epub')
@@ -23,7 +23,7 @@ def tap(r):
 def at(x,y):return ['--tap',f'{round(x*1236/360)},{round(y*1236/360)}']
 def run(name,wide,steps=(),screen='home',settings=None,data=None):
  fresh=data is None
- if fresh:data=pathlib.Path('/private/tmp/verso-physical-qa')/a.phase/(name+'-data')
+ if fresh:data=sim.work_dir() / 'verso-physical-qa'/a.phase/(name+'-data')
  png=out/(name+'.png')
  cached=only and not any(name.startswith(prefix+'-')for prefix in only) and png.with_suffix('.state.json').exists()
  if cached:

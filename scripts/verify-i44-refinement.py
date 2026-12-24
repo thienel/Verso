@@ -3,9 +3,9 @@
 import hashlib,json,os,shutil
 from pathlib import Path
 import sim
-OUT=Path(os.environ.get('VERSO_I44_REFINEMENT','/private/tmp/verso-i44-refinement'))
+OUT=Path(os.environ.get('VERSO_I44_REFINEMENT',str(sim.work_dir() / 'verso-i44-refinement')))
 OUT.mkdir(exist_ok=True)
-BOOKS=Path('/private/tmp/verso-i44-final/fixtures')
+BOOKS=sim.work_dir() / 'verso-i44-final/fixtures'
 # Reuse persisted fixtures, never prior results or the prior executable.
 assert BOOKS.exists(), 'Run verify-reader-annotations.py first to create the disposable fixture.'
 (OUT/'runtime').mkdir(exist_ok=True)
@@ -16,10 +16,10 @@ def tap(x,y):return ['--tap',f'{round(x*1236/360)},{round(y*1236/360)}']
 def run(name,steps,wide=False,data=None,device='pw5'):
  if data is None:data=sim.state(OUT/'state'/name,BOOKS,{'orientation':'landscape' if wide else 'portrait','koreader_progress':False})
  png=OUT/(name+'.png')
- sim.run(png,[*steps,'--settle'],data,BOOKS,device=device,log=OUT/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':'/private/tmp','VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'})
+ sim.run(png,[*steps,'--settle'],data,BOOKS,device=device,log=OUT/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':str(sim.TEMP_DIR),'VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'})
  st=json.loads(png.with_suffix('.state.json').read_text());report['cases'].append({'name':name,'state':st});(OUT/'production.json').write_text(json.dumps(report,indent=2)+'\n');print(name,st['overlay'],flush=True);return st
 def fixture(name,source='paged',wide=False,rotate=False):
- data=OUT/'state'/name;shutil.copytree(Path('/private/tmp/verso-i44-final/state')/source,data,dirs_exist_ok=True)
+ data=OUT/'state'/name;shutil.copytree(sim.work_dir() / 'verso-i44-final/state'/source,data,dirs_exist_ok=True)
  p=json.loads((data/'settings.json').read_text());p.update(orientation='landscape' if wide else 'portrait',auto_rotate='all' if rotate else 'off');(data/'settings.json').write_text(json.dumps(p));return data
 def notes(wide=False):
  w,h=(1648,1236) if wide else (1236,1648)

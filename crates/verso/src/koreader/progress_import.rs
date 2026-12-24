@@ -787,16 +787,21 @@ mod tests {
 
     #[test]
     fn active_reader_protected_status_and_incomplete_roots_never_write() -> Result<()> {
-        let fixture = Fixture::fixed(&["open", "finished"])?;
+        let fixture = Fixture::fixed(&["open", "finished", "ready"])?;
         fixture.store.save_book(
             &fixture.book("finished").id,
             &BookState { finished: true, rereading: true, ..Default::default() },
         )?;
         let preview =
             prepare_at(&fixture.store, &fixture.worker, Some(&fixture.book("open").id), &fixture.history, &|| false)?;
-        assert_eq!((preview.ready(), preview.need_attention()), (0, 2));
+        assert_eq!((preview.ready(), preview.need_attention()), (1, 2));
         assert_eq!(preview.attention.get(&Attention::ActiveReader), Some(&1));
         assert_eq!(preview.attention.get(&Attention::ProtectedStatus), Some(&1));
+        let open = fixture.book("open");
+        let result = execute(&fixture.store, &fixture.worker, preview, Some(&open.id), &|| false);
+        assert_eq!(result.imported, 1);
+        assert!(fixture.store.book(&open.id).position.0.is_empty());
+        assert!(!fixture.store.book(&fixture.book("ready").id).position.0.is_empty());
         fixture.store.save_library_folders(vec![fixture.root.join("missing")])?;
         let preview = fixture.preview()?;
         assert!(!preview.incomplete.is_empty());

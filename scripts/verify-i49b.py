@@ -3,9 +3,9 @@
 import json,hashlib,subprocess,shutil
 from pathlib import Path
 import sim
-OUT=sim.out_dir('verso-i49b',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i49b',clean=True,root=sim.work_dir())
 LIB=sim.books(OUT/'Library','selection.epub')
-ART=sim.ROOT.parent/'Verso Reader Redesign'/'artifacts'/'i49b';ART.mkdir(parents=True,exist_ok=True)
+ART=sim.EVIDENCE/'artifacts'/'i49b';ART.mkdir(parents=True,exist_ok=True)
 CANARY='synthetic-runtime-old:fx'
 report={'source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'provenance':'Production desktop binary with isolated storage and synthetic credentials; simulated platform only. No real provider calls, physical/FAT/confidential Transfer acceptance.','cases':[]}
 def state(name,extra=None):

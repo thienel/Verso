@@ -1,5 +1,4 @@
-//! The approved 62A Library & Home slice. Settings/roots, the shared Library
-//! worker, folder picker and Universal Pagination retain their existing owners.
+//! Library & Home settings, including watched folders and display preferences.
 use super::*;
 use crate::gfx::{HAlign, Icon};
 use crate::screens::folders::FolderPicker;
@@ -530,6 +529,33 @@ mod tests {
     use crate::screens::settings::screen::tests::{env, tap};
 
     #[test]
+    fn library_links_open_the_picker_and_live_settings_pages() {
+        use crate::screens::settings::screen::tests::{draw, settle};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(167);
+        for screen in [Rect::new(0, 0, 600, 800), Rect::new(0, 0, 800, 600)] {
+            for (id, expected) in [
+                ("add", "FolderPicker"),
+                ("text_files", PageId::TextFiles.title()),
+                ("progress_import", PageId::ProgressImport.title()),
+            ] {
+                let mut page = LibraryManagement::restore(&t, screen, env(&store), 1, Some(id));
+                draw(&mut page, &t, screen);
+                let hit = page.controls[page.visible_range()].iter().find(|(c, _)| c.id() == id).unwrap().1.rect();
+                let (Action::Push(mut child), _) = tap(&mut page, &t, screen, hit) else { panic!("{id}") };
+                assert_eq!(child.name(), expected);
+                settle(child.as_mut(), &t, screen);
+                draw(child.as_mut(), &t, screen);
+                if id != "add" {
+                    let back = ReferenceViewport::new(screen).rect(6., 0., 44., 44.);
+                    assert!(matches!(tap(child.as_mut(), &t, screen, back).0, Action::Pop), "{id} Back");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn grid_picker_dismisses_without_tap_through_and_saves_only_the_chosen_density() -> anyhow::Result<()> {
         use crate::screens::settings::screen::tests::draw;
         for (w, h) in [(600, 800), (800, 600)] {
@@ -567,8 +593,9 @@ mod tests {
                 s.library_folders = Some((0..n).map(|i| format!("/library/{i}").into()).collect())
             })?;
             let before = serde_json::to_value(store.settings())?;
-            for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
-                let base = Theme::for_dpi(300);
+            for (w, h, dpi) in crate::ui::fit::touch_screens() {
+                let screen = Rect::new(0, 0, w, h);
+                let base = Theme::for_dpi(dpi);
                 let mut page = LibraryManagement::new(&base, screen, env(&store));
                 let t = page.theme(&base);
                 let mut seen = Vec::new();
@@ -609,7 +636,7 @@ mod tests {
                     assert_eq!(page.slot.bottom(), screen.bottom());
                 }
                 assert_eq!(seen, (0..page.controls.len()).collect::<Vec<_>>());
-                if n == 1 && screen.w > screen.h {
+                if n == 1 && (w, h) == (1648, 1236) {
                     assert_eq!(page.ranges.len(), 2);
                 }
             }

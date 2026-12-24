@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 import sim
 
-OUT=sim.out_dir('verso-i46-library',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i46-library',clean=True,root=sim.work_dir())
 LIB=OUT/'Library';LIB.mkdir()
 sources=sorted((sim.ROOT.parent/'epub').glob('*.epub'))
 assert len(sources)>=12

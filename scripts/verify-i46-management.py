@@ -6,7 +6,7 @@ import hashlib,json,shutil,subprocess,sys
 from pathlib import Path
 import sim
 MICRO='--micro' in sys.argv
-OUT=sim.out_dir('verso-i46d-micro' if MICRO else 'verso-i46d',clean=True,root='/private/tmp');LIB=OUT/'Library';LIB.mkdir()
+OUT=sim.out_dir('verso-i46d-micro' if MICRO else 'verso-i46d',clean=True,root=sim.work_dir());LIB=OUT/'Library';LIB.mkdir()
 source=sim.FIXTURES/'library3.epub'
 STORAGE=OUT/'PickerStorage';(STORAGE/'Downloads'/'Reading').mkdir(parents=True)
 for folder in ['Source','Destination','Archives','Clippings','Drafts','Empty 4','Empty 5','Empty 6','Empty 7']:(LIB/folder).mkdir()

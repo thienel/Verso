@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """I4.3 production Reader checks; disposable document copies and real UI routes.
 
-Build the desktop binary first. Receipts and transient captures go to /tmp;
+Build the desktop binary first. Receipts and transient captures go to the verification directory;
 only three native comparison sheets are retained for review. No real user data.
 """
 import hashlib
@@ -15,7 +15,7 @@ from zipfile import ZipFile
 import sim
 from PIL import Image, ImageDraw
 
-OUT = Path(os.environ.get('VERSO_I43_OUT', '/private/tmp/verso-i43-verification'))
+OUT = Path(os.environ.get('VERSO_I43_OUT', str(sim.work_dir() / 'verso-i43-verification')))
 OUT.mkdir(parents=True, exist_ok=True)
 runtime=OUT/'runtime'
 runtime.mkdir(exist_ok=True)
@@ -68,7 +68,7 @@ def run(name,book,steps=(),wide=False,settings=None):
     assert sha(sim.VERSO)==REPORT['binary_sha256'], 'Binary changed during verification'
     data=sim.state(OUT/'state'/name,BOOKS,{'orientation':'landscape' if wide else 'portrait','koreader_progress':False,**(settings or {})})
     png=OUT/(name+'.png')
-    sim.run(png,[*opening(book),*steps,'--settle'],data,BOOKS,device='pw5',log=OUT/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':'/private/tmp','VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'})
+    sim.run(png,[*opening(book),*steps,'--settle'],data,BOOKS,device='pw5',log=OUT/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':str(sim.TEMP_DIR),'VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'})
     assert sha(sim.VERSO)==REPORT['binary_sha256'], 'Binary changed during verification'
     state=json.loads(png.with_suffix('.state.json').read_text())
     assert state['screen']=='Reader' and (state['ready'] or ('--pagination-swipe' in sys.argv and state['overlay'] in ['text','layout'] and state['presented'])) and state['error'] is None,(name,state)
@@ -295,7 +295,7 @@ else:
             chosen['search'].append((png_search,'Native PDF text search'))
 
 # Exactly three native sheets; canonical references are retained source captures.
-DESIGN=sim.ROOT.parent/'Verso Reader Redesign'
+DESIGN=sim.design_root() if os.environ.get('VERSO_DESIGN_ROOT') else None
 references={'contents':['31A','32B'],'search':['35A','38A'],'footnote':['45A','45B']}
 for feature,items in chosen.items():
     cards=[]
@@ -304,7 +304,7 @@ for feature,items in chosen.items():
         source=source.resize(size,Image.Resampling.LANCZOS)
         card=Image.new('RGB',(500,520),'white');ImageDraw.Draw(card).text((10,8),label,fill='black');card.paste(source,(10,32));cards.append(card)
     # Use two existing canonical images when present; do not regenerate unrelated inventories.
-    for frame in references[feature]:
+    for frame in references[feature] if DESIGN else ():
         candidates=list((DESIGN/'artifacts/screenshots/batches').glob('*/'+frame+'.png'))
         if candidates:
             source=Image.open(candidates[0]).convert('RGB');source.thumbnail((480,480))

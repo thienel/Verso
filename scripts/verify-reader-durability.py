@@ -15,7 +15,7 @@ import sys
 import time
 import sim
 
-OUT = Path(os.environ.get('VERSO_I34_OUT', '/private/tmp/verso-i34/evidence'))
+OUT = Path(os.environ.get('VERSO_I34_OUT', str(sim.work_dir() / 'verso-i34/evidence')))
 OUT.mkdir(parents=True, exist_ok=True)
 # Each state sees a single book through a private fixture folder.
 EPUB = OUT / 'epub'
@@ -66,7 +66,7 @@ def run(name, data, steps, controls=(), folder=EPUB, capture=None, codes=(0,)):
     image = OUT / capture if capture else Path('/dev/null')
     sim.run(image, steps, data, folder, device='pw5', timeout=100, checkpoints=callbacks,
             log=OUT / f'{name}.log', codes=codes,
-            env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': '/private/tmp/verso-i34/tmp',
+            env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': str(sim.work_dir() / 'verso-i34/tmp'),
                  'VERSO_CACHE': str(data / 'cache'), 'VERSO_SIM_LIGHT': 'none',
                  'VERSO_FONT_DIRS': ':'.join(map(str, [sim.ROOT / 'assets/fonts', sim.ROOT / 'assets/font-packs/serif']))})
     report['sessions'].append(entry)

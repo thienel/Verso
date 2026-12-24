@@ -5,7 +5,7 @@ import sim
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--phase',choices=['before','after'],required=True)
 p.add_argument('--binary',type=pathlib.Path,default=sim.VERSO)
-p.add_argument('--out',type=pathlib.Path,default=pathlib.Path('/private/tmp/ppw5-b4-review'))
+p.add_argument('--out',type=pathlib.Path,default=sim.work_dir() / 'ppw5-b4-review')
 p.add_argument('--margins-only',action='store_true',help='Refresh only the two Reader Layout captures per orientation')
 a=p.parse_args();sim.VERSO=a.binary.resolve();binary_hash=hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 out=a.out/a.phase;out.mkdir(parents=True,exist_ok=True);root=a.out/'storage';books=root/'documents';books.mkdir(parents=True,exist_ok=True)

@@ -63,7 +63,6 @@ fn every_page_fits_every_screen() {
         let sensor = store.clone().with_accelerometer(dpi >= 300);
         errors.extend(fit(&t, screen, &sensor, display::DisplayPage::new(super::screen::tests::env(&sensor))));
         errors.extend(fit(&t, screen, &store, interface::InterfacePage::new(env.clone())));
-        errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::CoversPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
@@ -240,12 +239,6 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
-    let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
-    opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
-    opens(&mut library, "home", PageId::Home, &t, screen);
-    opens(&mut library, "covers", PageId::Covers, &t, screen);
-    opens(&mut library, "progress_bars", PageId::ProgressBars, &t, screen);
-    opens(&mut library, "text_files", PageId::TextFiles, &t, screen);
     store.update_settings(|s| s.progress_sync.on = true).unwrap();
     let mut sync = SettingsPage::new(&t, screen, store.clone(), progress_sync::ProgressSyncPage::new(env.clone()));
     opens(&mut sync, "server", PageId::SyncServer, &t, screen);

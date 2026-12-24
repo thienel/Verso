@@ -51,7 +51,7 @@ def main():
         'Authorization: Bearer synthetic-header https://user:token@private.invalid\n'
     )
     cases = []
-    with tempfile.TemporaryDirectory(prefix="diagnostic-review-", dir="/private/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="diagnostic-review-", dir=Path(tempfile.gettempdir()).resolve()) as tmp:
         base = Path(tmp)
         mounted = base / "USB/verso-redesign"
         mounted.mkdir(parents=True)

@@ -13,9 +13,9 @@ import tempfile
 import sim
 
 sim.VERSO = sim.ROOT / 'target/release/verso'
-OUT = sim.ROOT.parent / 'Verso Reader Redesign/specs/application-integration-b/runtime'
+OUT = sim.EVIDENCE / 'specs/application-integration-b/runtime'
 OUT.mkdir(parents=True, exist_ok=True)
-WORK = Path(tempfile.mkdtemp(prefix='verso-i51b-', dir='/private/tmp'))
+WORK = Path(tempfile.mkdtemp(prefix='verso-i51b-', dir=sim.TEMP_DIR))
 LIB = WORK / 'Library'
 LIB.mkdir()
 sim.epub(LIB / 'first.epub', 'First journey', author='A. Reader', series='Journey', index='1', subjects=['Travel'])
@@ -37,7 +37,7 @@ def run(name, data, steps=(), library=LIB, screen=None, checkpoints=None):
     sim.run(png, ['--settle', *steps, '--settle'], data, library, device='pw5', screen=screen,
             checkpoints=checkpoints, log=WORK / (name + '.log'),
             env={'XDG_DATA_HOME': str(data / 'xdg'), 'VERSO_CACHE': str(data / 'cache'),
-                 'TMPDIR': '/private/tmp', 'VERSO_SIM_LIGHT': 'none'})
+                 'TMPDIR': str(sim.TEMP_DIR), 'VERSO_SIM_LIGHT': 'none'})
     state = json.loads(png.with_suffix('.state.json').read_text())
     report['cases'].append({'name': name, 'steps': steps, 'state': state, 'data': str(data),
                             'library': str(library), 'screen_entry': screen, 'log_sha256': sha(WORK / (name + '.log'))})

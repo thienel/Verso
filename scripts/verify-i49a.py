@@ -3,7 +3,7 @@
 from pathlib import Path
 import hashlib, json, shutil, subprocess, socket
 import sim
-OUT=sim.out_dir('verso-i49a',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i49a',clean=True,root=sim.work_dir())
 LIB=sim.books(OUT/'Library','selection.epub')
 BASE=sim.state(OUT/'base',LIB,{'drawer_tiles':['connections','wifi','bluetooth','ssh'],'drawer_enabled':True,'koreader_progress':False,'progress_sync':{'on':False}})
 REPORT={'batch':'I4.9.A','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),

@@ -6,8 +6,8 @@ from pathlib import Path
 import hashlib,json,shutil,subprocess,sys
 import sim
 resume='--resume' in sys.argv
-OUT=sim.out_dir('verso-i48ar',clean=not resume,root='/private/tmp')
-LIB=Path('/private/tmp/verso-i48a/Library')
+OUT=sim.out_dir('verso-i48ar',clean=not resume,root=sim.work_dir())
+LIB=sim.work_dir() / 'verso-i48a/Library'
 assert (LIB/'reader.epub').exists(),'Reuse original native fixture from I4.8.A receipts'
 BASE=OUT/'base' if resume else sim.state(OUT/'base',LIB)
 SHA=hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()

@@ -3,7 +3,7 @@
 from pathlib import Path
 import hashlib, json, shutil, subprocess, time
 import sim
-OUT=sim.out_dir('verso-i48br',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i48br',clean=True,root=sim.work_dir())
 LIB=sim.books(OUT/'Library','selection.epub','text.pdf')
 BASE=sim.state(OUT/'base',LIB)
 REPORT={'batch':'I4.8.B final combined refinement','source':subprocess.check_output(['git','-C',str(sim.ROOT),'rev-parse','HEAD'],text=True).strip(),'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'cases':[]}

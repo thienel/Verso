@@ -198,6 +198,21 @@ Keep verification focused and fast:
 - Never rewrite shared history or bump `third_party/` submodule pointers
   unintentionally.
 
+## Local verification scripts
+
+Desktop verification uses disposable books and settings. Named runs share
+`target/verification/work/` by default. Set `VERSO_EVIDENCE_ROOT` to
+redirect verification output and scratch files together. Use a dedicated
+directory since rerunning a scene can replace its previous files. Individual
+output options such as `VERSO_TRANSFER_EVIDENCE` still take precedence.
+Temporary directories use the system temp directory with links resolved.
+
+Historical comparisons that read frozen screenshots or specifications need
+`VERSO_DESIGN_ROOT` pointing to a local reference checkout. Keep that input
+separate from the output directory. The Transfer browser tests load
+Playwright from the local Node environment or from that checkout if set.
+Some older scenarios also need fixtures from an earlier run.
+
 ## Review upstream releases
 
 Use a separate fetch remote for the original project. For a fresh clone,

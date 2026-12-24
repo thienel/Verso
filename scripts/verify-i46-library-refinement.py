@@ -5,9 +5,9 @@ Reuses sim.py and real EPUB fixtures in isolated state; no unchanged review capt
 import hashlib,json,os,shutil
 from pathlib import Path
 import sim
-OUT=sim.out_dir('verso-i46c-refinement',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i46c-refinement',clean=True,root=sim.work_dir())
 LIB=OUT/'Library'
-source=Path('/private/tmp/verso-i46-library/Library')
+source=sim.work_dir() / 'verso-i46-library/Library'
 assert source.is_dir(), 'Run the existing I4.6.C isolated fixture once first'
 shutil.copytree(source,LIB,copy_function=os.link)
 nested=LIB/'Collection 01'/'Nested';nested.mkdir();os.link(next(LIB.glob('*.epub')),nested/'Descendant.epub')

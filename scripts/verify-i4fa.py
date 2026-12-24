@@ -14,8 +14,8 @@ import tempfile
 from PIL import Image, ImageDraw
 import sim
 
-OUT = Path(tempfile.mkdtemp(prefix='verso-i4fa-', dir='/private/tmp'))
-ART = sim.ROOT.parent / 'Verso Reader Redesign/artifacts/i4fa'
+OUT = Path(tempfile.mkdtemp(prefix='verso-i4fa-', dir=sim.TEMP_DIR))
+ART = sim.EVIDENCE / 'artifacts/i4fa'
 ART.mkdir(parents=True, exist_ok=True)
 LIB = sim.books(OUT/'storage/Books', 'selection.epub')
 (OUT/'no-koreader').mkdir()
@@ -46,7 +46,7 @@ def run(name, data, steps, wide=False, screen=None, controls=None, keep=False):
     sim.run(png, [*steps,'--settle','--checkpoint',str(end)], data, LIB, device='pw5',screen=screen,
             env={'VERSO_STORAGE':str(OUT/'storage'),'VERSO_KOREADER':str(OUT/'no-koreader'),
                  'VERSO_CACHE':str(OUT/'cache'),'VERSO_TMP':str(OUT/'tmp'),
-                 'XDG_DATA_HOME':str(OUT/'xdg'),'TMPDIR':'/private/tmp'},
+                 'XDG_DATA_HOME':str(OUT/'xdg'),'TMPDIR':str(sim.TEMP_DIR)},
             checkpoints=checkpoints,codes=(-9,),log=OUT/(name+'.log'))
     state = json.loads(png.with_suffix('.state.json').read_text())
     assert 'synthetic-private' not in json.dumps(state)
@@ -170,9 +170,9 @@ sheet('A-annotation-notes.png','I4.F-A | actual desktop binary | isolated annota
       ['annotation-failed-bar','annotation-kept-bar','annotation-kept-corner','notes-failed','notes-keep-editing'])
 sheet('B-settings-recovery.png','I4.F-A | actual desktop binary + production native owner fault fixture',
       ['settings-failed-portrait-inter-light','settings-kept-portrait-inter-light','settings-failed-landscape-literata-dark','settings-kept-landscape-literata-dark'],
-      [('Indeterminate / actual Store quarantine fixture',Path('/private/tmp/i4fa-render/settings-landscape-literata-dark.png'),(480,360))])
+      [('Indeterminate / actual Store quarantine fixture',sim.work_dir() / 'i4fa-render/settings-landscape-literata-dark.png',(480,360))])
 sheet('C-priority-connectivity.png','I4.F-A | App / DrawerWorker / platform fixtures | two retained independent causes',[],
-      [(f'Failure {i+1}; same owner, separate service',Path(f'/private/tmp/i4fa-render/connectivity-{i}.png'),(360,480)) for i in range(2)])
+      [(f'Failure {i+1}; same owner, separate service',(sim.work_dir() / f'i4fa-render/connectivity-{i}.png'),(360,480)) for i in range(2)])
 report['passed']=True
 report['visual_sha256']={p.name:sha(p) for p in ART.glob('*.png')}
 (ART/'runtime-receipt.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')

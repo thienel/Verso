@@ -2,8 +2,9 @@
 """Compare actual original/current shell report paths on synthetic fault logs."""
 import hashlib,json,os,subprocess,tempfile
 from pathlib import Path
+import sim
 ROOT=Path(__file__).resolve().parents[1]
-OUT=Path(os.environ.get('VERSO_REPORT_PARITY_OUT', ROOT.parent/'Verso Reader Redesign/artifacts/i49br01'))
+OUT=Path(os.environ.get('VERSO_REPORT_PARITY_OUT', sim.EVIDENCE / 'artifacts/i49br01'))
 OUT.mkdir(parents=True,exist_ok=True)
 old=subprocess.check_output(['git','show','141e247a:dist/kindle/verso/tools/report.sh'],cwd=ROOT,text=True)
 # BSD awk cannot accept multiline -v values on this host. Pass exactly the
@@ -17,7 +18,7 @@ faults += [('frame-overwritten','verso::main','frame check 2.0 s after the wake 
 faults += [('recovery','launcher:', 'launcher: finishing an interrupted rollback','update-recovery','interrupted-rollback'),('startup-timeout','launcher:', "launcher: the new version hasn't started after 12 s; stopping it",'update-start-timeout','timeout')]
 original_crash={}
 receipt={'original':'141e247a','report_source_sha256':hashlib.sha256(new.encode()).hexdigest(),'current_working_source':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'original_host_adapter':'multiline awk -v strings passed unchanged through ENVIRON on BSD host; no diagnostic algorithm changes','reports':[],'comparison':[]}
-with tempfile.TemporaryDirectory(prefix='report-parity-',dir='/private/tmp') as tmp:
+with tempfile.TemporaryDirectory(prefix='report-parity-',dir=sim.TEMP_DIR) as tmp:
  base=Path(tmp)
  for label,script,prefix in [('original',old,'verso'),('redesign',new,'verso-redesign')]:
   root=base/label;app=root/prefix;data=app/'data';data.mkdir(parents=True)
@@ -60,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='report-parity-',dir='/private/tmp') as 
     assert 'overwritten=3_of_40_rows,_panel_rows_100_to_200' in body,(mode,'frame extents')
     assert 'metrics=first_touch_1.2_s_after_the_wake_frame' in body,(mode,'wake association')
  receipt['comparison'].append({'fault':'crash','original':original_crash,'redesign':{'evidence':[line for line in results['crash'].splitlines() if 'event=fatal-signal 'in line or 'event=module-offset 'in line],'diagnosable_fixture':True},'protected':'arbitrary panic payloads, memory/register dumps and unknown modules remain local','remaining_gap':'unknown module symbols and free-form panic explanations require owner workflow decision'})
-with tempfile.TemporaryDirectory(prefix='report-window-',dir='/private/tmp') as tmp:
+with tempfile.TemporaryDirectory(prefix='report-window-',dir=sim.TEMP_DIR) as tmp:
  root=Path(tmp);app=root/'verso-redesign';data=app/'data';data.mkdir(parents=True)
  script=root/'report.sh';script.write_text(new);collector=root/'collector.sh';collector.write_text("echo 'Hardware fixture'\n")
  (app/'verso-redesign.log.old').write_text('historical-private-line\n'*700)

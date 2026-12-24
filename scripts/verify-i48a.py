@@ -5,7 +5,7 @@ Only representative Settings/Reading views retain PNGs; other states are JSON.
 from pathlib import Path
 import hashlib,json,shutil,subprocess
 import sim
-OUT=sim.out_dir('verso-i48a',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i48a',clean=True,root=sim.work_dir())
 LIB=OUT/'Library';LIB.mkdir();shutil.copyfile(sim.FIXTURES/'reader.epub',LIB/'reader.epub')
 BASE=sim.state(OUT/'base',LIB)
 SHA=hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()

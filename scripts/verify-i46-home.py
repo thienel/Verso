@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 import sim
 
-OUT = sim.out_dir('verso-i46-home', clean=True, root='/private/tmp')
+OUT = sim.out_dir('verso-i46-home', clean=True, root=sim.work_dir())
 source = Path(os.environ.get('VERSO_I46_BOOKS', sim.ROOT.parent / 'epub'))
 files = sorted(source.glob('*.epub'))
 assert len(files) >= 17, 'Need at least seventeen actual EPUBs for the display limits'

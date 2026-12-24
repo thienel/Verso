@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sim
 
-OUT = sim.out_dir('reader-navigation', root=Path('/private/tmp/verso-i33/captures'), clean=True)
+OUT = sim.out_dir('reader-navigation', root=sim.work_dir() / 'verso-i33/captures', clean=True)
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 manifest = {'native_base': 'af3588e3', 'design_base': '4ffd102',
     'binary_sha256': sha(sim.VERSO), 'cases': [],
@@ -31,7 +31,7 @@ def run(name, fixture, steps, wide=False, book=False):
          'hide_notes': True, 'skip_hidden': True})
     png = OUT / (name + '.png')
     sim.run(png, steps, data, folder, device='pw5',
-        env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': '/private/tmp/verso-i33/tmp',
+        env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': str(sim.work_dir() / 'verso-i33/tmp'),
              'VERSO_CACHE': str(data / 'cache'), 'VERSO_SIM_LIGHT': 'none'})
     records = list((data / 'books').glob('*.json'))
     assert len(records) == 1, (name, records)
@@ -94,7 +94,7 @@ record.update({'hide_notes': True, 'hidden_sections': [section], 'future_i33_fie
 record_file.write_text(json.dumps(record))
 folder = OUT / 'books' / 'retained-exclusions'
 sim.run(OUT / 'retained-exclusions.png', menu, data, folder, device='pw5',
-    env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': '/private/tmp/verso-i33/tmp',
+    env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': str(sim.work_dir() / 'verso-i33/tmp'),
          'VERSO_CACHE': str(data / 'cache'), 'VERSO_SIM_LIGHT': 'none'})
 after = json.loads(record_file.read_text())
 assert after['hide_notes'] is True and after['hidden_sections'] == [section]

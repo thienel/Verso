@@ -3,8 +3,8 @@
 import sys,json,hashlib,subprocess
 from pathlib import Path
 import sim
-OUT=Path('/private/tmp/verso-i48c')
-ROOT=Path('/private/tmp/verso-i48cr');ROOT.mkdir(exist_ok=True)
+OUT=sim.work_dir() / 'verso-i48c'
+ROOT=sim.work_dir() / 'verso-i48cr';ROOT.mkdir(exist_ok=True)
 LIB=sim.books(ROOT/'Library','selection.epub')
 DEFAULT=['dark_mode','orientation','connections','refresh']
 NINE=DEFAULT+['wifi','bluetooth','ssh','transfer','sleep']

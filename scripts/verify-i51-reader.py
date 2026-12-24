@@ -9,9 +9,9 @@ import tempfile
 import sim
 
 sim.VERSO = sim.ROOT / 'target/release/verso'
-OUT = sim.ROOT.parent / 'Verso Reader Redesign/specs/reader-integration-a/runtime'
+OUT = sim.EVIDENCE / 'specs/reader-integration-a/runtime'
 OUT.mkdir(parents=True, exist_ok=True)
-WORK = Path(tempfile.mkdtemp(prefix='verso-i51-', dir='/private/tmp'))
+WORK = Path(tempfile.mkdtemp(prefix='verso-i51-', dir=sim.TEMP_DIR))
 BOOKS = WORK / 'Library'
 BOOKS.mkdir()
 sim.epub(BOOKS / 'journey.epub', 'Reader journey', body='<p>One short original passage for terminal Reader integration.</p>')
@@ -28,7 +28,7 @@ def run(name, data, steps, library=BOOKS, capture=False):
     png = OUT / (name + '.png') if capture else WORK / (name + '.png')
     sim.run(png, steps, data, library, device='pw5', log=WORK / (name + '.log'),
             env={'XDG_DATA_HOME': str(data / 'xdg'), 'VERSO_CACHE': str(data / 'cache'),
-                 'TMPDIR': '/private/tmp', 'VERSO_SIM_LIGHT': 'none'})
+                 'TMPDIR': str(sim.TEMP_DIR), 'VERSO_SIM_LIGHT': 'none'})
     state = json.loads(png.with_suffix('.state.json').read_text())
     assert state['screen'] == 'Reader' and state['error'] is None and state['ready'], state
     records = list((data / 'books').glob('*.json'))

@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sim
 
-OUT = sim.out_dir('i31-reader-menu', root=Path('/private/tmp/verso-i31/captures'), clean=True)
+OUT = sim.out_dir('i31-reader-menu', root=sim.work_dir() / 'verso-i31/captures', clean=True)
 BOOKS = OUT / 'books'
 BOOKS.mkdir()
 FIXTURE = sim.FIXTURES / 'reader.epub'
@@ -27,7 +27,7 @@ from PIL import Image, ImageChops
 
 def run(name, device, settings, steps):
     data = sim.state(OUT / 'state' / name, BOOKS, settings)
-    runtime = Path('/private/tmp/verso-i31/tmp')
+    runtime = sim.work_dir() / 'verso-i31/tmp'
     runtime.mkdir(parents=True, exist_ok=True)
     png = OUT / f'{name}.png'
     sim.run(png, steps, data, BOOKS, device=device, quiet=False,

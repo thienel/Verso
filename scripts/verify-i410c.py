@@ -9,9 +9,9 @@ import tempfile
 import sim
 
 sim.VERSO = Path(os.environ.get('VERSO_C_BINARY', sim.ROOT / 'target/release/verso'))
-OUT = Path(os.environ.get('VERSO_C_EVIDENCE', sim.ROOT.parent / 'Verso Reader Redesign/specs/downloads-updates-c/runtime'))
+OUT = Path(os.environ.get('VERSO_C_EVIDENCE', sim.EVIDENCE / 'specs/downloads-updates-c/runtime'))
 OUT.mkdir(parents=True, exist_ok=True)
-WORK = Path(tempfile.mkdtemp(prefix='verso-c-runtime-', dir='/private/tmp'))
+WORK = Path(tempfile.mkdtemp(prefix='verso-c-runtime-', dir=sim.TEMP_DIR))
 LIB = sim.books(WORK / 'Library', 'selection.epub')
 receipt = {'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=sim.ROOT, text=True).strip(),
            'binary_sha256': hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(), 'cases': [],

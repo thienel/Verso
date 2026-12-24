@@ -4,7 +4,7 @@ import argparse, hashlib, json, pathlib, shutil, subprocess
 import sim
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--binary', type=pathlib.Path, required=True)
-p.add_argument('--out', type=pathlib.Path, default=pathlib.Path('/private/tmp/ppw5-b4-shared'))
+p.add_argument('--out', type=pathlib.Path, default=sim.work_dir() / 'ppw5-b4-shared')
 a = p.parse_args(); sim.VERSO = a.binary.resolve()
 identity = hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 out = a.out / 'after'; out.mkdir(parents=True, exist_ok=True)

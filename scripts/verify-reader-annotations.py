@@ -6,7 +6,7 @@ No user state, Kindle, deployment or packaging is accessed.
 import sys,json,os,shutil
 from pathlib import Path
 import sim
-out=Path(os.environ.get('VERSO_I44_OUT','/private/tmp/verso-i44'));out.mkdir(exist_ok=True)
+out=Path(os.environ.get('VERSO_I44_OUT',str(sim.work_dir() / 'verso-i44')));out.mkdir(exist_ok=True)
 books=out/'fixtures';books.mkdir(exist_ok=True)
 for name in ['selection.epub','images.epub','text.pdf','comic.cbz']:
  shutil.copy2(sim.FIXTURES/name,books/name)
@@ -16,7 +16,7 @@ opening=['--book',str(books/'selection.epub'),'--settle']
 passage=[*opening,'--hold-drag',f'{round(55*s)},{round(32*s)},{round(145*s)},{round(65*s)}','--settle']
 def run(name,steps,wide=False,data=None,checkpoints=None,device="pw5"):
  data=data or sim.state(out/'state'/name,books,{'orientation':'landscape' if wide else 'portrait','koreader_progress':False})
- png=out/(name+'.png');sim.run(png,[*steps,'--settle'],data,books,device=device,log=out/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':'/private/tmp','VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'},checkpoints=checkpoints)
+ png=out/(name+'.png');sim.run(png,[*steps,'--settle'],data,books,device=device,log=out/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':str(sim.TEMP_DIR),'VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'},checkpoints=checkpoints)
  state=json.loads(png.with_suffix('.state.json').read_text());print(name,json.dumps({k:state.get(k) for k in ['overlay','annotation_count','annotations','recovery','ready']})[:1500],flush=True);return state
 
 import hashlib
@@ -173,7 +173,7 @@ path.write_text('return {annotations={{drawer="lighten",pos0='+lua(a['range']['s
 before=path.read_bytes()
 def run(name,steps):
  png=out/(name+'.png')
- sim.run(png,[*steps,'--settle'],data,books,device='pw5',log=out/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':'/private/tmp','VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'})
+ sim.run(png,[*steps,'--settle'],data,books,device='pw5',log=out/(name+'.log'),env={'XDG_DATA_HOME':str(data/'xdg'),'TMPDIR':str(sim.TEMP_DIR),'VERSO_CACHE':str(data/'cache'),'VERSO_SIM_LIGHT':'none'})
  state=json.loads(png.with_suffix('.state.json').read_text());report['cases'].append({'name':name,'state':state});(out/'production.json').write_text(json.dumps(report,indent=2)+'\n');print(name,state['overlay'],state['annotations']['mode'] if state['annotations'] else None,flush=True);return state
 l=run('transfer-list',listing)
 source_steps=[*listing,*tap(38,458)]

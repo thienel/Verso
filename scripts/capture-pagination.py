@@ -23,7 +23,7 @@ changed = subprocess.check_output(['git', 'diff', '--name-only', 'HEAD'], cwd=si
 added = [str(p.relative_to(sim.ROOT)) for root in ['crates/verso/src/ui/widgets/pager'] for p in (sim.ROOT / root).glob('*.rs')]
 added += ['crates/verso/src/screens/pagination.rs', 'scripts/capture-pagination.py']
 added += [str(p.relative_to(sim.ROOT)) for p in (sim.ROOT / 'assets/icons').glob('pagination-*.svg')]
-design = sim.ROOT.parent / 'Verso Reader Redesign'
+design = sim.design_root()
 refs = ['artifacts/global-final-resolution/26A.png', 'artifacts/global-final-resolution/26B.png']
 frozen = ['src/components/UniversalPagination.tsx', 'src/components/PaginationBoard.tsx', 'src/components/PaginationMockups.tsx', 'src/components/Icons.tsx']
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()

@@ -13,7 +13,7 @@ import sim
 from PIL import Image, ImageChops
 
 RESUME = '--resume' in sys.argv
-OUT = sim.out_dir('reader-text', root=Path('/private/tmp/verso-i32/captures'), clean=not RESUME)
+OUT = sim.out_dir('reader-text', root=sim.work_dir() / 'verso-i32/captures', clean=not RESUME)
 BOOKS = OUT / 'books'
 BOOKS.mkdir(exist_ok=True)
 FIXTURE = sim.FIXTURES / 'reader.epub'
@@ -35,7 +35,7 @@ def run(name, device, wide, steps, dark=False):
              'koreader_progress': False, 'drawer_tiles': ['orientation', 'dark_mode', 'settings']})
         png = OUT / (name + '.png')
         sim.run(png, steps, data, BOOKS, device=device,
-            env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': '/private/tmp/verso-i32/tmp',
+            env={'XDG_DATA_HOME': str(data / 'xdg'), 'TMPDIR': str(sim.work_dir() / 'verso-i32/tmp'),
                  'VERSO_CACHE': str(data / 'cache'), 'VERSO_SIM_LIGHT': 'none',
                  'VERSO_FONT_DIRS': ':'.join(map(str, FONT_DIRS))})
     records = list((data / 'books').glob('*.json'))

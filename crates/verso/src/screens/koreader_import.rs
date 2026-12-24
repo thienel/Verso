@@ -1,17 +1,12 @@
-//! Settings → Library → *KOReader import* (progress and highlights): the
-//! sheet that reads KOReader's data for the whole library, shows what it
-//! found and imports it after the user confirms. The work runs on a
-//! [`Job`] thread; nothing is written before *Import*. [`Flow`] is that
-//! work without the sheet, which setup's From KOReader page also shows.
+//! Setup previews KOReader progress and annotations before importing.
+//! Settings has its own progress-only importer.
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::koreader::bulk::{Event, ImportPhase, Imported, Job, Preview, Scan, UNREADABLE_SHOWN};
 use crate::platform::Waker;
 use crate::store::Store;
-use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK2, Theme};
+use crate::ui::theme::INK2;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, Sheet};
 
 enum Stage {
     /// Books read so far, of the books to read (0 of 0 until the list is in).
@@ -25,8 +20,6 @@ enum Stage {
     Failed(String),
 }
 
-/// The scan, the preview and the import, without the sheet: Settings'
-/// sheet and setup's From KOReader page each drive one.
 pub(crate) struct Flow {
     store: Store,
     waker: Waker,
@@ -50,12 +43,6 @@ impl Flow {
         matches!(self.stage, Stage::Importing(..))
     }
 
-    /// Finished: a preview, the import's result or an error.
-    #[allow(dead_code)] // Retained legacy sheet; discovery/import integration is I4.8.B.
-    fn settled(&self) -> bool {
-        matches!(self.stage, Stage::Preview(_) | Stage::Done(_) | Stage::Failed(_))
-    }
-
     /// Imports what the preview shows.
     pub(crate) fn import(&mut self) {
         if !self.importable() {
@@ -71,12 +58,6 @@ impl Flow {
             Stage::Importing(ImportPhase::Highlights, 0, scan.preview.highlight_books + scan.preview.restyle_books)
         };
         self.job = Some(Job::import(self.store.clone(), *scan, self.waker.clone()));
-    }
-
-    /// Stops a scan; nothing was written.
-    #[allow(dead_code)] // Retained legacy sheet; discovery/import integration is I4.8.B.
-    fn cancel(&mut self) {
-        self.job = None;
     }
 
     fn apply(&mut self, event: Event) -> Option<String> {
@@ -177,132 +158,6 @@ impl Flow {
             Stage::Preview(scan) => Some(&scan.preview),
             _ => None,
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Retained legacy sheet; discovery/import integration is I4.8.B.
-enum Act {
-    /// Cancel the scan, or leave the preview without importing.
-    Cancel,
-    Import,
-    Close,
-}
-
-/// What Settings does after a touch or a job event.
-#[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum Outcome {
-    /// Close the sheet.
-    Close,
-    /// Close it and say how many books were imported.
-    Imported(String),
-}
-
-#[allow(dead_code)]
-pub struct ImportSheet {
-    sheet: Sheet,
-    flow: Flow,
-    /// The text area above the buttons.
-    body: Rect,
-    buttons: Vec<(Button, Act)>,
-}
-
-#[allow(dead_code)]
-impl ImportSheet {
-    /// Opens the sheet and starts the scan. `open` is the book open in the
-    /// reader under Settings: it's left out.
-    pub fn open(t: &Theme, screen: Rect, store: Store, waker: Waker, open: Option<String>) -> Self {
-        // Below the top bar, or the full height under it where a sliver of
-        // the page would be left above it.
-        let full = screen.h - t.top_bar;
-        let height = if full - t.mm(80.0) < t.mm(19.0) { full } else { t.mm(80.0) };
-        let sheet = Sheet::open("Import from KOReader", height, screen, t);
-        let mut this = Self { sheet, flow: Flow::scan(store, waker, open), body: Rect::default(), buttons: Vec::new() };
-        this.place(t);
-        this
-    }
-
-    /// Lays out the buttons for the stage, and the text above them.
-    fn place(&mut self, t: &Theme) {
-        let acts: &[(&str, ButtonKind, Act)] = if self.flow.importable() {
-            &[("Cancel", ButtonKind::Secondary, Act::Cancel), ("Import", ButtonKind::Primary, Act::Import)]
-        } else if self.flow.importing() {
-            &[]
-        } else if self.flow.settled() {
-            &[("OK", ButtonKind::Primary, Act::Close)]
-        } else {
-            &[("Cancel", ButtonKind::Secondary, Act::Cancel)]
-        };
-        let c = self.sheet.content(t);
-        let y = c.bottom() - t.margin - t.button_h;
-        let gap = t.mm(3.0);
-        let n = acts.len().max(1) as i32;
-        let w = (c.w - gap * (n - 1)) / n;
-        self.buttons = acts
-            .iter()
-            .enumerate()
-            .map(|(i, &(label, kind, act))| {
-                let mut b = Button::new(label, kind);
-                b.place(Rect::new(c.x + i as i32 * (w + gap), y, w, t.button_h), t);
-                (b, act)
-            })
-            .collect();
-        self.body = Rect { h: (y - c.y - t.mm(3.0)).max(0), ..c };
-    }
-
-    pub fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        let (text, note) = self.flow.text();
-        draw_text(cx, &text, note, self.body);
-        for (b, _) in &self.buttons {
-            b.draw(cx);
-        }
-    }
-
-    /// Touches go here first while the sheet is open. Nothing closes it
-    /// while the import writes.
-    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<Outcome> {
-        if self.flow.importing() {
-            return None;
-        }
-        let act = if self.sheet.on_gesture(g) {
-            Some(Act::Cancel)
-        } else {
-            self.buttons.iter_mut().find_map(|(b, act)| b.on_gesture(g).then_some(*act))
-        };
-        match act? {
-            Act::Cancel | Act::Close => {
-                self.flow.cancel();
-                Some(Outcome::Close)
-            }
-            Act::Import => {
-                self.flow.import();
-                self.place(t);
-                None
-            }
-        }
-    }
-
-    /// Takes the job's events. Some when the sheet should close; redraws
-    /// when the stage or the progress changed (returns true in `changed`).
-    pub fn on_background(&mut self, t: &Theme, changed: &mut bool) -> Option<Outcome> {
-        let (moved, imported) = self.flow.on_background();
-        *changed |= moved;
-        if moved {
-            self.place(t);
-        }
-        imported.map(Outcome::Imported)
-    }
-
-    #[cfg(test)]
-    pub fn button(&self, label: &str) -> Option<Rect> {
-        self.buttons.iter().find(|(b, _)| b.label == label).map(|(b, _)| b.rect())
-    }
-
-    /// The scan or the import is running (scripted screenshots wait).
-    pub fn busy(&self) -> bool {
-        self.flow.busy()
     }
 }
 
@@ -435,29 +290,53 @@ pub(crate) fn fullest_text() -> (String, &'static str) {
     preview_text(&fullest_preview())
 }
 
-/// The preview with every line, for `screens/fit_tests.rs`.
-#[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
-    let dir = std::env::temp_dir().join("verso-import-fit");
-    let mut sheet = ImportSheet::open(t, screen, Store::at(dir), Waker::new(|| {}), None);
-    sheet.flow.job = None;
-    let mut scan = Scan::default();
-    scan.preview = fullest_preview();
-    sheet.flow.stage = Stage::Preview(Box::new(scan));
-    sheet.place(t);
-    let (main, note) = sheet.flow.text();
-    let w = sheet.body.w;
-    let needed =
-        crate::ui::fit::text_h(text, &main, t.body, w) + t.mm(3.0) + crate::ui::fit::text_h(text, note, t.small, w);
-    let panel = sheet.sheet.rect();
-    assert!(panel.y >= t.top_bar, "ImportSheet at {}x{}: the top bar stays visible", screen.w, screen.h);
-    let buttons = sheet.buttons.iter().map(|(b, _)| b.rect());
-    vec![crate::ui::fit::Parts::new("ImportSheet", panel, buttons).body(sheet.body, needed)]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_preview_writes_only_after_confirmation_and_skips_the_open_book() -> anyhow::Result<()> {
+        fn settle(flow: &mut Flow) {
+            let start = std::time::Instant::now();
+            while flow.busy() {
+                assert!(start.elapsed().as_secs() < 15, "KOReader job did not settle");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                flow.on_background();
+            }
+        }
+        // Match the canonical book path when macOS exposes TMPDIR through /var.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
+        let store = Store::at(dir.path().join("data"));
+        let lib = dir.path().join("lib");
+        let mut books: Vec<_> = (0..2)
+            .map(|i| crate::library::Book {
+                path: lib.join(format!("{i}.epub")),
+                ..crate::library::selection_tests::book(i)
+            })
+            .collect();
+        for book in &mut books {
+            let path = crate::koreader::metadata_path(&book.path).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(&book.path, b"disposable source")?;
+            book.stamp = crate::library::worker::stamp(&std::fs::metadata(&book.path)?)?;
+            book.fingerprint = crate::library::worker::fingerprint_for_test(&book.path)?;
+            std::fs::write(&path, "return { last_xpointer = '/k', percent_finished = 0.25 }")?;
+        }
+        store.save_library(&crate::library::LibraryIndex { books, ..Default::default() })?;
+        let scan = || Flow::scan(store.clone(), Waker::new(|| {}), Some("1".into()));
+        let mut cancelled = scan();
+        settle(&mut cancelled);
+        assert!(cancelled.importable());
+        drop(cancelled);
+        assert!(store.book("0").position.0.is_empty());
+        let mut flow = scan();
+        settle(&mut flow);
+        flow.import();
+        settle(&mut flow);
+        assert_eq!(flow.text().0, "Imported KOReader progress for 1 book.");
+        assert_eq!((store.book("0").position.0.as_str(), store.book("1").position.0.as_str()), ("/k", ""));
+        Ok(())
+    }
 
     #[test]
     fn a1_import_history_warning_does_not_offer_false_recovery() {

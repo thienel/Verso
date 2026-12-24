@@ -4,7 +4,7 @@ import hashlib,json,pathlib,shutil,subprocess
 import sim
 out=sim.ROOT / 'target/ppw5-qa/layout/after'
 out.mkdir(parents=True,exist_ok=True)
-work=pathlib.Path('/private/tmp/ppw5-owner-layout')
+work=sim.work_dir() / 'ppw5-owner-layout'
 root=work/'storage';books=root/'documents'
 books.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(sim.FIXTURES/'reader.epub',books/'Reader.epub')

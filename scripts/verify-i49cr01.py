@@ -4,8 +4,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib, json, shutil, threading, time
 import sim
-OUT=sim.out_dir('verso-i49cr01',clean=True,root='/private/tmp')
-ART=sim.ROOT.parent/'Verso Reader Redesign'/'artifacts'/'i49cr01'
+OUT=sim.out_dir('verso-i49cr01',clean=True,root=sim.work_dir())
+ART=sim.EVIDENCE/'artifacts'/'i49cr01'
 ART.mkdir(parents=True,exist_ok=True)
 LIB=sim.books(OUT/'Library','selection.epub')
 SECRET='synthetic-r01-derived-secret'

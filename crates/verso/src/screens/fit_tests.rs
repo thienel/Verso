@@ -24,7 +24,6 @@ fn every_sheet_fits_every_screen() {
             samples.extend(super::downloads::fit_samples(&t, screen, text));
             samples.extend(super::get_dictionaries::fit_samples(&t, screen, text));
             samples.extend(super::untested::fit_samples(&t, screen, text));
-            samples.extend(super::koreader_import::fit_samples(&t, screen, text));
             samples.extend(super::setup::fit_samples(&t, screen, text));
             samples.extend(super::stats::fit_samples(&t, screen, text));
             samples.extend(super::footnote::fit_samples(&t, screen));

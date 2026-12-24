@@ -8,9 +8,12 @@ const {spawn,spawnSync} = require('node:child_process');
 const assert = require('node:assert/strict');
 const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '..');
-const design = path.resolve(root, '../Verso Reader Redesign');
-const {chromium} = createRequire(path.join(design, 'package.json'))('playwright');
-const out = process.env.VERSO_TRANSFER_EVIDENCE || path.join(design, process.argv.includes('--reports') ? 'specs/file-transfer-b4/browser' : process.argv.includes('--feedback') ? 'artifacts/i410b2r01' : 'artifacts/i410b2');
+const evidence = path.resolve(process.env.VERSO_EVIDENCE_ROOT || path.join(root, 'target/verification'));
+const load = process.env.VERSO_DESIGN_ROOT
+    ? createRequire(path.resolve(process.env.VERSO_DESIGN_ROOT, 'package.json'))
+    : require;
+const {chromium} = load('playwright');
+const out = process.env.VERSO_TRANSFER_EVIDENCE || path.join(evidence, process.argv.includes('--reports') ? 'specs/file-transfer-b4/browser' : process.argv.includes('--feedback') ? 'artifacts/i410b2r01' : 'artifacts/i410b2');
 const binary = process.env.VERSO_B2_TEST_BIN;
 assert(binary || process.argv.includes('--shipping'), 'set VERSO_B2_TEST_BIN to the compiled test executable');
 fs.mkdirSync(out, {recursive:true});
@@ -20,7 +23,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, message) {const end=Date.now()+15000;while(!fn()){if(Date.now()>end)throw Error(message);await wait(25);}}
 function record(name, evidence) {report.cases.push({name, disposition:'verified', evidence});fs.writeFileSync(path.join(out,receipt),JSON.stringify(report,null,2));console.log(name);}
 async function harness() {
- const dir=fs.mkdtempSync(path.join('/private/tmp','verso-b2-browser-'));
+ const dir=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'verso-b2-browser-'));
  const log=fs.openSync(dir+'.log','w');
  const child=spawn(binary,['--exact','transfer::browser_tests::browser_production_owners','--ignored','--nocapture'],{cwd:root,env:{...process.env,VERSO_B2_BROWSER:dir},stdio:['ignore',log,log]});
  await until(()=>fs.existsSync(path.join(dir,'ready.json')),'harness startup '+dir);

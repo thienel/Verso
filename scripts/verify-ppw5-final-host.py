@@ -2,7 +2,7 @@
 """Bounded final host boundaries, isolated data; accepted visual evidence reused."""
 import hashlib,json,pathlib,shutil
 import sim
-out=pathlib.Path('/private/tmp/ppw5-final-host');out.mkdir(exist_ok=True)
+out=sim.work_dir() / 'ppw5-final-host';out.mkdir(exist_ok=True)
 root=out/'storage';docs=root/'documents';added=root/'Added'
 for folder in [docs,added]:folder.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(sim.FIXTURES/'reader.epub',docs/'Reader.epub')

@@ -1245,7 +1245,7 @@ pub(super) mod tests {
 
     #[test]
     fn only_touches_that_change_something_redraw() {
-        use super::super::{help::HelpPage, library::LibraryPage};
+        use super::super::help::HelpPage;
         use crate::geom::Point;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
@@ -1269,13 +1269,12 @@ pub(super) mod tests {
         assert!(!redraws(&mut help, &t, screen, Gesture::Cancel(setup)));
 
         // A link row: pressed, then lifted elsewhere.
-        let mut library = SettingsPage::new(&t, screen, store.clone(), LibraryPage::new(env(&store)));
-        let plain = draw(&mut library, &t, screen);
-        let folders = library.control("folders").center();
-        assert!(redraws(&mut library, &t, screen, Gesture::Down(folders)));
-        assert_ne!(draw(&mut library, &t, screen).gray_data(), plain.gray_data(), "drawn pressed");
-        assert!(redraws(&mut library, &t, screen, Gesture::Cancel(folders)));
-        assert_eq!(draw(&mut library, &t, screen).gray_data(), plain.gray_data(), "drawn released");
+        let plain = draw(&mut help, &t, screen);
+        let updates = help.control("updates").center();
+        assert!(redraws(&mut help, &t, screen, Gesture::Down(updates)));
+        assert_ne!(draw(&mut help, &t, screen).gray_data(), plain.gray_data(), "drawn pressed");
+        assert!(redraws(&mut help, &t, screen, Gesture::Cancel(updates)));
+        assert_eq!(draw(&mut help, &t, screen).gray_data(), plain.gray_data(), "drawn released");
     }
 
     /// The rows kept between draws are built again for a save made

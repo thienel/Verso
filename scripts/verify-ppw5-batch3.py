@@ -4,7 +4,7 @@ import argparse,hashlib,json,pathlib,shutil,subprocess
 import sim
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--phase',choices=['before','after'],required=True)
-p.add_argument('--out',type=pathlib.Path,default=pathlib.Path('/private/tmp/ppw5-b3-review'))
+p.add_argument('--out',type=pathlib.Path,default=sim.work_dir() / 'ppw5-b3-review')
 p.add_argument('--binary',type=pathlib.Path,default=sim.VERSO)
 p.add_argument('--correction',action='store_true',help='Include B3 grouping and disposition hosts')
 a=p.parse_args();out=a.out/a.phase;out.mkdir(parents=True,exist_ok=True)

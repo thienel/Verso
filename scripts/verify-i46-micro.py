@@ -3,7 +3,7 @@
 import hashlib, json
 from pathlib import Path
 import sim
-out=Path('/private/tmp/verso-i46-home'); state=out/'state'; library=out/'Library'
+out=sim.work_dir() / 'verso-i46-home'; state=out/'state'; library=out/'Library'
 report={'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'cases':[]}
 def run(name,steps=(),wide=False,data=state):
  p=out/(name+'.png');sim.run(p,[*steps,'--settle'],data,library,size=((1648,1236),300) if wide else ((1236,1648),300),log=out/(name+'.log'))

@@ -4,8 +4,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib,json,shutil,threading,time
 import sim
-OUT=sim.out_dir('verso-drawer-sync',clean=True,root='/private/tmp')
-ART=sim.ROOT.parent/'Verso Reader Redesign/artifacts/drawer-sync';ART.mkdir(parents=True,exist_ok=True)
+OUT=sim.out_dir('verso-drawer-sync',clean=True,root=sim.work_dir())
+ART=sim.EVIDENCE / 'artifacts/drawer-sync';ART.mkdir(parents=True,exist_ok=True)
 LIB=sim.books(OUT/'Library','selection.epub')
 record={'progress':'/body[1]/DocFragment[1]/body[1]/p[5]/text()[1].6200','percentage':0.65,'device':'Synthetic phone','device_id':'PHONE','timestamp':0}
 original=record.copy();requests=[];failure=None;change_on_get=None;get_count=0

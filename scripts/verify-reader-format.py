@@ -13,7 +13,7 @@ import sys
 import sim
 from PIL import Image, ImageDraw, ImageChops
 
-OUT = Path(os.environ.get('VERSO_I41_OUT', '/private/tmp/verso-i41/evidence'))
+OUT = Path(os.environ.get('VERSO_I41_OUT', str(sim.work_dir() / 'verso-i41/evidence')))
 OUT.mkdir(parents=True, exist_ok=True)
 BOOKS = OUT / 'books'
 BOOKS.mkdir(exist_ok=True)
@@ -68,7 +68,7 @@ def run(name, data, steps, wide=False, capture=False, checkpoints=None, codes=(0
         return png,settings,record
     sim.run(png, steps, data, BOOKS, device='pw5', checkpoints=checkpoints, codes=codes,
             log=OUT/f'{name}.log', env={'XDG_DATA_HOME':str(data/'xdg'),
-            'TMPDIR':'/private/tmp/verso-i41/tmp','VERSO_CACHE':str(data/'cache'), 'VERSO_SIM_LIGHT':'none'})
+            'TMPDIR':str(sim.work_dir() / 'verso-i41/tmp'),'VERSO_CACHE':str(data/'cache'), 'VERSO_SIM_LIGHT':'none'})
     settings, record = read(data)
     report['sessions'].append({'name':name,'record':record,'typography':settings.get('typography'),
                                'steps':steps,'exit_codes':codes})
@@ -224,7 +224,7 @@ assert sha(FIXTURE)==report['fixture_sha256']==sha(BOOKS/FIXTURE.name)
 report['assertions']['original_epub_unchanged']=True
 
 # Existing accepted frozen captures; no React edits, browser or extra renders.
-refs=sim.ROOT.parent/'Verso Reader Redesign/artifacts/global-final-resolution'
+refs=sim.design_root() / 'artifacts/global-final-resolution'
 sheet('format-portrait.png',[('Frozen 03',panel(refs/'03.png')),('Native custom',panel(portrait))])
 sheet('format-landscape.png',[('Frozen 10C',panel(refs/'10C.png',True)),('Native custom',panel(landscape,True))])
 sheet('format-states.png',[('Native inherited',panel(inherited)),('Native custom',panel(portrait))])

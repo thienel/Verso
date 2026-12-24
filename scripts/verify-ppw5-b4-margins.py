@@ -5,7 +5,7 @@ import sim
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--phase', choices=['before', 'after'], required=True)
 p.add_argument('--binary', type=pathlib.Path, required=True)
-p.add_argument('--out', type=pathlib.Path, default=pathlib.Path('/private/tmp/ppw5-b4-margins'))
+p.add_argument('--out', type=pathlib.Path, default=sim.work_dir() / 'ppw5-b4-margins')
 a = p.parse_args(); sim.VERSO = a.binary.resolve()
 identity = hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 out = a.out / a.phase; out.mkdir(parents=True, exist_ok=True)

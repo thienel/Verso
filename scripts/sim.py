@@ -20,6 +20,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -27,6 +28,24 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 VERSO = ROOT / 'target/debug/verso'
 FIXTURES = ROOT / 'crates/verso/tests/fixtures'
+TEMP_DIR = Path(tempfile.gettempdir()).resolve()
+EVIDENCE = Path(os.environ.get('VERSO_EVIDENCE_ROOT') or ROOT / 'target/verification').resolve()
+
+
+def work_dir():
+    """Stable scratch location for verification scripts that share generated fixtures."""
+    path = EVIDENCE / 'work'
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def design_root():
+    """Only historical comparisons need an external copy of the reference material."""
+    root = os.environ.get('VERSO_DESIGN_ROOT')
+    if not root or not Path(root).is_dir():
+        raise SystemExit('Set VERSO_DESIGN_ROOT to the reference checkout for this comparison.')
+    return Path(root).resolve()
+
 
 # The simulator's `--device` presets: portrait width, height and dpi.
 DEVICES = {

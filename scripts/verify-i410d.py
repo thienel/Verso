@@ -11,9 +11,9 @@ import sim
 
 sim.VERSO = sim.ROOT / "target/release/verso"
 
-OUT = sim.ROOT.parent / 'Verso Reader Redesign/specs/system-lifecycle-d/runtime'
+OUT = sim.EVIDENCE / 'specs/system-lifecycle-d/runtime'
 OUT.mkdir(parents=True, exist_ok=True)
-WORK = Path(tempfile.mkdtemp(prefix='verso-d-', dir='/private/tmp'))
+WORK = Path(tempfile.mkdtemp(prefix='verso-d-', dir=sim.TEMP_DIR))
 receipt = {'scope': 'Disposable host roots and desktop native UI. Not Linux responder or PPW5 acceptance.', 'cases': []}
 
 def framebuffer():

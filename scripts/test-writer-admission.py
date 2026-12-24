@@ -26,7 +26,7 @@ if sys.argv[1:2] == ["--pin-only"]:
     assert sha(image) == expected and sha(unbound) != expected
     shared = Path("dist/launcher/shared.sh").resolve()
     cases = []
-    with tempfile.TemporaryDirectory(prefix="verso-pin-", dir="/private/tmp") as work:
+    with tempfile.TemporaryDirectory(prefix="verso-pin-", dir=Path(tempfile.gettempdir()).resolve()) as work:
         root = Path(work)
         changed = root / "changed"
         data = bytearray(image.read_bytes())
@@ -77,7 +77,7 @@ def put(src, dst):
     shutil.copy2(src, dst)
 
 
-with tempfile.TemporaryDirectory(prefix="verso-writer-", dir="/private/tmp") as work:
+with tempfile.TemporaryDirectory(prefix="verso-writer-", dir=Path(tempfile.gettempdir()).resolve()) as work:
     root = Path(work)
     app = root / "verso-redesign"
     image = app / "verso-redesign"

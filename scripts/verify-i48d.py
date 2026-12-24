@@ -7,7 +7,7 @@ No successful real online installation is claimed.
 from pathlib import Path
 import hashlib, json, shutil, subprocess
 import sim
-OUT=sim.out_dir('verso-i48d',clean=True,root='/private/tmp')
+OUT=sim.out_dir('verso-i48d',clean=True,root=sim.work_dir())
 LIB=sim.books(OUT/'Library','selection.epub')
 NAMES=['Webster’s Unabridged Dictionary of the English Language','The Century Dictionary and Cyclopedia with Supplement','WordNet English Thesaurus']
 BASE=sim.state(OUT/'base',LIB,{'drawer_tiles':['dark_mode','orientation','connections','refresh'],'auto_rotate':'all','koreader_progress':False,'translate_language':'de'})

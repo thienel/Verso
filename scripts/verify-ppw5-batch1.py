@@ -4,7 +4,7 @@ Run after cargo build -p verso. Uses existing sim helper; no performance compari
 """
 import sys,pathlib,json,shutil
 import sim
-out=pathlib.Path('/private/tmp/ppw5-batch1-host');out.mkdir(exist_ok=True)
+out=sim.work_dir() / 'ppw5-batch1-host';out.mkdir(exist_ok=True)
 root=out/'storage';docs=root/'documents';extra=root/'Separate'
 docs.mkdir(parents=True,exist_ok=True);extra.mkdir(exist_ok=True)
 shutil.copyfile(sim.FIXTURES/'reader.epub',docs/'reader.epub')

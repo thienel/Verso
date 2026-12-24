@@ -8,8 +8,8 @@ import tempfile
 from PIL import Image, ImageDraw
 import sim
 
-OUT = Path(tempfile.mkdtemp(prefix='verso-i410a-', dir='/private/tmp'))
-ART = sim.ROOT.parent / 'Verso Reader Redesign/artifacts/i410a'
+OUT = Path(tempfile.mkdtemp(prefix='verso-i410a-', dir=sim.TEMP_DIR))
+ART = sim.EVIDENCE / 'artifacts/i410a'
 ART.mkdir(parents=True, exist_ok=True)
 STORAGE = OUT / 'storage'
 LIB = sim.books(STORAGE / 'Books', 'reader.epub', 'library2.epub')

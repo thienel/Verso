@@ -5,7 +5,7 @@ phase = sys.argv[1]
 base = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else sim.ROOT / 'target/ppw5-qa/packing'
 out = base / phase
 out.mkdir(parents=True, exist_ok=True)
-work=pathlib.Path('/private/tmp/ppw5-packing');records=[]
+work=sim.work_dir() / 'ppw5-packing';records=[]
 for n in [1,8]:
  roots=[work/f'Library {i}'for i in range(n)]
  for r in roots:r.mkdir(parents=True,exist_ok=True)

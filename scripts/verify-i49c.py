@@ -3,8 +3,8 @@
 from pathlib import Path
 import hashlib, json, shutil, subprocess
 import sim
-OUT=sim.out_dir('verso-i49c',clean=True,root='/private/tmp')
-ART=sim.ROOT.parent/'Verso Reader Redesign'/'artifacts'/'i49c'; ART.mkdir(parents=True,exist_ok=True)
+OUT=sim.out_dir('verso-i49c',clean=True,root=sim.work_dir())
+ART=sim.EVIDENCE/'artifacts'/'i49c'; ART.mkdir(parents=True,exist_ok=True)
 LIB=sim.books(OUT/'Library','selection.epub')
 BINARY=hashlib.sha256(sim.VERSO.read_bytes()).hexdigest()
 RECEIPT={'batch':'I4.9.C','binary_sha256':BINARY,'provenance':'Production desktop binary, gated constructor; isolated synthetic settings and local book. No network Sync or provider/physical acceptance. Worker/fault/protocol tests are separate.','cases':[]}

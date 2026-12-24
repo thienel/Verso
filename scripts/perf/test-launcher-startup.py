@@ -88,7 +88,7 @@ assert current.index('image_hash "$PRIVATE_DIR/pin"') < current.index('./pin "$A
 assert current.index('image_hash "$PIN_TOOL"') < current.index('./pin "$APP_IMAGE"')
 print('PASS: preserved Home gate, previous app identities, verified separate helper, preflight, locks and launch flow')
 
-with tempfile.TemporaryDirectory(prefix='vrd-startup-log-', dir='/private/tmp') as work:
+with tempfile.TemporaryDirectory(prefix='vrd-startup-log-', dir=Path(tempfile.gettempdir()).resolve()) as work:
     result = subprocess.run(['/bin/sh', '-c', 'ROOT=$1; TMP=$1; DEVICE=Kindle; . "$2"; LOG=$1; startup_mark probe; printf ok', 'test', work, str(ROOT / 'dist/launcher/shared.sh')], capture_output=True, text=True)
     assert result.returncode == 0 and result.stdout == 'ok' and result.stderr == '', result
 print('PASS: diagnostic log write failure remains non-fatal')
