@@ -184,12 +184,14 @@ fn orientation_child_has_three_relative_targets_and_conditional_auto_policies() 
             }
         }
         assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 246 });
-        let mut previous_right = d.rect().x;
+        let wide = screen.w > screen.h;
+        let mut previous_end = if wide { d.rect().y } else { d.rect().x };
         for mode in [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape] {
             let rect = d.auto_rotate_choice(mode).unwrap();
-            assert!(rect.x >= previous_right, "drawer policy order changed at {mode:?}");
-            previous_right = rect.right();
-            assert_eq!(rect.h, 44);
+            let (start, end) = if wide { (rect.y, rect.bottom()) } else { (rect.x, rect.right()) };
+            assert!(start >= previous_end, "drawer policy order changed at {mode:?}");
+            previous_end = end;
+            assert_eq!(rect.h, if wide { 50 } else { 44 });
             assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::AutoRotate(mode)));
             assert_eq!(d.auto_rotate, Some(mode));
             assert!(d.rotation_is_open(), "policy choice stays in the child");

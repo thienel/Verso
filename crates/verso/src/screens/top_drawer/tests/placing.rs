@@ -26,7 +26,7 @@ fn landscape_orientation_keeps_full_host_and_scales_three_equal_choice_regions()
             assert_eq!(d.rect(), ReferenceViewport::new(screen).rect(192., 0., 288., 360.));
             let rows = [Edge::Left, Edge::Bottom, Edge::Right].map(|e| d.rotation_arrow(e).unwrap());
             assert!((rows[0].y - t.px(44.)).abs() <= 1);
-            assert!((rows[2].bottom() - t.px(if auto.is_some() { 262. } else { 348. })).abs() <= 1);
+            assert!((rows[2].bottom() - t.px(348.)).abs() <= 1);
             assert!((rows[0].h - rows[2].h).abs() <= 1);
             assert!((rows[1].y - rows[0].bottom() - (rows[2].y - rows[1].bottom())).abs() <= 1);
             let mut canvas = Canvas::new(w as u32, h as u32);
@@ -75,7 +75,12 @@ fn dock_and_touch_targets_match_physical_edges() {
         controls.extend(layout.sliders.iter().map(|r| row_parts(&t, *r).slider));
         crate::ui::fit::check_targets(&t, layout.panel, &controls);
         let mut choices = rotation.choices.to_vec();
-        choices.extend(rotation.auto.unwrap().1);
+        let (_, cells, _) = rotation.auto.unwrap();
+        if w > h {
+            assert!(cells.windows(2).all(|pair| pair[0].bottom() < pair[1].y));
+            assert!(cells.iter().all(|r| r.right() < rotation.choices[0].x));
+        }
+        choices.extend(cells);
         crate::ui::fit::check_targets(&t, rotation.panel, &choices);
 
         let mut d = TopDrawer::new(

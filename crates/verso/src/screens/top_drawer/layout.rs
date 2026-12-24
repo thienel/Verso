@@ -73,7 +73,12 @@ impl RotationPanel {
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
         let auto = auto_rotate.map(|_| {
-            let y = if wide { 278. } else { 168. };
+            if wide {
+                let label = v.rect(x + 16., 70., 104., 20.);
+                let cells = std::array::from_fn(|i| v.rect(x + 16., 98. + i as f32 * 58., 104., 50.));
+                return (label, cells, std::array::from_fn(|_| Press::default()));
+            }
+            let y = 168.;
             let label = v.rect(x + 16., y, width - 32., 18.);
             // Allow for the longer axis names while keeping the two short buttons equal.
             let gap = 4.;
@@ -105,10 +110,8 @@ impl RotationPanel {
             title: v.rect(x + 16., 0., width - 32., 36.),
             choices: std::array::from_fn(|i| {
                 if wide {
-                    let bottom = if auto.is_some() { 262. } else { 348. };
-                    let gap = 8.;
-                    let row = (bottom - 44. - gap * 2.) / 3.;
-                    return v.rect(x + 16., 44. + i as f32 * (row + gap), width - 32., row);
+                    let left = if auto.is_some() { 132. } else { 16. };
+                    return v.rect(x + left, 44. + i as f32 * 104., width - left - 16., 96.);
                 }
                 let cell = (width - 32. - 12.) / 3.;
                 v.rect(x + 16. + i as f32 * (cell + 6.), 47., cell, 112.)
