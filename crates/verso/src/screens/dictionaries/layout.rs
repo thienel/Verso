@@ -32,32 +32,34 @@ impl Dictionaries {
             View::Languages(_) => &["Edit language codes"],
             _ => &[],
         };
+        let (footer, pair) = shell::dictionary_footer(c, &t);
         self.toolbar = buttons
             .iter()
             .enumerate()
             .map(|(i, label)| {
                 let mut button = Button::control(*label, ButtonKind::Secondary);
-                if buttons.len() == 3 && i == 1 {
-                    button.place(Rect::new(c.x, c.y, c.w, t.px(44.)), &t);
-                } else {
-                    let count = if buttons.len() == 3 { 2 } else { buttons.len() };
-                    let position = if i == 2 { 1 } else { i };
-                    let w = c.w / count as i32;
-                    button.place(Rect::new(c.x + position as i32 * w, c.bottom() - t.px(44.), w, t.px(44.)), &t);
+                let rect = match (buttons.len(), i) {
+                    (3, 1) => Rect::new(c.x, c.y, c.w, t.px(44.)),
+                    (3, 0) => pair[0],
+                    (3, _) => pair[1],
+                    _ => footer,
+                };
+                if *label == "Rename" {
+                    button = button.with_icon(Icon::Pencil);
                 }
+                button.place(rect, &t);
                 button.enabled = !self.pending;
                 button
             })
             .collect();
-        let actions_h = if buttons.is_empty() { 0 } else { t.px(56.) };
-        // Resource tools are action rows at the root. Word forms keeps contextual rescan.
-        let tools_h = if matches!(self.view, View::WordForms | View::Installed) { t.px(44.) } else { 0 };
+        let has_tools = matches!(self.view, View::WordForms | View::Installed);
         self.rescan = Button::control("Rescan", ButtonKind::Secondary);
-        self.folders = Button::control("Folders", ButtonKind::Secondary);
-        let tools = Rect::new(c.x, c.bottom() - tools_h, c.w, tools_h);
-        for (button, hit) in [&mut self.rescan, &mut self.folders].into_iter().zip(tools.columns(2, t.px(8.))) {
-            button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
+        self.folders = Button::control("Folders", ButtonKind::Primary).with_icon(Icon::Folder);
+        if has_tools {
+            self.rescan.place(pair[0], &t);
+            self.folders.place(pair[1], &t);
         }
+        let list_end = if has_tools || !buttons.is_empty() { footer.y - t.px(4.) } else { c.bottom() };
         let notice = if self.pending {
             t.px(24.)
         } else if !self.warnings.is_empty() {
@@ -66,7 +68,7 @@ impl Dictionaries {
             0
         };
         self.note = Rect::new(c.x, c.y, c.w, notice);
-        self.pager.place(Rect::new(c.x, c.bottom() - actions_h - tools_h - t.px(44.), c.w, t.px(44.)), &t);
+        self.pager.place(Rect::new(c.x, list_end - t.px(44.), c.w, t.px(44.)), &t);
         let set_header = if matches!(self.view,View::Set(ref id)if id!=DEFAULT) {
             t.px(72.)
         } else if matches!(self.view, View::Set(_)) {
@@ -226,13 +228,6 @@ impl Dictionaries {
         }
     }
     pub(super) fn measure(&mut self, t: &Theme, text: &mut TextRenderer) {
-        let mut action_x = self.list_rect.x;
-        for (i, button) in self.toolbar.iter_mut().enumerate() {
-            if matches!(self.view, View::Set(ref id) if id != DEFAULT) && i == 1 {
-                continue;
-            }
-            action_x += shell::place_action(button, action_x, self.screen.bottom() - t.px(56.), t, text) + t.px(8.);
-        }
         let set = matches!(self.view, View::Set(_));
         if matches!(self.view,View::Set(ref id)if id!=DEFAULT) {
             let value = self.language_summary();

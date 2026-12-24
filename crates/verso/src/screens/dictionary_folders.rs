@@ -205,12 +205,10 @@ impl DictionaryFolders {
         let t = &self.theme;
         self.navigation.cancel();
         self.pressed = None;
-        let gap = t.px(10.);
-        let buttons = c.bottom() - gap - t.target;
-        let half = (c.w - gap) / 2;
-        self.rescan.place(Rect::new(c.x, buttons, half, t.target), t);
-        self.add.place(Rect::new(c.right() - half, buttons, half, t.target), t);
-        let mut above = buttons;
+        let (row, [rescan, add]) = shell::dictionary_footer(c, t);
+        self.rescan.place(rescan, t);
+        self.add.place(add, t);
+        let mut above = row.y;
         if self.preset_offered() {
             // Leave rounding room for three complete rows with the optional shortcut.
             above -= t.px(6.) + t.target;

@@ -43,6 +43,14 @@ pub(in crate::screens) fn rect_json(r: Rect) -> serde_json::Value {
     serde_json::json!({"x":r.x,"y":r.y,"w":r.w,"h":r.h})
 }
 
+/// Shared bottom inset and column gap for dictionary management actions.
+pub(in crate::screens) fn dictionary_footer(content: Rect, t: &Theme) -> (Rect, [Rect; 2]) {
+    let gap = t.px(10.);
+    let row = Rect::new(content.x, content.bottom() - gap - t.target, content.w, t.target);
+    let half = (row.w - gap) / 2;
+    (row, [Rect { w: half, ..row }, Rect { x: row.right() - half, w: half, ..row }])
+}
+
 /// Intrinsic outlined action with a 38px visual inside its independent 44px target.
 pub(in crate::screens) fn place_action(
     button: &mut crate::ui::widgets::Button,

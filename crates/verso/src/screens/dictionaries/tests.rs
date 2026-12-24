@@ -170,7 +170,7 @@ fn management_edits_sets_languages_order_flags_and_resources_through_acknowledge
     assert!(actions[0].hit_rect().right() + shell::theme(&t, screen).px(8.) <= actions[1].hit_rect().x);
     assert!(actions.iter().all(|b| b.hit_rect().h == shell::theme(&t, screen).px(44.)));
     assert_eq!(actions[0].hit_rect().x, s.list_rect.x);
-    assert!(actions[1].hit_rect().right() < s.list_rect.right());
+    assert_eq!(actions[1].hit_rect().right(), s.list_rect.right());
     wait(&mut s, &t);
     assert_eq!(order(&s), [("a.ifo", None), ("b.ifo", None), ("c.ifo", None)]);
     // Each switch is independent from Details and from the two arrows.
@@ -696,6 +696,12 @@ fn word_forms_and_installed_actions_are_separate_full_targets() {
             .unwrap();
         }
         let tools = [s.rescan.hit_rect(), s.folders.hit_rect()];
+        let adapted = shell::theme(&t, screen);
+        assert_eq!(screen.bottom() - tools[0].bottom(), adapted.px(10.));
+        assert!((tools[1].x - tools[0].right() - adapted.px(10.)).abs() <= 1);
+        assert_eq!(tools[0].h, adapted.target);
+        assert_eq!(s.rescan.rect(), tools[0]);
+        assert_eq!(s.folders.rect(), tools[1]);
         s.open(View::Installed, &t);
         assert_eq!(tools, [s.rescan.hit_rect(), s.folders.hit_rect()]);
         assert!(tools[0].right() < tools[1].x);
