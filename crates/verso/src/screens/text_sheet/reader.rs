@@ -28,6 +28,7 @@ pub(super) struct ReaderText {
     theme: Theme,
     screen: Rect,
     shell: Sheet,
+    picker_panel: Rect,
     selected: Option<usize>,
     compare: Button,
     preview: Option<Box<preview::Preview>>,
@@ -187,19 +188,29 @@ impl ReaderText {
         }
         let rows = filtered.iter().map(|_| Row::new("")).collect();
         let mut font_rows = List::new(rows);
-        let font_area = Rect::new(panel.x, panel.y + t.px(37.0), panel.w, panel.h - t.px(81.0));
-        font_rows.place(font_area, t.px(46.0), t.px(16.0));
+        // Round the row once. Four individually rounded rows can otherwise
+        // overflow a rounded 184-unit body by a pixel on a Basic.
+        let row_h = t.px(46.);
+        let header_h = t.px(37.);
+        let capacity = if wide { 6 } else { 4 };
+        let paged = filtered.len() > capacity;
+        let body_h = row_h * filtered.len().clamp(1, capacity) as i32;
+        let picker_panel =
+            if wide { panel } else { screen.split_bottom(header_h + body_h + if paged { t.px(44.) } else { 0 }).0 };
+        let font_area = Rect::new(picker_panel.x, picker_panel.y + header_h, picker_panel.w, body_h);
+        font_rows.place(font_area, row_h, t.px(16.0));
         let capacity = font_rows.paging().range(0).len().max(1);
         let index = filtered.iter().position(|f| f.name == typography.font).unwrap_or(0);
         let navigation = Collection::new(1, capacity, Bounds::Known(font_rows.paging().pages()), index / capacity + 1);
         font_rows.page = navigation.displayed - 1;
         let mut more_button = Button::control("More fonts…", ButtonKind::Text).with_icon(Icon::ChevronRight);
         let more_rect = at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0);
+        let more_rect = Rect { y: picker_panel.y + t.px(1.), ..more_rect };
         more_button.place_with_hit(more_rect, more_rect);
         let mut compare = Button::control("Preview & compare", ButtonKind::Text);
         let end = if more.is_some() { more_button.hit_rect().x } else { panel.right() - t.px(10.) };
         let x = (end - t.px(146.)).max(panel.x + t.px(58.));
-        compare.place(Rect::new(x, panel.y + t.px(1.), end - x, t.px(36.)), &t);
+        compare.place(Rect::new(x, picker_panel.y + t.px(1.), end - x, t.px(36.)), &t);
         compare.content_padding(t.px(2.));
         compare.enabled = filtered.iter().any(|f| f.name != "Publisher font");
         let mut host = Self {
@@ -209,6 +220,7 @@ impl ReaderText {
             theme: t,
             screen,
             shell,
+            picker_panel,
             selected: None,
             font,
             font_label,
@@ -250,7 +262,11 @@ impl ReaderText {
         }
     }
     fn place_shell(&mut self) {
-        let panel = Self::panel(self.screen, &self.theme, self.tabs.selected == TAB_FORMAT && !self.picker);
+        let panel = if self.picker {
+            self.picker_panel
+        } else {
+            Self::panel(self.screen, &self.theme, self.tabs.selected == TAB_FORMAT)
+        };
         self.shell = Sheet::contextual(panel, self.screen, true).expect("Text/Format fits reference viewport");
     }
     pub(super) fn sync(&mut self, t: &Typography) {
@@ -592,6 +608,7 @@ impl ReaderText {
         if self.tabs.selected == TAB_TEXT {
             if self.font.on_gesture(g) {
                 self.picker = true;
+                self.place_shell();
                 // A new picker session starts at the current family. Returning
                 // from a download/rotation instead restores collection context.
                 if let Some(i) = self.fonts.iter().position(|f| f.name == t.font) {
@@ -849,6 +866,9 @@ impl ReaderText {
             );
             self.shell.divider(cx, Rect::new(row.x, row.bottom() - theme.hairline, row.w, theme.hairline), RULE);
         }
+        if self.font_rows.paging().pages() <= 1 {
+            return;
+        }
         let owner = Rect::new(
             panel.x + theme.px(16.0),
             panel.bottom() - theme.px(44.0),
@@ -920,6 +940,28 @@ mod tests {
             .map(|i| FontFace { name: if i == 20 { "Literata".into() } else { format!("Family {i:02}") }, file: None })
             .collect::<Vec<_>>();
         ReaderText::new(&Theme::for_dpi(300), screen, t, &fonts, false, "en", None)
+    }
+    #[test]
+    fn short_font_picker_ends_at_last_row_and_restores_text_on_outside_tap() {
+        for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300)] {
+            for n in 1..=5 {
+                let mut ty = Typography::default();
+                let mut fonts = vec![FontFace { name: ty.font.clone(), file: None }];
+                fonts.extend((1..n).map(|i| FontFace { name: format!("Family {i}"), file: None }));
+                let mut r =
+                    ReaderText::new(&Theme::for_dpi(dpi), Rect::new(0, 0, w, h), &ty, &fonts, false, "en", None);
+                let original = r.shell.rect();
+                let at = r.font.hit_rect().center();
+                tap(&mut r, at, &mut ty);
+                assert_eq!(r.font_rows.paging().pages(), if n > 4 { 2 } else { 1 });
+                assert_eq!(r.font_rows.row_rect(n.min(4) - 1).bottom(), h - if n > 4 { r.theme.px(44.) } else { 0 });
+                assert!(r.shell.rect().contains_rect(&r.compare.hit_rect()));
+                let outside = Point::new(w / 2, r.shell.rect().y - 1);
+                tap(&mut r, outside, &mut ty);
+                assert_eq!(r.shell.rect(), original);
+                assert!(!r.picker);
+            }
+        }
     }
     #[test]
     fn comparison_survives_rotation_and_back_keeps_the_book_unchanged() {
