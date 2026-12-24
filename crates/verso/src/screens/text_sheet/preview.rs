@@ -49,6 +49,24 @@ fn button(label: &str, kind: ButtonKind, r: Rect, t: &Theme) -> Button {
     b
 }
 
+// Keep the chevron with the label, including when a long family is ellipsized.
+fn draw_selector(cx: &mut DrawCx, button: &Button, style: TextStyle, icon: Icon) {
+    let t = cx.theme;
+    let rect = button.rect();
+    let fg = if button.is_pressed() {
+        cx.fill(rect, INK_FILL);
+        cx.hint(rect, RefreshMode::Fast);
+        PAPER
+    } else {
+        INK
+    };
+    let size = t.px(12.);
+    let gap = t.px(5.);
+    let w = (cx.text.width(&button.label, style).ceil() as i32 + 1).min(rect.w - size - gap);
+    cx.line(&button.label, style.gray(fg), Rect { w, ..rect }, HAlign::Left);
+    cx.icon(icon, Rect { x: rect.x + w + gap, w: size, ..rect }, size, fg);
+}
+
 pub(crate) struct Preview {
     screen: Rect,
     theme: Theme,
@@ -98,22 +116,22 @@ impl Preview {
         let start = header.rect().bottom() + t.px(5.);
         let row = t.px(44.);
         let gap = t.px(10.);
-        let preset =
-            button("English", ButtonKind::Secondary, Rect::new(margin, start, width - gap - t.px(89.), row), &t)
-                .with_icon(Icon::ChevronRight);
-        let edit = button(
-            "Edit text",
-            ButtonKind::Text,
-            Rect::new(screen.right() - margin - t.px(89.), start, t.px(89.), row),
-            &t,
-        );
-        let y = start + row;
-        let style = button("Regular", ButtonKind::Secondary, Rect::new(margin, y, width / 2 - gap, row), &t)
-            .with_icon(Icon::ChevronRight);
-        let smaller = button("−", ButtonKind::Secondary, Rect::new(screen.w / 2, y, row, row), &t);
-        let larger = button("+", ButtonKind::Secondary, Rect::new(screen.right() - margin - row, y, row, row), &t);
-        let body = Rect::new(margin, y + row + gap, width, screen.bottom() - y - row - 2 * gap);
+        // Keep the sample controls together. Landscape has room for one
+        // toolbar, portrait wraps the style and size onto a second row.
         let wide = screen.w > screen.h;
+        let right = screen.right() - margin;
+        let size_x = right - t.px(142.);
+        let style_x = if wide { size_x - t.px(104.) } else { margin };
+        let edit_end = if wide { style_x - gap } else { right };
+        let edit_w = t.px(92.);
+        let preset = button("English", ButtonKind::Text, Rect::new(margin, start, edit_end - edit_w - margin, row), &t);
+        let edit = button("Edit text", ButtonKind::Text, Rect::new(edit_end - edit_w, start, edit_w, row), &t)
+            .with_leading_icon(Icon::Pencil);
+        let y = if wide { start } else { start + row };
+        let style = button("Regular", ButtonKind::Text, Rect::new(style_x, y, size_x - style_x, row), &t);
+        let smaller = button("−", ButtonKind::Text, Rect::new(size_x, y, row, row), &t);
+        let larger = button("+", ButtonKind::Text, Rect::new(right - row, y, row, row), &t);
+        let body = Rect::new(margin, y + row, width, screen.bottom() - y - row - gap);
         let cards = (0..faces.len().min(2))
             .map(|i| {
                 let r = if faces.len() == 1 {
@@ -126,8 +144,7 @@ impl Preview {
                     Rect { y: body.y + (h + gap) * i as i32, h, ..body }
                 };
                 let use_w = t.px(76.);
-                let choose = button("", ButtonKind::Text, Rect { w: r.w - use_w - gap, h: row, ..r }, &t)
-                    .with_icon(Icon::ChevronRight);
+                let choose = button("", ButtonKind::Text, Rect { w: r.w - use_w - gap, h: row, ..r }, &t);
                 let use_font =
                     button("Use font", ButtonKind::Secondary, Rect::new(r.right() - use_w, r.y, use_w, row), &t);
                 let note = Rect { y: r.bottom() - t.px(17.), h: t.px(17.), ..r };
@@ -358,9 +375,19 @@ impl Preview {
         self.style.label = STYLES[self.draft.style].into();
         self.smaller.enabled = self.draft.size > 8;
         self.larger.enabled = self.draft.size < 18;
-        for b in [&self.preset, &self.edit, &self.style, &self.smaller, &self.larger] {
-            b.draw_with_style(cx, label);
+        draw_selector(cx, &self.preset, label, Icon::ChevronRight);
+        self.edit.draw_with_style(cx, label.size(t.px_f32(12.)));
+        draw_selector(cx, &self.style, label, Icon::ChevronRight);
+        for b in [&self.smaller, &self.larger] {
+            b.draw_with_style(cx, label.size(t.px_f32(19.)));
         }
+        let style = self.style.hit_rect();
+        if style.y == self.preset.hit_rect().y {
+            cx.fill(Rect::new(style.x - t.px(10.), style.y + t.px(12.), t.hairline, t.px(20.)), DIVIDER);
+        } else {
+            cx.hline(style.y, style.x, self.larger.hit_rect().right(), t.hairline, DIVIDER);
+        }
+        cx.fill(Rect::new(style.right(), style.y + t.px(12.), t.hairline, t.px(20.)), DIVIDER);
         let left = self.smaller.hit_rect();
         cx.line(
             &format!("{} pt", self.draft.size),
@@ -371,7 +398,7 @@ impl Preview {
         for card in &mut self.cards {
             let r = card.choose.hit_rect();
             cx.hline(r.y, r.x, card.sample.right(), t.hairline, DIVIDER);
-            card.choose.draw_with_style(cx, label.weight(Weight::SemiBold));
+            draw_selector(cx, &card.choose, label.weight(Weight::SemiBold), Icon::ChevronDown);
             card.use_font.draw_with_style(cx, label);
         }
         for (i, card) in self.cards.iter().enumerate() {
@@ -453,11 +480,16 @@ mod tests {
             for (w, h) in [(w, h), (h, w)] {
                 let p = view(w, h, dpi);
                 let min = (7. * dpi as f32 / 25.4).ceil() as i32;
+                let mut hits: Vec<Rect> = Vec::new();
                 for b in [&p.preset, &p.edit, &p.style, &p.smaller, &p.larger, &p.done]
                     .into_iter()
                     .chain(p.cards.iter().flat_map(|c| [&c.choose, &c.use_font]))
                 {
                     let r = b.hit_rect();
+                    if !std::ptr::eq(b, &p.done) {
+                        assert!(hits.iter().all(|hit| hit.intersect(&r).is_none()));
+                        hits.push(r);
+                    }
                     assert!(p.screen.contains_rect(&r) && r.w >= min && r.h >= min, "{w}x{h} {r:?}");
                 }
                 assert!(p.field.rect().y - p.theme.px(33.) >= p.header.rect().bottom(), "{w}x{h}");
