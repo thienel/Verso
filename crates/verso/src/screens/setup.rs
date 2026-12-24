@@ -265,12 +265,13 @@ impl SetupScreen {
         auto_check.place(body.right(), body.bottom() - t.px(36.), t);
         let intro = at(16., 56., width - 32., 24.);
         let add_folder = Button::control("Add folder", ButtonKind::Text).with_leading_icon(Icon::Plus);
-        // In landscape the folder actions and the pager fit side by side.
-        let pager = at(width - 136., height - if landscape { 108. } else { 152. }, 120., 44.);
+        // Add folder and pagination share one stationary row in both orientations.
+        let pager = at(width - 136., height - 108., 120., 44.);
         let list_top = intro.bottom() + t.px(4.);
         let list_rect = Rect::new(body.x, list_top, body.w, pager.y - list_top);
         let mut folders = FolderChoice::deferred(t, store.clone(), waker.clone(), true);
-        folders.place(list_rect, pager, 0, t);
+        // A paged, empty portrait list needs a separate Wi-Fi transfer target.
+        folders.place(list_rect, pager, if landscape { 0 } else { t.px(48.) }, t);
         let transfer = Button::control("Wi-Fi transfer", ButtonKind::Primary).with_icon(Icon::Transfer);
         let import = button(
             "Import",
@@ -462,7 +463,9 @@ impl SetupScreen {
         if self.folders.no_books() {
             let x =
                 if self.screen.w > self.screen.h { self.body.x + t.px(152.) } else { self.body.right() - t.px(136.) };
-            let hit = Rect::new(x, y, t.px(136.), t.target);
+            let transfer_y =
+                if self.screen.w <= self.screen.h && self.folders.pager().visible() { y - t.px(48.) } else { y };
+            let hit = Rect::new(x, transfer_y, t.px(136.), t.target);
             self.transfer.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
             self.transfer.draw(cx);
         }
@@ -1247,7 +1250,8 @@ mod tests {
                 let pager = s.folders.pager().rect();
                 assert!(action.hit_rect().bottom() <= s.back.hit_rect().y);
                 assert!(action.hit_rect().intersect(&pager).is_none());
-                assert!(pager.y - s.intro.bottom() - t.px(4.) >= 3 * t.row2);
+                let capacity = if screen.w > screen.h { 3 } else { 5 };
+                assert!(pager.y - s.intro.bottom() - t.px(4.) >= capacity * t.row2);
                 assert!(
                     text.width(&action.label, t.text(TypeRole::Label)) + t.px(44.) as f32 <= action.rect().w as f32
                 );
