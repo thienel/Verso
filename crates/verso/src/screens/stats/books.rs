@@ -152,11 +152,14 @@ impl BooksTab {
         let t = cx.theme;
         let wide = screen.w > screen.h;
         let toolbar = Rect { h: t.px(if wide { 44. } else { 48. }), ..area };
-        self.filter_rects =
-            [Rect { w: t.px(44.), ..toolbar }, Rect::new(area.x + t.px(56.), area.y, t.px(68.), toolbar.h)];
+        // Use the leading gutter for the short All tab's touch padding.
+        let first = Rect { x: (area.x - t.px(14.)).max(screen.x), w: t.px(44.), ..toolbar };
+        self.filter_rects = [first, Rect::new(first.right(), area.y, t.px(68.), toolbar.h)];
         for (i, label) in ["All", "Finished"].iter().enumerate() {
             let active = matches!((i, self.filter), (0, Filter::All) | (1, Filter::Finished));
-            let r = self.filter_rects[i];
+            let hit = self.filter_rects[i];
+            let x = if i == 0 { area.x } else { hit.x + t.px(6.) };
+            let r = Rect { x, w: hit.right() - x, ..hit };
             cx.line(label, sans(t, 12., if active { Weight::SemiBold } else { Weight::Regular }), r, HAlign::Left);
             if active {
                 let width = cx.text.width(label, sans(t, 12., Weight::SemiBold)).ceil() as i32;
