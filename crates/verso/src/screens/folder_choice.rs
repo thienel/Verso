@@ -388,7 +388,11 @@ impl FolderChoice {
 
     /// The bottom of what is drawn: the status line, or the last row.
     pub fn bottom(&self, t: &Theme) -> i32 {
-        if self.status_text().is_some() { self.status_rect(t).bottom() } else { self.status_rect(t).y - t.mm(3.0) }
+        if self.status_text().is_some() {
+            self.status_rect(t).bottom()
+        } else {
+            self.status_rect(t).y - self.status_gap(t)
+        }
     }
 
     /// Saves the ticked folders if they changed. Failed intent stays retryable.
@@ -517,7 +521,6 @@ impl FolderChoice {
         self.list.row_rect(i)
     }
 
-    #[cfg(test)]
     pub fn pager(&self) -> &Pager {
         &self.pager
     }

@@ -208,7 +208,7 @@ impl SetupScreen {
         let mut theme = crate::screens::settings::shell::theme(t, screen);
         theme.top_bar = theme.px(56.);
         theme.button_h = theme.px(38.);
-        theme.row2 = theme.px(64.);
+        theme.row2 = theme.px(52.);
         let t = &theme;
         let at = |x, y, w, h| v.rect(x, y, w, h);
         let (width, height) = (v.logical_width as f32, v.logical_height as f32);
@@ -263,11 +263,12 @@ impl SetupScreen {
         );
         let mut auto_check = Toggle::control(settings.check_updates);
         auto_check.place(body.right(), body.bottom() - t.px(36.), t);
-        let intro = at(16., 62., width - 32., 40.);
-        let mut add_folder = button("Add another folder", ButtonKind::Text, at(16., height - 108., width - 32., 44.));
-        add_folder = add_folder.with_leading_icon(Icon::Plus);
-        let pager = at(16., height - 144., width - 32., 32.);
-        let list_rect = Rect::new(body.x, intro.bottom() + t.px(16.), body.w, pager.y - intro.bottom() - t.px(16.));
+        let intro = at(16., 56., width - 32., 24.);
+        let add_folder = Button::control("Add folder", ButtonKind::Text).with_leading_icon(Icon::Plus);
+        // In landscape the folder actions and the pager fit side by side.
+        let pager = at(width - 136., height - if landscape { 108. } else { 152. }, 120., 44.);
+        let list_top = intro.bottom() + t.px(4.);
+        let list_rect = Rect::new(body.x, list_top, body.w, pager.y - list_top);
         let mut folders = FolderChoice::deferred(t, store.clone(), waker.clone(), true);
         folders.place(list_rect, pager, 0, t);
         let transfer = Button::control("Wi-Fi transfer", ButtonKind::Primary).with_icon(Icon::Transfer);
@@ -449,21 +450,23 @@ impl SetupScreen {
 
     fn draw_library(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let intro = "Choose where Verso looks for books.\nSubfolders are included.";
-        cx.paragraph(intro, t.body, self.intro, HAlign::Left);
+        cx.line("Choose book folders. Subfolders are included.", t.small.gray(INK2), self.intro, HAlign::Left);
         self.folders.draw(cx);
-        let v = ReferenceViewport::new(self.screen);
-        let width = v.logical_width as f32;
-        let y = v.logical_height as f32 - 108.;
-        let empty = self.folders.no_books();
-        if empty {
-            let action = v.rect(width - 152., y, 136., 38.);
-            self.transfer.place_with_hit(action, action.at_least(action.w, t.px(44.)));
+        // Keep a paged list's footer stationary, including on the short last page.
+        let footer = self.body.bottom() - t.target;
+        let y = if self.folders.pager().visible() || self.folders.busy() {
+            footer
+        } else {
+            (self.folders.bottom(t) + t.px(8.)).min(footer)
+        };
+        if self.folders.no_books() {
+            let x =
+                if self.screen.w > self.screen.h { self.body.x + t.px(152.) } else { self.body.right() - t.px(136.) };
+            let hit = Rect::new(x, y, t.px(136.), t.target);
+            self.transfer.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
             self.transfer.draw(cx);
         }
-        let add =
-            v.rect(16., y, if empty { 176. } else { self.add_folder.measured_width(cx.text, t) as f32 / v.scale }, 44.);
-        self.add_folder.content_padding(0);
+        let add = Rect::new(self.body.x, y, t.px(128.), t.target);
         self.add_folder.place_with_hit(add, add);
         self.add_folder.enabled = !Store::library_folders_overridden();
         self.add_folder.draw(cx);
@@ -1241,6 +1244,10 @@ mod tests {
                 s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &base, &mut vec![]));
                 let t = &s.theme;
                 let action = &s.add_folder;
+                let pager = s.folders.pager().rect();
+                assert!(action.hit_rect().bottom() <= s.back.hit_rect().y);
+                assert!(action.hit_rect().intersect(&pager).is_none());
+                assert!(pager.y - s.intro.bottom() - t.px(4.) >= 3 * t.row2);
                 assert!(
                     text.width(&action.label, t.text(TypeRole::Label)) + t.px(44.) as f32 <= action.rect().w as f32
                 );
