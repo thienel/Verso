@@ -114,6 +114,7 @@ impl Page for DisplayIndex {
         cx.line(&PageId::DarkMode.summary(&self.env.store), t.body.gray(muted), value, HAlign::Right);
         cx.icon(Icon::ChevronRight, arrow, t.px(15.), muted);
         self.dark_switch.draw(cx);
+        cx.hline(rect.bottom(), rect.x, rect.right(), t.hairline, crate::ui::theme::RULE);
     }
     fn custom_pressed(&self) -> u32 {
         u32::from(self.dark_navigation.is_pressed())

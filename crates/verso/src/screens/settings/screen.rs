@@ -94,7 +94,7 @@ impl<P: Page> SettingsPage<P> {
         let t = if reference { &adapted } else { t };
         Self {
             reference,
-            header: if reference && page.id() != PageId::About {
+            header: if reference {
                 shell::Header::new(
                     if page.id() == PageId::ProgressImport && screen.w <= screen.h {
                         page.id().short_title()
@@ -105,6 +105,7 @@ impl<P: Page> SettingsPage<P> {
                     screen,
                     t,
                 )
+                .show_battery(page.id() == PageId::About)
             } else {
                 shell::Header::with_battery(page.id().title(), screen, t)
             },
@@ -524,11 +525,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                 cx.section_label(label, *rect);
             }
         }
-        let rule = if matches!(self.page.id(), PageId::Reading | PageId::Display) {
-            crate::ui::theme::PAPER
-        } else {
-            crate::ui::theme::RULE
-        };
+        let rule = crate::ui::theme::RULE;
         for (i, (row, placed)) in laid.sections.iter().flat_map(|s| &s.rows).zip(&laid.layout.rows).enumerate() {
             if !laid.visible.contains(&i) {
                 continue;

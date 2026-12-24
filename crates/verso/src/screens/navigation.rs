@@ -29,6 +29,10 @@ impl Header {
         close.place(Rect::new(screen.right() - t.px(50.), screen.y, t.px(44.), t.px(44.)));
         Self { top, close, root, native: false }
     }
+    pub fn show_battery(mut self, show: bool) -> Self {
+        self.top.show_battery = show;
+        self
+    }
     /// Keep the battery and native row metrics on older Settings pages.
     pub fn with_battery(title: &str, screen: Rect, t: &Theme) -> Self {
         Self::native(title, screen, t, true)

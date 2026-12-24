@@ -491,8 +491,17 @@ mod tests {
         for id in PageId::CATEGORIES {
             assert!(index.iter().any(|e| e.page == id && e.row.is_none()), "{id:?}");
         }
-        for id in [PageId::Text, PageId::PageLayout, PageId::About, PageId::Covers, PageId::Advanced, PageId::Interface]
-        {
+        for id in [
+            PageId::Text,
+            PageId::PageLayout,
+            PageId::About,
+            PageId::Covers,
+            PageId::Advanced,
+            PageId::Interface,
+            PageId::Home,
+            PageId::LibraryFolders,
+            PageId::ProgressBars,
+        ] {
             assert!(!index.iter().any(|e| e.page == id), "legacy page {id:?} must not reappear through a fallback");
         }
         for name in ["Reading controls", "Highlight defaults", "Page numbers", "Text shaping", "Show empty folders"] {

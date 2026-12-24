@@ -76,12 +76,10 @@ impl TopBar {
             None => self.rect.x + t.margin,
         };
         let style = if self.serif { t.title } else { t.button };
-        let battery_w = cx
-            .battery
-            .filter(|_| self.show_battery)
-            .map_or(0, |reading| cx.battery_width(reading) + t.mm(2.0))
-            .max(self.trailing);
-        let title = Rect::new(x, self.rect.y, self.rect.right() - t.margin - x - battery_w, self.rect.h);
+        let battery_w =
+            cx.battery.filter(|_| self.show_battery).map_or(0, |reading| cx.battery_width(reading) + t.mm(2.0));
+        let content = Rect { w: self.rect.w - self.trailing, ..self.rect };
+        let title = Rect::new(x, content.y, content.right() - t.margin - x - battery_w, content.h);
         let mut style = style;
         if let Some(min_size) = min_size {
             let width = cx.text.width(&self.title, style);
@@ -92,7 +90,7 @@ impl TopBar {
         }
         cx.line(&self.title, style, title, HAlign::Left);
         if self.show_battery {
-            cx.battery(self.rect.inset_xy(t.margin, 0));
+            cx.battery(content.inset_xy(t.margin, 0));
         }
         if self.border {
             cx.hline(self.rect.bottom(), self.rect.x, self.rect.right(), t.border, INK);

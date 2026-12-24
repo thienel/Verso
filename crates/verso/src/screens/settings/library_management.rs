@@ -6,7 +6,7 @@ use crate::screens::folders::FolderPicker;
 use crate::screens::{Action, RelayoutState};
 use crate::store::{GridDensity, LibraryView};
 use crate::ui::layout::ReferenceViewport;
-use crate::ui::theme::{DIVIDER, INK, TypeRole};
+use crate::ui::theme::{INK, RULE, TypeRole};
 use crate::ui::widgets::pager::{
     collection::{Bounds, Collection},
     gesture::{Outcome, PaginationGesture},
@@ -316,17 +316,12 @@ impl Screen for LibraryManagement {
         let range = self.visible_range();
         let start = range.start;
         let capacity = range.len();
-        for (slot, (control, button)) in self.controls.iter().skip(start).take(capacity).enumerate() {
+        for (control, button) in self.controls.iter().skip(start).take(capacity) {
             let r = button.rect();
             if self.focus == Some(control.id()) {
                 cx.fill(Rect::new(r.x - t.px(6.), r.y + t.px(8.), t.px(2.), r.h - t.px(16.)), INK);
             }
-            if slot + 1 < capacity
-                && let Some((next, _)) = self.controls.get(start + slot + 1)
-                && (control.group() != next.group() || matches!((control, next), (Control::Root(_), Control::Root(_))))
-            {
-                cx.hline(r.bottom(), r.x, r.right(), t.hairline, DIVIDER);
-            }
+            cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
             match control {
                 Control::Root(p) => {
                     cx.icon(Icon::Folder, Rect { w: t.px(16.), ..r }, t.px(16.), crate::ui::theme::INK);
