@@ -1193,6 +1193,111 @@ if [ -n "${VERSO_TEST_AUTHORITY:-}" ]; then
         launch
         runs_are "0.1.0"
     done
+    # Interrupt the final removal itself, without depending on step numbers.
+    # launch runs in a dedicated session, as in the power-loss sweep.
+    mv "$W/bin/rm" "$W/bin/rm-real"
+    cat >"$W/bin/rm" <<'EOF'
+#!/bin/sh
+if [ "$#" = 2 ] && [ "$1" = -rf ] && [ -f "$VERSO_TEST_DIR/cut-slot" ] &&
+    [ "$2" = "$(cat "$VERSO_TEST_DIR/cut-slot")" ] && [ -f "$2/plan.txt" ]; then
+    echo cut >>"$VERSO_TEST_DIR/cuts"
+    kill -KILL 0
+fi
+exec "$VERSO_TEST_DIR/bin/rm-real" "$@"
+EOF
+    chmod +x "$W/bin/rm"
+    for action in install crash goback; do
+        begin "interrupt $action retirement twice, reopen and update again"
+        fresh
+        stage_v2
+        if [ "$action" = install ]; then
+            retired="$U/staged"
+        else
+            retired="$U/previous"
+            echo "$action" >"$W/queue-0.2.0"
+        fi
+        echo "$retired" >"$W/cut-slot"
+        : >"$W/cuts"
+        for attempt in 1 2; do
+            launch
+            present "$retired/plan.txt"
+            absent "$U/journal-install" "$U/journal-rollback" "$U/journal-cleanup"
+            [ "$(grep -c cut "$W/cuts")" = "$attempt" ] || fail "missed cut $attempt"
+            reboot
+        done
+        rm -f "$W/cut-slot"
+        launch
+        launch
+        no_update_state
+        absent "$retired"
+        if [ "$action" = install ]; then
+            installed_is 2
+            previous_is_v1
+            echo goback >"$W/queue-0.2.0"
+            launch
+        fi
+        installed_is 1
+        absent "$U/previous"
+        stage_v2
+        launch
+        installed_is 2
+        previous_is_v1
+        no_update_state
+    done
+
+    begin "retain a staged image that differs from the running application"
+    fresh
+    stage_v2
+    echo "$U/staged" >"$W/cut-slot"
+    launch
+    rm -f "$W/cut-slot"
+    reboot
+    echo changed >>"$U/staged/app/verso-redesign"
+    launch
+    grep -qx changed "$U/staged/app/verso-redesign" || fail "discarded an unmatched stage"
+    installed_is 2
+    previous_is_v1
+
+    begin "retain an unconsumed backup even alongside a matching rollback note"
+    fresh
+    stage_v2
+    echo goback >"$W/queue-0.2.0"
+    echo "$U/previous" >"$W/cut-slot"
+    launch
+    rm -f "$W/cut-slot"
+    reboot
+    old="$U/previous/files/verso-redesign/installed.json"
+    echo retained >"$old"
+    launch
+    grep -qx retained "$old" || fail "discarded a resource backup"
+    present "$U/previous/plan.txt"
+    installed_is 1
+    mv "$W/bin/rm-real" "$W/bin/rm"
+
+    begin "out of space during backup preserves the original and retries"
+    fresh
+    stage_v2
+    mv "$W/bin/cp" "$W/bin/cp-real"
+    cat >"$W/bin/cp" <<'EOF'
+#!/bin/sh
+case "$*" in
+    */previous/files/verso-redesign/verso-redesign.tmp)
+        echo "cp: No space left on device" >&2
+        exit 1 ;;
+esac
+exec "$VERSO_TEST_DIR/bin/cp-real" "$@"
+EOF
+    chmod +x "$W/bin/cp"
+    launch
+    runs_are ""
+    installed_is 1
+    present "$U/journal-install" "$U/staged/staged.json"
+    mv "$W/bin/cp-real" "$W/bin/cp"
+    reboot
+    launch
+    installed_is 2
+    previous_is_v1
+    no_update_state
     echo "$CASES admission cases including initial clean start, $FAILED failed"
     [ "$FAILED" -eq 0 ]
     exit $?
@@ -1639,10 +1744,11 @@ grep -q "launcher: env:" "${R}/verso-redesign/verso-redesign.log" || fail "launc
 grep -q "Verso ended: crash (SIGSEGV, code 139)" "${R}/verso-redesign/verso-redesign.log" || fail "SIGSEGV not logged by name"
 crash_file="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | head -n 1)"
 [ -n "${crash_file}" ] || fail "no crash report created on SIGSEGV"
-grep -q "Ended: crash (SIGSEGV, code 139)" "${crash_file}" || fail "crash report missing Ended line"
+grep -q '^Verso crash report - format 3$' "${crash_file}" || fail "unexpected crash report format"
+grep -q 'event=session-end .*metrics=crash_(SIGSEGV,_code_139)' "${crash_file}" || fail "missing crash classification"
 grep -q "== Device identity ==" "${crash_file}" || fail "crash report missing Device identity section"
 
-begin "zero-output signal crash captures filtered dmesg without ld.so probe"
+begin "silent signal crash records metrics without exposing dmesg or running ld.so probe"
 fresh
 printf 'unrelated wifi message\nverso[42]: unhandled fault at 0x0\n' >"${W}/fake-dmesg"
 echo silent_crash >"${W}/queue-0.1.0"
@@ -1652,9 +1758,10 @@ ui_restored_once
 grep -q "launcher: env:.*host libc:" "${R}/verso-redesign/verso-redesign.log" || fail "launcher env missing host libc label"
 crash_file="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | head -n 1)"
 [ -n "${crash_file}" ] || fail "no crash report created on silent SIGSEGV"
-grep -q "0B logged" "${crash_file}" || fail "expected 0B logged marker"
-grep -q "dmesg (filtered):" "${crash_file}" || fail "filtered dmesg missing"
-grep -q "unhandled fault at 0x0" "${crash_file}" || fail "dmesg fault line missing"
+# The shell itself can log signal diagnostics even when the app writes nothing.
+grep -q 'event=session-end .*metrics=crash_(SIGSEGV,_code_139)_(after_[0-9][0-9]*s,_[0-9][0-9]*B_logged)' "${crash_file}" || fail "missing crash metrics"
+grep -q 'event=fatal-signal .*detail=SIGSEGV' "${crash_file}" || fail "missing fatal signal"
+! grep -qE 'dmesg \(filtered\):|unhandled fault at 0x0' "${crash_file}" || fail "raw dmesg leaked"
 ! grep -q "unrelated wifi message" "${crash_file}" || fail "unrelated dmesg line leaked"
 ! grep -qE "ld\.so probe|LD_DEBUG" "${R}/verso-redesign/verso-redesign.log" "${crash_file}" || fail "ld.so probe ran unexpectedly"
 ! grep -q "version-probe" "${W}/calls" || fail "verso --version probe was invoked on crash"
@@ -1668,17 +1775,18 @@ ui_restored_once
 grep -q "Verso ended: panic (SIGABRT, code 134)" "${R}/verso-redesign/verso-redesign.log" || fail "panic not classified"
 crash_file="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | head -n 1)"
 [ -n "${crash_file}" ] || fail "no crash report created on panic"
-grep -q "Ended: panic (SIGABRT, code 134)" "${crash_file}" || fail "panic report missing Ended line"
-grep -q "panicked at" "${crash_file}" || fail "panic report missing panic message"
+grep -q 'event=session-end .*metrics=panic_(SIGABRT,_code_134)' "${crash_file}" || fail "missing panic classification"
+grep -q 'event=panic ' "${crash_file}" || fail "missing panic event"
+! grep -q "panicked at" "${crash_file}" || fail "raw panic message leaked"
 
-begin "crash report rotation keeps newest 5"
+begin "successive crashes preserve report history"
 fresh
 for i in 1 2 3 4 5 6 7; do
     echo crash >"${W}/queue-0.1.0"
     launch
 done
 n_reports="$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null | wc -l | tr -d ' ')"
-[ "${n_reports}" = 5 ] || fail "expected 5 crash reports after 7 crashes, got ${n_reports}"
+[ "${n_reports}" = 7 ] || fail "expected 7 reports after 7 crashes, got ${n_reports}"
 
 begin "unsupported screen: problem report, then the Kindle UI"
 fresh
@@ -1689,7 +1797,8 @@ ui_restored_once
 grep -q "Verso ended: unsupported (code 88)" "${R}/verso-redesign/verso-redesign.log" || fail "unsupported exit not logged"
 report_file="$(ls "${R}/verso-redesign/reports"/report-*.txt 2>/dev/null | head -n 1)"
 [ -n "${report_file}" ] || fail "no problem report written"
-grep -q "isn't supported yet: 32 bpp" "${report_file}" || fail "report lacks Verso's reason"
+grep -q 'event=session-end .*metrics=unsupported_(code_88)' "${report_file}" || fail "missing unsupported event"
+! grep -q "isn't supported yet: 32 bpp" "${report_file}" || fail "raw unsupported message leaked"
 [ -z "$(ls "${R}/verso-redesign/reports"/crash-*.txt 2>/dev/null)" ] || fail "unsupported exit counted as a crash"
 
 begin "Wi-Fi transfer left on"
@@ -1863,8 +1972,19 @@ echo "${other}" >"${W}/tmp/verso-launcher.pid"
 mkdir "${W}/tmp/verso-launcher.lock.recovery"
 touch -t 202001010000 "${W}/tmp/verso-launcher.lock.recovery"
 launch
-kill "${other}" 2>/dev/null
-wait "${other}" 2>/dev/null
+# Without procfs a live PID cannot safely be identified as unrelated.
+if [ ! -r "/proc/$other/cmdline" ]; then
+    runs_are ""
+    for file in lock pid; do
+        grep -qx "$other" "$W/tmp/verso-launcher.$file" || fail "live owner lost $file"
+    done
+    kill "$other" 2>/dev/null
+    wait "$other" 2>/dev/null
+    launch
+else
+    kill "$other" 2>/dev/null
+    wait "$other" 2>/dev/null
+fi
 runs_are "0.1.0"
 absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.lock.recovery" "${W}/tmp/verso-launcher.pid"
 

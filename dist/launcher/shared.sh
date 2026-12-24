@@ -869,11 +869,47 @@ rollback_note() {
     printf ']}\n'
 }
 
+# The journal must disappear before its recovery image. A cut between
+# those two operations leaves a duplicate, not another job. Only retire
+# a matching plan and its exact live image under the admitted writer lock.
+retire_duplicate() {
+    [ -n "$WRITER_OPEN" ] && [ -f "$PREVIOUS/plan.txt" ] || return 0
+    if [ -f "$TRIAL" ]; then
+        [ -d "$STAGED" ] && [ "$(cat "$TRIAL")" = 0 ] &&
+            [ ! -e "$STAGED/staged.json" ] && [ ! -L "$STAGED/staged.json" ] &&
+            cmp -s "$PREVIOUS/plan.txt" "$STAGED/plan.txt" || return 0
+        slot="$STAGED"
+        copy=./app/verso-redesign
+    else
+        [ -f "$ROLLBACK" ] && [ ! -e "$ROLLBACK.new" ] && [ ! -e "$STAGED" ] || return 0
+        prefix=$(printf '{"format":1,"from":"%s","to":"%s","reason":"' \
+            "$(plan_value version "$PREVIOUS/plan.txt")" "$(plan_value from "$PREVIOUS/plan.txt")")
+        case "$(head -c "${#prefix}" "$ROLLBACK")" in
+            "$prefix") ;;
+            *) return 0 ;;
+        esac
+        slot="$PREVIOUS"
+        copy=./files/verso-redesign/verso-redesign
+    fi
+    # Retain unknown content, symlinks, added markers and any remaining
+    # resource backups. A rollback note alone never authorizes deletion.
+    (
+        cd "$slot" || exit 1
+        extra=$(find . ! -type d ! -path ./plan.txt ! -path "$copy" -print) || exit 1
+        [ -z "$extra" ] && [ -f "$copy" ] && [ ! -L "$copy" ] &&
+            cmp -s "$copy" "$APP_IMAGE"
+    ) || return 0
+    rm -rf "$slot" && sync
+}
+
 # Finishes a job a power loss cut short. Returns 1 if the files are in a
 # state Verso can't start from.
 recover() {
     job="$(journal_job)"
-    [ -n "${job}" ] || return 0
+    if [ -z "${job}" ]; then
+        retire_duplicate
+        return
+    fi
     log "finishing an interrupted ${job}"
     mark_log
     case "${job}" in

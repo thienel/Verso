@@ -34,6 +34,10 @@ impl Updates {
             return None;
         }
         let previous = launcher::previous(&self.paths.root)?;
+        // After a rollback the retired plan can outlive its journal.
+        if previous.current != self.app {
+            return None;
+        }
         Some((previous.current.clone(), previous.go_back()?.clone()))
     }
 
@@ -232,10 +236,11 @@ mod lifecycle_tests {
     #[test]
     fn local_recovery_does_not_require_network_distribution() {
         let root = tempfile::tempdir().unwrap();
-        let updates = Updates::new(
+        let updates = Updates::with(
             Paths { root: root.path().to_owned() },
             Source::configured(),
-            Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(true), false)),
+            "0.4.0".parse().unwrap(),
+            Device::real(Arc::new(Keeper::new(crate::platform::wifi::tests::FakeRadio::new(true), false))),
         );
         // Use the incumbent launcher path under this disposable root.
         let plan = updates.paths.root.join(launcher::PREVIOUS_PLAN);
@@ -246,6 +251,8 @@ mod lifecycle_tests {
         }
         assert!(updates.previous_for_protocol(0).is_none());
         assert_eq!(updates.previous_for_protocol(4), Some(("0.4.0".parse().unwrap(), "0.3.0".parse().unwrap())));
+        std::fs::write(&plan, "verso-plan\t1\nidentity\tverso-redesign\nversion\t0.5.0\nfrom\t0.4.0\n").unwrap();
+        assert!(updates.previous_for_protocol(4).is_none(), "already rolled back");
         std::fs::remove_file(plan).unwrap();
         assert!(updates.previous_for_protocol(4).is_none());
     }
