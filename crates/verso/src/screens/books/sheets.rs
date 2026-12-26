@@ -373,10 +373,7 @@ impl Details {
             return true;
         }
         let page = self.pager.page;
-        self.pager.on_gesture(g);
-        if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
-        }
+        self.pager.on_body_gesture(g, self.text, crate::store::PaginationSwipe::Both);
         if page != self.pager.page {
             refresh_sheet_page(self.sheet.rect(), cx);
         }

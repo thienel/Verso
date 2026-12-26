@@ -315,8 +315,8 @@ fn more_fonts_ends_the_last_page() {
     list.list.page = pages - 1;
     let per = (list.area.h / t.row) as usize;
     let p = list.list.row_rect(fonts.len() % per).center();
-    list.on_gesture(&Gesture::Down(p));
-    assert!(matches!(list.on_gesture(&Gesture::Tap(p)), Some(FontEvent::More)));
+    list.on_gesture(&Gesture::Down(p), Default::default());
+    assert!(matches!(list.on_gesture(&Gesture::Tap(p), Default::default()), Some(FontEvent::More)));
 }
 
 #[test]
@@ -376,16 +376,16 @@ fn font_list_back_close_and_pick_routing() {
     ];
     let mut list = FontList::new(&t, screen, &fonts, FirstFont::None, "Literata", "", None);
     let tap_list = |list: &mut FontList, p: Point| {
-        list.on_gesture(&Gesture::Down(p));
-        list.on_gesture(&Gesture::Tap(p))
+        list.on_gesture(&Gesture::Down(p), Default::default());
+        list.on_gesture(&Gesture::Tap(p), Default::default())
     };
 
     // Pressing `← Font` updates visual_state and emits Back on release.
     let back = list.back_rect().center();
     let before = list.visual_state();
-    assert!(list.on_gesture(&Gesture::Down(back)).is_none());
+    assert!(list.on_gesture(&Gesture::Down(back), Default::default()).is_none());
     assert_ne!(list.visual_state(), before);
-    assert!(matches!(list.on_gesture(&Gesture::Tap(back)), Some(FontEvent::Back)));
+    assert!(matches!(list.on_gesture(&Gesture::Tap(back), Default::default()), Some(FontEvent::Back)));
 
     // `×` and tapping outside both emit Close.
     let close = list.close_rect().center();

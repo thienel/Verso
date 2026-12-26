@@ -411,7 +411,7 @@ impl Screen for LibraryManagement {
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if let Some(picker) = &mut self.picker {
-            if let Some(result) = picker.gesture(&g) {
+            if let Some(result) = picker.gesture(&g, self.env.store.settings().pagination_swipe) {
                 self.picker = None;
                 if let Some(i) = result {
                     let density = GridDensity::ALL[i];

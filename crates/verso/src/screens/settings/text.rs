@@ -288,7 +288,7 @@ impl Screen for TextScreen {
         }
         if let Some(fonts) = &mut self.font_list {
             let before = fonts.visual_state();
-            let event = fonts.on_gesture(&g);
+            let event = fonts.on_gesture(&g, self.env.store.settings().pagination_swipe);
             if event.is_some() || fonts.visual_state() != before {
                 cx.redraw();
             }

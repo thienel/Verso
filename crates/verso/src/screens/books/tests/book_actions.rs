@@ -533,20 +533,19 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
             from: Point::new(500, 600),
             to: Point::new(100, 600),
         };
-        let closed = details.on_gesture(
-            &swipe,
-            &mut EventCx {
-                theme: &theme,
-                screen,
-                now: std::time::Instant::now(),
-                battery: None,
-                dark,
-                toast: &mut None,
-                forced: &mut forced,
-                needs_redraw: &mut false,
-                swipe: &mut None,
-            },
-        );
+        let mut cx = EventCx {
+            theme: &theme,
+            screen,
+            now: std::time::Instant::now(),
+            battery: None,
+            dark,
+            toast: &mut None,
+            forced: &mut forced,
+            needs_redraw: &mut false,
+            swipe: &mut None,
+        };
+        assert!(!details.on_gesture(&Gesture::Down(Point::new(500, 600)), &mut cx));
+        let closed = details.on_gesture(&swipe, &mut cx);
         assert!(!closed);
         assert_eq!(details.pager.page, 1);
         assert_eq!(forced, [crate::platform::Update { rect: details.sheet.rect(), mode }], "dark: {dark}");

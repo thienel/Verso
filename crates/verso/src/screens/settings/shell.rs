@@ -106,6 +106,7 @@ pub(super) struct Picker {
     fit_preview: bool,
     pager: crate::ui::widgets::Pager,
     capacity: usize,
+    body: Rect,
 }
 impl Picker {
     pub fn new(row: &super::model::Row, screen: Rect, t: &Theme) -> Self {
@@ -131,6 +132,7 @@ impl Picker {
             fit_preview: false,
             pager,
             capacity: options.len().max(1),
+            body: Rect::default(),
         }
     }
     pub fn with_option_labels(mut self, labels: impl IntoIterator<Item = String>) -> Self {
@@ -182,6 +184,7 @@ impl Picker {
             self.sheet = sheet;
         }
         let r = self.sheet.rect();
+        self.body = Rect::new(r.x, r.y + heading, r.w, r.h - heading - footer);
 
         for (i, b) in self.rows.iter_mut().enumerate() {
             b.place(
@@ -248,14 +251,17 @@ impl Picker {
         self.pager.place(Rect::new(r.x + t.px(16.), r.bottom() - footer, r.w - t.px(32.), footer), t);
         self.pager.draw(cx);
     }
-    pub fn gesture(&mut self, g: &Gesture) -> Option<Option<usize>> {
+    pub fn gesture(&mut self, g: &Gesture, mode: crate::store::PaginationSwipe) -> Option<Option<usize>> {
         use crate::ui::widgets::sheet::PanelGesture;
         match self.sheet.route(g) {
             PanelGesture::Dismiss => return Some(None),
             PanelGesture::Consumed => return None,
             PanelGesture::Content => {}
         }
-        if self.pager.on_gesture(g).is_some() {
+        if self.pager.on_body_gesture(g, self.body, mode).is_some() {
+            for row in &mut self.rows {
+                row.on_gesture(&Gesture::Cancel(g.pos()));
+            }
             return None;
         }
         for i in self.visible() {
@@ -321,16 +327,34 @@ mod batch2_tests {
                     picker.sheet.rect().right() - t.px(34.),
                     picker.sheet.rect().bottom() - t.px(34.),
                 );
-                picker.gesture(&Gesture::Down(point));
-                picker.gesture(&Gesture::Tap(point));
+                picker.gesture(&Gesture::Down(point), Default::default());
+                picker.gesture(&Gesture::Tap(point), Default::default());
                 assert_eq!(picker.pager.page, seen.len() / picker.capacity);
             }
             assert_eq!(seen, (0..20).collect::<Vec<_>>());
+            let last = picker.pager.page;
+            let from = crate::geom::Point::new(picker.body.center().x, picker.body.bottom() - 2);
+            use crate::{store::PaginationSwipe, ui::gesture::Direction};
+            for (dir, mode, expected) in [
+                (Direction::Down, PaginationSwipe::Horizontal, last),
+                (Direction::Down, PaginationSwipe::Both, last - 1),
+                (Direction::Left, PaginationSwipe::Both, last),
+            ] {
+                picker.gesture(&Gesture::Down(from), mode);
+                picker.gesture(&Gesture::Swipe { dir, from, to: screen.center() }, mode);
+                picker.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+                assert_eq!(picker.pager.page, expected);
+                assert!(picker.body.contains(from));
+            }
             let i = 19;
             let point = picker.rows[i].rect().center();
-            assert_eq!(picker.gesture(&Gesture::Tap(point)), None, "a stale release has no owned Down");
-            picker.gesture(&Gesture::Down(point));
-            assert_eq!(picker.gesture(&Gesture::Tap(point)), Some(Some(i)));
+            assert_eq!(
+                picker.gesture(&Gesture::Tap(point), Default::default()),
+                None,
+                "a stale release has no owned Down"
+            );
+            picker.gesture(&Gesture::Down(point), Default::default());
+            assert_eq!(picker.gesture(&Gesture::Tap(point), Default::default()), Some(Some(i)));
         }
     }
 }

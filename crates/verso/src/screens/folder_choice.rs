@@ -491,14 +491,10 @@ impl FolderChoice {
             }
             return true;
         }
-        if let Gesture::Swipe { dir, from, .. } = *g
-            && self.area.contains(from)
-            && let Some(page) = self.pager.on_swipe(dir)
+        if let Some(PagerEvent::Changed(page)) =
+            self.pager.on_body_gesture(g, self.list.body_rect(), self.store.settings().pagination_swipe)
         {
-            self.list.page = page;
-            return true;
-        }
-        if let Some(PagerEvent::Changed(page)) = self.pager.on_gesture(g) {
+            self.list.cancel_press();
             self.list.page = page;
             return true;
         }

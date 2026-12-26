@@ -257,7 +257,7 @@ impl FontList {
     pub(crate) fn inventory(&self) -> &[FontFace] {
         &self.fonts
     }
-    pub fn on_gesture(&mut self, g: &Gesture) -> Option<FontEvent> {
+    pub fn on_gesture(&mut self, g: &Gesture, mode: crate::store::PaginationSwipe) -> Option<FontEvent> {
         if self.sheet.on_gesture(g) {
             return Some(if self.mode == Mode::Embedded { FontEvent::Back } else { FontEvent::Close });
         }
@@ -273,10 +273,7 @@ impl FontList {
         if self.waiting() {
             return None;
         }
-        self.pager.on_gesture(g);
-        if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
-        }
+        self.pager.on_body_gesture(g, self.list.body_rect(), mode);
         self.list.page = self.pager.page;
         if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g) {
             return Some(self.fonts.get(i).map_or(FontEvent::More, |f| FontEvent::Chosen(f.name.clone())));

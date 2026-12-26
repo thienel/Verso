@@ -119,10 +119,7 @@ impl PagedText {
 
     /// The pager's arrows, and swipes anywhere, turn pages.
     pub fn on_gesture(&mut self, g: &Gesture) {
-        self.pager.on_gesture(g);
-        if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
-        }
+        self.pager.on_body_gesture(g, self.body, crate::store::PaginationSwipe::Both);
     }
 
     /// A page button turns a page as a swipe would; true when it did.

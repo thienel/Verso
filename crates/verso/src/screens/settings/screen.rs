@@ -643,7 +643,7 @@ impl<P: Page> Screen for SettingsPage<P> {
         }
         if let Some(picker) = &mut self.picker {
             let id = picker.id;
-            if let Some(result) = picker.gesture(&g) {
+            if let Some(result) = picker.gesture(&g, self.store.settings().pagination_swipe) {
                 self.picker = None;
                 self.mark = Some(id);
                 self.reveal_focus = true;

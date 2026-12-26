@@ -380,7 +380,7 @@ impl Books {
         let outcome = self.home_view.gesture.on_gesture(
             g,
             self.home_view.collection.gesture_owner(self.home_view.shelf_body),
-            self.store.settings().pagination_swipe,
+            crate::store::PaginationSwipe::Horizontal,
         );
         if outcome != Outcome::Ignored {
             self.grid.on_gesture(&Gesture::Cancel(g.pos()));

@@ -476,9 +476,10 @@ fn carousel_capacity_gestures_context_and_navigation_are_independent() -> anyhow
         assert_eq!(books.grid.page, 2, "last-page swipe is consumed without wrapping");
         swipe(&mut books, Direction::Down, PaginationSwipe::Horizontal);
         assert_eq!(books.grid.page, 2, "disabled vertical axis is consumed");
-        swipe(&mut books, Direction::Right, PaginationSwipe::Vertical);
-        assert_eq!(books.grid.page, 2, "disabled horizontal axis is consumed");
+        swipe(&mut books, Direction::Down, PaginationSwipe::Both);
         swipe(&mut books, Direction::Down, PaginationSwipe::Vertical);
+        assert_eq!(books.grid.page, 2, "the Home carousel is always horizontal");
+        swipe(&mut books, Direction::Right, PaginationSwipe::Vertical);
         assert_eq!(books.grid.page, 1);
         assert!(books.reader.is_none() && books.is_home());
         let point = books.grid.cells()[0].1.center();

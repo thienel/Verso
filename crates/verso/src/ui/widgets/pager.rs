@@ -1,5 +1,5 @@
-//! ‹ "1 of 6" › — moves between pages of content. Swiping left or right on
-//! the content does the same; screens pass swipes to `on_swipe`. The arrows
+//! ‹ "1 of 6" › — moves between pages of content. Lists pass their full
+//! content area to `on_body_gesture` to accept either swipe axis. The arrows
 //! wrap around (‹ on the first page goes to the last) once the page count is
 //! final; swipes stop at the ends. Screens that set `jump` also get a `Jump`
 //! event when the "1 of 6" counter is tapped, and the counter is outlined as a
@@ -40,6 +40,7 @@ pub struct Pager {
     rect: Rect,
     counter: Rect,
     counter_press: Press,
+    swipe: gesture::PaginationGesture,
     prev: IconButton,
     next: IconButton,
 }
@@ -56,6 +57,7 @@ impl Pager {
             rect: Rect::default(),
             counter: Rect::default(),
             counter_press: Press::default(),
+            swipe: gesture::PaginationGesture::default(),
             prev: IconButton::new(Icon::ChevronLeft),
             next: IconButton::new(Icon::ChevronRight),
         }
@@ -147,7 +149,24 @@ impl Pager {
         None
     }
 
-    /// Swipe left for the next page, right for the previous one.
+    /// Keep the area independent of how many rows happen to be on this page.
+    /// A gesture starting on an arrow, header or another panel cannot page it.
+    pub fn on_body_gesture(
+        &mut self,
+        g: &Gesture,
+        body: Rect,
+        mode: crate::store::PaginationSwipe,
+    ) -> Option<PagerEvent> {
+        let owner = gesture::Owner { key: self.page as u64, revision: self.pages as u64, body };
+        let swipe = self.swipe.on_gesture(g, owner, mode);
+        let event = self.on_gesture(g);
+        if let gesture::Outcome::Navigate(step) = swipe {
+            return self.go(if step == gesture::Step::Next { 1 } else { -1 }, false).map(PagerEvent::Changed);
+        }
+        event
+    }
+
+    /// The widget gallery has its own horizontal gesture beside the slider.
     pub fn on_swipe(&mut self, dir: Direction) -> Option<usize> {
         match dir {
             Direction::Left => self.go(1, false),

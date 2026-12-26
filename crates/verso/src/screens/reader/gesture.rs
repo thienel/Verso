@@ -524,7 +524,7 @@ impl Reader {
             }
             Overlay::Fonts(fonts) => {
                 let before = fonts.visual_state();
-                let event = fonts.on_gesture(&g);
+                let event = fonts.on_gesture(&g, self.store.settings().pagination_swipe);
                 if event.is_some() || fonts.visual_state() != before {
                     cx.redraw();
                 }
