@@ -343,7 +343,7 @@ pub(super) fn editorial(
         })
         .collect();
     let plan = pack(t, area.h, &bands);
-    let budget = area.h - if plan.ranges.len() > 1 { t.px(44.) } else { 0 };
+    let budget = super::pagination::split_area(area, plan.ranges.len() > 1, t).1.h;
     let mut pages = Vec::new();
     for range in plan.ranges {
         let mut layout = PageLayout { labels: vec![], rows: vec![Placed::default(); measured.len()] };

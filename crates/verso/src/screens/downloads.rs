@@ -159,51 +159,26 @@ impl DownloadsScreen {
         self.dictionaries_heading = Rect::new(r.x, self.guidance.bottom(), r.w, t.px(32.));
         self.dict_row = Rect::new(r.x, self.dictionaries_heading.bottom(), r.w, t.px(44.));
         let area = Rect::new(r.x, top, r.w, (self.guidance.y - top).max(0));
-        let heights: Vec<i32> = self
-            .rows
-            .iter()
-            .map(|(m, state)| {
-                let w = (r.w - t.px(90.)).max(1);
-                let name = cx.text.measure(module_name(m), t.body, Some(w as f32)).1.ceil() as i32;
-                let note = cx.text.measure(&row_note(m, *state, &self.status), t.small, Some(w as f32)).1.ceil() as i32;
-                t.px(64.).max(name + note + t.px(12.))
-            })
-            .collect();
-        let ranges = |capacity: i32| {
-            let mut ranges = Vec::new();
-            let mut first = 0;
-            let mut used = 0;
-            for (i, h) in heights.iter().enumerate() {
-                if used > 0 && used + h > capacity {
-                    ranges.push(first..i);
-                    first = i;
-                    used = 0;
-                }
-                used += h;
-            }
-            ranges.push(first..heights.len());
-            ranges
-        };
-        let mut groups = ranges(area.h);
-        if groups.len() > 1 {
-            groups = ranges((area.h - t.px(44.)).max(0));
-        }
-        self.pages.count_keep_page(area, groups.len(), self.status.revision, t);
-        self.pages.ranges = groups;
-        self.pages.heights = heights;
+        let w = (r.w - t.px(90.)).max(1);
+        let heights = self.rows.iter().map(|(m, state)| {
+            let name = cx.text.measure(module_name(m), t.body, Some(w as f32)).1.ceil() as i32;
+            let note = cx.text.measure(&row_note(m, *state, &self.status), t.small, Some(w as f32)).1.ceil() as i32;
+            t.px(64.).max(name + note + t.px(12.))
+        });
+        self.pages.measure_rows(area, heights, self.status.revision, t);
         if let Some(page) = self.restored_page.take() {
-            self.pages.show_first(page.saturating_sub(1).min(self.pages.ranges.len() - 1));
+            self.pages.show_first(page.saturating_sub(1).min(self.pages.page_count() - 1));
         }
         let mut y = top;
         for i in self.visible() {
-            let h = self.pages.heights[i];
+            let h = self.pages.row_height(i);
             self.row_rects[i] = Rect::new(r.x, y, r.w, h);
             let b = Rect::new(r.right() - t.px(80.), y + (h - t.px(44.)) / 2, t.px(80.), t.px(44.));
             self.buttons[i].place(b, t);
             self.buttons[i].enabled = self.rows[i].1 != ModuleState::UpdateFirst && self.updates.available();
             y += h;
         }
-        if self.pages.ranges.len() == 1 {
+        if self.pages.page_count() == 1 {
             let empty_h = if self.rows.is_empty() && self.updates.available() {
                 cx.text.measure("No optional modules in the current catalog.", t.body, Some(r.w as f32)).1.ceil() as i32
                     + t.px(8.)
@@ -216,7 +191,7 @@ impl DownloadsScreen {
         }
     }
     fn visible(&self) -> std::ops::Range<usize> {
-        self.pages.ranges[self.pages.collection.displayed - 1].clone()
+        self.pages.visible_rows()
     }
 }
 impl Screen for DownloadsScreen {
@@ -592,14 +567,14 @@ mod tests {
                 "catalog size is not proof of installed-version size"
             );
             draw_page(&mut page, &t, rect);
-            assert!(page.pages.ranges.len() > 1);
+            assert!(page.pages.page_count() > 1);
             assert!(!page.buttons[0].enabled);
             let local = shell::theme(&t, rect);
             let mut covered = Vec::new();
-            for (n, range) in page.pages.ranges.clone().into_iter().enumerate() {
+            for n in 0..page.pages.page_count() {
                 page.pages.show_first(n);
                 draw_page(&mut page, &t, rect);
-                for i in range {
+                for i in page.visible() {
                     let row = page.row_rects[i];
                     assert!(row.h >= local.px(64.));
                     assert!(row.bottom() <= page.pages.list.bottom());

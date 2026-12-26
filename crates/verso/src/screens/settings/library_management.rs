@@ -230,7 +230,7 @@ impl LibraryManagement {
         )) {
             self.collection.accept(ticket);
         }
-        (self.slot, self.body) = content.split_bottom(if pages { t.target } else { 0 });
+        (self.slot, self.body) = super::pagination::split_area(content, pages, &t);
         self.controls = controls
             .into_iter()
             .map(|control| {

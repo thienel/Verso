@@ -206,7 +206,7 @@ impl DrawerScreen {
         let area = Rect::new(self.visibility_rect.x, top, self.visibility_rect.w, (s.bottom() - top).max(0));
         let count = self.count();
         let plan = pagination::pack(&t, area.h, &vec![pagination::Band::default(); count]);
-        let body = if plan.ranges.len() > 1 { area.h - t.px(44.) } else { area.h };
+        let body = pagination::split_area(area, plan.ranges.len() > 1, &t).1.h;
         self.per = (body / plan.row).max(1) as usize;
         self.pages.count_keep_page(area, count.div_ceil(self.per).max(1), self.settings_seen, &t);
         if let Some(page) = self.restored_page.take() {
@@ -731,7 +731,7 @@ mod tests {
             let mut screen = DrawerScreen::new(&t, rect, env(&store));
             draw(&mut screen, &t, rect);
             assert_eq!(screen.per, expected);
-            assert!(screen.pages.ranges.len() > 1);
+            assert!(screen.pages.page_count() > 1);
             assert_eq!(screen.confirmed.tiles, tiles);
             assert!(screen.visible_count() < tiles.len());
             let adapted = shell::theme(&t, rect);

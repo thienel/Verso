@@ -19,12 +19,23 @@ pub(in crate::screens) struct Pages {
     gesture: PaginationGesture,
     pub list: Rect,
     slot: Rect,
-    pub ranges: Vec<std::ops::Range<usize>>,
-    pub heights: Vec<i32>,
     key: u64,
-    area: Rect,
-    revision: u64,
+    rows: MeasuredRows,
 }
+
+/// Only lists with variable row heights need a mapping from page to item.
+#[derive(Default)]
+struct MeasuredRows {
+    ranges: Vec<std::ops::Range<usize>>,
+    heights: Vec<i32>,
+}
+
+/// Reserve the same footer on every page, including a short last page.
+/// Returns (pager, list) in the same order as Rect::split_bottom.
+pub(super) fn split_area(area: Rect, paged: bool, t: &Theme) -> (Rect, Rect) {
+    area.split_bottom(if paged { t.control_target() } else { 0 })
+}
+
 // Preserve the same item through successive rotations, even if a new page starts earlier.
 pub(super) fn visible_anchor(anchor: usize, range: std::ops::Range<usize>) -> usize {
     if range.contains(&anchor) { anchor } else { range.start }
@@ -38,11 +49,8 @@ impl Pages {
             gesture: PaginationGesture::default(),
             list: Rect::default(),
             slot: Rect::default(),
-            ranges: std::iter::once(0..0).collect(),
-            heights: Vec::new(),
             key,
-            area: Rect::default(),
-            revision: 0,
+            rows: MeasuredRows::default(),
         }
     }
     pub fn show_first(&mut self, first: usize) {
@@ -54,17 +62,50 @@ impl Pages {
     pub fn count_keep_page(&mut self, area: Rect, count: usize, revision: u64, t: &Theme) {
         let shown = self.collection.displayed;
         self.count(area, count, revision, t);
-        self.show_first(shown.min(count.max(1)).saturating_sub(1));
+        // Reconfiguring unchanged data already keeps the current page. Navigating
+        // back to it during draw would cancel a pending slider selection.
+        let target = shown.min(self.page_count());
+        if target != self.collection.displayed {
+            self.show_first(target - 1);
+        }
     }
     pub fn count(&mut self, area: Rect, count: usize, revision: u64, t: &Theme) {
-        self.area = area;
-        self.revision = revision;
-        let footer = if count > 1 { t.px(44.) } else { 0 };
-        self.list = Rect { h: area.h - footer, ..area };
-        self.slot = Rect::new(area.x, area.bottom() - footer, area.w, footer);
-        self.ranges = (0..count.max(1)).map(|i| i..i + 1).collect();
-        self.heights = vec![self.list.h; count.max(1)];
+        self.rows.ranges.clear();
+        self.rows.heights.clear();
+        (self.slot, self.list) = split_area(area, count > 1, t);
         self.collection.reconfigure(self.key, revision, 1, Bounds::Known(count.max(1)));
+    }
+    pub fn page_count(&self) -> usize {
+        self.collection.bounds.available()
+    }
+
+    /// Fit complete rows, reserving the pager only when their total exceeds the area.
+    /// Keep an oversized row on its own page so the fit warning stays reachable.
+    pub fn measure_rows(&mut self, area: Rect, heights: impl Iterator<Item = i32>, revision: u64, t: &Theme) {
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.heights.clear();
+        rows.heights.extend(heights);
+        rows.ranges.clear();
+        let paged = rows.heights.iter().sum::<i32>() > area.h;
+        let capacity = split_area(area, paged, t).1.h;
+        let (mut first, mut used) = (0, 0);
+        for (i, &h) in rows.heights.iter().enumerate() {
+            if i > first && used + h > capacity {
+                rows.ranges.push(first..i);
+                first = i;
+                used = 0;
+            }
+            used += h;
+        }
+        rows.ranges.push(first..rows.heights.len());
+        self.count_keep_page(area, rows.ranges.len(), revision, t);
+        self.rows = rows;
+    }
+    pub fn visible_rows(&self) -> std::ops::Range<usize> {
+        self.rows.ranges.get(self.collection.displayed - 1).cloned().unwrap_or_default()
+    }
+    pub fn row_height(&self, i: usize) -> i32 {
+        self.rows.heights[i]
     }
     fn intent(&mut self, intent: Intent, cx: &mut EventCx) {
         match intent {
@@ -124,7 +165,7 @@ impl Pages {
                 HAlign::Left,
             );
         }
-        if self.ranges.len() < 2 {
+        if self.page_count() < 2 {
             return;
         }
         self.widget.place(
@@ -136,7 +177,7 @@ impl Pages {
         self.widget.draw(cx, &self.collection);
     }
     fn row_fit_error(&self) -> bool {
-        self.ranges[self.collection.displayed - 1].clone().any(|i| self.heights[i] > self.list.h)
+        self.visible_rows().any(|i| self.row_height(i) > self.list.h)
     }
     pub fn cancel_gesture(&mut self) {
         self.gesture.cancel();
@@ -168,7 +209,7 @@ impl Pages {
     }
     #[cfg(feature = "desktop")]
     pub fn capture(&self) -> serde_json::Value {
-        serde_json::json!({"page":self.collection.displayed,"pages":self.ranges.len(),"first":self.collection.displayed.saturating_sub(1),"list":super::shell::rect_json(self.list),"expanded":self.collection.expanded,"counter":super::shell::rect_json(self.widget.geometry.counter),"previous":super::shell::rect_json(self.widget.geometry.previous),"next":super::shell::rect_json(self.widget.geometry.next),"fit_error":self.widget.fit_error,"row_fit_error":self.row_fit_error()})
+        serde_json::json!({"page":self.collection.displayed,"pages":self.page_count(),"first":self.collection.displayed.saturating_sub(1),"list":super::shell::rect_json(self.list),"expanded":self.collection.expanded,"counter":super::shell::rect_json(self.widget.geometry.counter),"previous":super::shell::rect_json(self.widget.geometry.previous),"next":super::shell::rect_json(self.widget.geometry.next),"fit_error":self.widget.fit_error,"row_fit_error":self.row_fit_error()})
     }
 }
 
@@ -195,7 +236,7 @@ pub(in crate::screens) fn pack(t: &Theme, height: i32, items: &[Band]) -> Plan {
     };
     let minimum: i32 = (0..items.len()).map(|i| cost(i, 0, min)).sum();
     let paged = minimum > height;
-    let budget = height - if paged { min } else { 0 };
+    let budget = (height - if paged { min } else { 0 }).max(0);
     let mut fixed = 0;
     let mut flexible = 0;
     let mut row = preferred;
@@ -258,4 +299,50 @@ fn preferred_fit_tie_breaks_and_complete_sections() {
             assert!(used <= h - 44);
         }
     }
+}
+
+#[test]
+fn redraw_keeps_pending_slider_until_a_revision_changes_the_collection() {
+    let t = Theme::for_dpi(167);
+    let area = Rect::new(0, 80, 600, 700);
+    let mut pages = Pages::new(1);
+    pages.count_keep_page(area, 8, 10, &t);
+    pages.collection.open();
+    pages.collection.slide(6, Instant::now());
+    let due = pages.deadline().unwrap();
+    pages.count_keep_page(area, 8, 10, &t);
+    assert_eq!(pages.deadline(), Some(due));
+    assert!(pages.tick(due));
+    assert_eq!(pages.collection.displayed, 6);
+    pages.collection.slide(3, due);
+    pages.count_keep_page(area, 8, 11, &t);
+    assert_eq!(pages.collection.displayed, 6);
+    assert_eq!(pages.deadline(), None);
+    pages.count_keep_page(area, 2, 12, &t);
+    assert_eq!(pages.collection.displayed, 2);
+}
+
+#[test]
+fn measured_rows_reserve_one_footer_and_confine_overflow_to_its_page() {
+    let area = Rect::new(12, 20, 320, 144);
+    let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(Rect::new(0, 0, 360, 480)));
+    let mut pages = Pages::new(1);
+    pages.measure_rows(area, [100, 44].into_iter(), 0, &t);
+    assert_eq!(pages.visible_rows(), 0..2);
+    assert_eq!(pages.list, area);
+
+    pages.measure_rows(area, [55, 45, 101, 10].into_iter(), 1, &t);
+    assert_eq!(pages.page_count(), 3);
+    for (index, range) in [0..2, 2..3, 3..4].into_iter().enumerate() {
+        pages.show_first(index);
+        assert_eq!(pages.visible_rows(), range);
+        assert_eq!(pages.row_fit_error(), index == 1);
+        assert_eq!(pages.list, Rect { h: 100, ..area });
+        assert_eq!(pages.slot, Rect::new(area.x, pages.list.bottom(), area.w, 44));
+    }
+    pages.measure_rows(area, std::iter::empty(), 2, &t);
+    assert_eq!(pages.page_count(), 1);
+    assert_eq!(pages.visible_rows(), 0..0);
+    assert_eq!(pages.list, area);
+    assert!(!pages.row_fit_error());
 }
