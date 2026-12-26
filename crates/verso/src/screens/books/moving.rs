@@ -1041,10 +1041,12 @@ mod tests {
             )?;
         }
         store.update_settings(|s| s.show_empty_folders = true)?;
-        b.library.rescan();
+        // The startup scan can already show all nine folders. Rotation requires
+        // the snapshot from the requested rescan, even if the contents match.
+        let requested = b.library.rescan();
         with_cx(&t, screen, |cx| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while b.browsing.empty_paths.len() < 9 || b.scanning {
+            while b.browsing.status.rescan < requested || b.browsing.empty_paths.len() < 9 || b.scanning {
                 assert!(std::time::Instant::now() < deadline);
                 b.on_background(cx);
                 std::thread::sleep(std::time::Duration::from_millis(5));
