@@ -208,6 +208,7 @@ it with a test.
 | Divide a strip of controls | Use [`Rect::columns` or `Rect::rows`](crates/verso/src/ui/layout.rs) for fixed groups. For a variable count, use `column` or `row` by index. Both paths give leftover pixels to the first cells. |
 | Open a panel | Use [`Sheet`](crates/verso/src/ui/widgets/sheet.rs) for placement and dismissal. Reuse [`DrawCx`](crates/verso/src/ui/widget.rs) for black exposed edges or popup outlines. Keep interior dividers lighter. |
 | Page a list | Use [`Pager::on_body_gesture`](crates/verso/src/ui/widgets/pager.rs) for simple lists or [`Pages`](crates/verso/src/screens/paged_list.rs) for in-memory collections with a page counter. Keep the page for preference edits or the first visible row for history. Let one owner handle taps, swipes and page keys. |
+| Place an action | Reserve the whole touch target first. [`Button::place_in`](crates/verso/src/ui/widgets/button.rs) centres the visible button at the theme’s form or dialog height. Use `place_with_hit` when the visual needs an explicit offset. |
 | Edit a value | Put Cancel and Save immediately above the keyboard. Keep an action on the keyboard when submitting the input itself, as in Search or Go to page. |
 
 Place controls once per layout. Draw and hit-test from the same rectangles.

@@ -159,18 +159,16 @@ impl Lookup {
         }
         if self.manage_shown() {
             let manage = Rect { y: bottom - t.px(50.), h: t.px(44.), ..t.content_column(pane) };
-            let place = |button: &mut Button, hit: Rect| {
-                button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
-            };
+            let height = t.form_action_height();
             if self.download_shown() {
                 let slots = manage.columns::<2>(t.px(8.));
                 self.manage.label = "Manage".into();
                 self.download.content_padding(t.px(4.));
-                place(&mut self.download, slots[0]);
-                place(&mut self.manage, slots[1]);
+                self.download.place_in(slots[0], height);
+                self.manage.place_in(slots[1], height);
             } else {
                 self.manage.label = "Manage dictionaries".into();
-                place(&mut self.manage, manage);
+                self.manage.place_in(manage, height);
             }
             content_bottom = manage.y;
         }

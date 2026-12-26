@@ -208,7 +208,7 @@ impl SetupScreen {
         let v = ReferenceViewport::new(screen);
         let mut theme = crate::screens::settings::shell::theme(t, screen);
         theme.top_bar = theme.px(56.);
-        theme.button_h = theme.px(38.);
+        theme.button_h = theme.form_action_height();
         theme.row2 = theme.px(52.);
         let t = &theme;
         let at = |x, y, w, h| v.rect(x, y, w, h);
@@ -467,7 +467,7 @@ impl SetupScreen {
             let transfer_y =
                 if self.screen.w <= self.screen.h && self.folders.pager().visible() { y - t.px(48.) } else { y };
             let hit = Rect::new(x, transfer_y, t.px(136.), t.target);
-            self.transfer.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
+            self.transfer.place_in(hit, t.form_action_height());
             self.transfer.draw(cx);
         }
         let add = Rect::new(self.body.x, y, t.px(128.), t.target);
@@ -667,7 +667,7 @@ impl SetupScreen {
         self.import_pages.draw(self.screen, cx);
         if importable {
             let hit = Rect::new(text.x, text.bottom() + t.px(16.), self.import.rect().w, t.px(44.));
-            self.import.place_with_hit(Rect { y: hit.y + t.px(3.), h: t.px(38.), ..hit }, hit);
+            self.import.place_with_hit(Rect { y: hit.y + t.px(3.), h: t.form_action_height(), ..hit }, hit);
             self.import.draw(cx);
         }
     }

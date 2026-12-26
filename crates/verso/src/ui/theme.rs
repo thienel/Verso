@@ -181,6 +181,13 @@ impl Theme {
     pub fn control_height(&self) -> i32 {
         self.px(36.0)
     }
+    /// Visible action heights inside a separately allocated touch target.
+    pub fn form_action_height(&self) -> i32 {
+        self.px(38.)
+    }
+    pub fn dialog_action_height(&self) -> i32 {
+        self.px(40.)
+    }
     pub fn control_radius(&self) -> f32 {
         self.px_f32(3.0)
     }

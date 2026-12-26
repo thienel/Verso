@@ -58,7 +58,7 @@ impl View {
                             }
                             if *k == 2 {
                                 let hit = Rect::new(self.screen.right() - t.px(112.), y, t.px(96.), t.px(44.));
-                                self.delete_note.place_with_hit(hit.center_box(hit.w, t.px(32.)), hit);
+                                self.delete_note.place_in(hit, t.px(32.));
                                 self.delete_note.enabled = state.can_save();
                                 self.delete_note.draw(cx);
                             }
@@ -143,7 +143,7 @@ impl View {
                 let h = t.px(if self.screen.w > self.screen.h && self.keyboard.visible { 48. } else { 52. });
                 let hit =
                     Rect::new(self.screen.right() - t.px(92.), bottom - h + (h - t.px(44.)) / 2, t.px(76.), t.px(44.));
-                self.save_note.place_with_hit(hit.center_box(hit.w, t.px(36.)), hit);
+                self.save_note.place_in(hit, t.control_height());
                 self.save_note.enabled = state.ready
                     && !state.pending
                     && (!self.note.value().trim().is_empty() || !self.original.is_empty());
@@ -242,7 +242,7 @@ impl View {
                         t.px(76.),
                         t.px(44.),
                     );
-                    self.primary.place_with_hit(hit.center_box(hit.w, t.px(36.)), hit);
+                    self.primary.place_in(hit, t.control_height());
                 }
                 self.primary.draw(cx);
                 self.keyboard.draw(cx);

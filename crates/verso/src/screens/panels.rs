@@ -134,7 +134,7 @@ impl Panels {
         self.conflict = if self.state.keyboard { self.keyboard.fit_conflict(text, &t) } else { None };
         let mut action = |label: &str, primary: bool, rect: Rect, text: &mut TextRenderer| {
             let mut b = Button::control(label, if primary { ButtonKind::Primary } else { ButtonKind::Secondary });
-            b.place_with_hit(rect.center_box(rect.w, t.px(40.0)), rect);
+            b.place_in(rect, t.dialog_action_height());
             if text.width(label, t.text(TypeRole::Label)) > (rect.w - t.px(24.0)) as f32 {
                 self.conflict = Some(format!("Action does not fit: {label}"));
             }

@@ -66,7 +66,7 @@ pub(in crate::screens) fn place_action(
     text: &mut crate::gfx::TextRenderer,
 ) -> i32 {
     let width = (text.width(&button.label, t.body.weight(Weight::SemiBold)).ceil() as i32 + t.px(26.)).max(t.px(44.));
-    button.place_with_hit(Rect::new(x, y + t.px(3.), width, t.px(38.)), Rect::new(x, y, width, t.px(44.)));
+    button.place_with_hit(Rect::new(x, y + t.px(3.), width, t.form_action_height()), Rect::new(x, y, width, t.px(44.)));
     width
 }
 

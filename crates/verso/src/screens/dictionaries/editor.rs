@@ -19,7 +19,7 @@ impl Editor {
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         let mut save = Button::control("Save", ButtonKind::Primary);
         for (button, hit) in [&mut cancel, &mut save].into_iter().zip(actions.columns::<2>(t.px(10.))) {
-            button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
+            button.place_in(hit, t.form_action_height());
         }
         let hint_y = area.y + t.target + t.px(6.);
         Self {

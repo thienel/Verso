@@ -117,6 +117,12 @@ impl Button {
         self.hit = if self.foundation { rect } else { rect.at_least(theme.target, theme.target) };
     }
 
+    /// Centre a full-width action inside its reserved touch target. Align
+    /// physical pixels after scaling both heights, including on odd sizes.
+    pub fn place_in(&mut self, hit: Rect, visual_height: i32) -> bool {
+        self.place_with_hit(hit.center_box(hit.w, visual_height), hit)
+    }
+
     /// Expand only inside space already allocated by the host. A disjoint
     /// allocation is the host's responsibility; visual geometry never changes.
     pub fn place_with_hit(&mut self, visual: Rect, hit: Rect) -> bool {
@@ -456,6 +462,22 @@ mod tests {
 mod control_tests {
     use super::*;
     use crate::gfx::{Canvas, IconRenderer};
+    #[test]
+    fn centered_actions_keep_their_whole_reserved_target() {
+        let mut b = Button::control("Save", ButtonKind::Primary);
+        let hit = Rect::new(17, 51, 159, 73);
+        assert!(b.place_in(hit, 64));
+        assert_eq!(b.rect(), Rect::new(17, 55, 159, 64));
+        assert_eq!(b.hit_rect(), hit);
+        let p = crate::geom::Point::new(19, 52);
+        assert!(!b.rect().contains(p));
+        assert!(!b.on_gesture(&Gesture::Down(p)));
+        assert!(b.on_gesture(&Gesture::Tap(p)));
+        assert!(!b.place_in(hit, hit.h + 1));
+        assert_eq!(b.hit_rect(), hit);
+        assert_eq!(b.rect(), Rect::new(17, 55, 159, 64));
+    }
+
     #[test]
     fn controls_keep_gray_states_and_tight_fast_hints() {
         let t = Theme::for_dpi(300);

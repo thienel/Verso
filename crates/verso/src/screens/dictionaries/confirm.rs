@@ -109,7 +109,7 @@ impl<T> Confirmation<T> {
             let w = (r.w - t.px(40.)) / 2;
             for (i, b) in [&mut self.cancel, &mut self.delete].into_iter().enumerate() {
                 let hit = Rect::new(r.x + t.px(16.) + i as i32 * (w + t.px(8.)), r.bottom() - t.px(52.), w, t.px(44.));
-                b.place_with_hit(hit.center_box(w, t.px(40.)), hit);
+                b.place_in(hit, t.dialog_action_height());
             }
         }
         let measured = text.measure(&self.message, self.body_style(t), Some(self.text.w as f32)).1.ceil() as i32;

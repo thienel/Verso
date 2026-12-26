@@ -337,7 +337,7 @@ impl Details {
         let width = t.px(120.);
         let hit = Rect::new(area.right() - width, area.y + (area.h - height) / 2, width, height);
         let mut button = Button::control("Close report", ButtonKind::Secondary);
-        button.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        button.place_in(hit, t.dialog_action_height());
         view.pager.place(Rect::new(area.x, area.y, (area.w - width - t.px(12.)).max(0), area.h), t);
         view.recovery_owner = true;
         view.acknowledgement = Some(button);

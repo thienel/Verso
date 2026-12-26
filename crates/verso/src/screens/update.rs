@@ -207,7 +207,7 @@ impl OfferSheet {
             (&mut self.skip, Rect::new(c.right() - w, bottom, w, t.px(44.))),
             (&mut self.update, Rect::new(c.x, bottom - t.px(48.), c.w, t.px(44.))),
         ] {
-            button.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+            button.place_in(hit, t.dialog_action_height());
         }
         self.meta = Rect::new(c.x, r.y + t.px(82.), c.w, t.px(32.));
         let notes_top = r.y + t.px(136.);
@@ -401,12 +401,12 @@ impl UpdateScreen {
         let body = Rect::new(screen.x + t.px(24.), screen.y + t.px(76.), screen.w - t.px(48.), screen.h - t.px(144.));
         let hit = Rect { y: screen.bottom() - t.px(52.), h: t.px(44.), ..t.content_column(screen) };
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
-        cancel.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        cancel.place_in(hit, t.dialog_action_height());
         let mut close = Button::control("Close", ButtonKind::Secondary);
-        close.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        close.place_in(hit, t.dialog_action_height());
         let mut retry = Button::control("Try again", ButtonKind::Primary);
         let retry_hit = Rect { y: hit.y - t.px(48.), ..hit };
-        retry.place_with_hit(retry_hit.center_box(hit.w, t.px(40.)), retry_hit);
+        retry.place_in(retry_hit, t.dialog_action_height());
         let status = updates.status();
         let mut this = Self {
             top,
@@ -854,7 +854,7 @@ impl WhatsNewSheet {
     fn place(&mut self, t: &Theme) {
         let r = self.sheet.rect();
         let hit = Rect::new(r.x + t.px(16.), r.bottom() - t.px(52.), r.w - 2 * t.px(16.), t.px(44.));
-        self.ok.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
+        self.ok.place_in(hit, t.dialog_action_height());
         self.heading = Rect::new(r.x + t.px(16.), r.y + t.px(16.), r.w - 2 * t.px(16.), t.px(58.));
         self.from_rect = Rect::new(self.heading.x, self.heading.bottom() + t.px(4.), self.heading.w, t.px(36.));
         let top = self.from_rect.bottom() + t.px(8.);

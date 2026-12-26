@@ -52,7 +52,7 @@ impl Recovery {
                 w,
                 t.px(44.0),
             );
-            b.place_with_hit(hit.center_box(hit.w, t.px(40.0)), hit);
+            b.place_in(hit, t.dialog_action_height());
             b
         });
         Some(Self { sheet, areas: [heading, body, context], buttons })
