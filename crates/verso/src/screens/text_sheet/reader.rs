@@ -506,7 +506,7 @@ impl ReaderText {
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
         if let Some(p) = &mut self.preview {
             self.revision += 1;
-            match p.gesture(g)? {
+            match p.gesture(g, self.pagination_swipe)? {
                 preview::Outcome::Back => self.preview = None,
                 preview::Outcome::Close => return Some(TextEvent::Close),
                 preview::Outcome::Use(name) => {

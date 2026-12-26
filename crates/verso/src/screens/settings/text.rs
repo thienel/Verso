@@ -269,7 +269,7 @@ impl Screen for TextScreen {
         }
         if let Some(p) = &mut self.preview {
             cx.redraw();
-            let Some(outcome) = p.gesture(&g) else {
+            let Some(outcome) = p.gesture(&g, self.env.store.settings().pagination_swipe) else {
                 return Action::None;
             };
             self.preview = None;

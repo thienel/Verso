@@ -18,6 +18,14 @@ const SAMPLES: &[(&str, &str)] = &[
     ("Symbols", "Æ Ø ß Œ ł ğ Ş İ ñ ă ỗ — “…” € £ ¥ № ¼ ½ ¾"),
 ];
 const STYLES: [&str; 3] = ["Regular", "Bold", "Italic"];
+type Styles = [bool; STYLES.len()];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    Face(usize),
+    Language,
+    Styles(Styles),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Draft {
@@ -25,8 +33,9 @@ pub(super) struct Draft {
     sample: usize,
     custom: String,
     size: i32,
-    style: usize,
-    choosing: Option<usize>,
+    styles: Styles,
+    choosing: Option<Choice>,
+    first: usize,
     edit: Option<EditState>,
     keyboard: crate::ui::widgets::keyboard::KeyboardState,
 }
@@ -34,6 +43,10 @@ pub(crate) enum Outcome {
     Back,
     Close,
     Use(String),
+}
+
+fn sample_style(base: TextStyle, index: usize) -> TextStyle {
+    TextStyle { italic: index == 2, weight: if index == 1 { Weight::Bold } else { Weight::Regular }, ..base }
 }
 
 struct Card {
@@ -83,6 +96,7 @@ pub(crate) struct Preview {
     field: TextField,
     keyboard: Keyboard,
     done: Button,
+    apply_styles: Button,
     list: List,
     pager: Pager,
 }
@@ -104,7 +118,8 @@ impl Preview {
             sample: 0,
             custom: String::new(),
             size: (ty.size_pt.round() as i32).clamp(8, 18),
-            style: 0,
+            styles: [true, false, false],
+            first: 0,
             choosing: None,
             edit: None,
             keyboard: Default::default(),
@@ -166,11 +181,12 @@ impl Preview {
             &t,
         );
         field.place(Rect::new(margin, actions_y - row - gap, width, row));
-        let mut list = List::new(faces.iter().map(|_| Row::new("")).collect());
-        list.place(Rect::new(margin, start, width, screen.h - start - row), t.px(58.), 0);
-        let mut pager = Pager::new(list.paging().pages());
-        pager.reference = true;
-        pager.place(Rect::new(margin, screen.bottom() - row, width, row), &t);
+        let apply_styles = button(
+            "Done",
+            ButtonKind::Primary,
+            Rect::new(right - t.px(98.), screen.bottom() - row - gap, t.px(98.), row),
+            &t,
+        );
         let mut view = Box::new(Self {
             screen,
             theme: t,
@@ -187,8 +203,9 @@ impl Preview {
             field,
             keyboard,
             done,
-            list,
-            pager,
+            apply_styles,
+            list: List::new(Vec::new()),
+            pager: Pager::new(1),
         });
         view.prepare();
         Some(view)
@@ -210,6 +227,9 @@ impl Preview {
     pub(super) fn state(&self) -> Draft {
         let mut state = self.draft.clone();
         state.keyboard = self.keyboard.state();
+        if state.choosing.is_some() {
+            state.first = self.list.paging().range(self.list.page).start;
+        }
         if state.edit.is_some() {
             state.edit = Some(self.field.state());
         }
@@ -222,17 +242,81 @@ impl Preview {
         if let Some(state) = &draft.edit {
             self.field.restore(state);
         }
-        if let Some(i) = draft.choosing {
-            self.browse(i.min(self.cards.len() - 1));
+        if let Some(choice) = draft.choosing {
+            self.browse(choice, Some(draft.first));
         }
         self.prepare();
     }
-    fn browse(&mut self, slot: usize) {
-        self.draft.choosing = Some(slot);
-        let i = self.faces.iter().position(|f| f.name == self.draft.pair[slot]).unwrap_or(0);
-        self.list.page = self.list.page_of_index(i);
+
+    fn browse(&mut self, choice: Choice, anchor: Option<usize>) {
+        let t = &self.theme;
+        let (title, count, selected, height) = match choice {
+            Choice::Face(slot) => {
+                let i = self.faces.iter().position(|f| f.name == self.draft.pair[slot]).unwrap_or(0);
+                ("Choose font", self.faces.len(), i, 58.)
+            }
+            Choice::Language => {
+                ("Sample language", SAMPLES.len() + usize::from(!self.draft.custom.is_empty()), self.draft.sample, 44.)
+            }
+            Choice::Styles(_) => ("Sample styles", STYLES.len(), 0, 48.),
+        };
+        self.header = Header::new(title, false, self.screen, t);
+        self.draft.choosing = Some(choice);
+        let top = self.header.rect().bottom() + t.px(5.);
+        let mut area =
+            Rect::new(self.screen.x + t.margin, top, self.screen.w - 2 * t.margin, self.screen.bottom() - top);
+        let row = t.px(height);
+        let footer = t.px(44.);
+        if matches!(choice, Choice::Styles(_)) {
+            area.h = self.apply_styles.hit_rect().y - top;
+        }
+        self.pager = Pager::new(1);
+        self.pager.reference = true;
+        if count as i32 * row > area.h {
+            let (bar, body) = area.split_bottom(footer);
+            self.pager.place(bar, t);
+            area = body;
+        }
+        self.list = List::new(vec![Row::new(""); count]);
+        self.list.place(area, row, 0);
+        self.list.page = self.list.page_of_index(anchor.unwrap_or(selected).min(count - 1));
         self.pager.set(self.list.page, self.list.paging().pages());
     }
+
+    fn dismiss_picker(&mut self) {
+        self.draft.choosing = None;
+        self.draft.first = 0;
+        self.header = Header::new("Preview & compare", false, self.screen, &self.theme);
+    }
+
+    fn pick(&mut self, g: &Gesture, choice: Choice, mode: crate::store::PaginationSwipe) {
+        if let Choice::Styles(styles) = choice {
+            self.apply_styles.enabled = styles.contains(&true);
+            if self.apply_styles.on_gesture(g) {
+                self.draft.styles = styles;
+                self.dismiss_picker();
+                return;
+            }
+        }
+        let body = Rect { x: self.screen.x, w: self.screen.w, ..self.list.body_rect() };
+        self.pager.on_body_gesture(g, body, mode);
+        self.list.page = self.pager.page;
+        let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g) else { return };
+        match choice {
+            Choice::Face(slot) => {
+                self.draft.pair[slot] = self.faces[i].name.clone();
+                self.prepare();
+            }
+            Choice::Language => self.draft.sample = i,
+            Choice::Styles(mut styles) => {
+                styles[i] = !styles[i];
+                self.draft.choosing = Some(Choice::Styles(styles));
+                return;
+            }
+        }
+        self.dismiss_picker();
+    }
+
     fn sample(&self) -> (&str, &str) {
         SAMPLES.get(self.draft.sample).copied().unwrap_or(("Custom", &self.draft.custom))
     }
@@ -262,11 +346,13 @@ impl Preview {
             self.list.page = page;
         }
     }
-    pub(crate) fn gesture(&mut self, g: &Gesture) -> Option<Outcome> {
+    pub(crate) fn gesture(&mut self, g: &Gesture, mode: crate::store::PaginationSwipe) -> Option<Outcome> {
         match self.header.navigation(g) {
             Some(Navigation::Close) => return Some(Outcome::Close),
             Some(Navigation::Back) => {
-                if self.draft.edit.take().is_none() && self.draft.choosing.take().is_none() {
+                if self.draft.choosing.is_some() {
+                    self.dismiss_picker();
+                } else if self.draft.edit.take().is_none() {
                     return Some(Outcome::Back);
                 }
                 return None;
@@ -285,19 +371,8 @@ impl Preview {
             }
             return None;
         }
-        if let Some(slot) = self.draft.choosing {
-            self.pager.on_gesture(g);
-            if let Gesture::Swipe { dir, from, .. } = g
-                && self.list.body_rect().contains(*from)
-            {
-                self.pager.on_swipe(*dir);
-            }
-            self.list.page = self.pager.page;
-            if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g) {
-                self.draft.pair[slot] = self.faces[i].name.clone();
-                self.draft.choosing = None;
-                self.prepare();
-            }
+        if let Some(choice) = self.draft.choosing {
+            self.pick(g, choice, mode);
             return None;
         }
         if self.edit.on_gesture(g) {
@@ -305,17 +380,17 @@ impl Preview {
             self.field.set_value(&text);
             self.draft.edit = Some(self.field.state());
         } else if self.preset.on_gesture(g) {
-            self.draft.sample = (self.draft.sample + 1) % (SAMPLES.len() + usize::from(!self.draft.custom.is_empty()));
+            self.browse(Choice::Language, None);
         } else if self.smaller.on_gesture(g) {
             self.draft.size = (self.draft.size - 1).max(8);
         } else if self.larger.on_gesture(g) {
             self.draft.size = (self.draft.size + 1).min(18);
         } else if self.style.on_gesture(g) {
-            self.draft.style = (self.draft.style + 1) % STYLES.len();
+            self.browse(Choice::Styles(self.draft.styles), None);
         }
         for i in 0..self.cards.len() {
             if self.cards[i].choose.on_gesture(g) {
-                self.browse(i);
+                self.browse(Choice::Face(i), None);
                 break;
             }
             if self.cards[i].use_font.on_gesture(g) {
@@ -327,6 +402,56 @@ impl Preview {
             }
         }
         None
+    }
+
+    fn draw_picker_rows(&self, cx: &mut DrawCx, choice: Choice, label: TextStyle, note: TextStyle) {
+        let t = cx.theme;
+        let sample = self.sample().1;
+        for (i, r) in self.list.visible() {
+            let selected = match choice {
+                Choice::Face(slot) => self.faces[i].name == self.draft.pair[slot],
+                Choice::Language => i == self.draft.sample,
+                Choice::Styles(styles) => styles[i],
+            };
+            let inner = r.inset_xy(t.px(9.), 0);
+            let fg = if self.list.is_pressed(i) || (selected && !matches!(choice, Choice::Styles(_))) {
+                cx.fill(r, INK_FILL);
+                PAPER
+            } else {
+                INK
+            };
+            match choice {
+                Choice::Face(_) => {
+                    let f = &self.faces[i];
+                    let family = cx.text.book_family(&f.name, f.file.as_deref());
+                    cx.line(&f.name, note.gray(fg), Rect { h: t.px(22.), ..inner }, HAlign::Left);
+                    cx.line(
+                        sample,
+                        TextStyle::new(t.px_f32(16.), Weight::Regular, family).gray(fg),
+                        Rect { y: r.y + t.px(22.), h: t.px(30.), ..inner },
+                        HAlign::Left,
+                    );
+                }
+                Choice::Language => {
+                    let name = SAMPLES.get(i).map_or("Custom", |s| s.0);
+                    cx.line(name, label.gray(fg), inner, HAlign::Left);
+                    if selected {
+                        cx.icon(Icon::Check, inner.split_right(t.px(18.)).0, t.px(16.), fg);
+                    }
+                }
+                Choice::Styles(_) => {
+                    cx.line(STYLES[i], sample_style(label.gray(fg), i), inner, HAlign::Left);
+                    let badge = inner.split_right(t.px(18.)).0.center_box(t.px(16.), t.px(16.));
+                    if selected {
+                        cx.canvas.fill_rounded_rect(badge, t.px_f32(3.), fg);
+                        cx.icon(Icon::Check, badge, t.px(12.), if fg == INK { PAPER } else { INK });
+                    } else {
+                        cx.canvas.stroke_rounded_rect(badge, t.px_f32(3.), t.hairline as f32, fg);
+                    }
+                }
+            }
+            cx.hline(r.bottom() - t.hairline, r.x, r.right(), t.hairline, DIVIDER);
+        }
     }
 
     pub(crate) fn draw(&mut self, cx: &mut DrawCx) {
@@ -345,34 +470,20 @@ impl Preview {
             self.keyboard.draw(cx);
             return;
         }
-        let (preset, sample) = SAMPLES.get(self.draft.sample).copied().unwrap_or(("Custom", &self.draft.custom));
-        if let Some(slot) = self.draft.choosing {
-            for (i, r) in self.list.visible() {
-                let f = &self.faces[i];
-                let selected = f.name == self.draft.pair[slot];
-                let pressed = self.list.is_pressed(i);
-                let fg = if selected || pressed {
-                    cx.fill(r, INK_FILL);
-                    PAPER
-                } else {
-                    INK
-                };
-                let family = cx.text.book_family(&f.name, f.file.as_deref());
-                let inner = r.inset_xy(t.px(9.), 0);
-                cx.line(&f.name, note.gray(fg), Rect { h: t.px(22.), ..inner }, HAlign::Left);
-                cx.line(
-                    sample,
-                    TextStyle::new(t.px_f32(16.), Weight::Regular, family).gray(fg),
-                    Rect { y: r.y + t.px(22.), h: t.px(30.), ..inner },
-                    HAlign::Left,
-                );
-                cx.hline(r.bottom() - t.hairline, r.x, r.right(), t.hairline, DIVIDER);
+        if let Some(choice) = self.draft.choosing {
+            self.draw_picker_rows(cx, choice, label, note);
+            if let Choice::Styles(styles) = choice {
+                self.apply_styles.enabled = styles.contains(&true);
+                self.apply_styles.draw_with_style(cx, label);
             }
             self.pager.draw(cx);
             return;
         }
+        let (preset, sample) = SAMPLES.get(self.draft.sample).copied().unwrap_or(("Custom", &self.draft.custom));
         self.preset.label = preset.into();
-        self.style.label = STYLES[self.draft.style].into();
+        let selected: Vec<_> = (0..STYLES.len()).filter(|&i| self.draft.styles[i]).collect();
+        self.style.label =
+            if selected.len() == 1 { STYLES[selected[0]].into() } else { format!("{} styles", selected.len()) };
         self.smaller.enabled = self.draft.size > 8;
         self.larger.enabled = self.draft.size < 18;
         draw_selector(cx, &self.preset, label, Icon::ChevronRight);
@@ -408,20 +519,33 @@ impl Preview {
                 continue;
             };
             let family = self.renderer.book_family(name, f.file.as_deref());
-            let style = TextStyle {
-                italic: self.draft.style == 2,
-                ..TextStyle::new(
-                    t.pt(self.draft.size as f32),
-                    if self.draft.style == 1 { Weight::Bold } else { Weight::Regular },
-                    family,
-                )
-                .leading(1.35)
-            };
-            let warning = self.renderer.preview_warning(sample, style, card.sample.w);
-            let lines = (card.sample.h / style.line_height() as i32).max(1) as usize;
-            self.renderer.draw_lines(cx.canvas, sample, style, card.sample, HAlign::Left, lines);
-            if let Some(message) = warning {
-                cx.line(message, note, card.note, HAlign::Left);
+            let base = TextStyle::new(t.pt(self.draft.size as f32), Weight::Regular, family).leading(1.35);
+            let mut warnings = Vec::new();
+            for (&i, mut r) in selected.iter().zip(card.sample.rows(selected.len(), 0)) {
+                if selected.len() > 1 {
+                    let (caption, body) = r.split_left(t.px(47.));
+                    cx.line(STYLES[i], note, caption, HAlign::Left);
+                    r = body;
+                }
+                let style = sample_style(base, i);
+                if let Some(message) = self.renderer.preview_warning(sample, style, r.w) {
+                    warnings.push((STYLES[i], message));
+                }
+                let lines = (r.h / style.line_height().ceil() as i32).max(1) as usize;
+                self.renderer.draw_lines(cx.canvas, sample, style, r, HAlign::Left, lines);
+            }
+            if let Some(&(_, message)) = warnings.first() {
+                let caption = if warnings.len() == selected.len() && warnings.iter().all(|&(_, m)| m == message) {
+                    message.to_owned()
+                } else {
+                    let names = warnings
+                        .iter()
+                        .filter_map(|&(name, m)| (m == message).then_some(name))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{message} · {names}")
+                };
+                cx.line(&caption, note, card.note, HAlign::Left);
             }
         }
     }
@@ -436,19 +560,29 @@ mod tests {
     }
 
     fn tap(p: &mut Preview, r: Rect) -> Option<Outcome> {
-        p.gesture(&Gesture::Down(r.center()));
-        p.gesture(&Gesture::Tap(r.center()))
+        p.gesture(&Gesture::Down(r.center()), Default::default());
+        p.gesture(&Gesture::Tap(r.center()), Default::default())
     }
 
     #[test]
     fn sample_and_style_are_local_only_and_use_returns_just_one_family() {
         let mut p = view(600, 800, 167);
         assert_eq!(p.draft.pair, ["Literata", "Inter"]);
-        for r in [p.preset.hit_rect(), p.style.hit_rect(), p.larger.hit_rect(), p.edit.hit_rect()] {
+        let language = p.preset.hit_rect();
+        tap(&mut p, language);
+        let vietnamese = p.list.row_rect(1);
+        tap(&mut p, vietnamese);
+        assert_eq!(p.sample().0, "Tiếng Việt");
+        let style = p.style.hit_rect();
+        tap(&mut p, style);
+        let italic = p.list.row_rect(2);
+        tap(&mut p, italic);
+        let done = p.apply_styles.hit_rect();
+        tap(&mut p, done);
+        for r in [p.larger.hit_rect(), p.edit.hit_rect()] {
             assert!(tap(&mut p, r).is_none());
         }
-        assert_eq!(p.sample().0, "Tiếng Việt");
-        assert_eq!((p.draft.style, p.draft.size), (1, 11));
+        assert_eq!((p.draft.styles, p.draft.size), ([true, false, true], 11));
         assert!(p.keyboard.visible && p.draft.edit.is_some());
         p.input(&TextInput::Clear);
         p.input(&TextInput::Insert("Mùa hè".into()));
@@ -474,6 +608,46 @@ mod tests {
         assert!(tap(&mut wide, apply).is_none());
         assert!(!wide.cards[0].use_font.enabled);
     }
+    #[test]
+    fn picker_swipes_return_from_empty_space_and_styles_commit_only_on_done() {
+        let mut p = view(800, 600, 167);
+        let language = p.preset.hit_rect();
+        tap(&mut p, language);
+        assert_eq!(p.pager.pages, 2);
+        let body = p.list.body_rect();
+        let from = Point::new(body.center().x, body.bottom() - 4);
+        for (dir, page) in
+            [(Direction::Up, 1), (Direction::Right, 0), (Direction::Left, 1), (Direction::Down, 0), (Direction::Up, 1)]
+        {
+            p.gesture(&Gesture::Down(from), Default::default());
+            p.gesture(&Gesture::Swipe { dir, from, to: body.center() }, Default::default());
+            assert_eq!(p.list.page, page);
+            assert_eq!(p.list.body_rect(), body);
+        }
+        let (index, symbols) = p.list.visible().last().unwrap();
+        assert_eq!(index, SAMPLES.len() - 1);
+        tap(&mut p, symbols);
+        assert_eq!(p.sample().0, "Symbols");
+        let style = p.style.hit_rect();
+        tap(&mut p, style);
+        let regular = p.list.row_rect(0);
+        tap(&mut p, regular);
+        let done = p.apply_styles.hit_rect();
+        tap(&mut p, done);
+        assert_eq!(p.draft.choosing, Some(Choice::Styles([false; 3])));
+        let bold = p.list.row_rect(1);
+        tap(&mut p, bold);
+        let mut portrait = view(600, 800, 167);
+        portrait.restore(&p.state());
+        let back = Rect::new(0, 0, 60, 60);
+        tap(&mut portrait, back);
+        assert_eq!(portrait.draft.choosing, None);
+        assert_eq!(portrait.draft.styles, [true, false, false]);
+        tap(&mut p, done);
+        assert_eq!(p.draft.styles, [false, true, false]);
+        assert_eq!(p.sample().0, "Symbols");
+    }
+
     #[test]
     fn comparison_controls_and_keyboard_fit_both_orientations() {
         for (w, h, dpi) in [(600, 800, 167), (1072, 1448, 300), (1236, 1648, 300), (1860, 2480, 300)] {
