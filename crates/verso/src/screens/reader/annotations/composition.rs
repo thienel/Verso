@@ -376,8 +376,10 @@ impl View {
             .iter()
             .map(|p| p.iter().map(|(s, _, _)| s.as_str()).collect::<Vec<_>>().join("\n"))
             .collect();
-        self.pager
-            .place(Rect::new(t.px(16.), self.screen.bottom() - t.px(104.), self.screen.w - t.px(32.), t.px(44.)), t);
+        self.pager.place(
+            Rect::new(t.px(16.), self.screen.bottom() - t.px(104.), t.content_width(self.screen.w), t.px(44.)),
+            t,
+        );
     }
 }
 

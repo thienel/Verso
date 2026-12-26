@@ -353,7 +353,7 @@ impl ReaderMenu {
         cx.line(
             label,
             t.text(TypeRole::Value).size(t.px_f32(12.0)),
-            Rect::new(panel.x + t.px(16.0), panel.y + t.px(6.0), panel.w - t.px(32.0), t.px(20.0)),
+            Rect { y: panel.y + t.px(6.0), h: t.px(20.0), ..t.content_column(panel) },
             HAlign::Left,
         );
         self.nav.field.place(Rect::new(panel.x + t.px(16.0), panel.y + t.px(30.0), t.px(72.0), t.px(30.0)));
@@ -368,7 +368,7 @@ impl ReaderMenu {
         cx.line(
             &self.nav.error,
             t.text(TypeRole::Body).size(t.px_f32(11.0)),
-            Rect::new(panel.x + t.px(16.0), panel.y + t.px(66.0), panel.w - t.px(32.0), t.px(20.0)),
+            Rect { y: panel.y + t.px(66.0), h: t.px(20.0), ..t.content_column(panel) },
             HAlign::Left,
         );
         keyboard.draw(cx);

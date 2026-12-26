@@ -439,20 +439,11 @@ impl Screen for Reader {
                 && matches!(self.overlay, Overlay::None | Overlay::Layout(_))
             {
                 let rt = t.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+                let column = rt.content_column(self.screen);
                 let area = if geometry.bottom >= rt.px(20.) {
-                    Rect::new(
-                        self.screen.x + rt.px(16.),
-                        self.screen.bottom() - geometry.bottom,
-                        self.screen.w - rt.px(32.),
-                        geometry.bottom,
-                    )
+                    Rect { y: column.bottom() - geometry.bottom, h: geometry.bottom, ..column }
                 } else {
-                    Rect::new(
-                        self.screen.x + rt.px(16.),
-                        self.screen.bottom() - rt.px(28.),
-                        self.screen.w - rt.px(32.),
-                        rt.px(20.),
-                    )
+                    Rect { y: column.bottom() - rt.px(28.), h: rt.px(20.), ..column }
                 };
                 crate::ui::widgets::feedback::processing(cx, message, area, false);
             }

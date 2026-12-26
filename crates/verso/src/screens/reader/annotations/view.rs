@@ -41,7 +41,7 @@ impl View {
         let mut overflow = crate::ui::widgets::IconButton::control(Icon::Overflow);
         overflow.place(Rect::new(screen.right() - t.px(90.), screen.y, t.px(44.), t.px(44.)));
         let mut pager = Pager::new(1);
-        pager.place(Rect::new(t.px(16.), screen.bottom() - t.px(44.), screen.w - t.px(32.), t.px(44.)), t);
+        pager.place(Rect::new(t.px(16.), screen.bottom() - t.px(44.), t.content_width(screen.w), t.px(44.)), t);
         let button = |label, kind| Button::control(label, kind);
         let mut field = TextField::contextual("KOReader metadata path");
         if let Some(w) = &state.service {
@@ -159,7 +159,7 @@ impl View {
             self.screen.h - t.px(if !self.subset && self.screen.w > self.screen.h { 44. } else { 88. }),
         );
         self.body = self.list_rect;
-        self.detail_body = Rect::new(t.px(16.), t.px(60.), self.screen.w - t.px(32.), self.screen.h - t.px(136.));
+        self.detail_body = Rect::new(t.px(16.), t.px(60.), t.content_width(self.screen.w), self.screen.h - t.px(136.));
         let y = self.screen.bottom() - t.px(44.);
         self.import.place_with_hit(Rect::new(t.px(8.), y, t.px(60.), t.px(44.)), Rect::new(0, y, t.px(68.), t.px(44.)));
         self.export.place_with_hit(
@@ -183,7 +183,7 @@ impl View {
             Rect::new(x - t.px(8.) - edit, footer + t.px(12.), edit, t.px(36.)),
             Rect::new(x - t.px(8.) - edit, footer + t.px(8.), edit, t.px(44.)),
         );
-        self.field.place(Rect::new(t.px(16.), t.px(60.), self.screen.w - t.px(32.), t.px(44.)));
+        self.field.place(Rect::new(t.px(16.), t.px(60.), t.content_width(self.screen.w), t.px(44.)));
         self.list.place(self.list_rect, t.px(72.), 0);
     }
     pub(super) fn show_here(&mut self, state: &State) {
@@ -332,7 +332,7 @@ impl View {
         let action = t.px(if self.keyboard.visible && self.screen.w > self.screen.h { 48. } else { 52. });
         (
             show.then(|| Rect::new(t.px(28.), t.px(75.), self.screen.w - t.px(44.), t.px(36.))),
-            Rect::new(t.px(16.), y, self.screen.w - t.px(32.), (bottom - action - y).max(t.px(22.))),
+            Rect::new(t.px(16.), y, t.content_width(self.screen.w), (bottom - action - y).max(t.px(22.))),
         )
     }
 }

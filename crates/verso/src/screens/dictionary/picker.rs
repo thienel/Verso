@@ -192,7 +192,7 @@ impl DictionaryPicker {
     /// `status` is the switcher's counter, shown above the pager.
     pub fn draw(&mut self, cx: &mut DrawCx, status: &str) {
         let t = cx.theme;
-        let width = self.area.w - t.px(32.);
+        let width = t.content_width(self.area.w);
         let style = t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(13.)).leading(17. / 13.);
         let heights = self
             .list

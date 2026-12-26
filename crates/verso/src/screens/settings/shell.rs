@@ -22,10 +22,9 @@ pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
 }
 
 /// Full-width Settings column below the header, before reserving footers.
-/// Round the combined inset once. Twice the rounded margin loses a pixel on Basic.
 pub(in crate::screens) fn content(screen: Rect, t: &Theme) -> Rect {
-    let body = screen.split_top(t.top_bar).1;
-    Rect { x: body.x + t.margin, w: (body.w - t.px(2. * Theme::REFERENCE_MARGIN)).max(0), ..body }
+    let column = t.content_column(screen.split_top(t.top_bar).1);
+    Rect { w: column.w.max(0), ..column }
 }
 
 /// Keep related form controls together on tablet-sized displays. The surrounding
@@ -168,7 +167,7 @@ impl Picker {
             .note
             .iter()
             .chain(&self.variants)
-            .map(|n| cx.text.measure(n, t.small, Some((width - t.px(32.)) as f32)).1.ceil() as i32 + t.px(12.))
+            .map(|n| cx.text.measure(n, t.small, Some(t.content_width(width) as f32)).1.ceil() as i32 + t.px(12.))
             .max()
             .unwrap_or(0);
         let fixed = heading + t.px(12.) + help;
@@ -191,17 +190,13 @@ impl Picker {
             self.sheet = sheet;
         }
         let r = self.sheet.rect();
+        let column = t.content_column(r);
         self.body = Rect::new(r.x, r.y + heading, r.w, r.h - heading - footer);
 
         for (i, b) in self.rows.iter_mut().enumerate() {
             b.place(
                 if visible.contains(&i) {
-                    Rect::new(
-                        r.x + t.px(16.),
-                        r.y + heading + (i - visible.start) as i32 * row_h,
-                        r.w - t.px(32.),
-                        row_h,
-                    )
+                    Rect { y: r.y + heading + (i - visible.start) as i32 * row_h, h: row_h, ..column }
                 } else {
                     Rect::default()
                 },
@@ -212,7 +207,7 @@ impl Picker {
         cx.line(
             &self.title,
             if self.id == "lookup_position" { t.title.size(t.px_f32(17.)) } else { t.body.weight(Weight::SemiBold) },
-            Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(23.)),
+            Rect { y: r.y + t.px(12.), h: t.px(23.), ..column },
             HAlign::Left,
         );
         for i in visible.clone() {
@@ -251,11 +246,11 @@ impl Picker {
             cx.paragraph(
                 note,
                 t.small.gray(crate::ui::theme::INK2),
-                Rect::new(r.x + t.px(16.), bottom + t.px(6.), r.w - t.px(32.), help),
+                Rect { y: bottom + t.px(6.), h: help, ..column },
                 HAlign::Left,
             );
         }
-        self.pager.place(Rect::new(r.x + t.px(16.), r.bottom() - footer, r.w - t.px(32.), footer), t);
+        self.pager.place(Rect { y: r.bottom() - footer, h: footer, ..column }, t);
         self.pager.draw(cx);
     }
     pub fn gesture(&mut self, g: &Gesture, mode: crate::store::PaginationSwipe) -> Option<Option<usize>> {

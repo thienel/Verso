@@ -158,7 +158,7 @@ impl Lookup {
             self.download.label = format!("Download ({})", file_size(module.download));
         }
         if self.manage_shown() {
-            let manage = Rect::new(pane.x + t.px(16.), bottom - t.px(50.), pane.w - t.px(32.), t.px(44.));
+            let manage = Rect { y: bottom - t.px(50.), h: t.px(44.), ..t.content_column(pane) };
             let place = |button: &mut Button, hit: Rect| {
                 button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
             };
@@ -183,7 +183,7 @@ impl Lookup {
         let top = row.bottom() + t.px(4.);
         let recovery = if self.retry_shown() || self.another_language_shown() { t.px(44.) } else { 0 };
         self.body_full =
-            Rect::new(pane.x + t.px(16.), top, pane.w - t.px(32.), (content_bottom - top - t.px(8.) - recovery).max(1));
+            Rect { y: top, h: (content_bottom - top - t.px(8.) - recovery).max(1), ..t.content_column(pane) };
         self.body_paged = Rect { h: (self.body_full.h - t.px(44.)).max(1), ..self.body_full };
         self.place_list(t);
         self.body = if self.paged { self.body_paged } else { self.body_full };
@@ -195,18 +195,12 @@ impl Lookup {
         self.search.enabled = false;
         self.search.place(Rect::default(), t);
         if typing {
-            let field_h = t.px(if self.tabs.current() == Tab::Translate { 124. } else { 44. });
-            let top =
-                self.keyboard.rect().y - field_h - t.px(56.) - if self.editor_error.is_some() { t.px(20.) } else { 0 };
+            let (editor, field_h) = self.editor_layout(t);
+            let top = editor.y;
             self.back.place(Rect::new(self.screen.x, top, t.px(44.), t.px(44.)));
             self.close.place(Rect::new(self.screen.right() - t.px(44.), top, t.px(44.), t.px(44.)));
             self.heading = Rect::new(self.back.rect().right() + t.px(4.), top, self.screen.w - t.px(96.), t.px(44.));
-            self.field.place(Rect::new(
-                self.screen.x + t.px(16.),
-                self.heading.bottom(),
-                self.screen.w - t.px(32.),
-                field_h,
-            ));
+            self.field.place(Rect { y: self.heading.bottom(), h: field_h, ..t.content_column(self.screen) });
         }
         if let Some((_, chooser)) = &mut self.chooser {
             chooser.screen = self.screen;
@@ -219,10 +213,17 @@ impl Lookup {
     }
     pub(super) fn editor_bounds(&self, base: &Theme) -> Rect {
         let t = base.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
-        let field = t.px(if self.tabs.current() == Tab::Translate { 124. } else { 44. });
-        let y = self.keyboard.rect().y - field - t.px(56.) - if self.editor_error.is_some() { t.px(20.) } else { 0 };
-        Rect::new(self.screen.x, y, self.screen.w, self.screen.bottom() - y)
+        self.editor_layout(&t).0
     }
+
+    // Use the same top edge for the editor controls and tap-outside dismissal.
+    fn editor_layout(&self, t: &Theme) -> (Rect, i32) {
+        let field = t.px(if self.tabs.current() == Tab::Translate { 124. } else { 44. });
+        let error = if self.editor_error.is_some() { t.px(20.) } else { 0 };
+        let y = self.keyboard.rect().y - field - t.px(56.) - error;
+        (Rect::new(self.screen.x, y, self.screen.w, self.screen.bottom() - y), field)
+    }
+
     fn place_list(&mut self, t: &Theme) {
         let matches = self.tabs.wikipedia().listing().filter(|_| self.on_wikipedia());
         if matches.is_none() && !self.tabs.needs_target() {

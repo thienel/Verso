@@ -144,12 +144,11 @@ impl Panels {
             Kind::Note => {
                 let footer = if wide && self.state.keyboard { 48.0 } else { 52.0 };
                 let top = if !wide || !self.state.keyboard { 127.0 } else { 52.0 };
-                self.field_rect = Rect::new(
-                    self.bounds.x + t.px(16.0),
-                    self.bounds.y + t.px(top),
-                    self.bounds.w - t.px(32.0),
-                    bottom - self.bounds.y - t.px(top + footer),
-                );
+                self.field_rect = Rect {
+                    y: self.bounds.y + t.px(top),
+                    h: bottom - self.bounds.y - t.px(top + footer),
+                    ..t.content_column(self.bounds)
+                };
                 self.area.place(self.field_rect);
                 self.area.focused = self.state.keyboard;
                 action(
@@ -176,8 +175,7 @@ impl Panels {
             Kind::Folder => {
                 let height = t.px(182.0) + if self.state.keyboard { self.keyboard.rect().h } else { 0 };
                 let panel = Rect::new(self.bounds.x, self.bounds.bottom() - height, self.bounds.w, height);
-                self.field_rect =
-                    Rect::new(panel.x + t.px(16.0), panel.y + t.px(60.0), panel.w - t.px(32.0), t.px(44.0));
+                self.field_rect = Rect { y: panel.y + t.px(60.0), h: t.px(44.0), ..t.content_column(panel) };
                 self.field.place(self.field_rect);
                 self.field.focused = self.state.keyboard;
                 let row = panel.y + t.px(132.0);
@@ -405,7 +403,7 @@ impl Panels {
                         cx,
                         "Chapter 9 · The Sermon · p. 553",
                         TypeRole::Metadata,
-                        Rect::new(panel.x + t.px(16.0), panel.y + t.px(56.0), panel.w - t.px(32.0), t.px(15.0)),
+                        Rect { y: panel.y + t.px(56.0), h: t.px(15.0), ..t.content_column(panel) },
                     );
                     cx.fill(Rect::new(panel.x + t.px(16.0), panel.y + t.px(75.0), t.px(1.5), t.px(36.0)), INK3);
                     cx.paragraph(
@@ -428,7 +426,7 @@ impl Panels {
                 cx.line(
                     "New folder",
                     t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(19.0)),
-                    Rect::new(panel.x + t.px(16.0), panel.y + t.px(13.0), panel.w - t.px(32.0), t.px(23.0)),
+                    Rect { y: panel.y + t.px(13.0), h: t.px(23.0), ..t.content_column(panel) },
                     HAlign::Left,
                 );
                 line(

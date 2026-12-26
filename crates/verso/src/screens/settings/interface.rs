@@ -369,7 +369,7 @@ impl Screen for InterfaceFontScreen {
             cx.paragraph(
                 &note,
                 t.small.gray(INK2),
-                Rect::new(self.screen.x + t.px(16.), self.screen.y + t.px(50.), self.screen.w - t.px(32.), t.px(76.)),
+                Rect { y: self.screen.y + t.px(50.), h: t.px(76.), ..t.content_column(self.screen) },
                 HAlign::Left,
             );
         }

@@ -594,7 +594,7 @@ impl ReaderLayout {
                 c.line(
                     "Content",
                     t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(16.)),
-                    Rect::new(r.x + t.px(16.), r.y, r.w - t.px(32.), t.px(36.)),
+                    Rect { h: t.px(36.), ..t.content_column(r) },
                     HAlign::Left,
                 );
                 if let Some((bar, slot)) = self.state.selected {
@@ -639,7 +639,7 @@ impl ReaderLayout {
                     );
                     self.picker.divider(&mut c, Rect { y: r.bottom() - t.hairline, h: t.hairline, ..r }, RULE);
                 }
-                let owner = Rect::new(r.x + t.px(16.), r.bottom() - t.px(44.), r.w - t.px(32.), t.px(44.));
+                let owner = Rect { y: r.bottom() - t.px(44.), h: t.px(44.), ..t.content_column(r) };
                 self.pager.place(
                     Placement { owner, parent: r, screen: self.screen, centered: false },
                     &self.collection,

@@ -520,7 +520,7 @@ impl Card {
         let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
         self.sheet.draw(&mut c);
         let r = self.rect;
-        let at = |y, h| Rect::new(r.x + t.px(16.), r.y + t.px(y), r.w - t.px(32.), t.px(h));
+        let at = |y, h| Rect { y: r.y + t.px(y), h: t.px(h), ..t.content_column(r) };
         c.line(
             if self.failed { "Couldn’t open position" } else { "Reading position available" },
             t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(20.)),

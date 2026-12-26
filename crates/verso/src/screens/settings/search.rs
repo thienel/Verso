@@ -346,7 +346,7 @@ impl Screen for SettingsSearch {
             cx.line(
                 &format!("{} {}", count, if count == 1 { "result" } else { "results" }),
                 t.small.size(t.px_f32(11.)).gray(INK2),
-                Rect::new(s.x + t.px(16.), s.y + t.px(92.), s.w - t.px(32.), t.px(16.)),
+                Rect { y: s.y + t.px(92.), h: t.px(16.), ..t.content_column(s) },
                 HAlign::Left,
             );
         }
@@ -361,7 +361,7 @@ impl Screen for SettingsSearch {
             cx.line(
                 "No matches. Try another word.",
                 t.body.gray(INK2),
-                Rect::new(s.x + t.px(16.), s.y + t.px(92.), s.w - t.px(32.), t.px(44.)),
+                Rect { y: s.y + t.px(92.), h: t.px(44.), ..t.content_column(s) },
                 HAlign::Left,
             );
         }

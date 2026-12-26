@@ -280,7 +280,7 @@ impl SearchView {
         let mut keyboard = Keyboard::reference(layouts, Some("Search"));
         keyboard.place(screen, &t);
         keyboard.visible = focus;
-        let status = Rect::new(t.px(16.), screen.bottom() - t.px(44.), screen.w - t.px(32.), t.px(44.));
+        let status = Rect::new(t.px(16.), screen.bottom() - t.px(44.), t.content_width(screen.w), t.px(44.));
         let top = t.px(56.);
         let list = Rect::new(0, top, screen.w, status.y - top);
         let mut retry = Button::control("Try again", ButtonKind::Secondary);
@@ -388,7 +388,7 @@ impl SearchView {
         }
         let t = &self.theme;
         let style = t.dictionary_body.size(t.px_f32(12.5)).leading(18. / 12.5);
-        let width = self.list.w - t.px(32.);
+        let width = t.content_width(self.list.w);
         let mut used = self.heights[self.breaks.last().copied().unwrap_or(0)..].iter().sum::<i32>();
         for (i, hit) in session.hits.iter().enumerate().skip(self.measured) {
             let lines = snippet_lines(hit, width, usize::MAX, |s, bold| {
@@ -645,7 +645,7 @@ impl SearchView {
             cx.line(
                 title,
                 t.text(crate::ui::theme::TypeRole::Body),
-                Rect::new(t.px(16.), self.list.y + t.px(24.), self.list.w - t.px(32.), t.px(44.)),
+                Rect::new(t.px(16.), self.list.y + t.px(24.), t.content_width(self.list.w), t.px(44.)),
                 HAlign::Left,
             );
             let detail = if session.error.is_some() {
@@ -659,7 +659,7 @@ impl SearchView {
                 cx.canvas,
                 &detail,
                 t.text(crate::ui::theme::TypeRole::Body),
-                Rect::new(t.px(16.), self.list.y + t.px(68.), self.list.w - t.px(32.), t.px(60.)),
+                Rect::new(t.px(16.), self.list.y + t.px(68.), t.content_width(self.list.w), t.px(60.)),
                 HAlign::Left,
             );
             if session.error.is_some() {
@@ -695,7 +695,7 @@ impl SearchView {
             cx.line(
                 &format!("Showing results for ‘{}’", session.query),
                 t.text(crate::ui::theme::TypeRole::Metadata),
-                Rect::new(t.px(16.), self.keyboard.rect().y - t.px(24.), self.list.w - t.px(32.), t.px(24.)),
+                Rect::new(t.px(16.), self.keyboard.rect().y - t.px(24.), t.content_width(self.list.w), t.px(24.)),
                 HAlign::Left,
             );
         }

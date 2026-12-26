@@ -25,7 +25,6 @@ impl<T> Confirmation<T> {
         let sheet = Sheet::docked(t.px(300.).min(screen.h), screen, ReferenceViewport::new(screen), true)
             .expect("dictionary confirmation fits reference viewport");
         let r = sheet.rect();
-        let width = r.w - t.px(32.);
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         let action = match title {
             "Sync current position?" => "Send",
@@ -43,7 +42,7 @@ impl<T> Confirmation<T> {
         let mut delete = Button::control(action, ButtonKind::Primary);
         cancel.place(Rect::new(r.right() - t.px(192.), r.bottom() - t.px(54.), t.px(80.), t.px(44.)), &t);
         delete.place(Rect::new(r.right() - t.px(104.), r.bottom() - t.px(54.), t.px(88.), t.px(44.)), &t);
-        let text = Rect::new(r.x + t.px(16.), r.y + t.px(48.), width, r.h - t.px(112.));
+        let text = Rect { y: r.y + t.px(48.), h: r.h - t.px(112.), ..t.content_column(r) };
         Self {
             target,
             cancel,
@@ -89,7 +88,7 @@ impl<T> Confirmation<T> {
         }
         // R02 Sync conflict is an approved feature variant with its original geometry.
         if self.title != "Sync current position?" {
-            let width = self.sheet.rect().w - t.px(32.);
+            let width = t.content_width(self.sheet.rect().w);
             let style =
                 t.text(crate::ui::theme::TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(19.));
             let heading_width = width - if self.recovery { t.px(26.) } else { 0 };
@@ -162,7 +161,7 @@ impl<T> Confirmation<T> {
             cx.line(
                 &self.title,
                 t.body.weight(crate::gfx::Weight::SemiBold),
-                Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(24.)),
+                Rect { y: r.y + t.px(12.), h: t.px(24.), ..t.content_column(r) },
                 HAlign::Left,
             );
         } else if self.recovery {

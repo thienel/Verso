@@ -31,13 +31,14 @@ impl Recovery {
         let title_style = t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(19.0));
         let heading_h = text.measure(title, title_style, Some((width - t.px(58.0)) as f32)).1.ceil() as i32;
         let body_h =
-            text.measure(body, t.text(TypeRole::Body).leading(1.45), Some((width - t.px(32.0)) as f32)).1.ceil() as i32;
+            text.measure(body, t.text(TypeRole::Body).leading(1.45), Some(t.content_width(width) as f32)).1.ceil()
+                as i32;
         let context_h = t.px(36.0 * rows as f32);
         let height = t.px(16.0 + 8.0 + 12.0 + 16.0 + 60.0) + heading_h + body_h + context_h;
         let sheet = Sheet::docked(height, screen, v, false)?;
         let panel = sheet.rect();
         let heading = Rect::new(panel.x + t.px(42.0), panel.y + t.px(16.0), panel.w - t.px(58.0), heading_h);
-        let body = Rect::new(panel.x + t.px(16.0), heading.bottom() + t.px(8.0), panel.w - t.px(32.0), body_h);
+        let body = Rect { y: heading.bottom() + t.px(8.0), h: body_h, ..t.content_column(panel) };
         let context = Rect::new(body.x, body.bottom() + t.px(12.0), body.w, context_h);
         let w = (panel.w - t.px(40.0)) / 2;
         let buttons = std::array::from_fn(|i| {

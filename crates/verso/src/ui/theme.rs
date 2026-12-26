@@ -3,6 +3,7 @@
 //! Legacy physical fields/callers retain their metrics until their own migration.
 //! Both paths use native fonts and keep document typography independent.
 
+use crate::geom::Rect;
 use crate::gfx::{Family, Icon, TextStyle, Weight};
 
 // Grays, all exact steps of the panel's 16-level scale (multiples of 0x11),
@@ -163,6 +164,17 @@ impl Theme {
         t.radius = t.control_radius();
         t
     }
+
+    /// Reference content margins. Round the combined inset once: subtracting
+    /// two rounded margins would lose a pixel on the 600 px Basic.
+    pub fn content_width(&self, width: i32) -> i32 {
+        width - self.px(2. * Self::REFERENCE_MARGIN)
+    }
+
+    pub fn content_column(&self, area: Rect) -> Rect {
+        Rect { x: area.x + self.px(Self::REFERENCE_MARGIN), w: self.content_width(area.w), ..area }
+    }
+
     pub fn control_target(&self) -> i32 {
         self.px(Self::REFERENCE_TARGET)
     }
@@ -306,13 +318,16 @@ mod tests {
 #[cfg(test)]
 mod reference_tests {
     use super::*;
-    use crate::geom::Rect;
     use crate::ui::layout::ReferenceViewport;
     #[test]
     fn canonical_geometry_depends_on_viewport_not_dpi_or_document_font_settings() {
         let v = ReferenceViewport::new(Rect::new(0, 0, 600, 800));
         let low = Theme::for_dpi(167).with_reference(v);
         let high = Theme::for_dpi(300).with_reference(v);
+        let pane = Rect::new(120, 17, 480, 230);
+        let column = Rect::new(147, 17, 427, 230);
+        assert_eq!(low.content_column(pane), column);
+        assert_eq!(high.content_width(pane.w), column.w);
         assert_eq!(low.control_target(), high.control_target());
         assert_eq!(low.text(TypeRole::Label), high.text(TypeRole::Label));
         assert_ne!(low.mm(9.0), high.mm(9.0), "physical diagnostics still use real DPI");

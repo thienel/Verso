@@ -366,7 +366,7 @@ impl Page for TapZonesPage {
         cx.line(
             "Tap zones",
             t.text(TypeRole::Heading).family(Family::Serif).weight(Weight::SemiBold).size(t.px_f32(17.)),
-            Rect::new(rect.x + t.px(16.), rect.y + t.px(6.), rect.w - t.px(32.), t.px(22.)),
+            Rect { y: rect.y + t.px(6.), h: t.px(22.), ..t.content_column(rect) },
             HAlign::Left,
         );
         let landscape = self.screen.w > self.screen.h;

@@ -248,7 +248,7 @@ impl TopDrawer {
         cx.line(
             "Connections",
             t.text(TypeRole::ScreenTitle).size(t.px_f32(16.)),
-            Rect::new(r.x + t.px(16.), r.y, r.w - t.px(32.), t.px(36.)),
+            Rect { h: t.px(36.), ..t.content_column(r) },
             HAlign::Left,
         );
         cx.fill(Rect::new(r.x, r.y + t.px(36.), r.w, t.px(1.)), colors.divider);

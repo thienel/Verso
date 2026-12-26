@@ -126,7 +126,7 @@ impl View {
                     cx.line(
                         &chapter,
                         self.style(11., false).gray(SECONDARY),
-                        Rect::new(t.px(16.), t.px(56.), self.screen.w - t.px(32.), t.px(15.)),
+                        Rect::new(t.px(16.), t.px(56.), t.content_width(self.screen.w), t.px(15.)),
                         HAlign::Left,
                     );
                     cx.fill(Rect::new(r.x - t.px(12.), r.y, t.hairline, r.h), RULE);
@@ -167,10 +167,10 @@ impl View {
                     cx.line(
                         "KOReader sidecar path",
                         self.style(13., false).weight(crate::gfx::Weight::SemiBold),
-                        Rect::new(t.px(16.), y, self.screen.w - t.px(32.), t.px(20.)),
+                        Rect::new(t.px(16.), y, t.content_width(self.screen.w), t.px(20.)),
                         HAlign::Left,
                     );
-                    self.field.place(Rect::new(t.px(16.), y + t.px(28.), self.screen.w - t.px(32.), t.px(44.)));
+                    self.field.place(Rect::new(t.px(16.), y + t.px(28.), t.content_width(self.screen.w), t.px(44.)));
                     self.field.draw(cx);
                 }
                 let stale = self.preview_path.as_ref().is_none_or(|p| p != std::path::Path::new(self.field.value()));
@@ -202,7 +202,11 @@ impl View {
                     && state.preview.is_none()
                 {
                     cx.text
-                        .measure(&status, self.style(13., false).leading(1.4), Some((self.screen.w - t.px(32.)) as f32))
+                        .measure(
+                            &status,
+                            self.style(13., false).leading(1.4),
+                            Some(t.content_width(self.screen.w) as f32),
+                        )
                         .1
                         .ceil() as i32
                 } else {
@@ -211,7 +215,7 @@ impl View {
                 cx.paragraph(
                     &status,
                     self.style(if self.preview_stage { 14. } else { 13. }, false).leading(1.4),
-                    Rect::new(t.px(16.), status_y, self.screen.w - t.px(32.), status_height),
+                    Rect::new(t.px(16.), status_y, t.content_width(self.screen.w), status_height),
                     HAlign::Left,
                 );
                 let counts = state.preview_counts();
@@ -229,7 +233,7 @@ impl View {
                             && (counts.highlights + counts.bookmarks + counts.updates > 0)));
                 if self.preview_stage {
                     self.primary
-                        .place(Rect::new(t.px(16.), bottom - t.px(52.), self.screen.w - t.px(32.), t.px(40.)), &t);
+                        .place(Rect::new(t.px(16.), bottom - t.px(52.), t.content_width(self.screen.w), t.px(40.)), &t);
                 } else {
                     let h = t.px(if self.screen.w > self.screen.h && self.keyboard.visible { 48. } else { 52. });
                     let hit = Rect::new(

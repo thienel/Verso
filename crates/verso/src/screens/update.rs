@@ -399,7 +399,7 @@ impl UpdateScreen {
         top.serif = false;
         top.place(Rect { h: t.px(48.), ..screen }, t);
         let body = Rect::new(screen.x + t.px(24.), screen.y + t.px(76.), screen.w - t.px(48.), screen.h - t.px(144.));
-        let hit = Rect::new(screen.x + t.px(16.), screen.bottom() - t.px(52.), screen.w - t.px(32.), t.px(44.));
+        let hit = Rect { y: screen.bottom() - t.px(52.), h: t.px(44.), ..t.content_column(screen) };
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         cancel.place_with_hit(hit.center_box(hit.w, t.px(40.)), hit);
         let mut close = Button::control("Close", ButtonKind::Secondary);
