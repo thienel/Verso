@@ -139,11 +139,23 @@ pub struct TextStyle {
     /// OpenType tabular figures for numeric UI values, not prose or book settings.
     pub tabular: bool,
     pub italic: bool,
+    /// Paint-only decoration. Like gray, it does not change shaping or wrapping.
+    pub underline: bool,
 }
 
 impl TextStyle {
     pub const fn new(size: f32, weight: Weight, family: Family) -> Self {
-        Self { size, weight, family, gray: 0, tracking: 0.0, leading: 1.25, tabular: false, italic: false }
+        Self {
+            size,
+            weight,
+            family,
+            gray: 0,
+            tracking: 0.0,
+            leading: 1.25,
+            tabular: false,
+            italic: false,
+            underline: false,
+        }
     }
 
     pub const fn gray(self, gray: u8) -> Self {
@@ -724,6 +736,9 @@ impl TextRenderer {
                 let phys = glyph.physical((x, top + line_y), 1.0);
                 draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
             }
+            if style.underline {
+                draw_underline(canvas, &run, x, top + line_y, style, rect);
+            }
         }
     }
 
@@ -982,6 +997,9 @@ impl TextRenderer {
                 let phys = glyph.physical((x, top + run.line_y), 1.0);
                 draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
             }
+            if style.underline {
+                draw_underline(canvas, &run, x, top + run.line_y, style, rect);
+            }
         }
     }
 
@@ -1069,6 +1087,38 @@ impl TextRenderer {
         buffer.set_text(text, &attrs, Shaping::Advanced, Some(align));
         buffer.shape_until_scroll(&mut self.fonts, false);
         buffer
+    }
+}
+
+/// Follow the positioned glyphs, including mixed RTL runs and ellipses,
+/// without extending the stroke through trailing whitespace.
+fn draw_underline(
+    canvas: &mut Canvas,
+    run: &cosmic_text::LayoutRun<'_>,
+    x: f32,
+    baseline: f32,
+    style: TextStyle,
+    clip: Rect,
+) {
+    let mut left = f32::INFINITY;
+    let mut right = f32::NEG_INFINITY;
+    for glyph in run.glyphs {
+        if glyph.w > 0.
+            && !(glyph.start < glyph.end && run.text[glyph.start..glyph.end].chars().all(char::is_whitespace))
+        {
+            left = left.min(glyph.x);
+            right = right.max(glyph.x + glyph.w);
+        }
+    }
+    if left < right {
+        let start = (x + left).floor() as i32;
+        let end = (x + right).ceil() as i32;
+        // Leave room for descenders and below-base marks such as Vietnamese dots.
+        let y = (baseline + style.size * 0.23).round() as i32;
+        let thickness = (style.size / 20.).round().max(1.) as i32;
+        if let Some(line) = Rect::new(start, y, end - start, thickness).intersect(&clip) {
+            canvas.fill_rect(line, style.gray);
+        }
     }
 }
 
@@ -1347,6 +1397,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn underline_follows_each_line_without_changing_the_cached_text() {
+        let mut renderer = TextRenderer::new();
+        let area = Rect::new(10, 10, 300, 160);
+        let mut draw = |underline| {
+            let mut canvas = Canvas::new(320, 180);
+            let style = TextStyle { underline, ..STYLE };
+            renderer.draw_lines(&mut canvas, "MMMMM\nM", style, area, HAlign::Left, 2);
+            canvas.gray_data().to_vec()
+        };
+        let plain = draw(false);
+        let marked = draw(true);
+        assert_eq!(plain, draw(false));
+        let widths: Vec<_> = plain
+            .chunks(320)
+            .zip(marked.chunks(320))
+            .map(|(a, b)| a.iter().zip(b).filter(|(x, y)| x != y).count())
+            .filter(|&w| w > 0)
+            .collect();
+        assert_eq!(widths.len(), 4);
+        assert!(widths[0] > widths[2] && widths[2] > 0);
     }
 
     #[test]

@@ -17,7 +17,7 @@ const SAMPLES: &[(&str, &str)] = &[
     ("Chinese", "山間的微風吹過，月光灑在河面上。"),
     ("Symbols", "Æ Ø ß Œ ł ğ Ş İ ñ ă ỗ — “…” € £ ¥ № ¼ ½ ¾"),
 ];
-const STYLES: [&str; 3] = ["Regular", "Bold", "Italic"];
+const STYLES: [&str; 3] = ["Bold", "Italic", "Underline"];
 type Styles = [bool; STYLES.len()];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,8 +45,16 @@ pub(crate) enum Outcome {
     Use(String),
 }
 
-fn sample_style(base: TextStyle, index: usize) -> TextStyle {
-    TextStyle { italic: index == 2, weight: if index == 1 { Weight::Bold } else { Weight::Regular }, ..base }
+fn sample_style(base: TextStyle, [bold, italic, underline]: Styles) -> TextStyle {
+    TextStyle { italic, underline, weight: if bold { Weight::Bold } else { Weight::Regular }, ..base }
+}
+
+fn style_label(styles: Styles) -> String {
+    match styles.iter().filter(|&&on| on).count() {
+        0 => "Regular".into(),
+        1 => STYLES[styles.iter().position(|&on| on).unwrap()].into(),
+        n => format!("{n} styles"),
+    }
 }
 
 struct Card {
@@ -118,7 +126,7 @@ impl Preview {
             sample: 0,
             custom: String::new(),
             size: (ty.size_pt.round() as i32).clamp(8, 18),
-            styles: [true, false, false],
+            styles: [false; STYLES.len()],
             first: 0,
             choosing: None,
             edit: None,
@@ -290,13 +298,12 @@ impl Preview {
     }
 
     fn pick(&mut self, g: &Gesture, choice: Choice, mode: crate::store::PaginationSwipe) {
-        if let Choice::Styles(styles) = choice {
-            self.apply_styles.enabled = styles.contains(&true);
-            if self.apply_styles.on_gesture(g) {
-                self.draft.styles = styles;
-                self.dismiss_picker();
-                return;
-            }
+        if let Choice::Styles(styles) = choice
+            && self.apply_styles.on_gesture(g)
+        {
+            self.draft.styles = styles;
+            self.dismiss_picker();
+            return;
         }
         let body = Rect { x: self.screen.x, w: self.screen.w, ..self.list.body_rect() };
         self.pager.on_body_gesture(g, body, mode);
@@ -440,7 +447,8 @@ impl Preview {
                     }
                 }
                 Choice::Styles(_) => {
-                    cx.line(STYLES[i], sample_style(label.gray(fg), i), inner, HAlign::Left);
+                    let single = std::array::from_fn(|index| index == i);
+                    cx.line(STYLES[i], sample_style(label.gray(fg), single), inner, HAlign::Left);
                     let badge = inner.split_right(t.px(18.)).0.center_box(t.px(16.), t.px(16.));
                     if selected {
                         cx.canvas.fill_rounded_rect(badge, t.px_f32(3.), fg);
@@ -472,8 +480,7 @@ impl Preview {
         }
         if let Some(choice) = self.draft.choosing {
             self.draw_picker_rows(cx, choice, label, note);
-            if let Choice::Styles(styles) = choice {
-                self.apply_styles.enabled = styles.contains(&true);
+            if matches!(choice, Choice::Styles(_)) {
                 self.apply_styles.draw_with_style(cx, label);
             }
             self.pager.draw(cx);
@@ -481,9 +488,7 @@ impl Preview {
         }
         let (preset, sample) = SAMPLES.get(self.draft.sample).copied().unwrap_or(("Custom", &self.draft.custom));
         self.preset.label = preset.into();
-        let selected: Vec<_> = (0..STYLES.len()).filter(|&i| self.draft.styles[i]).collect();
-        self.style.label =
-            if selected.len() == 1 { STYLES[selected[0]].into() } else { format!("{} styles", selected.len()) };
+        self.style.label = style_label(self.draft.styles);
         self.smaller.enabled = self.draft.size > 8;
         self.larger.enabled = self.draft.size < 18;
         draw_selector(cx, &self.preset, label, Icon::ChevronRight);
@@ -520,33 +525,12 @@ impl Preview {
             };
             let family = self.renderer.book_family(name, f.file.as_deref());
             let base = TextStyle::new(t.pt(self.draft.size as f32), Weight::Regular, family).leading(1.35);
-            let mut warnings = Vec::new();
-            for (&i, mut r) in selected.iter().zip(card.sample.rows(selected.len(), 0)) {
-                if selected.len() > 1 {
-                    let (caption, body) = r.split_left(t.px(47.));
-                    cx.line(STYLES[i], note, caption, HAlign::Left);
-                    r = body;
-                }
-                let style = sample_style(base, i);
-                if let Some(message) = self.renderer.preview_warning(sample, style, r.w) {
-                    warnings.push((STYLES[i], message));
-                }
-                let lines = (r.h / style.line_height().ceil() as i32).max(1) as usize;
-                self.renderer.draw_lines(cx.canvas, sample, style, r, HAlign::Left, lines);
+            let style = sample_style(base, self.draft.styles);
+            let lines = (card.sample.h / style.line_height() as i32).max(1) as usize;
+            if let Some(message) = self.renderer.preview_warning(sample, style, card.sample.w) {
+                cx.line(message, note, card.note, HAlign::Left);
             }
-            if let Some(&(_, message)) = warnings.first() {
-                let caption = if warnings.len() == selected.len() && warnings.iter().all(|&(_, m)| m == message) {
-                    message.to_owned()
-                } else {
-                    let names = warnings
-                        .iter()
-                        .filter_map(|&(name, m)| (m == message).then_some(name))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("{message} · {names}")
-                };
-                cx.line(&caption, note, card.note, HAlign::Left);
-            }
+            self.renderer.draw_lines(cx.canvas, sample, style, card.sample, HAlign::Left, lines);
         }
     }
 }
@@ -565,6 +549,22 @@ mod tests {
     }
 
     #[test]
+    fn combined_styles_share_one_sample_and_count_only_active_effects() {
+        let base = TextStyle::new(20., Weight::Regular, crate::gfx::Family::Serif);
+        for (mask, label) in ["Regular", "Bold", "Italic", "2 styles", "Underline", "2 styles", "2 styles", "3 styles"]
+            .into_iter()
+            .enumerate()
+        {
+            let styles = std::array::from_fn(|i| mask & (1 << i) != 0);
+            assert_eq!(style_label(styles), label);
+            let sample = sample_style(base, styles);
+            assert_eq!(sample.weight == Weight::Bold, styles[0]);
+            assert_eq!(sample.italic, styles[1]);
+            assert_eq!(sample.underline, styles[2]);
+        }
+    }
+
+    #[test]
     fn sample_and_style_are_local_only_and_use_returns_just_one_family() {
         let mut p = view(600, 800, 167);
         assert_eq!(p.draft.pair, ["Literata", "Inter"]);
@@ -575,14 +575,16 @@ mod tests {
         assert_eq!(p.sample().0, "Tiếng Việt");
         let style = p.style.hit_rect();
         tap(&mut p, style);
-        let italic = p.list.row_rect(2);
+        let bold = p.list.row_rect(0);
+        tap(&mut p, bold);
+        let italic = p.list.row_rect(1);
         tap(&mut p, italic);
         let done = p.apply_styles.hit_rect();
         tap(&mut p, done);
         for r in [p.larger.hit_rect(), p.edit.hit_rect()] {
             assert!(tap(&mut p, r).is_none());
         }
-        assert_eq!((p.draft.styles, p.draft.size), ([true, false, true], 11));
+        assert_eq!((p.draft.styles, p.draft.size), ([true, true, false], 11));
         assert!(p.keyboard.visible && p.draft.edit.is_some());
         p.input(&TextInput::Clear);
         p.input(&TextInput::Insert("Mùa hè".into()));
@@ -630,12 +632,12 @@ mod tests {
         assert_eq!(p.sample().0, "Symbols");
         let style = p.style.hit_rect();
         tap(&mut p, style);
-        let regular = p.list.row_rect(0);
-        tap(&mut p, regular);
+        let bold = p.list.row_rect(0);
         let done = p.apply_styles.hit_rect();
+        tap(&mut p, bold);
         tap(&mut p, done);
-        assert_eq!(p.draft.choosing, Some(Choice::Styles([false; 3])));
-        let bold = p.list.row_rect(1);
+        assert_eq!(p.draft.styles, [true, false, false]);
+        tap(&mut p, style);
         tap(&mut p, bold);
         let mut portrait = view(600, 800, 167);
         portrait.restore(&p.state());
@@ -644,7 +646,8 @@ mod tests {
         assert_eq!(portrait.draft.choosing, None);
         assert_eq!(portrait.draft.styles, [true, false, false]);
         tap(&mut p, done);
-        assert_eq!(p.draft.styles, [false, true, false]);
+        assert_eq!(p.draft.choosing, None);
+        assert_eq!(p.draft.styles, [false; 3]);
         assert_eq!(p.sample().0, "Symbols");
     }
 
