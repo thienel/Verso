@@ -281,7 +281,7 @@ pub(super) fn layout(t: &Theme, area: Rect, wide: bool) -> PageLayout {
     } else {
         (Rect::new(area.x, top, area.w, device_h), Rect::new(area.x, top + device_h + gap, area.w, resources_h))
     };
-    let y = resources.bottom() + if wide { px(28.) } else { px(20.) };
+    let y = if wide { area.bottom() - px(16.) - target } else { resources.bottom() + px(20.) };
     let refresh_w = px(104.);
     let right = if wide { area.right() - refresh_w - gap } else { area.right() };
     let control = Rect::new(right - px(144.), y, px(144.), target);
@@ -583,6 +583,10 @@ mod tests {
                             + text.width(&value, t.small.gray(INK).tabular_numbers()).ceil() as i32;
                         assert!(width <= rows[i].rect.w, "{w} {h} {label} {value} {width} > {}", rows[i].rect.w);
                     }
+                }
+                if wide {
+                    assert_eq!(rows[2].control.bottom(), area.bottom() - t.px(16.));
+                    assert_eq!(rows[2].control.y, rows[3].control.y);
                 }
                 for row in &rows[2..] {
                     assert!(row.control.h >= t.mm(7.));
