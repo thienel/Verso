@@ -462,35 +462,74 @@ impl TextRenderer {
         self.fonts.db().faces().any(|f| f.families.iter().any(|(n, _)| n == name))
     }
 
-    /// Report the actual glyph sources used for this sample, including substitution.
-    pub fn preview_warning(&mut self, value: &str, style: TextStyle, width: i32) -> Option<&'static str> {
+    /// Style matching happens before shaping. A missing variant and a
+    /// missing character can therefore affect the same sample independently.
+    pub fn preview_warning(&mut self, value: &str, style: TextStyle, width: i32) -> Option<String> {
         let key = self.ensure_layout(value, style, Some(width as f32), 0, HAlign::Left);
         let family = self.families.name(style.family);
+        let weight = self.families.weight(style.family, style.weight);
+        let db = self.fonts.db();
         let mut fallback = false;
-        let mut substituted = false;
+        let mut missing = false;
+        let mut simulated = false;
         for run in self.layouts[&key].buffer.layout_runs() {
             for glyph in run.glyphs {
                 if glyph.glyph_id == 0 {
-                    return Some("Missing characters");
+                    missing = true;
+                    continue;
                 }
-                if let Some(face) = self.fonts.db().face(glyph.font_id) {
-                    if !face.families.iter().any(|(name, _)| name == family) {
-                        fallback = true;
-                    } else if style.italic != (face.style != fontdb::Style::Normal)
-                        || (style.weight == Weight::Bold) != (face.weight.0 >= 700)
-                    {
-                        substituted = true;
-                    }
+                simulated |= glyph.cache_key_flags.contains(cosmic_text::CacheKeyFlags::FAKE_ITALIC);
+                if let Some(face) = db.face(glyph.font_id) {
+                    fallback |= !face.families.iter().any(|(name, _)| name == family);
                 }
             }
         }
-        if fallback {
-            Some("Fallback font used")
-        } else if substituted {
-            Some("Substitute style")
-        } else {
-            None
+
+        // Use the same query as shaping, even when the entire sample
+        // needed another font. A variable face can supply several weights.
+        let id = db.query(&fontdb::Query {
+            families: &[CtFamily::Name(family)],
+            weight,
+            style: if style.italic { fontdb::Style::Italic } else { fontdb::Style::Normal },
+            ..Default::default()
+        })?;
+        let face = db.face(id)?;
+        let actual = face.weight;
+        let italic = face.style != fontdb::Style::Normal;
+        let weight_changed = actual != weight
+            && !self.fonts.get_font(id, weight).is_some_and(|font| {
+                font.as_swash().variations().any(|axis| {
+                    axis.tag() == u32::from_be_bytes(*b"wght")
+                        && (axis.min_value()..=axis.max_value()).contains(&(weight.0 as f32))
+                })
+            });
+        let mut notices = Vec::new();
+        if weight_changed {
+            notices.push(match (weight, actual) {
+                (fontdb::Weight::BOLD, fontdb::Weight::SEMIBOLD) => "SemiBold used instead of Bold.",
+                (fontdb::Weight::BOLD, _) => "Bold unavailable.",
+                _ => "Regular weight unavailable.",
+            });
         }
+        if simulated {
+            notices.push("Italic simulated.");
+        } else if style.italic != italic {
+            notices.push(if style.italic { "Italic unavailable." } else { "Upright style unavailable." });
+        }
+        let mut message = notices.join(" ");
+        let coverage = match (fallback, missing) {
+            (true, true) => "Some characters missing even in other fonts.",
+            (true, false) => "Another font fills missing characters.",
+            (false, true) => "Some characters can’t be displayed.",
+            _ => "",
+        };
+        if !coverage.is_empty() {
+            if !message.is_empty() {
+                message.push('\n');
+            }
+            message.push_str(coverage);
+        }
+        (!message.is_empty()).then_some(message)
     }
 
     /// Draws `Family::Sans` in the font `name` from `file` instead of
@@ -1435,7 +1474,29 @@ mod tests {
             let glyph = &text.layouts[&key].buffer.layout_runs().next().unwrap().glyphs[0];
             assert_eq!(text.fonts.db().face(glyph.font_id).unwrap().style == fontdb::Style::Italic, italic);
         }
-        assert_eq!(text.preview_warning("\u{10ffff}", style, 600), Some("Missing characters"));
+        assert_eq!(
+            text.preview_warning("\u{10ffff}", style, 600).as_deref(),
+            Some("Some characters can’t be displayed.")
+        );
+    }
+
+    #[test]
+    fn comparison_distinguishes_font_coverage_from_style_changes() {
+        let mut text = TextRenderer::new();
+        let regular = STYLE.family(text.book_family("Literata", None)).weight(Weight::Regular);
+        let bold_italic = TextStyle { italic: true, weight: Weight::Bold, ..regular };
+        assert_eq!(text.preview_warning("Hello", bold_italic, 600).as_deref(), Some("SemiBold used instead of Bold."));
+        let noto = regular.family(text.book_family("Noto Sans", None));
+        // The IPA subset can compose the accents, but it has no full stop.
+        assert_eq!(text.preview_warning("Tiếng Việt", noto, 600), None);
+        assert_eq!(
+            text.preview_warning("Tiếng Việt.", noto, 600).as_deref(),
+            Some("Another font fills missing characters.")
+        );
+        assert_eq!(
+            text.preview_warning("Tiếng Việt.", bold_italic.family(noto.family), 600).as_deref(),
+            Some("Bold unavailable. Italic simulated.\nAnother font fills missing characters.")
+        );
     }
 
     #[test]

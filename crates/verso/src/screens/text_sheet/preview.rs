@@ -517,6 +517,10 @@ impl Preview {
             draw_selector(cx, &card.choose, label.weight(Weight::SemiBold), Icon::ChevronDown);
             card.use_font.draw_with_style(cx, label);
         }
+        // Reserve the same space for both samples when one font needs a
+        // second line of explanation. Keep the baselines aligned in landscape.
+        let mut previews = Vec::with_capacity(self.cards.len());
+        let mut extra = 0;
         for (i, card) in self.cards.iter().enumerate() {
             let name = &self.draft.pair[i];
             let Some(f) = self.faces.iter().find(|f| &f.name == name).filter(|_| card.use_font.enabled) else {
@@ -526,11 +530,20 @@ impl Preview {
             let family = self.renderer.book_family(name, f.file.as_deref());
             let base = TextStyle::new(t.pt(self.draft.size as f32), Weight::Regular, family).leading(1.35);
             let style = sample_style(base, self.draft.styles);
-            let lines = (card.sample.h / style.line_height() as i32).max(1) as usize;
-            if let Some(message) = self.renderer.preview_warning(sample, style, card.sample.w) {
-                cx.line(message, note, card.note, HAlign::Left);
+            let warning = self.renderer.preview_warning(sample, style, card.sample.w);
+            if let Some(message) = &warning {
+                let (_, height) = cx.text.measure(message, note, Some(card.note.w as f32));
+                extra = extra.max(height.ceil() as i32 + t.px(4.) - card.note.h);
             }
-            self.renderer.draw_lines(cx.canvas, sample, style, card.sample, HAlign::Left, lines);
+            previews.push((card, style, warning));
+        }
+        for (card, style, warning) in previews {
+            let area = Rect { h: card.sample.h - extra, ..card.sample };
+            if let Some(message) = warning {
+                let footer = Rect { y: area.bottom(), h: card.note.h + extra, ..card.note };
+                cx.paragraph(&message, note, footer, HAlign::Left);
+            }
+            self.renderer.draw(cx.canvas, sample, style, area, HAlign::Left);
         }
     }
 }
