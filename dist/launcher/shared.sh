@@ -137,6 +137,8 @@ PPW5_PERMISSIONS_ARM=0e83d7e4e9be4bb2bc3f81403f184d452e77462358d78080626f9c9579f
 PPW5_PHASE8_ARM=e6c5c9ea277714f5b151fd929e21b23306a8566644d2db3aea671a8d0cf0e082
 # PPW5 pre-versioning UI review, 8aea3927.
 PPW5_PHASE10B6_ARM=d79281759b30547d99999d3afdfdb0928f4cbe27799a35cbed6de382b39bf835
+# PPW5 panel and font comparison review, 1f2271ef.
+PPW5_PANELS_ARM=c7c038c3a01eb648084ed828e6769cdbf1100470608ec7f68272e93a8b9cfec4
 # Separate trusted bootstrap tool (verso-pin 610c5253), never an app identity.
 PIN_TOOL_SHA256=9e0b96caaa95c0490d3b4cba4fb64742ae15a4b9cd6e613918abba12b3d29a81
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
@@ -172,7 +174,7 @@ image_hash() {
 }
 
 supports_live_compare() {
-    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ] || [ "$1" = "$PPW5_SAVE_ARM" ] || [ "$1" = "$PPW5_INAPP_ARM" ] || [ "$1" = "$PPW5_FOLDER_ARM" ] || [ "$1" = "$PPW5_PERMISSIONS_ARM" ] || [ "$1" = "$PPW5_PHASE8_ARM" ] || [ "$1" = "$PPW5_PHASE10B6_ARM" ]
+    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ] || [ "$1" = "$PPW5_SAVE_ARM" ] || [ "$1" = "$PPW5_INAPP_ARM" ] || [ "$1" = "$PPW5_FOLDER_ARM" ] || [ "$1" = "$PPW5_PERMISSIONS_ARM" ] || [ "$1" = "$PPW5_PHASE8_ARM" ] || [ "$1" = "$PPW5_PHASE10B6_ARM" ] || [ "$1" = "$PPW5_PANELS_ARM" ]
 }
 
 # Called only after hashing the private copy and matching a literal above.
@@ -247,7 +249,7 @@ pin_image() {
         startup_mark pin-private-hash-ready
     fi
     case "$DEVICE:$digest" in
-        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM" | "Kindle:$PPW5_SAVE_ARM" | "Kindle:$PPW5_INAPP_ARM" | "Kindle:$PPW5_FOLDER_ARM" | "Kindle:$PPW5_PERMISSIONS_ARM" | "Kindle:$PPW5_PHASE8_ARM" | "Kindle:$PPW5_PHASE10B6_ARM") ;;
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM" | "Kindle:$PPW5_SAVE_ARM" | "Kindle:$PPW5_INAPP_ARM" | "Kindle:$PPW5_FOLDER_ARM" | "Kindle:$PPW5_PERMISSIONS_ARM" | "Kindle:$PPW5_PHASE8_ARM" | "Kindle:$PPW5_PHASE10B6_ARM" | "Kindle:$PPW5_PANELS_ARM") ;;
         *) return 1 ;;
     esac
     # Only the first live comparison for the buffered app was performed
