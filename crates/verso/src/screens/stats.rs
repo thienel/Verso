@@ -7,6 +7,7 @@ mod books;
 mod calendar;
 mod overview;
 mod pagination;
+use super::paged_list::Pages;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::platform::{TextInput, Waker};
@@ -273,7 +274,7 @@ impl StatsScreen {
             }
         };
     }
-    fn active_pages(&mut self) -> Option<&mut pagination::Pages> {
+    fn active_pages(&mut self) -> Option<&mut Pages> {
         match self.tab {
             Tab::Books => {
                 Some(if self.books.selected.is_some() { &mut self.books.detail_pages } else { &mut self.books.pages })
@@ -294,12 +295,12 @@ impl StatsScreen {
             month: self.calendar.month,
             day: self.calendar.selected,
             day_sheet: self.calendar.detail,
-            day_first: self.calendar.anchor.unwrap_or_else(|| self.calendar.pages.first()),
+            day_first: self.calendar.anchor.unwrap_or_else(|| self.calendar.pages.visible_rows().start),
             grouped: self.calendar.grouped,
             filter: self.books.filter,
-            first_book: self.books.anchor.unwrap_or_else(|| self.books.pages.first()),
+            first_book: self.books.anchor.unwrap_or_else(|| self.books.pages.visible_rows().start),
             book: self.books.selected.clone(),
-            book_first: self.books.detail_anchor.unwrap_or_else(|| self.books.detail_pages.first()),
+            book_first: self.books.detail_anchor.unwrap_or_else(|| self.books.detail_pages.visible_rows().start),
         }
     }
 }

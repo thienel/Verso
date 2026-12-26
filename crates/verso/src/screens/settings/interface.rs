@@ -8,6 +8,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Weight};
 use crate::platform::{KeyAction, TextInput};
 use crate::screens::downloads::DownloadsScreen;
+use crate::screens::paged_list::Pages;
 use crate::screens::text_sheet::{INTER, interface_fonts};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{Settings, Store, UiFont};
@@ -177,7 +178,7 @@ pub(super) struct InterfaceFontScreen {
     screen: Rect,
     header: shell::Header,
     list: List,
-    pages: pagination::Pages,
+    pages: Pages,
     fonts: Vec<FontFace>,
     fonts_pending: bool,
     more: bool,
@@ -198,7 +199,7 @@ impl InterfaceFontScreen {
             screen,
             header: shell::Header::child(PageId::InterfaceFont.title(), screen, &adapted),
             list: List::new(vec![]),
-            pages: pagination::Pages::new(0x7049),
+            pages: Pages::new(0x7049),
             fonts: vec![],
             fonts_pending: false,
             more: false,
@@ -260,7 +261,7 @@ impl InterfaceFontScreen {
         }
         self.pages.count_keep_page(area, self.ranges.len(), self.env.store.settings_saves(), &t);
         if let Some(page) = self.restored.take() {
-            self.pages.show_first(page.saturating_sub(1));
+            self.pages.show_page_index(page.saturating_sub(1));
         }
         let range = self.ranges[self.pages.collection.displayed - 1].clone();
         let rows = range
@@ -295,7 +296,7 @@ impl InterfaceFontScreen {
     pub(super) fn reveal(&mut self, t: &Theme, index: usize) {
         self.pages.anchor = index;
         let page = self.ranges.iter().position(|r| r.contains(&index)).unwrap_or(self.ranges.len() - 1);
-        self.pages.show_first(page);
+        self.pages.show_page_index(page);
         self.place(t);
     }
     fn first(&self) -> usize {

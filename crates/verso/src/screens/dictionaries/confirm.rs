@@ -1,7 +1,7 @@
 //! Dictionary confirmations adapt the shared docked Sheet and Universal Pagination.
 //! Native shaped text pages retain every transfer and long resource/set name.
 use super::*;
-use crate::screens::settings::pagination::Pages;
+use crate::screens::paged_list::Pages;
 use crate::ui::{layout::ReferenceViewport, widgets::Sheet};
 
 pub(crate) struct Confirmation<T> {

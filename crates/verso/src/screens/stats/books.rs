@@ -3,7 +3,6 @@
 use super::*;
 use crate::library::{self, covers};
 use crate::stats::aggregate::{BookLine, Filter};
-use pagination::Pages;
 use std::collections::HashMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Metadata {
@@ -124,17 +123,12 @@ impl BooksTab {
         }
         let books = h.books(self.filter);
         if let Gesture::Down(p) = g {
-            self.down = self
-                .pages
-                .rows()
-                .iter()
-                .find(|(_, r)| r.contains(*p))
-                .and_then(|(i, _)| books.get(*i))
-                .map(|b| b.id.clone());
+            self.down =
+                self.pages.rows().find(|(_, r)| r.contains(*p)).and_then(|(i, _)| books.get(i)).map(|b| b.id.clone());
         }
         if let Some(id) = self.down.clone()
-            && let Some((_, r)) = self.pages.rows().iter().find(|(i, _)| books[*i].id == id)
-            && self.row_press.on_gesture(g, *r) == Some(PressEvent::Tap)
+            && let Some((_, r)) = self.pages.rows().find(|(i, _)| books[*i].id == id)
+            && self.row_press.on_gesture(g, r) == Some(PressEvent::Tap)
         {
             self.selected = Some(id);
             self.detail_anchor = Some(0);
@@ -173,9 +167,9 @@ impl BooksTab {
         }
         let list = Rect::new(area.x, toolbar.bottom(), area.w, area.bottom() - toolbar.bottom());
         let heights = books.iter().map(|b| self.row_height(cx, b, list.w, wide)).collect();
-        self.pages.layout(list, heights, if self.filter == Filter::All { 0 } else { 1 }, t);
+        self.pages.measure_keeping_row(list, heights, if self.filter == Filter::All { 0 } else { 1 }, t);
         if let Some(first) = self.anchor.take() {
-            self.pages.show_first(first);
+            self.pages.show_row(first);
         }
         if books.is_empty() {
             cx.line(
@@ -190,11 +184,13 @@ impl BooksTab {
                 HAlign::Center,
             );
         }
-        let rows = self.pages.rows();
-        for (k, (i, r)) in rows.iter().enumerate() {
-            self.draw_row(cx, *r, books[*i], h.provenance.health != Health::Complete, k + 1 < rows.len());
+        {
+            let mut rows = self.pages.rows().peekable();
+            while let Some((i, r)) = rows.next() {
+                self.draw_row(cx, r, books[i], h.provenance.health != Health::Complete, rows.peek().is_some());
+            }
         }
-        self.pages.draw(screen, cx);
+        self.pages.draw_stats(screen, cx);
     }
     fn series(&self, b: &BookLine) -> Option<String> {
         self.metadata
@@ -440,14 +436,14 @@ impl BooksTab {
         // Landscape footer spans the full workspace; session rows keep the right pane.
         let height = t.px(48.);
         let heights = vec![height; sessions.len()];
-        self.detail_pages.layout(list, heights, 0, t);
+        self.detail_pages.measure_keeping_row(list, heights, 0, t);
         if let Some(first) = self.detail_anchor.take() {
-            self.detail_pages.show_first(first);
+            self.detail_pages.show_row(first);
         }
         for (i, r) in self.detail_pages.rows() {
             let e = sessions[i];
             let (a, z) = e.times();
-            if i != self.detail_pages.first() {
+            if i != self.detail_pages.visible_rows().start {
                 cx.fill(Rect { h: t.hairline, ..r }, LINE);
             }
             cx.line(&long_date(e.day), serif(t, 13., Weight::Regular), Rect { h: t.px(24.), ..r }, HAlign::Left);
@@ -462,14 +458,15 @@ impl BooksTab {
             cx.line(&pages(e.session.pages), sans(t, 10., Weight::Regular).gray(INK2), meta, HAlign::Right);
         }
         if wide {
-            self.detail_pages.footer_width(area);
+            self.detail_pages.slot.x = area.x;
+            self.detail_pages.slot.w = area.w;
         }
 
         self.detail_pages.draw_history(screen, cx, sessions.len());
     }
     #[cfg(feature = "desktop")]
     pub fn capture(&self, h: &History) -> serde_json::Value {
-        serde_json::json!({"filter":format!("{:?}",self.filter),"selected":self.selected,"filter_rects":self.filter_rects.iter().map(|r|rect_json(*r)).collect::<Vec<_>>(),"list":self.pages.capture(),"detail":self.detail_pages.capture(),"back":rect_json(self.back_rect),"books":h.books(self.filter).iter().map(|b|serde_json::json!({"id":b.id,"title":b.title,"secs":b.totals.secs,"pages":b.totals.pages,"days":b.days_read,"sessions":b.sessions,"finished":b.finished,"dates":b.finished_dates.iter().map(|d|d.to_string()).collect::<Vec<_>>(),"available":self.available(&b.id)})).collect::<Vec<_>>()})
+        serde_json::json!({"filter":format!("{:?}",self.filter),"selected":self.selected,"filter_rects":self.filter_rects.iter().map(|r|rect_json(*r)).collect::<Vec<_>>(),"list":self.pages.capture_stats(),"detail":self.detail_pages.capture_stats(),"back":rect_json(self.back_rect),"books":h.books(self.filter).iter().map(|b|serde_json::json!({"id":b.id,"title":b.title,"secs":b.totals.secs,"pages":b.totals.pages,"days":b.days_read,"sessions":b.sessions,"finished":b.finished,"dates":b.finished_dates.iter().map(|d|d.to_string()).collect::<Vec<_>>(),"available":self.available(&b.id)})).collect::<Vec<_>>()})
     }
 }
 fn title(b: &BookLine) -> &str {

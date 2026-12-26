@@ -3,7 +3,6 @@
 use super::*;
 use crate::ui::gesture::Direction;
 use crate::ui::widgets::{IconButton, Toggle};
-use pagination::Pages;
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub(super) struct Calendar {
     pub month: Period,
@@ -396,9 +395,9 @@ impl Calendar {
                 .collect()
         };
         let heights = rows.iter().map(|(title, ..)| session_height(cx, title, list_area.w, t.px(63.))).collect();
-        self.pages.layout(list_area, heights, u64::from(self.grouped), t);
+        self.pages.measure_keeping_row(list_area, heights, u64::from(self.grouped), t);
         if let Some(first) = self.anchor.take() {
-            self.pages.show_first(first);
+            self.pages.show_row(first);
         }
         if rows.is_empty() {
             cx.line(
@@ -410,13 +409,13 @@ impl Calendar {
         }
         for (i, r) in self.pages.rows() {
             let (title, sub, secs, pages) = &rows[i];
-            session_row(cx, r, title, sub, *secs, *pages, i != self.pages.first());
+            session_row(cx, r, title, sub, *secs, *pages, i != self.pages.visible_rows().start);
         }
-        self.pages.draw(screen, cx);
+        self.pages.draw_stats(screen, cx);
     }
     #[cfg(feature = "desktop")]
     pub fn capture(&self, h: &History) -> serde_json::Value {
-        serde_json::json!({"month":self.month.first.to_string(),"selected":self.shown(h).to_string(),"detail":self.detail,"grouped":self.grouped,"grid":rect_json(self.grid),"rows":self.rows,"prev":rect_json(self.prev.rect()),"next":rect_json(self.next.rect()),"view_day":rect_json(self.view_rect),"back":rect_json(self.back_rect),"cells":self.cells.iter().map(|r|rect_json(*r)).collect::<Vec<_>>(),"sessions":self.pages.capture()})
+        serde_json::json!({"month":self.month.first.to_string(),"selected":self.shown(h).to_string(),"detail":self.detail,"grouped":self.grouped,"grid":rect_json(self.grid),"rows":self.rows,"prev":rect_json(self.prev.rect()),"next":rect_json(self.next.rect()),"view_day":rect_json(self.view_rect),"back":rect_json(self.back_rect),"cells":self.cells.iter().map(|r|rect_json(*r)).collect::<Vec<_>>(),"sessions":self.pages.capture_stats()})
     }
 }
 pub(super) fn session_height(cx: &mut DrawCx, title: &str, width: i32, min: i32) -> i32 {

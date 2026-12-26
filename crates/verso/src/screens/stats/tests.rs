@@ -221,17 +221,17 @@ fn shared_pagination_keeps_independent_pages_modes_and_boundary_consumption() {
     use crate::ui::gesture::Direction;
     let t = stats_theme(&Theme::for_dpi(300), SCREEN);
     let body = Rect::new(50, 300, 900, 300);
-    let mut p = pagination::Pages::new(9);
-    p.layout(body, vec![100; 19], 1, &t);
-    let mut other = pagination::Pages::new(10);
-    other.layout(body, vec![100; 19], 1, &t);
+    let mut p = Pages::new(9);
+    p.measure_keeping_row(body, vec![100; 19], 1, &t);
+    let mut other = Pages::new(10);
+    other.measure_keeping_row(body, vec![100; 19], 1, &t);
     for (mode, dir, moved) in [
         (PaginationSwipe::Horizontal, Direction::Left, true),
         (PaginationSwipe::Vertical, Direction::Left, false),
         (PaginationSwipe::Vertical, Direction::Up, true),
         (PaginationSwipe::Both, Direction::Up, true),
     ] {
-        p.show_first(0);
+        p.show_row(0);
         with_cx(|cx| {
             let from = Point::new(100, 350);
             p.gesture(&Gesture::Down(from), SCREEN, mode, cx);
@@ -243,7 +243,7 @@ fn shared_pagination_keeps_independent_pages_modes_and_boundary_consumption() {
     p.collection.open();
     with_cx(|cx| p.text(&TextInput::Dismiss, cx));
     assert!(!p.collection.expanded, "Escape consumes the expanded bar before child Back");
-    p.show_first(0);
+    p.show_row(0);
     with_cx(|cx| {
         let from = p.list.center();
         p.gesture(&Gesture::Down(from), SCREEN, PaginationSwipe::Both, cx);
@@ -272,12 +272,12 @@ fn malformed_session_fields_are_unknown_not_confirmed_zero() {
 #[test]
 fn exceptional_rows_remain_in_the_collection_without_painting_across_navigation() {
     let t = stats_theme(&Theme::for_dpi(300), SCREEN);
-    let mut pages = pagination::Pages::new(99);
-    pages.layout(Rect::new(50, 300, 900, 300), vec![1000, 100], 0, &t);
-    assert!(pages.rows().is_empty());
-    assert_eq!(pages.ranges[0], 0..1);
-    pages.show_first(1);
-    assert_eq!(pages.rows().len(), 1);
+    let mut pages = Pages::new(99);
+    pages.measure_keeping_row(Rect::new(50, 300, 900, 300), vec![1000, 100], 0, &t);
+    assert!(pages.rows().next().is_none());
+    assert_eq!(pages.visible_rows(), 0..1);
+    pages.show_row(1);
+    assert_eq!(pages.rows().count(), 1);
 }
 
 #[test]

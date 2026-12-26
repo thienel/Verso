@@ -11,6 +11,7 @@ use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::library::search::fold;
 use crate::platform::TextInput;
+use crate::screens::paged_list::Pages;
 use crate::screens::{Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
@@ -160,7 +161,7 @@ pub(super) struct SettingsSearch {
     debounce_at: Option<Instant>,
     columns: Vec<List>,
     per: usize,
-    pages: super::pagination::Pages,
+    pages: Pages,
     restored: Option<usize>,
 }
 impl SettingsSearch {
@@ -194,7 +195,7 @@ impl SettingsSearch {
             debounce_at: None,
             columns: vec![],
             per: 1,
-            pages: super::pagination::Pages::new(0x68D),
+            pages: Pages::new(0x68D),
             restored: Some(page),
         };
         this.place(&t);
@@ -258,7 +259,7 @@ impl SettingsSearch {
             &t,
         );
         if let Some(n) = self.restored.take() {
-            self.pages.show_first(n.saturating_sub(1));
+            self.pages.show_page_index(n.saturating_sub(1));
         }
         let first = self.pages.collection.displayed.saturating_sub(1) * per * columns;
         let gap = if columns == 2 { t.px(24.) } else { 0 };

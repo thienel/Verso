@@ -5,6 +5,7 @@
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::{KeyAction, TextInput};
+use crate::screens::paged_list::Pages;
 use crate::screens::top_drawer::{Tile, TileSupport};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{DrawerConfiguration, MAX_DRAWER_TILES, Store};
@@ -78,7 +79,7 @@ pub(super) struct DrawerScreen {
     visibility: Toggle,
     visibility_rect: Rect,
     visibility_press: Press,
-    pages: pagination::Pages,
+    pages: Pages,
     per: usize,
     entries: Vec<Entry>,
     pending: Option<Pending>,
@@ -111,7 +112,7 @@ impl DrawerScreen {
             tabs: [Button::control("Selected", ButtonKind::Text), Button::control("Available", ButtonKind::Text)],
             visibility_rect: Rect::default(),
             visibility_press: Press::default(),
-            pages: pagination::Pages::new(0x67a),
+            pages: Pages::new(0x67a),
             per: 1,
             entries: vec![],
             pending: None,
@@ -133,7 +134,7 @@ impl DrawerScreen {
         this.indeterminate = resume.indeterminate;
         this.place(t);
         this.pages.anchor = resume.first;
-        this.pages.show_first(resume.first.min(this.count().saturating_sub(1)) / this.per);
+        this.pages.show_page_index(resume.first.min(this.count().saturating_sub(1)) / this.per);
         this.place(t);
         this
     }
@@ -206,11 +207,11 @@ impl DrawerScreen {
         let area = Rect::new(self.visibility_rect.x, top, self.visibility_rect.w, (s.bottom() - top).max(0));
         let count = self.count();
         let plan = pagination::pack(&t, area.h, &vec![pagination::Band::default(); count]);
-        let body = pagination::split_area(area, plan.ranges.len() > 1, &t).1.h;
+        let body = crate::screens::paged_list::split_area(area, plan.ranges.len() > 1, &t).1.h;
         self.per = (body / plan.row).max(1) as usize;
         self.pages.count_keep_page(area, count.div_ceil(self.per).max(1), self.settings_seen, &t);
         if let Some(page) = self.restored_page.take() {
-            self.pages.show_first(page.saturating_sub(1));
+            self.pages.show_page_index(page.saturating_sub(1));
         }
         let can = self.can_mutate();
         self.entries = (self.first()..(self.first() + self.per).min(count))
@@ -300,7 +301,7 @@ impl DrawerScreen {
                     && let Some(index) = self.confirmed.tiles.iter().position(|choice| *choice == tile)
                     && !self.available
                 {
-                    self.pages.show_first(index / self.per);
+                    self.pages.show_page_index(index / self.per);
                 }
             }
             Err(error) => {
@@ -518,7 +519,7 @@ impl Screen for DrawerScreen {
         for i in 0..2 {
             if self.tabs[i].on_gesture(&g) {
                 self.available = i == 1;
-                self.pages.show_first(0);
+                self.pages.show_page_index(0);
                 self.place(&t);
                 return Action::None;
             }

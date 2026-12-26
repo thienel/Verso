@@ -14,6 +14,7 @@ use std::time::Instant;
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::platform::TextInput;
+use crate::screens::paged_list::Pages;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
@@ -23,13 +24,13 @@ use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, li
 
 use super::layout::{self, PageLayout, Placed};
 use super::model::{Kind, Opt, Page, Row, RowEvent, RowId, Section};
-use super::{PageId, SettingsScreen, pagination, shell};
+use super::{PageId, SettingsScreen, shell};
 
 pub(super) struct SettingsPage<P: Page> {
     header: shell::Header,
     reference: bool,
     screen: Rect,
-    pages: pagination::Pages,
+    pages: Pages,
     restored_page: Option<usize>,
     pub(super) anchor: Option<usize>,
     picker: Option<shell::Picker>,
@@ -109,7 +110,7 @@ impl<P: Page> SettingsPage<P> {
                 shell::Header::with_battery(page.id().title(), screen, t)
             },
             screen,
-            pages: pagination::Pages::new(0x6800 + page.id() as u64),
+            pages: Pages::new(0x6800 + page.id() as u64),
             restored_page: None,
             anchor: None,
             picker: None,
@@ -490,7 +491,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                 }
                 self.reveal_focus = false;
                 if let Some(n) = self.restored_page.take() {
-                    self.pages.show_first(n.saturating_sub(1));
+                    self.pages.show_page_index(n.saturating_sub(1));
                 }
                 let n = self.pages.collection.displayed.saturating_sub(1).min(all.len() - 1);
                 all.into_iter().nth(n).unwrap()

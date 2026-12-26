@@ -21,6 +21,7 @@ pub mod get_dictionaries;
 pub mod koreader_import;
 mod navigation;
 pub mod page_view;
+mod paged_list;
 pub mod paged_text;
 #[cfg(feature = "desktop")]
 pub mod pagination;

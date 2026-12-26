@@ -6,7 +6,8 @@ use crate::gfx::{HAlign, Icon};
 use crate::platform::Waker;
 use crate::screens::dictionaries::confirm::Confirmation;
 use crate::screens::get_dictionaries::GetDictionaries;
-use crate::screens::settings::{pagination, shell};
+use crate::screens::paged_list::Pages;
+use crate::screens::settings::shell;
 use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
@@ -54,7 +55,7 @@ pub struct DownloadsScreen {
     rows: Vec<(Module, ModuleState)>,
     buttons: Vec<Button>,
     row_rects: Vec<Rect>,
-    pages: pagination::Pages,
+    pages: Pages,
     sheet: Option<ModuleSheet>,
     guidance: Rect,
     modules_heading: Rect,
@@ -92,7 +93,7 @@ impl DownloadsScreen {
             rows: Vec::new(),
             buttons: Vec::new(),
             row_rects: Vec::new(),
-            pages: pagination::Pages::new(0x444f574e),
+            pages: Pages::new(0x444f574e),
             sheet: None,
             guidance: Rect::default(),
             modules_heading: Rect::default(),
@@ -167,7 +168,7 @@ impl DownloadsScreen {
         });
         self.pages.measure_rows(area, heights, self.status.revision, t);
         if let Some(page) = self.restored_page.take() {
-            self.pages.show_first(page.saturating_sub(1).min(self.pages.page_count() - 1));
+            self.pages.show_page_index(page.saturating_sub(1).min(self.pages.page_count() - 1));
         }
         let mut y = top;
         for i in self.visible() {
@@ -572,7 +573,7 @@ mod tests {
             let local = shell::theme(&t, rect);
             let mut covered = Vec::new();
             for n in 0..page.pages.page_count() {
-                page.pages.show_first(n);
+                page.pages.show_page_index(n);
                 draw_page(&mut page, &t, rect);
                 for i in page.visible() {
                     let row = page.row_rects[i];

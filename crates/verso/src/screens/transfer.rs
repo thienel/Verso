@@ -11,7 +11,7 @@ use crate::gfx::{Family, HAlign, Icon, Weight};
 use crate::library::worker::{CoverPause, Worker as LibraryWorker};
 use crate::platform::Waker;
 use crate::screens::dictionaries::confirm::Confirmation;
-use crate::screens::settings::pagination::Pages;
+use crate::screens::paged_list::Pages;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
 use crate::transfer::{Activity, Device, Failure, Phase, Session, Snapshot, Stop};
@@ -1283,7 +1283,7 @@ mod tests {
                     assert!(screen.pages.collection.bounds.total().unwrap() > 1);
                     screen.pages.key(crate::platform::KeyAction::PageNext);
                     assert_eq!(screen.pages.collection.displayed, 2);
-                    screen.pages.show_first(0);
+                    screen.pages.show_page_index(0);
                 }
                 if let Ok(out) = std::env::var("I410B1_EVIDENCE") {
                     crate::gfx::save_gray_png(
@@ -1399,7 +1399,7 @@ mod tests {
                         assert!(
                             matches!(&view.snapshot.activity[0],Activity::Receiving{name} if name=="Incoming.epub")
                         );
-                        view.pages.show_first(0);
+                        view.pages.show_page_index(0);
                     } else {
                         let (heading, note) = view.message().unwrap();
                         let area = view.screen.split_top(t.px(48.)).1;

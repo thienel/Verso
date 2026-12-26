@@ -29,7 +29,7 @@ use crate::update::{self, DownloadState, Job, Status, Updates};
 /// collection owns collapsed/expanded navigation. No duplicate note parser.
 struct NotePages {
     text: PagedText,
-    pages: crate::screens::settings::pagination::Pages,
+    pages: crate::screens::paged_list::Pages,
     area: Rect,
     screen: Rect,
     configured: Option<(Rect, usize)>,
@@ -49,7 +49,7 @@ impl NotePages {
     fn new(notes: &str, screen: Rect, t: &Theme) -> Self {
         Self {
             text: release_notes::paged(notes, Rect::default(), t),
-            pages: crate::screens::settings::pagination::Pages::new(0x554e4f54),
+            pages: crate::screens::paged_list::Pages::new(0x554e4f54),
             area: Rect::default(),
             screen,
             configured: None,
