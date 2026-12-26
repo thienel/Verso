@@ -11,6 +11,23 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# An upstream update can restore a publisher or copy it under another name.
+# Check the checkout locally as well as in CI. This cannot stop a trigger
+# that GitHub has already received.
+for workflow in "$ROOT"/.github/workflows/*.{yml,yaml}; do
+    [[ -f "$workflow" ]] || continue
+    filename=${workflow##*/}
+    for publisher in dictionaries release site updates-mirror; do
+        if [[ ${filename%.*} == "$publisher" ]] ||
+            cmp -s "$workflow" "$ROOT/.github/upstream-workflows/$publisher.yml"; then
+            echo "FAIL $filename restores the upstream $publisher workflow" >&2
+            exit 1
+        fi
+    done
+done
+echo "ok   upstream publishers stay outside active workflows"
+
 W="$(mktemp -d "${TMPDIR:-/tmp}/verso-release-test.XXXXXX")" || exit 1 # an empty $W would put the fake gh in /bin
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/bin"

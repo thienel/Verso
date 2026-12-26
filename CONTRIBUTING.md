@@ -10,11 +10,23 @@ and [docs/kindle-notes.md](docs/kindle-notes.md). For user-facing behaviour, see
 
 ## Redesign branches and automation
 
-Work from `redesign`. Check the branch after cloning because the default
-branch may still point to the original Verso tree. CI runs on pull requests
-and on pushes to `redesign`, `integration/upstream/**` and `master`.
-It requests read-only repository access. The cross-build job remains
-specific to pushes to `master`.
+The default branch is `redesign`. The fork keeps `master` at the original
+Verso v0.4.0 baseline. Start with a fresh clone and follow the setup below.
+
+```sh
+git clone https://github.com/thienel/Verso.git
+cd Verso
+git branch --show-current
+```
+
+If your clone predates the history cleanup, keep a private copy of any
+unpublished work. Clone into a new directory, then review and reapply only
+the changes you need. Merging an old branch or pushing old refs can bring
+removed files back into the public history.
+
+CI on `redesign` checks pull requests and pushes with code changes.
+The workflow requests read-only repository access. The cross-build job
+is limited to pushes to `master`.
 
 Only the CI workflow is active in this tree. The upstream release, update
 mirror, dictionary publisher and site hook are retained in
@@ -23,9 +35,11 @@ Do not run the inherited `release.sh` or `release-all.sh` commands for this
 fork. They can push tags or publish assets. Keep network updates disabled
 until the fork's own signed GitHub Releases path has been verified.
 
-Before publishing, check the remote default branch, existing workflows on
-other branches, repository permissions and secrets. Changing this checkout
-does not disable workflows on a different branch.
+Run `scripts/test-release.sh` before pushing upstream changes. It checks
+for restored publisher filenames and identical copies under other names.
+Review workflow changes before pushing, since a CI check runs only after
+GitHub receives the change. Check repository permissions, secrets and
+workflows on other branches separately.
 
 ---
 
