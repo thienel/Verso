@@ -605,6 +605,47 @@ mod tests {
     }
 
     #[test]
+    fn short_last_action_page_keeps_the_panel_and_return_swipe_target() {
+        use crate::store::PaginationSwipe;
+        use crate::ui::gesture::Direction;
+        for (w, h) in [(600, 800), (800, 600)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(167).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            for build in [PopupMenu::book, PopupMenu::folder] {
+                let make = |n| {
+                    build(
+                        vec![(None, "Action".into()); n],
+                        "Title".into(),
+                        screen,
+                        t.px(88.),
+                        &t,
+                        PaginationSwipe::Both,
+                    )
+                };
+                let rows = make(20).rows;
+                let mut menu = make(rows + 2);
+                let first = menu.rect();
+                let blank = menu.item_rects(&t)[rows - 1].center();
+                let padding = Point::new(first.x + t.px(4.), blank.y);
+                for (from, next, prev) in
+                    [(blank, Direction::Left, Direction::Right), (padding, Direction::Up, Direction::Down)]
+                {
+                    for (dir, page) in [(next, 2), (prev, 1)] {
+                        menu.on_gesture(&Gesture::Down(from), &t);
+                        assert_eq!(menu.on_gesture(&Gesture::Swipe { dir, from, to: first.center() }, &t), None);
+                        assert_eq!(menu.page(), page);
+                        assert_eq!(menu.rect(), first);
+                        if page == 2 {
+                            menu.on_gesture(&Gesture::Down(blank), &t);
+                            assert_eq!(menu.on_gesture(&Gesture::Tap(blank), &t), None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn docked_menus_keep_a_solid_black_edge_on_press_and_page_change() {
         use crate::gfx::{Canvas, IconRenderer, TextRenderer};
         use crate::store::PaginationSwipe;

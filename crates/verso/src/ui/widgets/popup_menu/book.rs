@@ -106,19 +106,19 @@ impl PopupMenu {
         } else {
             a.screen.w
         };
-        let start = (a.collection.displayed - 1) * self.rows;
-        let count = (self.items.len() - start).min(self.rows);
+        // Size the sheet for a full page so a return swipe can start at
+        // the same point even when only one action remains.
         let footer_h = if a.collection.bounds.available() > 1 { t.px(44.) } else { 0 };
         let fixed = t.px(14. + title_h + 8.);
         let h = if a.landscape {
             a.screen.h
         } else {
-            (fixed + count as i32 * self.row_h + footer_h + if footer_h == 0 { t.px(8.) } else { 0 })
+            (fixed + self.rows as i32 * self.row_h + footer_h + if footer_h == 0 { t.px(8.) } else { 0 })
                 .min(a.screen.bottom() - a.top)
         };
         self.rect = Rect::new(a.screen.right() - w, a.screen.bottom() - h, w, h);
         a.header = Rect::new(self.rect.x + t.px(16.), self.rect.y + t.px(14.), w - t.px(32.), t.px(title_h));
-        a.body = Rect::new(a.header.x, a.header.bottom() + t.px(8.), a.header.w, count as i32 * self.row_h);
+        a.body = Rect::new(a.header.x, a.header.bottom() + t.px(8.), a.header.w, self.rows as i32 * self.row_h);
         a.footer = Rect::new(self.rect.x + t.px(16.), self.rect.bottom() - footer_h, w - t.px(32.), footer_h);
         if footer_h > 0 {
             a.body.h = a.footer.y - a.body.y;
@@ -170,7 +170,8 @@ impl PopupMenu {
                 navigation = Some(action);
             }
         } else {
-            let result = a.gesture.on_gesture(g, a.collection.gesture_owner(a.body), a.swipe);
+            let swipe_area = Rect { x: self.rect.x, w: self.rect.w, ..a.body };
+            let result = a.gesture.on_gesture(g, a.collection.gesture_owner(swipe_area), a.swipe);
             if let Outcome::Navigate(step) = result {
                 navigation = Some(step.into());
             }
