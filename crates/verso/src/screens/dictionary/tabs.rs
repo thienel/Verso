@@ -175,7 +175,7 @@ impl Tabs {
     /// Places the row (empty while it's hidden) for a query.
     pub fn place(&mut self, rect: Rect, query: &str) {
         let _ = query;
-        self.areas = if rect.w < rect.h { rect.rows(3, 0) } else { rect.columns(3, 0) }.try_into().unwrap();
+        self.areas = if rect.w < rect.h { rect.rows(0) } else { rect.columns(0) };
     }
     #[cfg(test)]
     pub fn point(&self, tab: Tab) -> crate::geom::Point {

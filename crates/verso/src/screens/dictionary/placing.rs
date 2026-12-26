@@ -163,7 +163,7 @@ impl Lookup {
                 button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
             };
             if self.download_shown() {
-                let slots = manage.columns(2, t.px(8.));
+                let slots = manage.columns::<2>(t.px(8.));
                 self.manage.label = "Manage".into();
                 self.download.content_padding(t.px(4.));
                 place(&mut self.download, slots[0]);

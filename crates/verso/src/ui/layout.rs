@@ -62,10 +62,10 @@ impl Rect {
         Rect::new(self.x + dx, self.y + dy, self.w, self.h)
     }
 
-    /// `n` equal columns with `gap` between them. Leftover pixels go to the
-    /// first columns, so the columns exactly fill the width.
-    pub fn columns(&self, n: usize, gap: i32) -> Vec<Rect> {
-        (0..n).map(|i| self.column(n, gap, i)).collect()
+    /// Fixed groups stay on the stack. First cells get any leftover pixels,
+    /// exactly as when placing a variable number of controls by index.
+    pub fn columns<const N: usize>(&self, gap: i32) -> [Rect; N] {
+        std::array::from_fn(|i| self.column(N, gap, i))
     }
 
     /// Column `i` of [`columns`](Self::columns), without the others.
@@ -74,14 +74,14 @@ impl Rect {
         Rect::new(x, self.y, w, self.h)
     }
 
-    /// `n` equal rows with `gap` between them.
-    pub fn rows(&self, n: usize, gap: i32) -> Vec<Rect> {
-        (0..n)
-            .map(|i| {
-                let (y, h) = span(self.y, self.h, n, gap, i);
-                Rect::new(self.x, y, self.w, h)
-            })
-            .collect()
+    /// Vertical counterpart of [`columns`](Self::columns).
+    pub fn rows<const N: usize>(&self, gap: i32) -> [Rect; N] {
+        std::array::from_fn(|i| self.row(N, gap, i))
+    }
+
+    pub fn row(&self, n: usize, gap: i32, i: usize) -> Rect {
+        let (y, h) = span(self.y, self.h, n, gap, i);
+        Rect::new(self.x, y, self.w, h)
     }
 
     /// A `cols` × `rows` grid of cells, row by row.
@@ -254,8 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn columns_fill_the_width_exactly() {
-        let cols = Rect::new(0, 0, 103, 10).columns(4, 5);
+    fn fixed_and_indexed_cells_fill_both_axes_exactly() {
+        let cols = Rect::new(0, 0, 103, 10).columns::<4>(5);
         assert_eq!(cols.len(), 4);
         assert_eq!(cols[0].x, 0);
         assert_eq!(cols[3].right(), 103);
@@ -264,8 +264,18 @@ mod tests {
         for pair in cols.windows(2) {
             assert_eq!(pair[1].x - pair[0].right(), 5);
         }
-        let uneven = Rect::new(0, 0, 10, 1).columns(3, 0);
-        assert_eq!(uneven.iter().map(|c| c.w).collect::<Vec<_>>(), vec![4, 3, 3]);
+        let uneven = Rect::new(0, 0, 10, 1).columns::<3>(0);
+        assert_eq!(uneven.map(|c| c.w), [4, 3, 3]);
+
+        let area = Rect::new(11, 23, 101, 101);
+        let rows = area.rows::<3>(2);
+        assert_eq!(rows.map(|r| r.h), [33, 32, 32]);
+        assert_eq!(rows[2].bottom(), area.bottom());
+        for (i, cell) in area.columns::<3>(2).into_iter().enumerate() {
+            assert_eq!(cell, area.column(3, 2, i));
+            assert_eq!(rows[i], area.row(3, 2, i));
+            assert_eq!(cell.x - area.x, rows[i].y - area.y);
+        }
     }
 
     #[test]

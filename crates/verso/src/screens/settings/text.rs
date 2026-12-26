@@ -471,10 +471,10 @@ mod tests {
         // Format tab: Alignment & Paragraphs.
         let fmt_tab = s.sheet.tab_rect(1);
         tap(&mut s, &t, PW, fmt_tab);
-        let align_left = s.sheet.segmented_rect("Alignment").columns(3, 0)[1];
+        let align_left = s.sheet.segmented_rect("Alignment").column(3, 0, 1);
         tap(&mut s, &t, PW, align_left);
         assert_eq!(store.settings().typography.alignment, Alignment::Left);
-        let para_both = s.sheet.segmented_rect("Paragraphs").columns(4, 0)[3];
+        let para_both = s.sheet.segmented_rect("Paragraphs").column(4, 0, 3);
         tap(&mut s, &t, PW, para_both);
         assert_eq!(
             (store.settings().typography.paragraphs, store.settings().typography.spaced_indent),

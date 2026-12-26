@@ -18,7 +18,7 @@ impl Editor {
         let actions = Rect::new(area.x, keyboard.rect().y - t.px(50.), area.w, t.target);
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         let mut save = Button::control("Save", ButtonKind::Primary);
-        for (button, hit) in [&mut cancel, &mut save].into_iter().zip(actions.columns(2, t.px(10.))) {
+        for (button, hit) in [&mut cancel, &mut save].into_iter().zip(actions.columns::<2>(t.px(10.))) {
             button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
         }
         let hint_y = area.y + t.target + t.px(6.);

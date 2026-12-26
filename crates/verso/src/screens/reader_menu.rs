@@ -164,12 +164,14 @@ impl ReaderMenu {
         // Contents is the only optional toolbar item. Search lives in the header.
         let visible = if contents && kind != BookKind::Comic { &definitions[..] } else { &definitions[1..] };
         let area = Rect::new(panel.x, top, panel.w, panel.bottom() - top);
-        let slots =
-            if wide { area.rows(visible.len(), 0) } else { area.inset_xy(t.px(8.0), 0).columns(visible.len(), 0) };
+        let area = if wide { area } else { area.inset_xy(t.px(8.0), 0) };
         visible
             .iter()
-            .zip(slots)
-            .map(|(&(event, icon, label), rect)| Tool { event, icon, label, rect, press: Press::default() })
+            .enumerate()
+            .map(|(i, &(event, icon, label))| {
+                let rect = if wide { area.row(visible.len(), 0, i) } else { area.column(visible.len(), 0, i) };
+                Tool { event, icon, label, rect, press: Press::default() }
+            })
             .collect()
     }
     /// Remove unsupported document actions and reallocate the same toolbar.

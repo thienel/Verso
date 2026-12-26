@@ -50,7 +50,8 @@ fn draw_content(cx: &mut DrawCx, r: Rect, l: &PageLayout, data: &BarData, rtl: b
     }
     for (bar, y) in [(&l.top, r.y + t.px(6.)), (&l.bottom, r.bottom() - t.px(6.) - line_h)] {
         if bar.on {
-            for (s, cell) in Rect::new(r.x + pad, y, r.w - 2 * pad, line_h).columns(3, t.px(2.)).into_iter().enumerate()
+            for (s, cell) in
+                Rect::new(r.x + pad, y, r.w - 2 * pad, line_h).columns::<3>(t.px(2.)).into_iter().enumerate()
             {
                 if let Some(text) = bar.slots[s].and_then(|item| data.text(item)) {
                     if let Some(battery) = text.battery {

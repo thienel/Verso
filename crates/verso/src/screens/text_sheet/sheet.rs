@@ -297,7 +297,7 @@ impl TextSheet {
 
     #[cfg(test)]
     pub(crate) fn tab_rect(&self, tab: usize) -> Rect {
-        self.tabs.rect().columns(2, 0)[tab]
+        self.tabs.rect().column(2, 0, tab)
     }
 
     #[cfg(test)]

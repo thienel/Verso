@@ -123,7 +123,7 @@ impl Overview {
     }
     pub fn gesture(&mut self, g: &Gesture, h: &History, failed: Option<u32>) -> Option<u32> {
         if self.span_picker {
-            for (i, r) in self.choices_rect.columns(4, 0).iter().enumerate() {
+            for (i, r) in self.choices_rect.columns::<4>(0).iter().enumerate() {
                 if self.choices[i].on_gesture(g, *r) == Some(PressEvent::Tap) {
                     self.period = h.period(SPANS[i]);
                     self.span_picker = false;
@@ -219,20 +219,7 @@ impl Overview {
             (if partial { "—".into() } else { summary.books_finished.to_string() }, "Books finished"),
         ];
         cx.fill(Rect { h: t.hairline, ..self.metrics }, LINE);
-        let slots = if self.wide {
-            vec![
-                Rect { h: t.px(44.), ..self.metrics },
-                Rect::new(self.metrics.x, self.metrics.y + t.px(44.), self.metrics.w / 2, t.px(44.)),
-                Rect::new(
-                    self.metrics.x + self.metrics.w / 2,
-                    self.metrics.y + t.px(44.),
-                    self.metrics.w / 2,
-                    t.px(44.),
-                ),
-            ]
-        } else {
-            self.metrics.columns(3, 0)
-        };
+        let slots = metric_slots(self.metrics, self.wide, t.px(44.), t);
         for ((value, label), r) in cells.iter().zip(slots) {
             cx.line(
                 value,
@@ -252,7 +239,7 @@ impl Overview {
         if self.span_picker {
             cx.fill(self.choices_rect, PAPER);
             cx.canvas.stroke_rounded_rect(self.choices_rect, 0., t.hairline as f32, INK);
-            for (i, r) in self.choices_rect.columns(4, 0).iter().enumerate() {
+            for (i, r) in self.choices_rect.columns::<4>(0).iter().enumerate() {
                 let active = self.period.span == SPANS[i];
                 if active {
                     cx.fill(*r, INK);
@@ -479,7 +466,6 @@ fn chart(cx: &mut DrawCx, r: Rect, h: &History, p: Period, wide: bool, partial: 
         cx.fill(Rect::new(plot.x, y, plot.w, t.hairline), LINE);
         cx.line(&n.to_string(), style, Rect::new(r.x, y - t.px(8.), gutter - t.px(4.), t.px(16.)), HAlign::Right);
     }
-    let cols = plot.columns(bars.len(), 0);
     let dense = bars.len() > 7;
     let stride = if p.span == Span::Year && !wide {
         1
@@ -488,7 +474,8 @@ fn chart(cx: &mut DrawCx, r: Rect, h: &History, p: Period, wide: bool, partial: 
             + t.px(4.);
         ((longest * bars.len() as i32 + plot.w.max(1) - 1) / plot.w.max(1)).max(1) as usize
     };
-    for (i, (b, col)) in bars.iter().zip(cols).enumerate() {
+    for (i, b) in bars.iter().enumerate() {
+        let col = plot.column(bars.len(), 0, i);
         let current = (b.first..=b.last).contains(&h.today());
         let future = b.first > h.today();
         let bw = (col.w * 55 / 100).max(1);

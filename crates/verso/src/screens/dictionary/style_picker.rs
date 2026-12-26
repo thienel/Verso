@@ -93,13 +93,13 @@ impl StylePicker {
     #[cfg(test)]
     pub fn style_rect(&self, style: Style) -> Rect {
         let i = Style::ALL.iter().position(|&s| s == style).unwrap();
-        self.styles.rect().columns(Style::ALL.len(), 0)[i]
+        self.styles.rect().column(Style::ALL.len(), 0, i)
     }
     /// Where a colour's segment is, for tests; None on gray screens.
     #[cfg(test)]
     pub fn color_rect(&self, color: Color) -> Option<Rect> {
         let i = Color::ALL.iter().position(|&c| c == color).unwrap();
-        Some(self.colors.as_ref()?.rect().columns(Color::ALL.len(), 0)[i])
+        Some(self.colors.as_ref()?.rect().column(Color::ALL.len(), 0, i))
     }
     /// The swatches are coloured: drawn with the default `Ui` refresh, never
     /// hinted `Fast`, which would binarize them.

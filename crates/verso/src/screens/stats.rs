@@ -553,6 +553,17 @@ fn stats_theme(base: &Theme, screen: Rect) -> Theme {
     t.heading = serif(&t, 20., Weight::SemiBold);
     t
 }
+/// Three measures share a row in portrait. In landscape the main value
+/// spans both columns, with two equal-width values below. Leave the odd
+/// trailing pixel free to preserve the alignment of existing figures.
+fn metric_slots(area: Rect, wide: bool, main_h: i32, t: &Theme) -> [Rect; 3] {
+    if !wide {
+        return area.columns(0);
+    }
+    let left = Rect::new(area.x, area.y + main_h, area.w / 2, t.control_target());
+    [Rect { h: main_h, ..area }, left, left.moved(left.w, 0)]
+}
+
 fn serif(t: &Theme, size: f32, weight: Weight) -> TextStyle {
     TextStyle::new(t.px_f32(size), weight, if weight == Weight::Medium { Family::SerifMedium } else { Family::Serif })
 }

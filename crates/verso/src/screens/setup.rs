@@ -1156,7 +1156,7 @@ mod tests {
         assert_eq!(s.current(), Page::Library);
         tap(&mut s, &t, |s| s.next.rect());
         assert_eq!(s.current(), Page::Turning);
-        tap(&mut s, &t, |s| s.zones.rect().columns(3, 0)[2]);
+        tap(&mut s, &t, |s| s.zones.rect().column(3, 0, 2));
         tap(&mut s, &t, |s| s.corner.rect());
         tap(&mut s, &t, |s| s.next.rect());
         assert_eq!(s.current(), Page::Layout);

@@ -18,7 +18,8 @@ sim = "run -p verso"
 ui-check = [
     "test", "--locked", "-p", "verso", "--",
     "ui::", "screens::fit_tests::", "screens::navigation::", "screens::panels::",
-    "screens::paged_list::", "screens::stats::", "screens::settings::", "screens::books::tests::fits::", "screens::text_sheet::preview::",
+    "screens::paged_list::", "screens::stats::", "screens::settings::", "screens::books::tests::fits::", "screens::text_sheet::",
+    "screens::reader_menu::", "screens::reader::layout::", "screens::reader::page_layout::", "screens::dictionary::",
     "screens::dictionaries::tests::", "screens::downloads::tests::",
 ]
 kindle-build = "zigbuild -p verso -p verso-mdns -p verso-titlebar --release --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf"

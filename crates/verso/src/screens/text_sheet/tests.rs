@@ -108,7 +108,8 @@ fn fits_all_device_sizes_portrait_and_landscape() {
             (&["Book", "Left", "Justify"][..], sheet.alignment.rect()),
             (&["Book", "Indent", "Spaced", "Both"][..], sheet.paragraphs.rect()),
         ] {
-            for (label, seg) in labels.iter().zip(rect.columns(labels.len(), 0)) {
+            for (i, label) in labels.iter().enumerate() {
+                let seg = rect.column(labels.len(), 0, i);
                 assert!(Segmented::label_fits(&t, &mut text, label, seg), "{w}x{h}@{dpi}: {label:?}");
             }
         }
@@ -139,8 +140,8 @@ fn tab_switching_by_tap_and_swipe_isolates_touches() {
 
     // On Text tab, tapping Format's controls never mutates Format settings.
     let ws_more = sheet.stepper_parts("Word spacing").2.center();
-    let align_left = sheet.segmented_rect("Alignment").columns(3, 0)[1].center();
-    let para_both = sheet.segmented_rect("Paragraphs").columns(4, 0)[3].center();
+    let align_left = sheet.segmented_rect("Alignment").column(3, 0, 1).center();
+    let para_both = sheet.segmented_rect("Paragraphs").column(4, 0, 3).center();
     let _ = tap(&mut sheet, &mut typography, ws_more);
     let _ = tap(&mut sheet, &mut typography, align_left);
     let _ = tap(&mut sheet, &mut typography, para_both);
@@ -280,12 +281,12 @@ fn all_eleven_controls_edit_typography_and_hold_repeats() {
     assert!(typography.word_spacing > ws_before);
 
     // 9. Alignment segmented.
-    let align_left = sheet.segmented_rect("Alignment").columns(3, 0)[1].center();
+    let align_left = sheet.segmented_rect("Alignment").column(3, 0, 1).center();
     assert!(matches!(tap(&mut sheet, &mut typography, align_left), Some(TextEvent::Changed)));
     assert_eq!(typography.alignment, Alignment::Left);
 
     // 10. Paragraphs segmented ("Both" = Spaced + spaced_indent).
-    let para_both = sheet.segmented_rect("Paragraphs").columns(4, 0)[3].center();
+    let para_both = sheet.segmented_rect("Paragraphs").column(4, 0, 3).center();
     assert!(matches!(tap(&mut sheet, &mut typography, para_both), Some(TextEvent::Changed)));
     assert_eq!((typography.paragraphs, typography.spaced_indent), (Paragraphs::Spaced, true));
 

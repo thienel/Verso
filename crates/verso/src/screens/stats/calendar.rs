@@ -209,7 +209,7 @@ impl Calendar {
         let cal = h.calendar(self.month);
         let selected = self.shown(h);
         let partial = h.provenance.health != Health::Complete;
-        for (name, col) in WEEKDAYS.iter().zip(self.weekdays.columns(7, 0)) {
+        for (name, col) in WEEKDAYS.iter().zip(self.weekdays.columns::<7>(0)) {
             cx.line(name, sans(t, 10., Weight::Medium).gray(INK2), col, HAlign::Center);
         }
         for ((day, secs), r) in cal.days.iter().zip(self.cells[cal.lead..].iter()) {

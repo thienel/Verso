@@ -275,8 +275,7 @@ pub(super) fn layout(t: &Theme, area: Rect, wide: bool) -> PageLayout {
     let target = px(44.);
     let top = area.y + if wide { px(16.) } else { 0 };
     let (device, resources) = if wide {
-        let columns = area.columns(2, px(16.));
-        let (left, right) = (columns[0], columns[1]);
+        let [left, right] = area.columns(px(16.));
         (Rect { y: top, h: device_h, ..left }, Rect { y: top, h: resources_h, ..right })
     } else {
         (Rect::new(area.x, top, area.w, device_h), Rect::new(area.x, top + device_h + gap, area.w, resources_h))
@@ -537,7 +536,7 @@ mod tests {
     /// Picks Auto-refresh's option `i` (0 = Off, 1 = 3s) the way a reader
     /// does: a tap on that segment, through the real row event.
     fn pick_interval(page: &mut SettingsPage<AboutPage>, t: &Theme, screen: Rect, i: usize) {
-        let segment = page.control("interval").columns(INTERVALS.len(), 0)[i];
+        let segment = page.control("interval").column(INTERVALS.len(), 0, i);
         tap(page, t, screen, segment);
         draw(page, t, screen);
     }

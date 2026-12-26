@@ -235,7 +235,7 @@ impl LayoutView {
         let narrow_land = wide && inner_w < t.mm(125.0);
         let (bars_hdr, bars_row, prog_col, next_y) = if wide {
             let col_gap = t.mm(if narrow_land { 4.5 } else { 7.0 });
-            let cols = Rect::new(controls.x, controls.y, controls.w, prog_block_h).columns(2, col_gap);
+            let cols = Rect::new(controls.x, controls.y, controls.w, prog_block_h).columns::<2>(col_gap);
             let bh = Rect::new(cols[0].x, cols[0].y, cols[0].w, prog_hdr_h);
             let br = Rect::new(cols[0].x, bh.bottom() + prog_hdr_gap, cols[0].w, bars_h);
             (Some(bh), br, cols[1], cols[0].bottom() + row_gap)
@@ -245,7 +245,7 @@ impl LayoutView {
             (None, br, pc, pc.bottom() + gap_above_margins)
         };
 
-        let bar_cols = bars_row.columns(2, 0);
+        let bar_cols = bars_row.columns::<2>(0);
         let bar_cells = [bar_cols[0], bar_cols[1]];
         let bar_pad = t.mm(if narrow_land { 1.5 } else { 3.0 });
         let mut bars = [layout.top.on, layout.bottom.on].map(Toggle::new);
@@ -272,7 +272,7 @@ impl LayoutView {
             let gap3 = t.mm(if inner_w < t.mm(85.0) { 2.0 } else { 3.0 });
             let lbl_y = mhdr.bottom() + margins_hdr_gap;
             let stp_y = lbl_y + margin_lbl_h + margin_lbl_gap;
-            let mcols = Rect::new(controls.x, stp_y, controls.w, ctl_h).columns(3, gap3);
+            let mcols = Rect::new(controls.x, stp_y, controls.w, ctl_h).columns::<3>(gap3);
             let cell_w = mcols[0].w;
             let show_unit = cell_w >= t.mm(MARGIN_UNIT_MIN_MM);
             let min_mid = t.mm(if show_unit { 12.0 } else { 7.0 });
@@ -441,7 +441,7 @@ impl LayoutView {
             .into_iter()
             .flat_map(|(k, r)| {
                 let target = self.target;
-                r.columns(3, 0).into_iter().enumerate().map(move |(slot, c)| (k, slot, c.at_least(0, target)))
+                r.columns::<3>(0).into_iter().enumerate().map(move |(slot, c)| (k, slot, c.at_least(0, target)))
             })
             .collect()
     }
@@ -738,7 +738,7 @@ impl LayoutView {
         }
         for (k, rect) in self.sketch_bars(t.dpi) {
             let bar = if k == 0 { &self.layout.top } else { &self.layout.bottom };
-            let thirds = rect.columns(3, 0);
+            let thirds = rect.columns::<3>(0);
             let texts: [Option<(ItemText, u8)>; 3] = std::array::from_fn(|slot| {
                 let down = pressed == Some((k, slot));
                 if down {
@@ -1076,7 +1076,7 @@ mod tests {
         assert!(!view.margins[1].can_less);
         // The line and the bars are independent: a line on a bar that is off
         // stays, with no slots of its own.
-        let seg = view.progress.rect().columns(3, 0);
+        let seg = view.progress.rect().columns::<3>(0);
         tap(&mut view, seg[1].center(), &t, &d);
         assert_eq!(view.layout.progress, ProgressLine::Top);
         assert!(!view.layout.top.on && !view.bars[0].on);

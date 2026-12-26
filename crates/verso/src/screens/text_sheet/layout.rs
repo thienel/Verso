@@ -98,7 +98,7 @@ impl TextSheet {
         // Tab 1 (Text): Frequency-first layout.
         let mut y = panel_text.y + top_pad + head_h + head_gap;
         let (font_rect, size_rect, weight_rect) = if wide {
-            let cols = Rect::new(m, y, cw, field_h).columns(3, col_gap3);
+            let cols = Rect::new(m, y, cw, field_h).columns::<3>(col_gap3);
             let [c0, c1, c2] = [cols[0], cols[1], cols[2]];
             captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "FONT"));
             captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "SIZE"));
@@ -109,7 +109,7 @@ impl TextSheet {
         } else {
             let font_rect = Rect::new(m, y, cw, ctl_h);
             y = font_rect.bottom() + body_gap;
-            let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
+            let cols = Rect::new(m, y, cw, field_h).columns::<2>(col_gap2);
             let [c0, c1] = [cols[0], cols[1]];
             captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "SIZE"));
             captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "WEIGHT"));
@@ -118,7 +118,7 @@ impl TextSheet {
             (font_rect, Rect::new(c0.x, cy, c0.w, ctl_h), Rect::new(c1.x, cy, c1.w, ctl_h))
         };
 
-        let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
+        let cols = Rect::new(m, y, cw, field_h).columns::<2>(col_gap2);
         let [c0, c1] = [cols[0], cols[1]];
         captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "LINE SPACING"));
         captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "CONTRAST"));
@@ -129,7 +129,7 @@ impl TextSheet {
 
         let toggle_divider = Rect::new(m, y, cw, t.hairline);
         y = toggle_divider.bottom() + div_gap;
-        let tcols = Rect::new(m, y, cw, toggle_h).columns(2, col_gap2);
+        let tcols = Rect::new(m, y, cw, toggle_h).columns::<2>(col_gap2);
         let hyphenate = ToggleCell::new("Hyphenation", typography.hyphenate, tcols[0], t);
         let book_styles = ToggleCell::new("Book styles", typography.book_styles, tcols[1], t);
 

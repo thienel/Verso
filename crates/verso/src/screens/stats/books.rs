@@ -365,16 +365,8 @@ impl BooksTab {
             (if unknown { "—".into() } else { grouped(b.totals.pages) }, "Pages read"),
             (if unknown { "—".into() } else { b.days_read.to_string() }, "Reading days"),
         ];
-        let metric_slots = if wide {
-            vec![
-                Rect { h: t.px(50.), ..metric_area },
-                Rect::new(metric_area.x, metric_area.y + t.px(50.), metric_area.w / 2, t.px(44.)),
-                Rect::new(metric_area.x + metric_area.w / 2, metric_area.y + t.px(50.), metric_area.w / 2, t.px(44.)),
-            ]
-        } else {
-            metric_area.columns(3, 0)
-        };
-        for (i, ((value, label), r)) in cells.iter().zip(metric_slots).enumerate() {
+        let slots = metric_slots(metric_area, wide, t.px(50.), t);
+        for (i, ((value, label), r)) in cells.iter().zip(slots).enumerate() {
             let value_h = t.px(if wide && i > 0 { 24. } else { 30. });
             cx.paragraph(
                 value,
