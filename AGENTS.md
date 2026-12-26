@@ -61,6 +61,7 @@ Follow the [UI component and review guide](CONTRIBUTING.md#ui-changes) for new s
 | Command | What it does |
 |---|---|
 | `cargo sim` | Desktop simulator (`-- --screenshot out.png --tap x,y …` renders headless; see `main.rs`) |
+| `cargo ui-check` | Shared UI controls, navigation, pagination and representative screen layouts |
 | `cargo test` / `cargo test -p verso <filter>` | Full suite (seconds) / targeted tests |
 | `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` | Lint and format checks |
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |

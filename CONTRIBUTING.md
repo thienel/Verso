@@ -188,6 +188,12 @@ before testing. Upstream deployment instructions and packages target the origina
 
 ### UI changes
 
+Run `cargo ui-check` from the repository root for a focused pass over shared
+widgets, navigation, panels, Settings and representative screen layouts.
+The [alias](.cargo/config.toml) selects existing Rust tests that also run
+in the full suite. Add new panel states to the [shared fit sweep](crates/verso/src/screens/fit_tests.rs)
+and run the feature's own tests for behaviour specific to its host.
+
 Start with the smallest existing component that owns the interaction. When
 [porting upstream work](#review-upstream-releases), identify the new behaviour
 and its state owner first. Connect it to the same controls used by neighbouring
