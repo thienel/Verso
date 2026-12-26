@@ -3,6 +3,7 @@ name: CI
 # Docs-only changes skip CI. Not `**/*.md`: NOTICE.md ships in the app
 # package and dist/kindle/kpm/ is packaged whole.
 on:
+  workflow_dispatch:
   push:
     branches: [master, redesign, 'integration/upstream/**']
     paths-ignore: &docs-only

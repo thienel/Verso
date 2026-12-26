@@ -24,9 +24,17 @@ unpublished work. Clone into a new directory, then review and reapply only
 the changes you need. Merging an old branch or pushing old refs can bring
 removed files back into the public history.
 
-CI on `redesign` checks pull requests and pushes with code changes.
-The workflow requests read-only repository access. The cross-build job
-is limited to pushes to `master`.
+CI is configured for pull requests and pushes to `redesign`, `master`
+and `integration/upstream/**`. Documentation-only changes usually skip CI.
+To check the current Redesign branch manually, select **Actions → CI →
+Run workflow** and choose `redesign`, or run this from your clone:
+
+```sh
+gh workflow run ci.yml --repo thienel/Verso --ref redesign
+```
+
+Manual runs check the desktop build and launcher with read-only repository
+permissions. The Kindle and Kobo job runs only on pushes to `master`.
 
 Only the CI workflow is active in this tree. The upstream release, update
 mirror, dictionary publisher and site hook are retained in
