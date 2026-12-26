@@ -23,9 +23,8 @@ impl Dictionaries {
                 View::WordForms => "Word forms".into(),
             }
         };
-        self.top = shell::Header::new(&title, false, self.screen, &t);
-        let s = self.screen;
-        let c = Rect::new(s.x + t.px(16.), s.y + t.px(44.), s.w - t.px(32.), s.h - t.px(44.));
+        self.top = shell::Header::child(&title, self.screen, &t);
+        let c = shell::content(self.screen, &t);
         let buttons: &[&str] = match &self.view {
             View::Set(id) if id != DEFAULT => &["Rename", "Languages", "Delete set"],
             View::Set(_) => &["Rename"],

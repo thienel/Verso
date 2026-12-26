@@ -234,7 +234,7 @@ impl FolderPicker {
             t.title = t.title.size(t.px_f32(20.));
             t
         };
-        let top = crate::screens::navigation::Header::new(target.title(), false, screen, &theme);
+        let top = crate::screens::navigation::Header::child(target.title(), screen, &theme);
         let mut pager = Pager::new(1);
         pager.reference = true;
         let start = if start.starts_with(&root) { start } else { root.clone() };

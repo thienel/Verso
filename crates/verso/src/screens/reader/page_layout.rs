@@ -235,7 +235,7 @@ impl ReaderLayout {
         let mut s = Self {
             layout,
             screen,
-            child_header: state.child.then(|| Header::new("Bar content", false, screen, &shell::theme(&t, screen))),
+            child_header: state.child.then(|| Header::child("Bar content", screen, &shell::theme(&t, screen))),
             state,
             theme: t,
             shell,

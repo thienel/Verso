@@ -261,7 +261,7 @@ impl GetDictionaries {
         let downloads = store.dictionary_downloads();
         downloads.fetch_catalog(&waker);
         let adapted = shell::theme(t, screen);
-        let top = shell::Header::new("Get dictionaries", false, screen, &adapted);
+        let top = shell::Header::child("Get dictionaries", screen, &adapted);
         let worker = Worker::new(store.clone(), waker.clone());
         let request = worker.catalog(false);
         let mut keyboard = Keyboard::reference(&store.settings().keyboard_layouts, Some("Search"));
@@ -404,7 +404,7 @@ impl GetDictionaries {
         let adapted = shell::theme(base, self.screen);
         let t = &adapted;
         let s = self.screen;
-        let c = Rect::new(s.x + t.px(16.), s.y + t.px(44.), s.w - t.px(32.), s.h - t.px(44.));
+        let c = shell::content(s, t);
         shell::place_search(&mut self.field, &mut self.clear, s, t);
         let top = self.field_rect_bottom(t) + t.px(24.);
         let bottom = if self.keyboard.visible {
@@ -995,12 +995,12 @@ impl PackSheet {
             }
             RowState::Working(Step::Installing | Step::Removing) => &[],
         };
-        let w = screen.w - t.px(32.);
+        let content = shell::content(screen, &t);
         let buttons = choices.iter().map(|(label, kind, choice)| (Button::control(*label, *kind), *choice)).collect();
         let mut pager = Pager::new(1);
-        pager.place(Rect::new(screen.x + t.px(16.), screen.bottom() - t.px(88.), w, t.px(44.)), &t);
+        pager.place(Rect { y: content.bottom() - t.px(88.), h: t.target, ..content }, &t);
         Self {
-            header: shell::Header::new("Dictionary pack details", false, screen, &t),
+            header: shell::Header::child("Dictionary pack details", screen, &t),
             screen,
             credits: credits(&pack),
             pack,
@@ -1034,8 +1034,8 @@ impl PackSheet {
         changed
     }
     fn measure(&mut self, t: &Theme, text: &mut crate::gfx::TextRenderer) {
-        let width = self.screen.w - t.px(32.);
-        let x = self.screen.x + t.px(16.);
+        let content = shell::content(self.screen, t);
+        let (x, width) = (content.x, content.w);
         let bottom = self.screen.bottom() - t.px(12.);
         let actions_h = if self.buttons.is_empty() { 0 } else { t.px(44.) };
         let mut action_x = x;
@@ -1051,7 +1051,7 @@ impl PackSheet {
         .max(t.px(44.));
         self.destination_rect = Rect::new(x, self.notice_rect.y - destination_h, width, destination_h);
         self.pager.place(Rect::new(x, self.destination_rect.y - t.px(44.), width, t.px(44.)), t);
-        let area = Rect::new(x, self.screen.y + t.px(44.), width, self.pager.rect().y - self.screen.y - t.px(44.));
+        let area = Rect { h: self.pager.rect().y - content.y, ..content };
         let capacity = area.h.max(t.px(44.));
         self.label_width = ["Language", "Download", "Installed size", "Version", "Compatibility"]
             .iter()

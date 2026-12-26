@@ -186,6 +186,40 @@ before testing. Upstream deployment instructions and packages target the origina
   vendored code, font, icon or dataset must be license-compatible and recorded
   in [NOTICE.md](NOTICE.md).
 
+### UI changes
+
+Start with the smallest existing component that owns the interaction. When
+[porting upstream work](#review-upstream-releases), identify the new behaviour
+and its state owner first. Connect it to the same controls used by neighbouring
+screens. Keep any device or document exception close to its caller and cover
+it with a test.
+
+| Change | Where to start |
+|---|---|
+| Add a preference | Define a stable row ID, a `Row` and its event in a [Settings page](crates/verso/src/screens/settings/dark_mode.rs). The [page host](crates/verso/src/screens/settings/screen.rs) handles layout, dividers, focus and paging. Check its search entry and capability conditions. |
+| Build a custom Settings page | Use [`shell::theme` and `shell::content`](crates/verso/src/screens/settings/shell.rs) with the same viewport. [`Header::child`](crates/verso/src/screens/navigation.rs) gives Back one level and Close to the entry screen. The Settings root reserves Search beside Close. |
+| Open a panel | Use [`Sheet`](crates/verso/src/ui/widgets/sheet.rs) for placement and dismissal. Reuse [`DrawCx`](crates/verso/src/ui/widget.rs) for black exposed edges or popup outlines. Keep interior dividers lighter. |
+| Page a list | Use [`Pager::on_body_gesture`](crates/verso/src/ui/widgets/pager.rs) for simple lists or [`Pages`](crates/verso/src/screens/settings/pagination.rs) for paged Settings. Let one owner handle taps, swipes and page keys. |
+| Edit a value | Put Cancel and Save immediately above the keyboard. Keep an action on the keyboard when submitting the input itself, as in Search or Go to page. |
+
+Place controls once per layout. Draw and hit-test from the same rectangles.
+Use [theme roles and metrics](crates/verso/src/ui/theme.rs) for text, spacing
+and colours. Round shared edges once. Separate smaller visuals from their
+touch allocations and keep each target at least 7 × 7 mm after clipping.
+
+For a paged panel, reserve the header and footer before fitting whole rows.
+Keep the panel height and swipe area stable on a short final page. Respect
+the configured swipe axes, including in unused list space. Preserve dedicated
+gestures on reader pages and the Home carousel.
+
+When reviewing a shared change, check every host. Extend the nearest
+[layout test](crates/verso/src/ui/fit.rs) using `touch_screens()` and
+`check_targets`. Exercise the empty state, long labels, returning from the
+last page and rotation with a selection. For a visual change, include the
+device profile and state with the simulator captures. For a redraw
+optimisation, compare the same inputs before and after and identify the
+measurement platform.
+
 ---
 
 ## 4. Verification policy

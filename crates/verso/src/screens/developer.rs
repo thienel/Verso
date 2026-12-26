@@ -25,7 +25,7 @@ pub struct DeveloperScreen {
 impl DeveloperScreen {
     pub fn new(t: &Theme, screen: Rect) -> Self {
         let theme = shell::theme(t, screen);
-        let top = shell::Header::new("Developer", false, screen, &theme);
+        let top = shell::Header::child("Developer", screen, &theme);
         let content = screen.split_top(theme.top_bar).1.inset_xy(theme.margin, 0);
         let mut keep_awake = Toggle::control(false);
         let hit = Rect::new(content.right() - theme.target, content.y, theme.target, theme.target);

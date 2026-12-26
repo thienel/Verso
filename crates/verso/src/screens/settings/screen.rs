@@ -95,13 +95,12 @@ impl<P: Page> SettingsPage<P> {
         Self {
             reference,
             header: if reference {
-                shell::Header::new(
+                shell::Header::child(
                     if page.id() == PageId::ProgressImport && screen.w <= screen.h {
                         page.id().short_title()
                     } else {
                         page.id().title()
                     },
-                    false,
                     screen,
                     t,
                 )
@@ -116,11 +115,7 @@ impl<P: Page> SettingsPage<P> {
             picker: None,
             return_focus: None,
             reveal_focus: true,
-            content: if reference {
-                Rect::new(screen.x + t.px(16.), screen.y + t.px(44.), screen.w - t.px(32.), screen.h - t.px(44.))
-            } else {
-                screen.split_top(t.top_bar).1.inset(t.margin)
-            },
+            content: if reference { shell::content(screen, t) } else { screen.split_top(t.top_bar).1.inset(t.margin) },
             two_columns: screen.w > screen.h,
             settings_seen: store.settings_saves(),
             store,

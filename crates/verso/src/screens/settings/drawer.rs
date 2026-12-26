@@ -104,7 +104,7 @@ impl DrawerScreen {
             settings_seen: env.store.settings_saves(),
             env,
             screen,
-            header: shell::Header::new(PageId::TopDrawer.title(), false, screen, &adapted),
+            header: shell::Header::child(PageId::TopDrawer.title(), screen, &adapted),
             visibility: Toggle::control(confirmed.enabled),
             confirmed,
             available,

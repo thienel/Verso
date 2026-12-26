@@ -139,7 +139,7 @@ impl DictionaryFolders {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let theme = shell::theme(t, screen);
         let t = &theme;
-        let top = shell::Header::new("Dictionary folders", false, screen, t);
+        let top = shell::Header::child("Dictionary folders", screen, t);
         let content = screen.split_top(t.top_bar).1.inset_xy(t.margin, 0);
         let worker = Worker::new(store.clone(), waker);
         let mut this = Self {

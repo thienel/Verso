@@ -169,7 +169,7 @@ impl SettingsSearch {
     }
     pub(super) fn restore(base: &Theme, screen: Rect, env: Env, query: &str, page: usize) -> Self {
         let t = super::shell::theme(base, screen);
-        let header = super::shell::Header::new("Search settings", false, screen, &t);
+        let header = super::shell::Header::child("Search settings", screen, &t);
         let mut field = TextField::contextual("Find a setting");
         field.edit(&TextInput::Insert(query.into()));
 
@@ -242,16 +242,17 @@ impl SettingsSearch {
     fn place(&mut self, base: &Theme) {
         let t = super::shell::theme(base, self.screen);
         let s = self.screen;
+        let content = super::shell::content(s, &t);
         let top = s.y + t.px(112.);
         let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { s.bottom() };
         let columns = if s.w > s.h { 2 } else { 1 };
-        let height = (bottom - top).max(t.px(44.));
+        let height = (bottom - top).max(t.target);
         let bands = vec![super::pagination::Band::default(); self.results.len().div_ceil(columns)];
         let plan = super::pagination::pack(&t, height, &bands);
         let per = plan.ranges[0].len().max(1);
         self.per = per;
         self.pages.count(
-            Rect::new(s.x + t.px(16.), top, s.w - t.px(32.), height),
+            Rect { y: top, h: height, ..content },
             self.results.len().div_ceil(per * columns).max(1),
             self.settings_seen,
             &t,
@@ -261,7 +262,7 @@ impl SettingsSearch {
         }
         let first = self.pages.collection.displayed.saturating_sub(1) * per * columns;
         let gap = if columns == 2 { t.px(24.) } else { 0 };
-        let width = (s.w - t.px(32.) - gap) / columns as i32;
+        let width = (content.w - gap) / columns as i32;
         self.columns = (0..columns)
             .map(|c| {
                 let from = (first + c * per).min(self.results.len());
@@ -275,7 +276,7 @@ impl SettingsSearch {
                     .collect();
                 let mut list = List::new(rows);
                 list.place(
-                    Rect::new(s.x + t.px(16.) + c as i32 * (width + gap), top, width, per as i32 * plan.row),
+                    Rect::new(content.x + c as i32 * (width + gap), top, width, per as i32 * plan.row),
                     plan.row,
                     0,
                 );

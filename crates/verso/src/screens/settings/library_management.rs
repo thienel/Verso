@@ -157,7 +157,7 @@ impl LibraryManagement {
             picker: None,
             env,
             screen,
-            header: shell::Header::new("Library & Home", false, screen, &reference),
+            header: shell::Header::child("Library & Home", screen, &reference),
             controls: Vec::new(),
             ranges: Vec::new(),
             roots: Vec::new(),
@@ -199,7 +199,7 @@ impl LibraryManagement {
     }
     fn theme(&self, t: &Theme) -> Theme {
         let mut t = t.with_reference(ReferenceViewport::new(self.screen));
-        t.top_bar = t.px(44.);
+        t.top_bar = t.target;
         t.body = t.text(TypeRole::Body).size(t.px_f32(13.));
         t.button = t.body;
         t.title = t.title.size(t.px_f32(20.));
@@ -209,8 +209,7 @@ impl LibraryManagement {
         let t = self.theme(base);
         self.roots = self.env.store.library_folders();
         let controls = controls(&self.env.store);
-        let top = self.screen.y + t.px(44.);
-        let available = self.screen.bottom() - top;
+        let content = shell::content(self.screen, &t);
         let gap = t.px(8.);
         let bands: Vec<_> = controls
             .iter()
@@ -220,11 +219,10 @@ impl LibraryManagement {
                 ..Default::default()
             })
             .collect();
-        let plan = super::pagination::pack(&t, available, &bands);
+        let plan = super::pagination::pack(&t, content.h, &bands);
         let row_h = plan.row;
         self.ranges = plan.ranges;
         let pages = self.ranges.len() > 1;
-        let budget = available - if pages { t.px(44.) } else { 0 };
         let page = self.collection.displayed;
         self.collection.reconfigure(0x623A, self.env.store.settings_saves(), 1, Bounds::Known(self.ranges.len()));
         if let Some(ticket) = self.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(
@@ -232,13 +230,7 @@ impl LibraryManagement {
         )) {
             self.collection.accept(ticket);
         }
-        self.body = Rect::new(self.screen.x + t.px(16.), top, self.screen.w - t.px(32.), budget);
-        self.slot = Rect::new(
-            self.body.x,
-            self.screen.bottom() - if pages { t.px(44.) } else { 0 },
-            self.body.w,
-            if pages { t.px(44.) } else { 0 },
-        );
+        (self.slot, self.body) = content.split_bottom(if pages { t.target } else { 0 });
         self.controls = controls
             .into_iter()
             .map(|control| {
@@ -248,7 +240,6 @@ impl LibraryManagement {
             .collect();
         self.remove.clear();
         let range = self.visible_range();
-        self.body.h = available - self.slot.h;
         let mut y = self.body.y;
         let mut previous = None;
         for (control, button) in self.controls[range].iter_mut() {

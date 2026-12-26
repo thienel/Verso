@@ -196,7 +196,7 @@ impl InterfaceFontScreen {
         let mut this = Self {
             env,
             screen,
-            header: shell::Header::new(PageId::InterfaceFont.title(), false, screen, &adapted),
+            header: shell::Header::child(PageId::InterfaceFont.title(), screen, &adapted),
             list: List::new(vec![]),
             pages: pagination::Pages::new(0x7049),
             fonts: vec![],
@@ -244,7 +244,7 @@ impl InterfaceFontScreen {
             0
         };
         let top = s.y + t.px(76.) + recovery;
-        let area = Rect::new(s.x + t.px(16.), top, s.w - t.px(32.), s.bottom() - top);
+        let area = Rect { y: top, h: s.bottom() - top, ..shell::content(s, &t) };
         let count = self.fonts.len() + 1 + 2 * usize::from(self.more);
         let mut bands = vec![pagination::Band::default(); count];
         bands[1].fixed = Some(t.px(44.));

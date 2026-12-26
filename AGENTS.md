@@ -45,6 +45,8 @@ don't link paths inside it from public files.
 
 ## Redesign layout
 
+Follow the [UI component and review guide](CONTRIBUTING.md#ui-changes) for new screens and upstream ports.
+
 - Start with the 360 × 480 or 480 × 360 reference composition. Use the shared
   viewport transform, native text measurement, grayscale palette and pixel
   rounding. Keep UI coordinates independent of document font settings.

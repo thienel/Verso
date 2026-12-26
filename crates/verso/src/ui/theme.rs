@@ -117,6 +117,10 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Logical units for composing adjacent controls before rounding their edges.
+    pub const REFERENCE_MARGIN: f32 = 16.;
+    pub const REFERENCE_TARGET: f32 = 44.;
+
     /// Pair each role's point size with its logical size in a reference viewport.
     pub fn text(&self, role: TypeRole) -> TextStyle {
         let size = |points, logical| {
@@ -150,7 +154,7 @@ impl Theme {
     pub fn with_reference(&self, viewport: crate::ui::layout::ReferenceViewport) -> Self {
         let mut t = self.clone();
         t.reference_scale = Some(viewport.scale);
-        t.margin = t.px(16.0);
+        t.margin = t.px(Self::REFERENCE_MARGIN);
         t.target = t.control_target();
         t.icon = t.px(18.0);
         t.icon_small = t.px(14.0);
@@ -160,7 +164,7 @@ impl Theme {
         t
     }
     pub fn control_target(&self) -> i32 {
-        self.px(44.0)
+        self.px(Self::REFERENCE_TARGET)
     }
     pub fn control_height(&self) -> i32 {
         self.px(36.0)

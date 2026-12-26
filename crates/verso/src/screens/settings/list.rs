@@ -19,19 +19,15 @@ pub(super) struct SettingsList {
 impl SettingsList {
     pub(super) fn new(base: &Theme, screen: Rect, env: Env) -> Self {
         let t = shell::theme(base, screen);
-        let header = shell::Header::new("Settings", true, screen, &t);
-        let mut search = IconButton::new(Icon::Search);
-        search.place(Rect::new(screen.right() - t.px(94.), screen.y, t.px(44.), t.px(44.)));
-        let h = super::pagination::pack(&t, screen.h - t.px(44.), &[Default::default(); PageId::CATEGORIES.len()]).row;
+        let (header, search) = shell::Header::searchable_root("Settings", screen, &t);
+        let content = shell::content(screen, &t);
+        let h = super::pagination::pack(&t, content.h, &[Default::default(); PageId::CATEGORIES.len()]).row;
         let rows = PageId::CATEGORIES
             .iter()
             .enumerate()
             .map(|(i, id)| {
                 let mut b = Button::control(id.title(), ButtonKind::Text);
-                b.place(
-                    Rect::new(screen.x + t.px(16.), screen.y + t.px(44.) + i as i32 * h, screen.w - t.px(32.), h),
-                    &t,
-                );
+                b.place(Rect { y: content.y + i as i32 * h, h, ..content }, &t);
                 b
             })
             .collect();

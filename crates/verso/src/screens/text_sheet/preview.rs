@@ -133,7 +133,7 @@ impl Preview {
             keyboard: Default::default(),
         };
         let t = base.with_reference(ReferenceViewport::new(screen));
-        let header = Header::new("Preview & compare", false, screen, &t);
+        let header = Header::child("Preview & compare", screen, &t);
         let margin = t.margin;
         let width = screen.w - 2 * margin;
         let start = header.rect().bottom() + t.px(5.);
@@ -268,7 +268,7 @@ impl Preview {
             }
             Choice::Styles(_) => ("Sample styles", STYLES.len(), 0, 48.),
         };
-        self.header = Header::new(title, false, self.screen, t);
+        self.header = Header::child(title, self.screen, t);
         self.draft.choosing = Some(choice);
         let top = self.header.rect().bottom() + t.px(5.);
         let mut area =
@@ -294,7 +294,7 @@ impl Preview {
     fn dismiss_picker(&mut self) {
         self.draft.choosing = None;
         self.draft.first = 0;
-        self.header = Header::new("Preview & compare", false, self.screen, &self.theme);
+        self.header = Header::child("Preview & compare", self.screen, &self.theme);
     }
 
     fn pick(&mut self, g: &Gesture, choice: Choice, mode: crate::store::PaginationSwipe) {

@@ -78,7 +78,7 @@ impl DownloadsScreen {
             updates.check_now(&waker);
         }
         let mut this = Self {
-            top: shell::Header::new("Downloads", false, screen, &t),
+            top: shell::Header::child("Downloads", screen, &t),
             store,
             status: updates.status(),
             updates,
@@ -140,13 +140,8 @@ impl DownloadsScreen {
     }
     fn layout(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let r = Rect::new(
-            self.screen.x + t.px(16.),
-            self.screen.y + t.px(44.),
-            self.screen.w - t.px(32.),
-            self.screen.h - t.px(44.),
-        );
-        self.check_row = Rect { h: t.px(44.), ..r };
+        let r = shell::content(self.screen, t);
+        self.check_row = Rect { h: t.row, ..r };
         let status = self.note_text();
         let h = if status.is_empty() {
             0

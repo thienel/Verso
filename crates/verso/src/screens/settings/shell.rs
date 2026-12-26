@@ -9,9 +9,9 @@ use crate::ui::widgets::IconButton;
 
 pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
     let mut t = base.with_reference(ReferenceViewport::new(screen));
-    t.top_bar = t.px(44.);
-    t.row = t.px(44.);
-    t.row2 = t.px(44.);
+    t.top_bar = t.target;
+    t.row = t.target;
+    t.row2 = t.target;
     t.body = t.text(TypeRole::Body).size(t.px_f32(13.));
     t.button = t.body;
     t.small = t.text(TypeRole::Secondary).size(t.px_f32(12.));
@@ -19,6 +19,13 @@ pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
     t.title = t.text(TypeRole::ScreenTitle).size(t.px_f32(20.));
     t.section = t.body.weight(Weight::SemiBold);
     t
+}
+
+/// Full-width Settings column below the header, before reserving footers.
+/// Round the combined inset once. Twice the rounded margin loses a pixel on Basic.
+pub(in crate::screens) fn content(screen: Rect, t: &Theme) -> Rect {
+    let body = screen.split_top(t.top_bar).1;
+    Rect { x: body.x + t.margin, w: (body.w - t.px(2. * Theme::REFERENCE_MARGIN)).max(0), ..body }
 }
 
 /// Keep related form controls together on tablet-sized displays. The surrounding
@@ -71,8 +78,8 @@ pub(in crate::screens) fn place_search(
     s: Rect,
     t: &Theme,
 ) {
-    field.place(Rect::new(s.x + t.px(43.), s.y + t.px(44.), s.w - t.px(93.), t.px(44.)));
-    clear.place(Rect::new(s.right() - t.px(50.), s.y + t.px(44.), t.px(44.), t.px(44.)));
+    field.place(Rect::new(s.x + t.px(43.), s.y + t.top_bar, s.w - t.px(93.), t.row));
+    clear.place(Rect::new(s.right() - t.px(50.), s.y + t.top_bar, t.target, t.row));
 }
 pub(in crate::screens) fn draw_search(
     field: &crate::ui::widgets::TextField,
@@ -87,7 +94,7 @@ pub(in crate::screens) fn draw_search(
     }
     cx.icon(
         Icon::Search,
-        Rect::new(s.x + t.px(16.), s.y + t.px(44.), t.px(17.), t.px(44.)),
+        Rect::new(s.x + t.margin, s.y + t.top_bar, t.px(17.), t.row),
         t.px(17.),
         crate::ui::theme::INK2,
     );

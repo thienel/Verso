@@ -12,7 +12,7 @@ impl Dictionaries {
             waker,
             worker,
             screen,
-            top: shell::Header::new("Dictionaries", false, screen, &shell::theme(t, screen)),
+            top: shell::Header::child("Dictionaries", screen, &shell::theme(t, screen)),
             view: set.map_or(View::Sets, |id| View::Set(id.into())),
             sets: vec![],
             dictionaries: vec![],
