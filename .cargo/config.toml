@@ -23,6 +23,9 @@ ui-check = [
     "screens::reader::annotations::", "screens::reader::search::", "screens::reader::tests::searching::",
     "screens::reader_menu::", "screens::reader::layout::", "screens::reader::page_layout::", "screens::dictionary::",
     "screens::dictionaries::tests::", "screens::downloads::tests::",
+    "screens::reader::selection::", "document::pdf::tests::comic_crops",
+    "screens::books::moving::tests::", "screens::dictionary_folders::tests::",
+    "screens::folders::tests::", "platform::storage::startup_default_tests::",
 ]
 kindle-build = "zigbuild -p verso -p verso-mdns -p verso-titlebar --release --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf"
 kindle-dev = "zigbuild -p verso -p verso-mdns -p verso-titlebar --profile kindle-dev --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf"
