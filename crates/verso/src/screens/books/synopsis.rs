@@ -96,8 +96,7 @@ impl Synopsis {
         self.text.lay_out(cx.text);
         self.collection.reconfigure(0x53594e4f, 0, 1, Bounds::Known(self.text.pager.pages));
         let t = &self.theme;
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+        let mut local = cx.content_with_theme(t);
         self.sheet.draw(&mut local);
         self.text.draw_content(&mut local);
         let footer = Rect::new(self.body.x, self.body.bottom() - t.control_target(), self.body.w, t.control_target());
@@ -108,9 +107,6 @@ impl Synopsis {
             local.text,
         );
         self.pagination.draw(&mut local, &self.collection);
-        for h in hints {
-            cx.hint(h.rect, h.mode);
-        }
     }
 }
 

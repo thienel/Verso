@@ -6,12 +6,8 @@ use crate::ui::widgets::recovery::Recovery;
 impl View {
     pub fn draw(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
         let theme = self.theme.clone();
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+        let mut local = cx.content_with_theme(&theme);
         self.draw_content(&mut local, state, numbering);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
     }
     fn draw_content(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
         if self.subset && matches!(self.mode, Mode::List) {

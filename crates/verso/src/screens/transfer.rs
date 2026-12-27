@@ -569,8 +569,7 @@ impl Screen for TransferScreen {
     }
     fn draw(&mut self, original: &mut DrawCx) {
         let theme = crate::screens::settings::shell::theme(original.theme, self.screen);
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        let mut local = original.content_with_theme(&theme);
         let cx = &mut local;
         let v = ReferenceViewport::new(self.screen);
         cx.line(
@@ -606,9 +605,6 @@ impl Screen for TransferScreen {
         }
         if let Some(sheet) = &mut self.restart_sheet {
             sheet.draw(cx);
-        }
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
         }
     }
 

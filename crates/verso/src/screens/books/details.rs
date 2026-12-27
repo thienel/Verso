@@ -172,8 +172,7 @@ impl Details {
         };
         book.prepare(&mut self.sheet, cx.text);
         let t = &book.theme;
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+        let mut local = cx.content_with_theme(t);
         self.sheet.draw(&mut local);
         super::cover_draw::draw_cover_fit(&mut local, &book.book, book.cover, Fit::Cover, store, thumbnails);
         book.identity.as_ref().unwrap().draw(&mut local, book.identity_rect, HAlign::Left);
@@ -199,9 +198,6 @@ impl Details {
         }
         local.hline(y, book.table.x, book.table.right(), t.hairline, DIVIDER);
         book.pagination.draw(&mut local, &book.collection);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
         self.pager.set(book.collection.displayed - 1, book.rows.len());
     }
     pub(super) fn book_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {

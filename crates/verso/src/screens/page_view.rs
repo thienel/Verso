@@ -128,8 +128,7 @@ impl PageViewSheet {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = self.theme.clone();
-        let mut hints = vec![];
-        let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        let mut c = cx.content_with_theme(&t);
         self.sheet.draw(&mut c);
         c.line("View mode", t.text(TypeRole::Heading).size(t.px_f32(14.)), self.heading, HAlign::Left);
         for (i, b) in self.modes.iter().enumerate() {
@@ -180,9 +179,6 @@ impl PageViewSheet {
             HAlign::Left,
         );
         self.sheet.draw_border(&mut c);
-        for h in hints {
-            cx.hint(h.rect, h.mode);
-        }
     }
     #[cfg(test)]
     pub fn mode_rect(&self, i: usize) -> Rect {

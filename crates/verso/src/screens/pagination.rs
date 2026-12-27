@@ -131,8 +131,7 @@ impl Screen for PaginationReview {
             return;
         }
         let t = self.theme.as_ref().unwrap();
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+        let mut local = cx.content_with_theme(t);
         local.canvas.fill(PAPER);
         for (label, area, c, p) in &mut self.rows {
             if self.mode == "pagination-collapsed" {
@@ -171,9 +170,6 @@ impl Screen for PaginationReview {
                 local.text,
             );
             p.draw(&mut local, c);
-        }
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
         }
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {

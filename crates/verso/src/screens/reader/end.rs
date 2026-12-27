@@ -294,8 +294,7 @@ impl EndSheet {
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.place(Some(cx.text));
         let t = &self.theme;
-        let mut hints = vec![];
-        let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+        let mut c = cx.content_with_theme(t);
         let p = self.sheet.rect();
         self.sheet.draw(&mut c);
         c.icon(Icon::Finished, Rect::new(p.x + t.px(16.), p.y + t.px(10.), t.px(18.), t.px(20.)), t.px(18.), INK);
@@ -389,9 +388,6 @@ impl EndSheet {
         );
         self.home.draw(&mut c);
         self.sheet.draw_border(&mut c);
-        for h in hints {
-            cx.hint(h.rect, h.mode);
-        }
     }
     pub fn capture(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];

@@ -246,8 +246,7 @@ impl Specimen {
     }
 
     fn draw(&self, cx: &mut DrawCx) {
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &self.theme, &mut hints);
+        let mut local = cx.content_with_theme(&self.theme);
         if self.conflicts.is_empty() {
             self.draw_reference(&mut local);
         } else {
@@ -265,9 +264,6 @@ impl Specimen {
                 area,
                 HAlign::Left,
             );
-        }
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
         }
     }
 

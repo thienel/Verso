@@ -245,9 +245,8 @@ impl ReaderMenu {
         let theme = self.theme.clone();
         let t = &theme;
         // Shell/control drawing uses the accepted reference theme only here.
-        let mut hints = Vec::new();
         {
-            let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+            let mut local = cx.content_with_theme(t);
             let cx = &mut local;
             self.shell.draw(cx);
             let heading = t
@@ -320,9 +319,6 @@ impl ReaderMenu {
             }
             self.shell.draw_border(cx);
             self.draw_editor(cx, book);
-        }
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
         }
     }
     pub fn visual_state(&self) -> (Vec<bool>, u32, navigation::VisualState) {

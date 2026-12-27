@@ -196,9 +196,7 @@ impl Screen for Books {
             return;
         }
         let theme = if self.is_home() { cx.theme.clone() } else { self.library_theme(cx.theme) };
-        let mut hints = Vec::new();
-        let original = cx;
-        let mut local = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        let mut local = cx.content_with_theme(&theme);
         let cx = &mut local;
         let t = cx.theme;
         self.thumbnails.home = self.is_home();
@@ -464,9 +462,6 @@ impl Screen for Books {
         if !self.is_home() && std::mem::take(&mut self.neighbours_due) {
             let neighbours = self.neighbour_covers(t);
             self.thumbnails.prefetch(neighbours);
-        }
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
         }
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {

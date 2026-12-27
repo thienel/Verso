@@ -588,8 +588,7 @@ impl SearchView {
         {
             self.navigation.accept(ticket);
         }
-        let mut hints = vec![];
-        let mut local = DrawCx::new(outer.canvas, outer.text, outer.icons, &self.theme, &mut hints);
+        let mut local = outer.content_with_theme(&self.theme);
         let cx = &mut local;
         let t = &self.theme;
         cx.canvas.fill(PAPER);
@@ -725,9 +724,6 @@ impl SearchView {
                 }
                 v.sheet.draw_border(cx);
             }
-        }
-        for hint in hints {
-            outer.hint(hint.rect, hint.mode);
         }
     }
 }

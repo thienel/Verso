@@ -565,8 +565,7 @@ impl ReaderLayout {
         let t = self.theme.clone();
         let v = ReferenceViewport::new(self.screen);
         let wide = self.screen.w > self.screen.h;
-        let mut hints = vec![];
-        let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        let mut c = cx.content_with_theme(&t);
         if let Some(header) = &self.child_header {
             let theme = shell::theme(&t, self.screen);
             c.fill(self.screen, PAPER);
@@ -815,9 +814,6 @@ impl ReaderLayout {
         }
         if self.embedded.is_none() || self.state.child {
             self.shell.draw_border(&mut c);
-        }
-        for h in hints {
-            cx.hint(h.rect, h.mode);
         }
     }
     #[cfg(test)]

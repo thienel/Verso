@@ -707,14 +707,10 @@ impl ReaderText {
             return p.draw(cx);
         }
         self.check_fit(cx.text);
-        let mut hints = Vec::new();
         {
             let theme = self.theme.clone();
-            let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+            let mut local = cx.content_with_theme(&theme);
             self.draw_reference(&mut local, typography);
-        }
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
         }
     }
     fn draw_reference(&mut self, cx: &mut DrawCx, t: &Typography) {

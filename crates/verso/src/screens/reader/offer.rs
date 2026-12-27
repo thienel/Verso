@@ -516,8 +516,7 @@ impl Card {
     }
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = &self.theme;
-        let mut hints = vec![];
-        let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
+        let mut c = cx.content_with_theme(t);
         self.sheet.draw(&mut c);
         let r = self.rect;
         let at = |y, h| Rect { y: r.y + t.px(y), h: t.px(h), ..t.content_column(r) };
@@ -577,9 +576,6 @@ impl Card {
         self.stay.draw(&mut c);
         self.go.draw(&mut c);
         self.sheet.draw_border(&mut c);
-        for h in hints {
-            cx.hint(h.rect, h.mode);
-        }
     }
 }
 

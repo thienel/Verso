@@ -133,8 +133,7 @@ impl Reader {
             log::error!("recovery panel does not fit the configured UI font");
             return;
         };
-        let mut hints = Vec::new();
-        let mut draw = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+        let mut draw = cx.content_with_theme(&theme);
         view.sheet.draw(&mut draw);
         let facts = state.confirming.map(|dest| ("Destination", dest.label()));
         if !Recovery::body(&mut draw, &view.sheet, view.areas, title, body, facts.as_slice()) {
@@ -144,9 +143,6 @@ impl Reader {
             button.draw(&mut draw);
         }
         view.sheet.draw_border(&mut draw);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
     }
 
     pub(super) fn recovery_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {

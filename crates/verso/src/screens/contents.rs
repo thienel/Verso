@@ -401,12 +401,8 @@ impl Contents {
             self.sync_pagination();
         }
         let theme = self.pagination_theme.clone();
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+        let mut local = cx.content_with_theme(&theme);
         self.draw_content(&mut local);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
     }
     fn draw_content(&mut self, cx: &mut DrawCx) {
         cx.canvas.fill(crate::ui::theme::PAPER);
@@ -497,12 +493,8 @@ impl Contents {
                 self.retry.draw(cx);
             }
         }
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &self.pagination_theme, &mut hints);
+        let mut local = cx.content_with_theme(&self.pagination_theme);
         self.pager.draw(&mut local, &self.navigation);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
         if let Some((_, menu)) = &self.popup {
             menu.draw(cx);
         }

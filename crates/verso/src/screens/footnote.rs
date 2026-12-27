@@ -141,8 +141,7 @@ impl Footnote {
             }
             self.placed = true;
         }
-        let mut hints = vec![];
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &self.theme, &mut hints);
+        let mut local = cx.content_with_theme(&self.theme);
         self.sheet.draw(&mut local);
         let r = self.sheet.rect();
         local.line(
@@ -157,9 +156,6 @@ impl Footnote {
             local.hline(self.text.pager.rect().y, r.x, r.right(), self.theme.hairline, crate::ui::theme::DIVIDER);
         }
         self.sheet.draw_border(&mut local);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
     }
     #[cfg(feature = "desktop")]
     pub fn capture_state(&self) -> serde_json::Value {

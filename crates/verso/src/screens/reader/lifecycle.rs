@@ -230,8 +230,7 @@ impl Reader {
         let v = ReferenceViewport::new(self.screen);
         let t = cx.theme.with_reference(v);
         let wide = self.screen.w > self.screen.h;
-        let mut hints = vec![];
-        let mut c = crate::ui::widget::DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        let mut c = cx.content_with_theme(&t);
         let title = if self.metadata.title.is_empty() {
             self.book_path.as_deref().map(super::file_title).unwrap_or_default()
         } else {
@@ -327,9 +326,6 @@ impl Reader {
                 t.text(TypeRole::Body).size(t.px_f32(12.)).gray(SECONDARY),
                 v.rect(x, y + 112., w, 24.),
             );
-        }
-        for h in hints {
-            cx.hint(h.rect, h.mode);
         }
     }
 }

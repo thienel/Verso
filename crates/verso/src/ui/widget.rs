@@ -61,7 +61,13 @@ impl<'a> DrawCx<'a> {
     /// Reborrow the current frame for controls using local typography.
     /// Keep widget refresh requests attached to the frame, including nested lists.
     pub fn with_theme<'b>(&'b mut self, theme: &'b Theme) -> DrawCx<'b> {
-        DrawCx { battery: self.battery, ..DrawCx::new(self.canvas, self.text, self.icons, theme, self.hints) }
+        DrawCx { battery: self.battery, ..self.content_with_theme(theme) }
+    }
+
+    /// Content beneath a separate status bar must not inherit its battery
+    /// indicator. Keep reporting damage to the same frame, in draw order.
+    pub(crate) fn content_with_theme<'b>(&'b mut self, theme: &'b Theme) -> DrawCx<'b> {
+        DrawCx::new(self.canvas, self.text, self.icons, theme, self.hints)
     }
 
     /// Asks for `mode` wherever `rect` changed in this frame (see `ui::damage`).
@@ -301,6 +307,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nested_content_shares_ordered_refresh_hints_without_the_status_indicator() {
+        let theme = Theme::for_dpi(167);
+        let local = theme.with_reference(crate::ui::layout::ReferenceViewport::new(AREA));
+        let mut canvas = Canvas::new(100, 100);
+        let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+        let mut frame = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+        frame.battery = Some(crate::platform::Battery { percent: 55, charging: false });
+        frame.hint(AREA, RefreshMode::Fast);
+        let mut panel = frame.with_theme(&local);
+        assert_eq!(panel.battery.unwrap().percent, 55);
+        let mut body = panel.content_with_theme(&theme);
+        assert!(body.battery.is_none());
+        body.hint(AREA.inset(4), RefreshMode::Ui);
+        frame.hint(AREA.inset(8), RefreshMode::Fast);
+        assert_eq!(frame.battery.unwrap().percent, 55);
+        assert_eq!(
+            hints.iter().map(|h| (h.rect, h.mode)).collect::<Vec<_>>(),
+            [(AREA, RefreshMode::Fast), (AREA.inset(4), RefreshMode::Ui), (AREA.inset(8), RefreshMode::Fast)]
+        );
     }
 
     #[test]

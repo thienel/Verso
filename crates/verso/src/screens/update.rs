@@ -248,8 +248,7 @@ impl OfferSheet {
 
     pub fn draw(&mut self, original: &mut DrawCx) {
         let theme = shell::theme(original.theme, self.screen);
-        let mut hints = Vec::new();
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        let mut cx = original.content_with_theme(&theme);
         self.lay_out(cx.text, &theme);
         self.sheet.draw(&mut cx);
         let t = &theme;
@@ -279,9 +278,6 @@ impl OfferSheet {
         self.later.draw(&mut cx);
         self.skip.draw(&mut cx);
         self.sheet.draw_border(&mut cx);
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
-        }
     }
 
     pub fn visual_state(&self) -> ([bool; 4], (usize, usize, bool, bool, bool)) {
@@ -538,8 +534,7 @@ impl Screen for UpdateScreen {
     fn draw(&mut self, original: &mut DrawCx) {
         let theme = shell::theme(original.theme, self.screen);
         let t = &theme;
-        let mut hints = Vec::new();
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, t, &mut hints);
+        let mut cx = original.content_with_theme(t);
         let mut header_theme = theme.clone();
         header_theme.button = t.body.size(t.px_f32(17.)).weight(Weight::SemiBold);
         {
@@ -596,9 +591,6 @@ impl Screen for UpdateScreen {
             self.close.draw(&mut cx);
         } else if self.working() && !matches!(self.status.download, Some(DownloadState::Working(Step::Finishing))) {
             self.cancel.draw(&mut cx);
-        }
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
         }
     }
 
@@ -871,8 +863,7 @@ impl WhatsNewSheet {
 
     pub fn draw(&mut self, original: &mut DrawCx) {
         let theme = shell::theme(original.theme, self.screen);
-        let mut hints = Vec::new();
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
+        let mut cx = original.content_with_theme(&theme);
         self.lay_out(cx.text, &theme);
         self.sheet.draw(&mut cx);
         cx.paragraph(
@@ -887,9 +878,6 @@ impl WhatsNewSheet {
         self.notes.draw(&mut cx);
         self.ok.draw(&mut cx);
         self.sheet.draw_border(&mut cx);
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
-        }
     }
 
     pub fn input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) {

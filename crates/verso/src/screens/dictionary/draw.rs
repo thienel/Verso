@@ -391,14 +391,10 @@ impl Lookup {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let theme = self.reference_theme(cx.theme);
-        let mut hints = vec![];
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &theme, &mut hints);
+        let mut local = cx.content_with_theme(&theme);
         self.draw_local(&mut local);
         if !self.keyboard.visible {
             self.sheet.draw_border(&mut local);
-        }
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
         }
     }
     fn draw_local(&mut self, cx: &mut DrawCx) {
