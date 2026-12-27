@@ -24,6 +24,11 @@ impl Page for LookupPage {
     }
 
     fn sections(&self) -> Vec<Section> {
+        let catalog = if verso_update::identity::NETWORK_UPDATES {
+            "Free dictionaries to download"
+        } else {
+            "Downloads unavailable in this build"
+        };
         vec![
             Section::labelled(
                 "Dictionaries",
@@ -35,7 +40,7 @@ impl Page for LookupPage {
                         "words",
                         "languages",
                     ]),
-                    Row::link("get_dictionaries", "Get dictionaries").sub("Free dictionaries to download").keywords(&[
+                    Row::link("get_dictionaries", "Get dictionaries").sub(catalog).keywords(&[
                         "download",
                         "install",
                         "wiktionary",

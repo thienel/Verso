@@ -8,7 +8,7 @@
 //! sheet: description, sizes, the large-download warning (from [`LARGE`]),
 //! licence, attribution and source, and Install, Update, Remove or Stop.
 //!
-//! Opening the page fetches the catalog (Automatic Wi-Fi); the saved one
+//! When downloads are available, opening the page fetches the catalog (Automatic Wi-Fi); the saved one
 //! shows meanwhile, and offline with a line saying so. Jobs run on
 //! `verso-dict-download`: the page only queues them and follows
 //! `Status::revision`. Counting the books' languages reads every book's
@@ -44,6 +44,7 @@ use crate::update::file_size;
 pub const LARGE: u64 = 100_000_000;
 const BOOKS_HEADING: &str = "In your books’ languages";
 const OTHERS_HEADING: &str = "Other languages";
+const UNAVAILABLE: &str = "Dictionary downloads are unavailable in this development build.";
 
 /// Where a pack stands: from the catalog, `installed.json` and the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,7 +389,7 @@ impl GetDictionaries {
             }
         }
         if !self.downloads.available() {
-            details.notice = Some("Dictionary downloads are unavailable in this development build.".into());
+            details.notice = Some(UNAVAILABLE.into());
         }
         details
     }
@@ -536,10 +537,16 @@ impl GetDictionaries {
         cx.redraw();
     }
 
+    // A disabled service with no local entries has no search results to count.
+    // Keep the reason in the list while the keyboard covers the footer.
+    fn unavailable_catalog(&self) -> bool {
+        self.packs.is_empty() && !self.downloads.available()
+    }
+
     /// The line at the bottom: the catalog fetch, or what the page does.
     fn note_text(&self) -> String {
         if !self.downloads.available() {
-            return "Dictionary downloads are unavailable in this development build.".into();
+            return UNAVAILABLE.into();
         }
         let s = &self.status;
         match (&s.catalog, &s.catalog_error) {
@@ -633,6 +640,13 @@ impl Screen for GetDictionaries {
             self.measure(&t, cx.text);
             self.top.draw(&mut cx);
             shell::draw_search(&self.field, &self.clear, self.screen, &mut cx);
+            if self.unavailable_catalog() {
+                cx.paragraph(UNAVAILABLE, t.body.gray(INK2), self.list_rect, HAlign::Center);
+                if self.keyboard.visible {
+                    self.keyboard.draw(&mut cx);
+                }
+                return;
+            }
             cx.line(
                 &format!("{} results", self.items.iter().filter(|i| matches!(i, Item::Pack(_))).count()),
                 t.small.gray(INK2),

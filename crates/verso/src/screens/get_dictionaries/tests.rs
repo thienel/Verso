@@ -347,10 +347,20 @@ fn catalog_search_keeps_dictionary_semantics_and_independent_clear_with_keyboard
         let t = shell::theme(&base, screen);
         let mut page = GetDictionaries::new(&base, screen, store, Waker::new(|| {}));
         page.counting = None;
+        let mut text = TextRenderer::new();
+        for visible in [false, true] {
+            page.keyboard.visible = visible;
+            page.place(&base);
+            assert!(page.unavailable_catalog());
+            let area = page.list_rect;
+            assert!(crate::ui::fit::text_h(&mut text, UNAVAILABLE, t.body, area.w) <= area.h);
+            assert!(!visible || area.bottom() <= page.keyboard.rect().y);
+        }
+        page.keyboard.visible = false;
         page.packs = catalog();
+        assert!(!page.unavailable_catalog());
         page.items = arrange(&page.packs, &[], "");
         page.place(&base);
-        let mut text = TextRenderer::new();
         let draw = |p: &mut GetDictionaries, text: &mut TextRenderer| {
             p.draw(&mut DrawCx::new(
                 &mut Canvas::new(screen.w as u32, screen.h as u32),
