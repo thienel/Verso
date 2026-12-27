@@ -137,7 +137,7 @@ impl Preview {
         let margin = t.margin;
         let width = screen.w - 2 * margin;
         let start = header.rect().bottom() + t.px(5.);
-        let row = t.px(44.);
+        let row = t.control_target();
         let gap = t.px(10.);
         // Keep the sample controls together. Landscape has room for one
         // toolbar, portrait wraps the style and size onto a second row.
@@ -274,7 +274,7 @@ impl Preview {
         let mut area =
             Rect::new(self.screen.x + t.margin, top, self.screen.w - 2 * t.margin, self.screen.bottom() - top);
         let row = t.px(height);
-        let footer = t.px(44.);
+        let footer = t.control_target();
         if matches!(choice, Choice::Styles(_)) {
             area.h = self.apply_styles.hit_rect().y - top;
         }
@@ -467,7 +467,7 @@ impl Preview {
         let cx = &mut cx.with_theme(t);
         cx.fill(self.screen, PAPER);
         self.header.draw(cx);
-        let label = t.text(TypeRole::Label).size(t.px_f32(13.));
+        let label = t.reference_text(TypeRole::Label);
         let note = t.text(TypeRole::Metadata).size(t.px_f32(10.)).gray(INK2);
         if self.draft.edit.is_some() {
             let r = self.field.rect();

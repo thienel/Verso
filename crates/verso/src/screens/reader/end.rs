@@ -155,7 +155,7 @@ impl EndSheet {
         } else {
             0
         };
-        let shortcut_h = if self.shortcuts.is_empty() { 0 } else { t.px(44.) };
+        let shortcut_h = if self.shortcuts.is_empty() { 0 } else { t.control_target() };
         let desired = t.px(42.)
             + summary_h
             + t.px(8.)
@@ -188,13 +188,21 @@ impl EndSheet {
         let hw = t.px(if wide { 64. } else { 88. });
         self.home.place(Rect::new(p.right() - t.px(16.) - hw, self.footer.y + t.px(6.), hw, t.px(40.)), t);
         let home_visual = self.home.rect();
-        self.home.place_with_hit(home_visual, home_visual.at_least(home_visual.w, t.px(44.)));
-        self.undo.place(Rect::new(p.x + t.px(8.), self.footer.y + t.px(4.), t.px(132.), t.px(44.)), t);
+        self.home.place_with_hit(home_visual, home_visual.at_least(home_visual.w, t.control_target()));
+        self.undo.place(Rect::new(p.x + t.px(8.), self.footer.y + t.px(4.), t.px(132.), t.control_target()), t);
         let count = self.shortcuts.len();
         for (i, (_, b)) in self.shortcuts.iter_mut().enumerate() {
             let gap = t.px(8.);
             let w = (content - gap * (count as i32 - 1)) / count as i32;
-            b.place(Rect::new(self.summary.x + i as i32 * (w + gap), self.footer.y - t.px(44.), w, t.px(44.)), t);
+            b.place(
+                Rect::new(
+                    self.summary.x + i as i32 * (w + gap),
+                    self.footer.y - t.control_target(),
+                    w,
+                    t.control_target(),
+                ),
+                t,
+            );
         }
     }
     fn number(&self, book: &Book) -> Option<u64> {
@@ -316,7 +324,7 @@ impl EndSheet {
         if !self.books.is_empty() {
             c.line(
                 if self.incomplete { "Read next · Partial results" } else { "Read next" },
-                t.text(TypeRole::Label).size(t.px_f32(13.)).weight(Weight::SemiBold),
+                t.reference_text(TypeRole::Label).weight(Weight::SemiBold),
                 self.read_next,
                 HAlign::Left,
             );
@@ -368,14 +376,14 @@ impl EndSheet {
             if b.is_pressed() {
                 c.fill(r, crate::ui::theme::ROW);
             }
-            c.line(label, t.text(TypeRole::Label).size(t.px_f32(13.)), Rect { w: r.w - t.px(14.), ..r }, HAlign::Left);
+            c.line(label, t.reference_text(TypeRole::Label), Rect { w: r.w - t.px(14.), ..r }, HAlign::Left);
             c.icon(Icon::ChevronRight, Rect { x: r.right() - t.px(12.), w: t.px(12.), ..r }, t.px(12.), INK);
         }
         c.hline(self.footer.y, p.x, p.right(), t.hairline, RULE);
         self.undo.draw(&mut c);
         c.line(
             "Mark unfinished",
-            t.text(TypeRole::Label).size(t.px_f32(13.)).gray(if self.undo.is_pressed() { PAPER } else { INK }),
+            t.reference_text(TypeRole::Label).gray(if self.undo.is_pressed() { PAPER } else { INK }),
             self.undo.rect().inset_xy(t.px(8.), 0),
             HAlign::Left,
         );

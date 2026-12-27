@@ -120,7 +120,7 @@ impl Books {
             let area = self.grid.rect();
             let group = Rect::centered(area.center(), area.w.min(t.px(280.)), t.px(80.));
             self.home_view.prompt = Rect { h: t.px(24.), ..group };
-            let choose = Rect { y: group.y + t.px(36.), h: t.px(44.), ..group };
+            let choose = Rect { y: group.y + t.px(36.), h: t.control_target(), ..group };
             self.home_view.folders.place_with_hit(choose, choose);
         }
         self.load_page_states();

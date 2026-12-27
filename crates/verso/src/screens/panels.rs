@@ -158,7 +158,7 @@ impl Panels {
                         self.bounds.right() - t.px(120.0),
                         bottom - t.px((footer + 44.0) / 2.0),
                         t.px(104.0),
-                        t.px(44.0),
+                        t.control_target(),
                     ),
                     text,
                 );
@@ -175,12 +175,22 @@ impl Panels {
             Kind::Folder => {
                 let height = t.px(182.0) + if self.state.keyboard { self.keyboard.rect().h } else { 0 };
                 let panel = Rect::new(self.bounds.x, self.bounds.bottom() - height, self.bounds.w, height);
-                self.field_rect = Rect { y: panel.y + t.px(60.0), h: t.px(44.0), ..t.content_column(panel) };
+                self.field_rect = Rect { y: panel.y + t.px(60.0), h: t.control_target(), ..t.content_column(panel) };
                 self.field.place(self.field_rect);
                 self.field.focused = self.state.keyboard;
                 let row = panel.y + t.px(132.0);
-                action("Cancel", false, Rect::new(panel.right() - t.px(232.0), row, t.px(104.0), t.px(44.0)), text);
-                action("Create", true, Rect::new(panel.right() - t.px(120.0), row, t.px(104.0), t.px(44.0)), text);
+                action(
+                    "Cancel",
+                    false,
+                    Rect::new(panel.right() - t.px(232.0), row, t.px(104.0), t.control_target()),
+                    text,
+                );
+                action(
+                    "Create",
+                    true,
+                    Rect::new(panel.right() - t.px(120.0), row, t.px(104.0), t.control_target()),
+                    text,
+                );
                 self.buttons[1].enabled = !self.field.value().trim().is_empty();
                 Sheet::contextual(panel, self.bounds, true)
             }
@@ -264,7 +274,7 @@ impl Panels {
             } else if self.state.keyboard
                 && (self.shell.as_ref().is_some_and(|s| !s.rect().contains(p))
                     || (self.state.kind == Kind::Note
-                        && p.y >= self.bounds.y + t.px(44.0)
+                        && p.y >= self.bounds.y + t.control_target()
                         && !self.buttons.iter().any(|b| b.rect().contains(p))))
             {
                 TouchOwner::KeyboardDismiss
@@ -419,7 +429,7 @@ impl Panels {
                     cx,
                     &format!("{} / 4,000", self.area.value().chars().count()),
                     TypeRole::Metadata,
-                    Rect::new(panel.x + t.px(16.0), bottom - t.px(48.0), t.px(120.0), t.px(44.0)),
+                    Rect::new(panel.x + t.px(16.0), bottom - t.px(48.0), t.px(120.0), t.control_target()),
                 );
             }
             Kind::Folder => {

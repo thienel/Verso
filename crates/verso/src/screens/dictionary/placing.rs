@@ -78,14 +78,15 @@ impl Lookup {
         let landscape = self.landscape();
         let typing = self.keyboard.visible;
         let picker = self.picking();
-        let (toolbar, pane) = if landscape { frame.split_right(t.px(56.)) } else { frame.split_bottom(t.px(44.)) };
+        let (toolbar, pane) =
+            if landscape { frame.split_right(t.px(56.)) } else { frame.split_bottom(t.control_target()) };
         self.toolbar = if typing || picker { Rect::default() } else { toolbar };
         let pane = if picker { frame } else { pane };
-        let header = Rect::new(pane.x, pane.y, pane.w, t.px(44.));
-        self.close.place(Rect::new(header.right() - t.px(44.), header.y, t.px(44.), header.h));
+        let header = Rect::new(pane.x, pane.y, pane.w, t.control_target());
+        self.close.place(Rect::new(header.right() - t.control_target(), header.y, t.control_target(), header.h));
         let mut start = header.x + t.px(16.);
         if picker || !self.history.is_empty() || (self.on_wikipedia() && self.tabs.wikipedia().can_go_back()) {
-            self.back.place(Rect { w: t.px(44.), ..header });
+            self.back.place(Rect { w: t.control_target(), ..header });
             start = self.back.rect().right();
         } else {
             self.back.place(Rect::default());
@@ -93,7 +94,7 @@ impl Lookup {
         let resize = !landscape && !typing && !picker;
         self.expand.icon = if self.tall() { Icon::Collapse } else { Icon::Expand };
         self.expand.place(if resize {
-            Rect::new(self.close.rect().x - t.px(44.), header.y, t.px(44.), header.h)
+            Rect::new(self.close.rect().x - t.control_target(), header.y, t.control_target(), header.h)
         } else {
             Rect::default()
         });
@@ -104,7 +105,7 @@ impl Lookup {
             header.h,
         );
         self.place_toolbar(t);
-        let row = Rect::new(pane.x, header.bottom(), pane.w, t.px(44.));
+        let row = Rect::new(pane.x, header.bottom(), pane.w, t.control_target());
         for control in [
             &mut self.switcher,
             &mut self.other_matches,
@@ -120,7 +121,7 @@ impl Lookup {
         if !typing && !picker {
             if self.on_dictionary() {
                 let end = row.right() - t.px(2.);
-                let arrow = t.px(44.);
+                let arrow = t.control_target();
                 self.next.place(Rect::new(end - arrow, row.y, arrow, row.h));
                 let width = self.match_counter_width.max(t.px(40.));
                 let previous = Rect::new(end - 2 * arrow - width, row.y, arrow, row.h);
@@ -158,7 +159,7 @@ impl Lookup {
             self.download.label = format!("Download ({})", file_size(module.download));
         }
         if self.manage_shown() {
-            let manage = Rect { y: bottom - t.px(50.), h: t.px(44.), ..t.content_column(pane) };
+            let manage = Rect { y: bottom - t.px(50.), h: t.control_target(), ..t.content_column(pane) };
             let height = t.form_action_height();
             if self.download_shown() {
                 let slots = manage.columns::<2>(t.px(8.));
@@ -174,15 +175,15 @@ impl Lookup {
         }
         self.manage.enabled = self.manage_shown();
         self.download.enabled = self.download_shown();
-        let pager = Rect::new(pane.x, content_bottom - t.px(44.), pane.w, t.px(44.));
+        let pager = Rect::new(pane.x, content_bottom - t.control_target(), pane.w, t.control_target());
         self.pager.reference = true;
         self.pager.compact = true;
         self.pager.place(pager, t);
         let top = row.bottom() + t.px(4.);
-        let recovery = if self.retry_shown() || self.another_language_shown() { t.px(44.) } else { 0 };
+        let recovery = if self.retry_shown() || self.another_language_shown() { t.control_target() } else { 0 };
         self.body_full =
             Rect { y: top, h: (content_bottom - top - t.px(8.) - recovery).max(1), ..t.content_column(pane) };
-        self.body_paged = Rect { h: (self.body_full.h - t.px(44.)).max(1), ..self.body_full };
+        self.body_paged = Rect { h: (self.body_full.h - t.control_target()).max(1), ..self.body_full };
         self.place_list(t);
         self.body = if self.paged { self.body_paged } else { self.body_full };
         let below = Rect::new(self.body.x, self.body.bottom(), self.body.w, t.px(44.));
@@ -195,18 +196,24 @@ impl Lookup {
         if typing {
             let (editor, field_h) = self.editor_layout(t);
             let top = editor.y;
-            self.back.place(Rect::new(self.screen.x, top, t.px(44.), t.px(44.)));
-            self.close.place(Rect::new(self.screen.right() - t.px(44.), top, t.px(44.), t.px(44.)));
-            self.heading = Rect::new(self.back.rect().right() + t.px(4.), top, self.screen.w - t.px(96.), t.px(44.));
+            self.back.place(Rect::new(self.screen.x, top, t.control_target(), t.control_target()));
+            self.close.place(Rect::new(
+                self.screen.right() - t.control_target(),
+                top,
+                t.control_target(),
+                t.control_target(),
+            ));
+            self.heading =
+                Rect::new(self.back.rect().right() + t.px(4.), top, self.screen.w - t.px(96.), t.control_target());
             self.field.place(Rect { y: self.heading.bottom(), h: field_h, ..t.content_column(self.screen) });
         }
         if let Some((_, chooser)) = &mut self.chooser {
             chooser.screen = self.screen;
-            chooser.place(Rect::new(frame.x, frame.y + t.px(44.), frame.w, frame.h - t.px(44.)), t);
+            chooser.place(Rect::new(frame.x, frame.y + t.control_target(), frame.w, frame.h - t.control_target()), t);
         }
         if let Some(p) = &mut self.picker {
             p.screen = self.screen;
-            p.place(Rect::new(frame.x, frame.y + t.px(44.), frame.w, frame.h - t.px(44.)), t);
+            p.place(Rect::new(frame.x, frame.y + t.control_target(), frame.w, frame.h - t.control_target()), t);
         }
     }
     pub(super) fn editor_bounds(&self, base: &Theme) -> Rect {
@@ -234,7 +241,7 @@ impl Lookup {
             self.body_full.w + t.px(32.),
             self.pager.rect().bottom() - self.divider,
         );
-        self.body_paged = Rect { h: (self.body_full.h - t.px(44.)).max(1), ..self.body_full };
+        self.body_paged = Rect { h: (self.body_full.h - t.control_target()).max(1), ..self.body_full };
         let languages = self.tabs.languages();
         let landscape = self.landscape();
         let tall = self.tall();

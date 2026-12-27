@@ -123,7 +123,7 @@ impl Reader {
                         let mut button = Button::control(destination.label(), ButtonKind::Secondary);
                         let column = view.buttons[i].hit_rect();
                         let visual = crate::geom::Rect::new(column.x, context.y, column.w, context.h);
-                        button.place_with_hit(visual, visual.center_box(column.w, theme.px(44.0)));
+                        button.place_with_hit(visual, visual.center_box(column.w, theme.control_target()));
                         button
                     }));
                 }

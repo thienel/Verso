@@ -123,7 +123,7 @@ impl Screen for PageLayoutScreen {
         let data = sample_data(&self.sample_toc);
         self.view.draw(cx, &data);
         let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.canvas.bounds()));
-        let rect = Rect::new(t.px(56.), 0, cx.canvas.bounds().w - t.px(112.), t.px(44.));
+        let rect = Rect::new(t.px(56.), 0, cx.canvas.bounds().w - t.px(112.), t.control_target());
         self.failure_hit = self.sleep_failure.as_ref().map(|_| rect);
         if let Some(f) = &mut self.sleep_failure {
             f.entry(cx, rect);

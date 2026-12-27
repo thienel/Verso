@@ -79,15 +79,15 @@ impl NameSheet {
         let mut field = TextField::new("Folder name");
         field.edit(&TextInput::Insert(value));
         field.focused = true;
-        field.place(Rect::new(title_rect.x, title_rect.bottom() + t.px(16.), title_rect.w, t.px(44.)));
+        field.place(Rect::new(title_rect.x, title_rect.bottom() + t.px(16.), title_rect.w, t.control_target()));
         let path_rect = Rect::new(title_rect.x, field.rect().bottom() + t.px(7.), title_rect.w, t.px(16.));
         let error_rect = Rect { y: path_rect.bottom(), h: t.px(28.), ..path_rect };
         let y = error_rect.bottom() + t.px(4.);
         let width = t.px(84.);
         let mut submit = Button::control(label, ButtonKind::Primary);
-        submit.place(Rect::new(title_rect.right() - width, y, width, t.px(44.)), &t);
+        submit.place(Rect::new(title_rect.right() - width, y, width, t.control_target()), &t);
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(submit.rect().x - t.px(8.) - width, y, width, t.px(44.)), &t);
+        cancel.place(Rect::new(submit.rect().x - t.px(8.) - width, y, width, t.control_target()), &t);
         let path = match &operation {
             NameOperation::Create(p) | NameOperation::Rename(p) => p,
         };
@@ -186,7 +186,7 @@ impl NameSheet {
             cx.redraw();
             return true;
         }
-        let hit = Rect::new(self.path_rect.x, self.path_rect.y, self.path_rect.w, cx.theme.px(44.));
+        let hit = Rect::new(self.path_rect.x, self.path_rect.y, self.path_rect.w, cx.theme.control_target());
         if !self.error.is_empty() && matches!(g, Gesture::Tap(p) if hit.contains(*p)) {
             self.error_details = Some(Details::from_text(cx.theme, self.screen, "Folder change", self.error.clone()));
             cx.redraw();
@@ -333,7 +333,7 @@ impl Details {
         view.failure_title = view.sheet.title_rect(t);
         view.sheet = view.sheet.explicit_acknowledgement();
         let area = view.pager.rect();
-        let height = t.px(44.);
+        let height = t.control_target();
         let width = t.px(120.);
         let hit = Rect::new(area.right() - width, area.y + (area.h - height) / 2, width, height);
         let mut button = Button::control("Close report", ButtonKind::Secondary);
@@ -486,9 +486,11 @@ impl<T> ConfirmDelete<T> {
         let width = t.px(68.);
         let y = rect.bottom() - t.px(54.);
         confirm.delete = Button::control("Delete", ButtonKind::Primary);
-        confirm.delete.place(Rect::new(rect.right() - t.px(16.) - width, y, width, t.px(44.)), &t);
+        confirm.delete.place(Rect::new(rect.right() - t.px(16.) - width, y, width, t.control_target()), &t);
         confirm.cancel = Button::control("Cancel", ButtonKind::Secondary);
-        confirm.cancel.place(Rect::new(confirm.delete.rect().x - t.px(8.) - t.px(72.), y, t.px(72.), t.px(44.)), &t);
+        confirm
+            .cancel
+            .place(Rect::new(confirm.delete.rect().x - t.px(8.) - t.px(72.), y, t.px(72.), t.control_target()), &t);
         confirm
     }
     pub(crate) fn draw(&self, cx: &mut DrawCx) {

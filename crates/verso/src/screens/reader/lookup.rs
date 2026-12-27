@@ -57,13 +57,17 @@ impl Reader {
     fn lookup_obstacles(&self, t: &Theme) -> Vec<Rect> {
         let mut obstacles = self.selection.selected.as_ref().map_or_else(Vec::new, |s| s.rects.clone());
         if let Some(first) = obstacles.first().copied() {
-            obstacles.push(Rect::centered(crate::geom::Point::new(first.x, first.y - t.px(4.5)), t.px(44.), t.px(44.)));
+            obstacles.push(Rect::centered(
+                crate::geom::Point::new(first.x, first.y - t.px(4.5)),
+                t.control_target(),
+                t.control_target(),
+            ));
         }
         if let Some(last) = self.selection.selected.as_ref().and_then(|s| s.rects.last()) {
             obstacles.push(Rect::centered(
                 crate::geom::Point::new(last.right(), last.bottom() + t.px(4.5)),
-                t.px(44.),
-                t.px(44.),
+                t.control_target(),
+                t.control_target(),
             ));
         }
         obstacles

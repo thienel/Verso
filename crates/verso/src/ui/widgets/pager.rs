@@ -83,9 +83,14 @@ impl Pager {
             self.next.icon = Icon::PaginationNext;
             self.prev.size = Some(theme.px(15.));
             self.next.size = Some(theme.px(15.));
-            self.prev.place(Rect::new(x, cy - theme.px(22.), theme.px(36.), theme.px(44.)));
-            self.next.place(Rect::new(rect.right() - theme.px(36.), cy - theme.px(22.), theme.px(36.), theme.px(44.)));
-            self.counter = Rect::new(x + theme.px(36.), cy - theme.px(22.), w - theme.px(72.), theme.px(44.));
+            self.prev.place(Rect::new(x, cy - theme.px(22.), theme.px(36.), theme.control_target()));
+            self.next.place(Rect::new(
+                rect.right() - theme.px(36.),
+                cy - theme.px(22.),
+                theme.px(36.),
+                theme.control_target(),
+            ));
+            self.counter = Rect::new(x + theme.px(36.), cy - theme.px(22.), w - theme.px(72.), theme.control_target());
         } else if self.compact {
             let icon = theme.mm(3.7);
             self.prev.size = Some(icon);
@@ -250,7 +255,7 @@ impl Pager {
         let (style, text_rect) = if self.compact {
             (
                 if self.reference {
-                    t.text(crate::ui::theme::TypeRole::Secondary).size(t.px_f32(12.)).tabular_numbers()
+                    t.reference_text(crate::ui::theme::TypeRole::Secondary).tabular_numbers()
                 } else {
                     t.body.gray(INK)
                 },

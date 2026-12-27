@@ -38,12 +38,12 @@ impl PopupMenu {
         let landscape = screen.w > screen.h;
         let available = if landscape { screen.h - t.px(2.) } else { screen.bottom() - top - t.px(1.) };
         let fixed = t.px(14. + 22. + 8.);
-        let rows = if fixed + menu.items.len() as i32 * t.px(44.) <= available {
+        let rows = if fixed + menu.items.len() as i32 * t.control_target() <= available {
             menu.items.len().max(1)
         } else {
-            ((available - fixed - t.px(44.)) / t.px(44.)).max(1) as usize
+            ((available - fixed - t.control_target()) / t.control_target()).max(1) as usize
         };
-        menu.row_h = t.px(44.);
+        menu.row_h = t.control_target();
         menu.rows = rows;
         let collection = Collection::new(0x424f4f4b, rows, Bounds::Known(menu.items.len().div_ceil(rows)), 1);
         menu.adaptive = Some(BookLayout {
@@ -91,7 +91,7 @@ impl PopupMenu {
         let rows = if fixed + self.items.len() as i32 * self.row_h <= available {
             self.items.len().max(1)
         } else {
-            ((available - fixed - t.px(44.)) / self.row_h).max(1) as usize
+            ((available - fixed - t.control_target()) / self.row_h).max(1) as usize
         };
         let first = (a.collection.displayed - 1) * self.rows;
         self.rows = rows;
@@ -108,7 +108,7 @@ impl PopupMenu {
         };
         // Size the sheet for a full page so a return swipe can start at
         // the same point even when only one action remains.
-        let footer_h = if a.collection.bounds.available() > 1 { t.px(44.) } else { 0 };
+        let footer_h = if a.collection.bounds.available() > 1 { t.control_target() } else { 0 };
         let fixed = t.px(14. + title_h + 8.);
         let h = if a.landscape {
             a.screen.h
@@ -233,12 +233,7 @@ impl PopupMenu {
                 content.x += t.px(26.);
                 content.w -= t.px(26.);
             }
-            local.line(
-                label,
-                t.text(TypeRole::Body).size(t.px_f32(13.)).leading(18. / 13.).gray(fg),
-                content,
-                HAlign::Left,
-            );
+            local.line(label, t.reference_text(TypeRole::Body).leading(18. / 13.).gray(fg), content, HAlign::Left);
         }
         if a.footer.h > 0 {
             local.hline(a.footer.y, self.rect.x, self.rect.right(), t.hairline, DIVIDER);

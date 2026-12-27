@@ -92,14 +92,14 @@ impl Page for DisplayIndex {
         ))
     }
     fn custom_height(&self, _: RowId, _: i32, t: &Theme, _: &mut TextRenderer) -> i32 {
-        t.px(44.)
+        t.control_target()
     }
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
         if id != "dark_mode" {
             return;
         }
         let t = cx.theme;
-        let switch_hit = Rect::new(rect.right() - t.px(44.), rect.y, t.px(44.), rect.h);
+        let switch_hit = Rect::new(rect.right() - t.control_target(), rect.y, t.control_target(), rect.h);
         let navigation = Rect::new(rect.x, rect.y, rect.w - t.px(54.), rect.h);
         self.dark_navigation.place(navigation, t);
         self.dark_navigation.draw(cx);

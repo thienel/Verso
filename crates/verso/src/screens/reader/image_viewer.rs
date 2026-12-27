@@ -55,7 +55,7 @@ impl ImageViewer {
         };
         let area = if wide { Rect { w: screen.w - bar.w, ..screen } } else { Rect { h: screen.h - bar.h, ..screen } };
         let picture = Picture::new(image, area);
-        let size = t.px(44.);
+        let size = t.control_target();
         let slot = |i: i32| {
             if wide {
                 Rect::new(
@@ -219,7 +219,7 @@ impl ImageViewer {
         }
 
         if self.screen.w > self.screen.h {
-            cx.fill(Rect::new(self.bar.x, self.bar.y + t.px(44.), self.bar.w, t.hairline), RULE);
+            cx.fill(Rect::new(self.bar.x, self.bar.y + t.control_target(), self.bar.w, t.hairline), RULE);
         }
         if self.picture.zoom() == 0 && !self.fit.is_pressed() {
             cx.canvas.fill_rounded_rect(self.fit.rect(), t.radius, FILL);
@@ -246,12 +246,7 @@ impl ImageViewer {
         }
         let zoom = ZOOMS[self.picture.zoom()];
         let label = if zoom == 1.0 { "Fit".to_owned() } else { format!("{zoom}×") };
-        cx.line(
-            &label,
-            t.text(crate::ui::theme::TypeRole::Value).size(t.px_f32(14.)).gray(INK),
-            self.label,
-            HAlign::Center,
-        );
+        cx.line(&label, t.reference_text(crate::ui::theme::TypeRole::Value).gray(INK), self.label, HAlign::Center);
         cx.docked_border(self.bar, self.screen, t.hairline);
     }
 }

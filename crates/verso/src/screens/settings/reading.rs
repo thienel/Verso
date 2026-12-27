@@ -334,7 +334,7 @@ impl Page for TapZonesPage {
         let t = cx.theme;
         let landscape = self.screen.w > self.screen.h;
         let s = self.store.settings();
-        let style = t.text(TypeRole::Secondary).size(t.px_f32(12.));
+        let style = t.reference_text(TypeRole::Secondary);
         let corner =
             if s.bookmark_corner { "Tap the top right to bookmark." } else { "The top right also turns pages." };
         // On short landscape pages use the two side margins for hints.
@@ -374,11 +374,8 @@ impl Page for TapZonesPage {
         for (i, &row) in picker.rows.iter().enumerate() {
             let selected = settings.tap_zones == TapZones::ALL[i];
             let picture = ZonesPicker::picture(row, landscape, t);
-            let style = t.text(TypeRole::Body).size(t.px_f32(13.)).weight(if selected {
-                Weight::SemiBold
-            } else {
-                Weight::Regular
-            });
+            let style =
+                t.reference_text(TypeRole::Body).weight(if selected { Weight::SemiBold } else { Weight::Regular });
             let label = if landscape {
                 Rect::new(row.x + t.px(12.), row.y, picture.x - row.x - t.px(28.), row.h)
             } else {
@@ -498,7 +495,7 @@ impl Page for HighlightsPage {
         Action::None
     }
     fn custom_height(&self, _: RowId, _: i32, t: &Theme, _: &mut TextRenderer) -> i32 {
-        t.px(44.)
+        t.control_target()
     }
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
         let Some(i) = STYLE_IDS.iter().position(|&row| row == id) else { return };

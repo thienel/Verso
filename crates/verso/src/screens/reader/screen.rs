@@ -459,7 +459,7 @@ impl Screen for Reader {
             } else {
                 (self.screen.right() - rt.px(14.), self.screen.bottom() - rt.px(19.))
             };
-            let target = Rect::new(x - rt.px(22.), y - rt.px(22.), rt.px(44.), rt.px(44.));
+            let target = Rect::new(x - rt.px(22.), y - rt.px(22.), rt.control_target(), rt.control_target());
             self.unsaved_hit = Some(crate::ui::widgets::recovery::persistent(cx, target, false));
         }
         self.recovery_draw(cx);

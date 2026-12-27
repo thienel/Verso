@@ -127,7 +127,7 @@ impl BookDetails {
         let mut rows = self.metadata_rows();
         rows.extend(identity.overflow());
         let all_h: i32 = rows.iter().map(|(_, val)| measure(text, val)).sum();
-        let room = if all_h <= self.table.h { self.table.h } else { self.table.h - t.px(44.) };
+        let room = if all_h <= self.table.h { self.table.h } else { self.table.h - t.control_target() };
         self.rows = vec![Vec::new()];
         let mut used = 0;
         for (label, value) in rows {
@@ -144,7 +144,8 @@ impl BookDetails {
             }
         }
         self.collection.reconfigure(0x44455441, 1, 1, Bounds::Known(self.rows.len()));
-        let footer = Rect::new(self.table.x, self.table.bottom() - t.px(44.), self.table.w, t.px(44.));
+        let footer =
+            Rect::new(self.table.x, self.table.bottom() - t.control_target(), self.table.w, t.control_target());
         self.pagination.place(
             Placement { owner: footer, parent: self.screen, screen: self.screen, centered: false },
             &self.collection,

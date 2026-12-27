@@ -79,7 +79,7 @@ pub(super) fn dock_slot(screen: Rect, pages: Option<usize>, t: &Theme) -> Rect {
         _ => 94.,
     };
     let right = v.rect(345., 0., 0., 0.).x;
-    Rect::new(right - t.px(width), v.rect(0., 435., 0., 0.).y, t.px(width), t.px(44.))
+    Rect::new(right - t.px(width), v.rect(0., 435., 0., 0.).y, t.px(width), t.control_target())
 }
 
 impl Books {
@@ -89,7 +89,7 @@ impl Books {
         t.caption = t.text(TypeRole::Metadata).size(t.px_f32(9.));
         t.body = t.text(TypeRole::Body).size(t.px_f32(12.));
         t.heading = t.text(TypeRole::Heading).size(t.px_f32(14.));
-        t.title = t.text(TypeRole::ScreenTitle).size(t.px_f32(20.));
+        t.title = t.reference_text(TypeRole::ScreenTitle);
         t
     }
     pub(super) fn partition_empty_folders(&mut self) {

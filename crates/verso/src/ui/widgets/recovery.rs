@@ -50,7 +50,7 @@ impl Recovery {
                 if i == 0 { panel.x + t.px(16.0) } else { panel.right() - t.px(16.0) - w },
                 panel.bottom() - t.px(52.0),
                 w,
-                t.px(44.0),
+                t.control_target(),
             );
             b.place_in(hit, t.dialog_action_height());
             b
@@ -159,7 +159,7 @@ pub fn persistent_label(cx: &mut DrawCx, target: Rect, message: Option<&str>) ->
             HAlign::Left,
         );
     }
-    let hit = target.center_box(if label { width.max(t.px(88.)) } else { t.px(44.) }, t.px(44.));
+    let hit = target.center_box(if label { width.max(t.px(88.)) } else { t.control_target() }, t.control_target());
     let bounds = cx.canvas.bounds();
     Rect::new(
         hit.x.clamp(bounds.x, bounds.right() - hit.w),

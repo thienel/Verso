@@ -203,9 +203,9 @@ impl OfferSheet {
         let bottom = r.bottom() - t.px(52.);
         let w = (c.w - t.px(8.)) / 2;
         for (button, hit) in [
-            (&mut self.later, Rect::new(c.x, bottom, w, t.px(44.))),
-            (&mut self.skip, Rect::new(c.right() - w, bottom, w, t.px(44.))),
-            (&mut self.update, Rect::new(c.x, bottom - t.px(48.), c.w, t.px(44.))),
+            (&mut self.later, Rect::new(c.x, bottom, w, t.control_target())),
+            (&mut self.skip, Rect::new(c.right() - w, bottom, w, t.control_target())),
+            (&mut self.update, Rect::new(c.x, bottom - t.px(48.), c.w, t.control_target())),
         ] {
             button.place_in(hit, t.dialog_action_height());
         }
@@ -399,7 +399,7 @@ impl UpdateScreen {
         top.serif = false;
         top.place(Rect { h: t.px(48.), ..screen }, t);
         let body = Rect::new(screen.x + t.px(24.), screen.y + t.px(76.), screen.w - t.px(48.), screen.h - t.px(144.));
-        let hit = Rect { y: screen.bottom() - t.px(52.), h: t.px(44.), ..t.content_column(screen) };
+        let hit = Rect { y: screen.bottom() - t.px(52.), h: t.control_target(), ..t.content_column(screen) };
         let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
         cancel.place_in(hit, t.dialog_action_height());
         let mut close = Button::control("Close", ButtonKind::Secondary);
@@ -853,7 +853,7 @@ impl WhatsNewSheet {
     /// OK along the bottom, "From" at the top, the notes between.
     fn place(&mut self, t: &Theme) {
         let r = self.sheet.rect();
-        let hit = Rect::new(r.x + t.px(16.), r.bottom() - t.px(52.), r.w - 2 * t.px(16.), t.px(44.));
+        let hit = Rect::new(r.x + t.px(16.), r.bottom() - t.px(52.), r.w - 2 * t.px(16.), t.control_target());
         self.ok.place_in(hit, t.dialog_action_height());
         self.heading = Rect::new(r.x + t.px(16.), r.y + t.px(16.), r.w - 2 * t.px(16.), t.px(58.));
         self.from_rect = Rect::new(self.heading.x, self.heading.bottom() + t.px(4.), self.heading.w, t.px(36.));

@@ -191,7 +191,7 @@ impl Page for ProgressImportPage {
     fn custom_height(&self, id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
         let sections = self.sections();
         let label = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id).map_or("", |r| r.label.as_str());
-        (text.measure(label, t.body, Some((w - t.px(40.)) as f32)).1.ceil() as i32 + t.px(16.)).max(t.px(44.))
+        (text.measure(label, t.body, Some((w - t.px(40.)) as f32)).1.ceil() as i32 + t.px(16.)).max(t.control_target())
     }
 
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {

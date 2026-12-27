@@ -100,7 +100,7 @@ impl Synopsis {
         let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
         self.sheet.draw(&mut local);
         self.text.draw_content(&mut local);
-        let footer = Rect::new(self.body.x, self.body.bottom() - t.px(44.), self.body.w, t.px(44.));
+        let footer = Rect::new(self.body.x, self.body.bottom() - t.control_target(), self.body.w, t.control_target());
         self.pagination.place(
             Placement { owner: footer, parent: self.screen, screen: self.screen, centered: false },
             &self.collection,

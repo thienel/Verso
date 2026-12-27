@@ -100,7 +100,9 @@ impl SelectionState {
     /// `cover` is an overlay over the page: see `handles`.
     pub fn on_handle(&self, p: Point, theme: &crate::ui::theme::Theme, cover: Option<Rect>) -> bool {
         self.handles(theme.px(4.5).max(2), cover).is_some_and(|handles| {
-            handles.iter().any(|(center, _)| Rect::centered(*center, theme.px(44.), theme.px(44.)).contains(p))
+            handles
+                .iter()
+                .any(|(center, _)| Rect::centered(*center, theme.control_target(), theme.control_target()).contains(p))
         })
     }
 
@@ -312,7 +314,7 @@ impl SelectionState {
                         .into_iter()
                         .enumerate()
                         .filter(|(_, (center, _))| {
-                            Rect::centered(*center, reference.px(44.), reference.px(44.)).contains(p)
+                            Rect::centered(*center, reference.control_target(), reference.control_target()).contains(p)
                         })
                         .min_by(|(_, (a, _)), (_, (b, _))| a.distance(p).total_cmp(&b.distance(p)))
                 });

@@ -135,15 +135,15 @@ impl PopupMenu {
 
     /// Frozen overflow geometry, sharing item availability, press ownership and dismissal.
     pub fn reference(items: Vec<(Option<Icon>, String)>, anchor: Rect, screen: Rect, theme: &Theme) -> Self {
-        let mut menu = Self::open_with_row(items, anchor.center(), screen, theme, theme.px(44.));
+        let mut menu = Self::open_with_row(items, anchor.center(), screen, theme, theme.control_target());
         let w = theme.px(184.);
         menu.rect = Rect::new(
             (anchor.right() - w).max(screen.x + theme.px(8.)),
             anchor.bottom(),
             w,
-            theme.px(8.) + menu.rows as i32 * theme.px(44.),
+            theme.px(8.) + menu.rows as i32 * theme.control_target(),
         );
-        menu.row_h = theme.px(44.);
+        menu.row_h = theme.control_target();
         menu.reference = true;
         menu.fit_reference(screen, theme);
         menu.place_adjacent(anchor, screen, theme);
@@ -151,8 +151,8 @@ impl PopupMenu {
     }
 
     fn place_adjacent(&mut self, anchor: Rect, screen: Rect, t: &Theme) {
-        let top = screen.y + t.px(44.);
-        let bottom = screen.bottom() - t.px(44.);
+        let top = screen.y + t.control_target();
+        let bottom = screen.bottom() - t.control_target();
         let gap = t.px(3.);
         // A trigger may be inside the header/footer itself. Constrain both
         // candidate edges before testing how much space they leave.
@@ -187,8 +187,8 @@ impl PopupMenu {
         menu.rows = 3;
         menu.rect.h = 4 * menu.row_h + 2 * t.px(1.5);
         let gap = t.px(3.);
-        let fits_below = anchor.bottom() + gap + menu.rect.h <= screen.bottom() - t.px(44.);
-        let fits_above = anchor.y - gap - menu.rect.h >= screen.y + t.px(44.);
+        let fits_below = anchor.bottom() + gap + menu.rect.h <= screen.bottom() - t.control_target();
+        let fits_above = anchor.y - gap - menu.rect.h >= screen.y + t.control_target();
         let side = (anchor.x - screen.x - t.px(8.) - gap).max(screen.right() - t.px(8.) - anchor.right() - gap);
         if !fits_below && !fits_above && side >= t.px(160.) {
             menu.rect.w = menu.rect.w.min(side);
@@ -239,7 +239,12 @@ impl PopupMenu {
     /// Floating dropdowns share the usable body, including a reserved footer.
     /// Reflow whole rows into columns when needed; never compress their height.
     fn fit_reference(&mut self, screen: Rect, t: &Theme) {
-        let safe = Rect::new(screen.x + t.px(8.), screen.y + t.px(44.), screen.w - t.px(16.), screen.h - 2 * t.px(44.));
+        let safe = Rect::new(
+            screen.x + t.px(8.),
+            screen.y + t.control_target(),
+            screen.w - t.px(16.),
+            screen.h - 2 * t.control_target(),
+        );
         let capacity = ((safe.h - t.px(8.)) / self.row_h).max(1) as usize;
         let columns = self.items.len().max(1).div_ceil(capacity);
         self.rows = self.items.len().max(1).div_ceil(columns);
@@ -262,7 +267,7 @@ impl PopupMenu {
             menu.rect.x + t.px(16.),
             menu.rect.y + t.px(18. + 23. + 10. + 220. + 18.),
             width - t.px(32.),
-            t.px(44.),
+            t.control_target(),
         );
         let mut control = Segmented::control(&["Tiles", "List"], view);
         control.place(r);

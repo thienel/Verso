@@ -153,9 +153,9 @@ impl Reader {
         .max(t.px(88.));
         let target = Rect::new(
             self.screen.x + (self.screen.w - width) / 2,
-            self.screen.bottom() - bottom - t.px(44.),
+            self.screen.bottom() - bottom - t.control_target(),
             width,
-            t.px(44.),
+            t.control_target(),
         );
         self.sync.rect = crate::ui::widgets::recovery::persistent_label(cx, target, Some(&label));
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));

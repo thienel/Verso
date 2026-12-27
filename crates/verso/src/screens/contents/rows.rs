@@ -86,7 +86,7 @@ impl Rows {
                     .leading(18. / 13.)
                     .weight(if r.bold || r.mark { Weight::SemiBold } else { Weight::Regular });
                 let h = text.measure(&r.label, style, Some(w as f32)).1.ceil() as i32;
-                (h.min(t.px(72.)) + t.px(16.) + if r.sub.is_some() { t.px(18.) } else { 0 }).max(t.px(44.))
+                (h.min(t.px(72.)) + t.px(16.) + if r.sub.is_some() { t.px(18.) } else { 0 }).max(t.control_target())
             })
             .collect();
         for (row, &height) in self.rows.iter().zip(&self.heights) {
@@ -102,7 +102,7 @@ impl Rows {
                 self.cache
                     .get(&(r.label.clone(), r.sub.clone(), r.indent, r.bold, r.mark))
                     .copied()
-                    .unwrap_or(t.px(44.) + if r.sub.is_some() { t.px(18.) } else { 0 })
+                    .unwrap_or(t.control_target() + if r.sub.is_some() { t.px(18.) } else { 0 })
             })
             .collect();
         self.partition();
@@ -180,7 +180,7 @@ impl Rows {
             if let Lead::Disclosure(on) = row.lead {
                 cx.icon(
                     if on { Icon::TocExpanded } else { Icon::TocCollapsed },
-                    Rect::new(x, r.y, self.slot, t.px(44.)),
+                    Rect::new(x, r.y, self.slot, t.control_target()),
                     t.px(9.),
                     if on { INK } else { INK2 },
                 );

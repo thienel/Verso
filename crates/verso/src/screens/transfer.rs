@@ -482,7 +482,7 @@ impl TransferScreen {
         }
         let area = Rect::new(l.x, l.y + header, l.w, l.h - header);
         let row_h = activity_row_height(t, cx.text, landscape);
-        let capacity = ((area.h - t.px(44.)) / row_h).max(1) as usize;
+        let capacity = ((area.h - t.control_target()) / row_h).max(1) as usize;
         self.pages.count_keep_page(area, self.snapshot.activity.len().div_ceil(capacity), self.revision, t);
         let start = (self.pages.collection.displayed - 1) * capacity;
         for (i, activity) in self.snapshot.activity.iter().skip(start).take(capacity).enumerate() {

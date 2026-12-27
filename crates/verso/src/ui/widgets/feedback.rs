@@ -34,7 +34,7 @@ impl Feedback {
 pub fn processing(cx: &mut DrawCx, message: &str, area: Rect, trailing: bool) -> Option<Rect> {
     use crate::ui::theme::{INK, PAPER, TypeRole};
     let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.bounds()));
-    let style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(crate::gfx::Weight::Medium).leading(1.0);
+    let style = t.reference_text(TypeRole::Metadata).weight(crate::gfx::Weight::Medium).leading(1.0);
     let w = cx.text.width(message, style).ceil() as i32 + t.px(16.);
     let h = t.px(20.);
     let r = Rect::new(if trailing { area.right() - w } else { area.center().x - w / 2 }, area.center().y - h / 2, w, h);

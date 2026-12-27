@@ -285,7 +285,7 @@ impl Books {
         let message = self.home_message();
         let two = message == Some(HomeMessage::NoBooks);
         let group = Rect::centered(body.center(), t.px(280.), t.px(if two { 132. } else { 80. }));
-        let first = Rect::new(group.x, group.y + t.px(36.), group.w, t.px(44.));
+        let first = Rect::new(group.x, group.y + t.px(36.), group.w, t.control_target());
         let last = Rect { y: group.bottom() - first.h, ..first };
         let view = &mut self.home_view;
         view.first_use_text = Rect { h: t.px(24.), ..group };
@@ -460,7 +460,7 @@ impl Books {
     pub(super) fn draw_books_top(&self, cx: &mut DrawCx) {
         let v = ReferenceViewport::new(self.screen);
         let t = cx.theme.with_reference(v);
-        let style = t.text(TypeRole::Body).size(t.px_f32(13.));
+        let style = t.reference_text(TypeRole::Body);
         let clock = crate::clock::LocalTime::now().map_or_else(|| "--:--".into(), |time| time.h24());
         cx.line(
             if self.is_home() && self.crash_notice.is_some() { "Crash report" } else { &clock },
@@ -580,7 +580,8 @@ impl Books {
             SECONDARY,
         );
         cx.line(&format!("{}%", progress / 100), text_style.weight(Weight::SemiBold), stats, HAlign::Right);
-        self.home_view.progress_hit = Rect::new(x, stats.center().y - t.px(22.), (width - pct_w).max(0), t.px(44.));
+        self.home_view.progress_hit =
+            Rect::new(x, stats.center().y - t.px(22.), (width - pct_w).max(0), t.control_target());
     }
     pub(super) fn draw_primary_navigation(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;

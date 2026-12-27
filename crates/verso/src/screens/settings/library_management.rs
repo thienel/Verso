@@ -200,7 +200,7 @@ impl LibraryManagement {
     fn theme(&self, t: &Theme) -> Theme {
         let mut t = t.with_reference(ReferenceViewport::new(self.screen));
         t.top_bar = t.target;
-        t.body = t.text(TypeRole::Body).size(t.px_f32(13.));
+        t.body = t.reference_text(TypeRole::Body);
         t.button = t.body;
         t.title = t.title.size(t.px_f32(20.));
         t
@@ -210,7 +210,7 @@ impl LibraryManagement {
         self.roots = self.env.store.library_folders();
         let controls = controls(&self.env.store);
         let content = shell::content(self.screen, &t);
-        let gap = t.px(8.);
+        let gap = t.space(crate::ui::theme::Space::Related);
         let bands: Vec<_> = controls
             .iter()
             .enumerate()

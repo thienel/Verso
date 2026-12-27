@@ -225,7 +225,7 @@ impl SetupScreen {
         top.trailing = t.px(100.);
         let button = |label: &str, kind, r: Rect| {
             let mut b = Button::control(label, kind);
-            b.place_with_hit(r, r.at_least(r.w, t.px(44.)));
+            b.place_with_hit(r, r.at_least(r.w, t.control_target()));
             b
         };
         let skip = button("Skip setup", ButtonKind::Text, at(width - 112., 6., 100., 44.));
@@ -260,7 +260,7 @@ impl SetupScreen {
             switches.right(),
             switches.center().y,
             t,
-            Rect::new(switches.right() - t.px(44.), switches.y, t.px(44.), switches.h),
+            Rect::new(switches.right() - t.control_target(), switches.y, t.control_target(), switches.h),
         );
         let mut auto_check = Toggle::control(settings.check_updates);
         auto_check.place(body.right(), body.bottom() - t.px(36.), t);
@@ -526,7 +526,7 @@ impl SetupScreen {
             cx.paragraph(caption, t.small.gray(INK2), self.caption, HAlign::Left);
         }
         let r = self.switches;
-        cx.line("Bookmark corner", t.small.gray(INK), Rect { w: r.w - t.px(44.), ..r }, HAlign::Left);
+        cx.line("Bookmark corner", t.small.gray(INK), Rect { w: r.w - t.control_target(), ..r }, HAlign::Left);
         self.corner.draw(cx);
     }
 
@@ -539,7 +539,7 @@ impl SetupScreen {
             if empty { cx.text.measure(READY_EMPTY_GUIDANCE, guidance, Some(c.w as f32)).1.ceil() as i32 } else { 0 };
         let summary_space = if empty { summary_h + t.px(16.) } else { 0 };
         let height = t.px(44. + 24. + 44. + 18.) + summary_space;
-        let title = Rect::new(c.x, c.y + (c.h - height) / 2, c.w, t.px(44.));
+        let title = Rect::new(c.x, c.y + (c.h - height) / 2, c.w, t.control_target());
         cx.line(
             "A page awaits.",
             t.text(TypeRole::ScreenTitle)
@@ -557,13 +557,13 @@ impl SetupScreen {
                 HAlign::Center,
             );
         }
-        let r = Rect::new(c.x, title.bottom() + t.px(24.) + summary_space, c.w - t.px(46.), t.px(44.));
+        let r = Rect::new(c.x, title.bottom() + t.px(24.) + summary_space, c.w - t.px(46.), t.control_target());
         cx.line("Check for updates automatically", t.text(TypeRole::Label), r, HAlign::Left);
         self.auto_check.place_with_hit(
             c.right(),
             r.center().y,
             t,
-            Rect::new(c.right() - t.px(44.), r.y, t.px(44.), r.h),
+            Rect::new(c.right() - t.control_target(), r.y, t.control_target(), r.h),
         );
         self.auto_check.draw(cx);
         let every = format!("Every {} hours, while Wi-Fi is already on.", CHECK_EVERY / 3600);
@@ -636,7 +636,7 @@ impl SetupScreen {
         let ImportLayout { intro, status: text, fits } = self.koreader_areas(cx.text, t, &main, note, importable);
         cx.paragraph(KOREADER_INTRO, t.small.gray(INK2), intro, HAlign::Left);
         let message = if note.is_empty() { main.clone() } else { format!("{main}\n\n{note}") };
-        let old_footer = if self.import_text.len() > 1 { t.px(44.) } else { 0 };
+        let old_footer = if self.import_text.len() > 1 { t.control_target() } else { 0 };
         if self.import_message != message
             || self.import_text.is_empty()
             || self.import_pages.list.w != text.w
@@ -646,7 +646,7 @@ impl SetupScreen {
             self.import_text = if fits {
                 vec![self.import_message.clone()]
             } else {
-                cx.text.pages(&self.import_message, t.body, text.w, (text.h - t.px(44.)).max(t.px(20.)))
+                cx.text.pages(&self.import_message, t.body, text.w, (text.h - t.control_target()).max(t.px(20.)))
             };
             self.import_pages.count_keep_page(text, self.import_text.len(), 0, t);
         }
@@ -666,7 +666,7 @@ impl SetupScreen {
         }
         self.import_pages.draw(self.screen, cx);
         if importable {
-            let hit = Rect::new(text.x, text.bottom() + t.px(16.), self.import.rect().w, t.px(44.));
+            let hit = Rect::new(text.x, text.bottom() + t.px(16.), self.import.rect().w, t.control_target());
             self.import.place_with_hit(Rect { y: hit.y + t.px(3.), h: t.form_action_height(), ..hit }, hit);
             self.import.draw(cx);
         }

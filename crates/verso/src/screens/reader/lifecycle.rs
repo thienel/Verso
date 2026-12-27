@@ -252,7 +252,7 @@ impl Reader {
                 t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(22.)).leading(1.2);
             let title_style =
                 t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(14.)).leading(1.25);
-            let body_style = t.text(TypeRole::Body).size(t.px_f32(13.)).leading(1.45);
+            let body_style = t.reference_text(TypeRole::Body).leading(1.45);
             let saved_style = t.text(TypeRole::Body).size(t.px_f32(12.)).leading(1.4).gray(SECONDARY);
             let saved = "The book stays in your library. Reading progress is unchanged.";
             let measure = |text: &mut crate::gfx::TextRenderer, s: &str, style| {
@@ -316,7 +316,7 @@ impl Reader {
             let book = self.finished_current();
             let area = v.rect(x, y, w, 102.);
             let heading = t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(22.)).leading(1.18);
-            let meta = t.text(TypeRole::Body).size(t.px_f32(13.)).gray(SECONDARY);
+            let meta = t.reference_text(TypeRole::Body).gray(SECONDARY);
             let name = display_title(&book);
             let caption = Caption::for_line(&book, c.text, heading, area.w);
             let align = if wide { HAlign::Left } else { HAlign::Center };

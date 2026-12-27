@@ -52,12 +52,17 @@ impl View {
                             }
                             if *k == 2 {
                                 cx.fill(Rect::new(self.detail_body.x, y, self.detail_body.w, t.hairline), RULE);
-                                cx.line(text, self.detail_style(*k), Rect::new(r.x, y, r.w, t.px(44.)), HAlign::Left);
+                                cx.line(
+                                    text,
+                                    self.detail_style(*k),
+                                    Rect::new(r.x, y, r.w, t.control_target()),
+                                    HAlign::Left,
+                                );
                             } else {
                                 cx.paragraph(text, self.detail_style(*k), r, HAlign::Left);
                             }
                             if *k == 2 {
-                                let hit = Rect::new(self.screen.right() - t.px(112.), y, t.px(96.), t.px(44.));
+                                let hit = Rect::new(self.screen.right() - t.px(112.), y, t.px(96.), t.control_target());
                                 self.delete_note.place_in(hit, t.px(32.));
                                 self.delete_note.enabled = state.can_save();
                                 self.delete_note.draw(cx);
@@ -74,11 +79,11 @@ impl View {
                     let y = self.screen.bottom() - t.px(48.);
                     self.primary.place_with_hit(
                         Rect::new(x, y, primary_w, t.px(36.)),
-                        Rect::new(x, y - t.px(4.), primary_w, t.px(44.)),
+                        Rect::new(x, y - t.px(4.), primary_w, t.control_target()),
                     );
                     self.edit_note.place_with_hit(
                         Rect::new(x - t.px(96.), y, t.px(88.), t.px(36.)),
-                        Rect::new(x - t.px(96.), y - t.px(4.), t.px(88.), t.px(44.)),
+                        Rect::new(x - t.px(96.), y - t.px(4.), t.px(88.), t.control_target()),
                     );
                     self.primary.enabled = !state.pending
                         && !state.resolving
@@ -141,8 +146,12 @@ impl View {
                 self.note.draw_editor(cx);
                 let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
                 let h = t.px(if self.screen.w > self.screen.h && self.keyboard.visible { 48. } else { 52. });
-                let hit =
-                    Rect::new(self.screen.right() - t.px(92.), bottom - h + (h - t.px(44.)) / 2, t.px(76.), t.px(44.));
+                let hit = Rect::new(
+                    self.screen.right() - t.px(92.),
+                    bottom - h + (h - t.control_target()) / 2,
+                    t.px(76.),
+                    t.control_target(),
+                );
                 self.save_note.place_in(hit, t.control_height());
                 self.save_note.enabled = state.ready
                     && !state.pending
@@ -170,7 +179,12 @@ impl View {
                         Rect::new(t.px(16.), y, t.content_width(self.screen.w), t.px(20.)),
                         HAlign::Left,
                     );
-                    self.field.place(Rect::new(t.px(16.), y + t.px(28.), t.content_width(self.screen.w), t.px(44.)));
+                    self.field.place(Rect::new(
+                        t.px(16.),
+                        y + t.px(28.),
+                        t.content_width(self.screen.w),
+                        t.control_target(),
+                    ));
                     self.field.draw(cx);
                 }
                 let stale = self.preview_path.as_ref().is_none_or(|p| p != std::path::Path::new(self.field.value()));
@@ -238,9 +252,9 @@ impl View {
                     let h = t.px(if self.screen.w > self.screen.h && self.keyboard.visible { 48. } else { 52. });
                     let hit = Rect::new(
                         self.screen.right() - t.px(92.),
-                        bottom - h + (h - t.px(44.)) / 2,
+                        bottom - h + (h - t.control_target()) / 2,
                         t.px(76.),
-                        t.px(44.),
+                        t.control_target(),
                     );
                     self.primary.place_in(hit, t.control_height());
                 }
@@ -303,7 +317,7 @@ impl View {
                 let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
                 let hit = crate::ui::widgets::recovery::persistent(
                     cx,
-                    Rect::new(t.px(16.), bottom - t.px(48.), t.px(96.), t.px(44.)),
+                    Rect::new(t.px(16.), bottom - t.px(48.), t.px(96.), t.control_target()),
                     true,
                 );
                 self.unsaved_hit = Some(hit);

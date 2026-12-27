@@ -142,12 +142,12 @@ impl Chooser {
 
     pub fn place(&mut self, area: Rect, t: &Theme) {
         // Long lists of single lines are dense, so they take fewer pages.
-        let row = t.px(44.);
+        let row = t.control_target();
         self.back.place_with_hit(Rect::default(), Rect::default());
         let full = area;
         self.list.place(full, row, 0);
         if self.list.paging().pages() > 1 {
-            let pager = Rect::new(area.x, full.bottom() - t.px(44.), area.w, t.px(44.));
+            let pager = Rect::new(area.x, full.bottom() - t.control_target(), area.w, t.control_target());
             self.pager.place(pager, t);
             self.list.place(Rect { h: pager.y - t.mm(1.0) - area.y, ..area }, row, 0);
         }

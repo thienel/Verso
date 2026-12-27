@@ -35,13 +35,16 @@ impl View {
         let theme = t.with_reference(ReferenceViewport::new(screen));
         let t = &theme;
         let mut back = crate::ui::widgets::IconButton::control(Icon::ArrowLeft);
-        back.place(Rect::new(screen.x + t.px(6.), screen.y, t.px(44.), t.px(44.)));
+        back.place(Rect::new(screen.x + t.px(6.), screen.y, t.control_target(), t.control_target()));
         let mut close = crate::ui::widgets::IconButton::control(Icon::Close);
-        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
+        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.control_target(), t.control_target()));
         let mut overflow = crate::ui::widgets::IconButton::control(Icon::Overflow);
-        overflow.place(Rect::new(screen.right() - t.px(90.), screen.y, t.px(44.), t.px(44.)));
+        overflow.place(Rect::new(screen.right() - t.px(90.), screen.y, t.control_target(), t.control_target()));
         let mut pager = Pager::new(1);
-        pager.place(Rect::new(t.px(16.), screen.bottom() - t.px(44.), t.content_width(screen.w), t.px(44.)), t);
+        pager.place(
+            Rect::new(t.px(16.), screen.bottom() - t.control_target(), t.content_width(screen.w), t.control_target()),
+            t,
+        );
         let button = |label, kind| Button::control(label, kind);
         let mut field = TextField::contextual("KOReader metadata path");
         if let Some(w) = &state.service {
@@ -147,29 +150,32 @@ impl View {
             bottom
         };
         let p = self.picker;
-        self.list_rect = Rect::new(p.x, p.y + t.px(44.), p.w, p.h - t.px(88.));
-        self.close.place(Rect::new(p.right() - t.px(46.), p.y, t.px(44.), t.px(44.)));
+        self.list_rect = Rect::new(p.x, p.y + t.control_target(), p.w, p.h - t.px(88.));
+        self.close.place(Rect::new(p.right() - t.px(46.), p.y, t.control_target(), t.control_target()));
         self.measured = false;
     }
     fn place_list(&mut self, t: &Theme) {
         self.list_rect = Rect::new(
             self.screen.x,
-            self.screen.y + t.px(44.),
+            self.screen.y + t.control_target(),
             self.screen.w - if !self.subset && self.screen.w > self.screen.h { t.px(88.) } else { 0 },
             self.screen.h - t.px(if !self.subset && self.screen.w > self.screen.h { 44. } else { 88. }),
         );
         self.body = self.list_rect;
         self.detail_body = Rect::new(t.px(16.), t.px(60.), t.content_width(self.screen.w), self.screen.h - t.px(136.));
-        let y = self.screen.bottom() - t.px(44.);
-        self.import.place_with_hit(Rect::new(t.px(8.), y, t.px(60.), t.px(44.)), Rect::new(0, y, t.px(68.), t.px(44.)));
-        self.export.place_with_hit(
-            Rect::new(t.px(76.), y, t.px(60.), t.px(44.)),
-            Rect::new(t.px(68.), y, t.px(76.), t.px(44.)),
+        let y = self.screen.bottom() - t.control_target();
+        self.import.place_with_hit(
+            Rect::new(t.px(8.), y, t.px(60.), t.control_target()),
+            Rect::new(0, y, t.px(68.), t.control_target()),
         );
-        self.filter.place(Rect::new(0, t.px(44.), self.screen.w, t.px(44.)));
+        self.export.place_with_hit(
+            Rect::new(t.px(76.), y, t.px(60.), t.control_target()),
+            Rect::new(t.px(68.), y, t.px(76.), t.control_target()),
+        );
+        self.filter.place(Rect::new(0, t.control_target(), self.screen.w, t.control_target()));
         let footer = self.screen.bottom() - t.px(60.);
         self.remove.place_with_hit(
-            Rect::new(t.px(8.), footer + t.px(8.), t.px(64.), t.px(44.)),
+            Rect::new(t.px(8.), footer + t.px(8.), t.px(64.), t.control_target()),
             Rect::new(0, footer, t.px(80.), t.px(60.)),
         );
         let w = t.px(104.);
@@ -177,13 +183,13 @@ impl View {
         let x = self.screen.right() - t.px(16.) - w;
         self.primary.place_with_hit(
             Rect::new(x, footer + t.px(12.), w, t.px(36.)),
-            Rect::new(x, footer + t.px(8.), w, t.px(44.)),
+            Rect::new(x, footer + t.px(8.), w, t.control_target()),
         );
         self.edit_note.place_with_hit(
             Rect::new(x - t.px(8.) - edit, footer + t.px(12.), edit, t.px(36.)),
-            Rect::new(x - t.px(8.) - edit, footer + t.px(8.), edit, t.px(44.)),
+            Rect::new(x - t.px(8.) - edit, footer + t.px(8.), edit, t.control_target()),
         );
-        self.field.place(Rect::new(t.px(16.), t.px(60.), t.content_width(self.screen.w), t.px(44.)));
+        self.field.place(Rect::new(t.px(16.), t.px(60.), t.content_width(self.screen.w), t.control_target()));
         self.list.place(self.list_rect, t.px(72.), 0);
     }
     pub(super) fn show_here(&mut self, state: &State) {
@@ -208,8 +214,8 @@ impl View {
         self.close.place(Rect::new(
             self.screen.right() - self.theme.px(46.),
             self.screen.y,
-            self.theme.px(44.),
-            self.theme.px(44.),
+            self.theme.control_target(),
+            self.theme.control_target(),
         ));
         self.mode = Mode::Detail(index);
         self.detail_pages.clear();
@@ -331,7 +337,7 @@ impl View {
         let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
         let action = t.px(if self.keyboard.visible && self.screen.w > self.screen.h { 48. } else { 52. });
         (
-            show.then(|| Rect::new(t.px(28.), t.px(75.), self.screen.w - t.px(44.), t.px(36.))),
+            show.then(|| Rect::new(t.px(28.), t.px(75.), self.screen.w - t.control_target(), t.px(36.))),
             Rect::new(t.px(16.), y, t.content_width(self.screen.w), (bottom - action - y).max(t.px(22.))),
         )
     }

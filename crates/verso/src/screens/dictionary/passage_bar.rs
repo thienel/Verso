@@ -111,13 +111,17 @@ impl SelectionActions {
         // Include the independent 44px endpoint targets in collision tests.
         let mut obstacles = lines.to_vec();
         if let Some(first) = lines.first() {
-            obstacles.push(Rect::centered(crate::geom::Point::new(first.x, first.y - t.px(4.5)), t.px(44.), t.px(44.)));
+            obstacles.push(Rect::centered(
+                crate::geom::Point::new(first.x, first.y - t.px(4.5)),
+                t.control_target(),
+                t.control_target(),
+            ));
         }
         if let Some(last) = lines.last() {
             obstacles.push(Rect::centered(
                 crate::geom::Point::new(last.right(), last.bottom() + t.px(4.5)),
-                t.px(44.),
-                t.px(44.),
+                t.control_target(),
+                t.control_target(),
             ));
         }
         let free = |r: Rect| obstacles.iter().all(|o| r.intersect(o).is_none());

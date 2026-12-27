@@ -200,10 +200,10 @@ impl DrawerScreen {
         let counts = [self.confirmed.original_entries.len().max(self.confirmed.tiles.len()), self.candidates().len()];
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             tab.label = format!("{} · {}", if i == 0 { "Selected" } else { "Available" }, counts[i]);
-            tab.place(Rect::new(self.visibility_rect.x + i as i32 * width, tab_y, width, t.px(44.)), &t);
+            tab.place(Rect::new(self.visibility_rect.x + i as i32 * width, tab_y, width, t.control_target()), &t);
         }
         let notice_h = if self.notice().is_some() { self.error_height.max(t.px(48.)) } else { 0 };
-        let top = tab_y + t.px(44.) + notice_h;
+        let top = tab_y + t.control_target() + notice_h;
         let area = Rect::new(self.visibility_rect.x, top, self.visibility_rect.w, (s.bottom() - top).max(0));
         let count = self.count();
         let plan = pagination::pack(&t, area.h, &vec![pagination::Band::default(); count]);
@@ -247,9 +247,9 @@ impl DrawerScreen {
         self.retry_button.place(
             Rect::new(
                 area.right() - t.px(64.),
-                tab_y + t.px(44.) + (notice_h - t.px(44.)).max(0) / 2,
+                tab_y + t.control_target() + (notice_h - t.control_target()).max(0) / 2,
                 t.px(64.),
-                t.px(44.),
+                t.control_target(),
             ),
             &t,
         );

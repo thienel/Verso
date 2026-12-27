@@ -38,7 +38,7 @@ impl Dictionaries {
             .map(|(i, label)| {
                 let mut button = Button::control(*label, ButtonKind::Secondary);
                 let rect = match (buttons.len(), i) {
-                    (3, 1) => Rect::new(c.x, c.y, c.w, t.px(44.)),
+                    (3, 1) => Rect::new(c.x, c.y, c.w, t.control_target()),
                     (3, 0) => pair[0],
                     (3, _) => pair[1],
                     _ => footer,
@@ -67,7 +67,7 @@ impl Dictionaries {
             0
         };
         self.note = Rect::new(c.x, c.y, c.w, notice);
-        self.pager.place(Rect::new(c.x, list_end - t.px(44.), c.w, t.px(44.)), &t);
+        self.pager.place(Rect::new(c.x, list_end - t.control_target(), c.w, t.control_target()), &t);
         let set_header = if matches!(self.view,View::Set(ref id)if id!=DEFAULT) {
             t.px(72.)
         } else if matches!(self.view, View::Set(_)) {
@@ -187,8 +187,8 @@ impl Dictionaries {
                 row.enabled = false;
             }
         }
-        self.list.slot = t.px(44.);
-        self.list.place(self.list_rect, t.px(44.), 0);
+        self.list.slot = t.control_target();
+        self.list.place(self.list_rect, t.control_target(), 0);
         self.pager.set(self.list.page, self.list.page_count());
         self.entries.clear();
     }
@@ -233,7 +233,8 @@ impl Dictionaries {
             let button = &mut self.toolbar[1];
             let r = button.rect();
             let width = r.w - t.px(120.);
-            let height = (text.measure(&value, t.body, Some(width as f32)).1.ceil() as i32 + t.px(16.)).max(t.px(44.));
+            let height =
+                (text.measure(&value, t.body, Some(width as f32)).1.ceil() as i32 + t.px(16.)).max(t.control_target());
             button.place(Rect { h: height, ..r }, t);
             self.note.y = r.y + height + t.px(28.);
             self.list_rect.y = self.note.bottom();
@@ -318,16 +319,22 @@ impl Dictionaries {
                 });
                 details.enabled = !self.pending;
                 details.place(Rect { w: r.w - t.px(132.), ..r }, t);
-                let target = Rect::new(r.right() - t.px(132.), r.center().y - t.px(22.), t.px(44.), t.px(44.));
+                let target =
+                    Rect::new(r.right() - t.px(132.), r.center().y - t.px(22.), t.control_target(), t.control_target());
                 toggle.on = !self.dictionaries[index].disabled();
                 toggle.enabled = !self.pending;
                 toggle.place_with_hit(target.right() - t.px(5.), target.center().y, t, target);
                 up.size = Some(t.px(14.));
                 up.enabled = !self.pending && index > 0 && !self.dictionaries[index].disabled();
-                up.place(Rect::new(target.right(), target.y, t.px(44.), t.px(44.)));
+                up.place(Rect::new(target.right(), target.y, t.control_target(), t.control_target()));
                 down.size = Some(t.px(14.));
                 down.enabled = !self.pending && index + 1 < enabled;
-                down.place(Rect::new(target.right() + t.px(44.), target.y, t.px(44.), t.px(44.)));
+                down.place(Rect::new(
+                    target.right() + t.control_target(),
+                    target.y,
+                    t.control_target(),
+                    t.control_target(),
+                ));
                 self.entries.push(Entry { index, rect: r, details, toggle, up, down });
             }
         }

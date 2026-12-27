@@ -124,9 +124,21 @@ impl Theme {
 
     /// Pair each role's point size with its logical size in a reference viewport.
     pub fn text(&self, role: TypeRole) -> TextStyle {
-        let size = |points, logical| {
-            if self.reference_scale.is_some() { self.px(logical) as f32 } else { self.pt(points) }
-        };
+        Self::role_style(
+            role,
+            |points, logical| {
+                if self.reference_scale.is_some() { self.px(logical) as f32 } else { self.pt(points) }
+            },
+        )
+    }
+
+    /// Keep fractional pixels for text measured and drawn at reference scale.
+    /// Rounding here can change a wrap point even when the row bounds match.
+    pub fn reference_text(&self, role: TypeRole) -> TextStyle {
+        Self::role_style(role, |_, logical| self.px_f32(logical))
+    }
+
+    fn role_style(role: TypeRole, size: impl Fn(f32, f32) -> f32) -> TextStyle {
         let (size, weight, family, gray, tracking, leading) = match role {
             TypeRole::Metadata => (size(9.0, 11.0), Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
             TypeRole::Secondary => (size(10.0, 12.0), Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
@@ -295,6 +307,26 @@ mod tests {
             assert!(t.text(TypeRole::Metadata).size < label.size);
             assert!(label.size < t.text(TypeRole::Heading).size);
             assert!(t.space(Space::Label) < t.space(Space::Section));
+        }
+    }
+
+    #[test]
+    fn reference_text_keeps_the_fractional_size_and_all_role_attributes() {
+        for (dpi, w, h) in [(167, 600, 800), (300, 1236, 1648)] {
+            let base = Theme::for_dpi(dpi);
+            let view = crate::ui::layout::ReferenceViewport::new(Rect::new(0, 0, w, h));
+            for t in [base.with_reference(view), base] {
+                for (role, units) in [
+                    (TypeRole::Body, 13.),
+                    (TypeRole::ScreenTitle, 20.),
+                    (TypeRole::Label, 13.),
+                    (TypeRole::Value, 14.),
+                    (TypeRole::Secondary, 12.),
+                    (TypeRole::Metadata, 11.),
+                ] {
+                    assert_eq!(t.reference_text(role), t.text(role).size(t.px_f32(units)));
+                }
+            }
         }
     }
 

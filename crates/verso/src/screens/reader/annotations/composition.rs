@@ -72,7 +72,7 @@ impl View {
     pub(super) fn place_universal(&mut self, cx: &mut DrawCx) {
         let t = &self.theme;
         let surface = if self.subset { self.picker } else { self.screen };
-        let footer = Rect::new(surface.x, surface.bottom() - t.px(44.), surface.w, t.px(44.));
+        let footer = Rect::new(surface.x, surface.bottom() - t.control_target(), surface.w, t.control_target());
         let owner = if self.subset {
             footer.inset_xy(t.px(16.), 0)
         } else {
@@ -115,7 +115,7 @@ impl View {
         };
         let end =
             if !self.subset && matches!(self.mode, Mode::List) { self.overflow.rect().x } else { self.close.rect().x };
-        let title_rect = Rect::new(left, surface.y, end - left - t.px(6.), t.px(44.));
+        let title_rect = Rect::new(left, surface.y, end - left - t.px(6.), t.control_target());
         cx.line(title, t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(20.)), title_rect, HAlign::Left);
         if let Some(meta) = meta {
             let width = cx.text.width(title, self.style(20., true)).ceil() as i32;
@@ -132,7 +132,7 @@ impl View {
             );
         }
         self.close.draw(cx);
-        cx.fill(Rect::new(surface.x, surface.y + t.px(44.) - t.hairline, surface.w, t.hairline), RULE);
+        cx.fill(Rect::new(surface.x, surface.y + t.control_target() - t.hairline, surface.w, t.hairline), RULE);
     }
     pub(super) fn draw_list(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
         self.paginate_rows(cx, state);
@@ -148,16 +148,21 @@ impl View {
             let wide = self.screen.w > self.screen.h;
             let widths = FILTERS.map(|s| {
                 (cx.text.width(s, self.style(13., false).weight(crate::gfx::Weight::SemiBold)).ceil() as i32 + t.px(8.))
-                    .max(t.px(44.))
+                    .max(t.control_target())
             });
             let total = widths.iter().sum::<i32>() + t.px(4.);
             let mut x = self.screen.x + (self.screen.w - total) / 2;
             let rail = self.screen.right() - t.px(88.);
             for i in 0..3 {
                 let r = if wide {
-                    Rect::new(rail, self.screen.center().y - t.px(68.) + i as i32 * t.px(46.), t.px(88.), t.px(44.))
+                    Rect::new(
+                        rail,
+                        self.screen.center().y - t.px(68.) + i as i32 * t.px(46.),
+                        t.px(88.),
+                        t.control_target(),
+                    )
                 } else {
-                    Rect::new(x, self.screen.bottom() - t.px(44.), widths[i], t.px(44.))
+                    Rect::new(x, self.screen.bottom() - t.control_target(), widths[i], t.control_target())
                 };
                 self.tabs[i] = r;
                 let selected = self.filter.selected == i;
@@ -332,18 +337,18 @@ impl View {
             .iter()
             .map(|(s, k)| {
                 if *k == 2 {
-                    t.px(44.)
+                    t.control_target()
                 } else {
                     cx.text.measure(s, self.detail_style(*k), Some(width as f32)).1.ceil() as i32 + t.px(8.)
                 }
             })
             .sum::<i32>();
-        let capacity = self.detail_body.h - if total > self.detail_body.h { t.px(44.) } else { 0 };
+        let capacity = self.detail_body.h - if total > self.detail_body.h { t.control_target() } else { 0 };
         self.detail_segments = vec![vec![]];
         let mut used = 0;
         for (text, kind) in blocks {
             if kind == 2 {
-                let h = t.px(44.);
+                let h = t.control_target();
                 if used + h > capacity && used > 0 {
                     self.detail_segments.push(vec![]);
                     used = 0;
@@ -377,7 +382,7 @@ impl View {
             .map(|p| p.iter().map(|(s, _, _)| s.as_str()).collect::<Vec<_>>().join("\n"))
             .collect();
         self.pager.place(
-            Rect::new(t.px(16.), self.screen.bottom() - t.px(104.), t.content_width(self.screen.w), t.px(44.)),
+            Rect::new(t.px(16.), self.screen.bottom() - t.px(104.), t.content_width(self.screen.w), t.control_target()),
             t,
         );
     }

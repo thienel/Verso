@@ -85,21 +85,21 @@ impl Calendar {
                 Rect::new(col.x, self.grid.y + (i / 7) as i32 * row_h, col.w, row_h)
             })
             .collect();
-        let footer = Rect::new(area.x, self.grid.bottom(), area.w, t.px(44.));
+        let footer = Rect::new(area.x, self.grid.bottom(), area.w, t.control_target());
         let right = area.right() + t.px(9.);
         let label_w = t.px(62.);
-        self.next.place(Rect::new(right - t.px(44.), footer.y, t.px(44.), t.px(44.)));
-        self.label = Rect::new(right - t.px(44.) - label_w, footer.y, label_w, t.px(44.));
-        self.prev.place(Rect::new(self.label.x - t.px(44.), footer.y, t.px(44.), t.px(44.)));
+        self.next.place(Rect::new(right - t.control_target(), footer.y, t.control_target(), t.control_target()));
+        self.label = Rect::new(right - t.control_target() - label_w, footer.y, label_w, t.control_target());
+        self.prev.place(Rect::new(self.label.x - t.control_target(), footer.y, t.control_target(), t.control_target()));
         self.prev.size = Some(t.px(15.));
         self.next.size = Some(t.px(15.));
         self.prev.enabled = h.step(self.month, false).is_some();
         self.next.enabled = h.step(self.month, true).is_some();
         self.legend = Rect { w: self.prev.rect().x - area.x, ..footer };
-        self.summary = Rect::new(area.x, footer.bottom(), area.w, t.px(44.));
-        self.view_rect = Rect::new(area.right() - t.px(70.), self.summary.y, t.px(70.), t.px(44.));
+        self.summary = Rect::new(area.x, footer.bottom(), area.w, t.control_target());
+        self.view_rect = Rect::new(area.right() - t.px(70.), self.summary.y, t.px(70.), t.control_target());
         self.back_rect = ReferenceViewport::new(screen).rect(6., 0., 44., 44.);
-        self.total = Rect::new(area.x, area.y + t.px(44.), area.w, t.px(if wide { 54. } else { 64. }));
+        self.total = Rect::new(area.x, area.y + t.control_target(), area.w, t.px(if wide { 54. } else { 64. }));
         self.toggle_rect = Rect::new(area.right() - t.px(118.), self.total.y, t.px(118.), self.total.h);
         self.toggle.on = self.grouped;
         self.toggle.place(self.toggle_rect.right(), self.toggle_rect.center().y, t);
@@ -331,7 +331,7 @@ impl Calendar {
         cx.line(
             &format!("{}, {}", WEEKDAYS[(day.0 - day.monday().0) as usize], long_date(day)),
             sans(t, 11., Weight::Regular).gray(INK2),
-            Rect { h: t.px(44.), ..area },
+            Rect { h: t.control_target(), ..area },
             HAlign::Right,
         );
         let total = if partial && detail.sessions.is_empty() { "—".into() } else { duration(detail.totals.secs) };
@@ -403,7 +403,7 @@ impl Calendar {
             cx.line(
                 if partial { "No sessions in the available history." } else { "No reading recorded on this day." },
                 sans(t, 12., Weight::Regular).gray(INK2),
-                Rect { h: t.px(44.), ..list_area },
+                Rect { h: t.control_target(), ..list_area },
                 HAlign::Center,
             );
         }

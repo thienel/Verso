@@ -100,7 +100,7 @@ pub(super) fn grid_folder_rect(grid: &Grid, cell: Rect, _parent_line: bool, t: &
 }
 
 pub(super) fn folder_title_style(t: &Theme, _screen: Rect) -> TextStyle {
-    t.text(crate::ui::theme::TypeRole::ScreenTitle).size(t.px_f32(20.))
+    t.reference_text(crate::ui::theme::TypeRole::ScreenTitle)
 }
 
 /// The title style on a cover drawn without an image: 10 pt Literata, or

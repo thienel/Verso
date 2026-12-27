@@ -215,7 +215,7 @@ impl UniversalPagination {
         if !line.is_empty() {
             lines.push(line);
         }
-        (lines.len() as i32 * t.px(12.0) <= t.px(44.0)).then_some(lines)
+        (lines.len() as i32 * t.px(12.0) <= t.control_target()).then_some(lines)
     }
     /// All rectangles are native pixels, from the host's uniform reference theme.
     /// Safe parent and owner are explicit allocations, never inferred screen ownership.
@@ -260,15 +260,15 @@ impl UniversalPagination {
         };
         let width = center_w + if arrows { t.px(72.0) } else { 0 };
         let collapsed = if centered {
-            owner.center_box(width, t.px(44.0))
+            owner.center_box(width, t.control_target())
         } else {
-            Rect::new(owner.right() - width, owner.bottom() - t.px(44.0), width, t.px(44.0))
+            Rect::new(owner.right() - width, owner.bottom() - t.control_target(), width, t.control_target())
         };
         let rail_fits = !(self.variant == Variant::Rail || (self.variant == Variant::Compact && self.wrap_compact))
             || Self::rail_lines(&label, center_w, t, text).is_some();
         if !rail_fits {
             self.fit_error = Some("Exact numbers cannot fit the fixed Library rail at the approved typography".into());
-        } else if width > owner.w || owner.h < t.px(44.0) {
+        } else if width > owner.w || owner.h < t.control_target() {
             self.fit_error = Some("Exact pagination does not fit the owning allocation".into());
         } else {
             self.geometry.collapsed = collapsed;
@@ -318,7 +318,7 @@ impl UniversalPagination {
                     self.geometry.level = Some(level);
                     let row_y = bar.y + t.px(47.0);
                     let mut x = bar.right() - t.px(2.0);
-                    let button = t.px(44.0);
+                    let button = t.control_target();
                     if level != 3 {
                         x -= button;
                         self.geometry.last = Rect::new(x, row_y, button, button);
@@ -346,7 +346,7 @@ impl UniversalPagination {
                         bar.x + t.px(56.0) - t.px(6.5),
                         bar.y + t.px(1.0),
                         bar.w - t.px(56.0 + 28.0) + t.px(13.0) - max_w,
-                        t.px(44.0),
+                        t.control_target(),
                     );
                 }
             } else {

@@ -158,7 +158,7 @@ impl DownloadsScreen {
         let note_h = if self.rows.is_empty() { 0 } else { note_h };
         self.guidance = Rect::new(r.x, r.bottom() - t.px(76.) - note_h, r.w, note_h);
         self.dictionaries_heading = Rect::new(r.x, self.guidance.bottom(), r.w, t.px(32.));
-        self.dict_row = Rect::new(r.x, self.dictionaries_heading.bottom(), r.w, t.px(44.));
+        self.dict_row = Rect::new(r.x, self.dictionaries_heading.bottom(), r.w, t.control_target());
         let area = Rect::new(r.x, top, r.w, (self.guidance.y - top).max(0));
         let w = (r.w - t.px(90.)).max(1);
         let heights = self.rows.iter().map(|(m, state)| {
@@ -225,7 +225,12 @@ impl Screen for DownloadsScreen {
         if self.check_press.is_down() {
             shell::mark(self.check_row, &mut cx);
         }
-        cx.icon(Icon::Refresh, Rect::new(self.check_row.x, self.check_row.y, t.px(18.), t.px(44.)), t.px(18.), fg);
+        cx.icon(
+            Icon::Refresh,
+            Rect::new(self.check_row.x, self.check_row.y, t.px(18.), t.control_target()),
+            t.px(18.),
+            fg,
+        );
         cx.line(
             "Check for downloads",
             t.body.gray(fg),

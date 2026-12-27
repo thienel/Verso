@@ -378,7 +378,7 @@ impl Screen for StatsScreen {
             if let Some(message) = status.filter(|_| {
                 !(self.usable() && (self.tab == Tab::Overview || self.tab == Tab::Calendar && !self.calendar.detail))
             }) {
-                let h = if self.usable() { t.px(18.) } else { t.px(44.) };
+                let h = if self.usable() { t.px(18.) } else { t.control_target() };
                 cx.line(
                     message,
                     sans(&t, 10., Weight::Regular).gray(INK2),

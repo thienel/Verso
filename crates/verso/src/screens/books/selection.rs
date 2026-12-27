@@ -79,7 +79,7 @@ impl Selection {
             if pager {
                 rail = rail.split_top(main.slot.y - rail.y).0;
             }
-            let height = t.px(44.);
+            let height = t.control_target();
             let gap = t.px(2.);
             let width = if self.carrying { t.px(54.) } else { rail.w };
             let group = rail.center_box(width, count as i32 * (height + gap) - gap);

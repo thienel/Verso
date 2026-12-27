@@ -253,7 +253,7 @@ pub(super) fn editorial(
                 Kind::Link { sub: Some(_), .. } => t.px(64.),
                 Kind::Custom => custom(row.id, area.w, text),
                 Kind::Note => row.note.as_ref().map_or(0, |n| measure_note(t, text, n, area.w)) + t.px(8.),
-                _ => t.px(44.),
+                _ => t.control_target(),
             };
             if !matches!(row.kind, Kind::Custom | Kind::Note) {
                 let label_w = area.w
@@ -286,17 +286,22 @@ pub(super) fn editorial(
             if row.service_icon.is_some() {
                 let label_w = area.w - t.px(78.);
                 let note_style = t.text(crate::ui::theme::TypeRole::Metadata).size(t.px_f32(10.)).leading(1.5);
-                let label_style = t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.));
+                let label_style = t.reference_text(crate::ui::theme::TypeRole::Label);
                 let label_h = text.measure(&row.label, label_style, Some(label_w as f32)).1.ceil() as i32;
                 let note_h = row
                     .note
                     .as_ref()
                     .map_or(0, |note| text.measure(note, note_style, Some(label_w as f32)).1.ceil() as i32);
-                h = t.px(44.).max(label_h + note_h + t.px(12.));
+                h = t.control_target().max(label_h + note_h + t.px(12.));
                 p.control = if matches!(row.kind, Kind::Link { .. }) {
                     Rect::new(0, 0, area.w, h)
                 } else {
-                    Rect::new(area.w - t.px(44.), (h - t.px(44.)) / 2, t.px(44.), t.px(44.))
+                    Rect::new(
+                        area.w - t.control_target(),
+                        (h - t.control_target()) / 2,
+                        t.control_target(),
+                        t.control_target(),
+                    )
                 };
                 p.label = Rect::new(
                     t.px(26.),
@@ -333,7 +338,7 @@ pub(super) fn editorial(
             let first = i == 0 || measured[i - 1].0 != *si;
             let standard = matches!(row.kind, Kind::Switch { .. } | Kind::Link { .. } | Kind::Picker { .. })
                 && row.service_icon.is_none()
-                && p.rect.h == t.px(44.)
+                && p.rect.h == t.control_target()
                 && p.control.h == p.rect.h;
             Band {
                 fixed: (!standard).then_some(p.rect.h),

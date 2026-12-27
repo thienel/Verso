@@ -284,7 +284,7 @@ impl Page for UpdatesPage {
     fn custom_height(&self, id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
         match (id, self.status.update()) {
             ("update_card", Some(offer)) => self.card(t, text, Rect::new(0, 0, w, 0), offer).card.h,
-            ("check", _) => t.px(44.),
+            ("check", _) => t.control_target(),
             _ => t.px(VERSION_HEIGHT),
         }
     }

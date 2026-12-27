@@ -69,24 +69,24 @@ impl DictionaryPicker {
     pub fn place(&mut self, area: Rect, t: &Theme) {
         self.area = area;
         let page = self.list.page;
-        let footer = Rect::new(area.x, area.bottom() - t.px(44.), area.w, t.px(44.));
+        let footer = Rect::new(area.x, area.bottom() - t.control_target(), area.w, t.control_target());
         self.back.place_with_hit(Rect::default(), Rect::default());
         self.manage.place(footer, t);
-        self.set.place(if self.sets { Rect::default() } else { Rect { h: t.px(44.), ..area } });
+        self.set.place(if self.sets { Rect::default() } else { Rect { h: t.control_target(), ..area } });
         self.status = Rect::default();
         self.pager.reference = true;
         self.pager.compact = true;
-        let pager = Rect::new(area.x, footer.y - t.px(44.), area.w, t.px(44.));
+        let pager = Rect::new(area.x, footer.y - t.control_target(), area.w, t.control_target());
         self.pager.place(pager, t);
-        let top = area.y + if self.sets { 0 } else { t.px(44.) };
+        let top = area.y + if self.sets { 0 } else { t.control_target() };
         let full = Rect::new(area.x, top, area.w, footer.y - top);
-        self.list.place(full, t.px(44.), 0);
+        self.list.place(full, t.control_target(), 0);
         if self.heights.len() == self.list.rows.len() {
             self.list.place_lookup_rows(full, self.heights.clone());
         }
         if self.list.page_count() > 1 {
-            let paged = Rect { h: (full.h - t.px(44.)).max(1), ..full };
-            self.list.place(paged, t.px(44.), 0);
+            let paged = Rect { h: (full.h - t.control_target()).max(1), ..full };
+            self.list.place(paged, t.control_target(), 0);
             if self.heights.len() == self.list.rows.len() {
                 self.list.place_lookup_rows(paged, self.heights.clone());
             }
@@ -193,7 +193,7 @@ impl DictionaryPicker {
     pub fn draw(&mut self, cx: &mut DrawCx, status: &str) {
         let t = cx.theme;
         let width = t.content_width(self.area.w);
-        let style = t.text(crate::ui::theme::TypeRole::Body).size(t.px_f32(13.)).leading(17. / 13.);
+        let style = t.reference_text(crate::ui::theme::TypeRole::Body).leading(17. / 13.);
         let heights = self
             .list
             .rows
@@ -216,7 +216,7 @@ impl DictionaryPicker {
                         )
                         .1
                 });
-                t.px(44.).max((label + sub).ceil() as i32 + t.px(12.))
+                t.control_target().max((label + sub).ceil() as i32 + t.px(12.))
             })
             .collect::<Vec<_>>();
         if self.heights != heights {
@@ -231,7 +231,13 @@ impl DictionaryPicker {
         self.list.draw_lookup(cx);
         cx.hline(self.area.y, self.area.x, self.area.right(), t.hairline, crate::ui::theme::DIVIDER);
         if !self.sets {
-            cx.hline(self.area.y + t.px(44.), self.area.x, self.area.right(), t.hairline, crate::ui::theme::DIVIDER);
+            cx.hline(
+                self.area.y + t.control_target(),
+                self.area.x,
+                self.area.right(),
+                t.hairline,
+                crate::ui::theme::DIVIDER,
+            );
         }
         if self.pager.pages > 1 {
             let r = self.pager.rect();

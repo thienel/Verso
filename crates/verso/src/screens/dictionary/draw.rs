@@ -8,7 +8,7 @@ use content::content;
 impl Lookup {
     /// Saving a selected passage reuses the query header's existing allocation.
     pub(crate) fn draw_processing(&self, cx: &mut DrawCx, message: &str) {
-        let area = Rect { w: self.heading.w - cx.theme.px(44.), ..self.heading };
+        let area = Rect { w: self.heading.w - cx.theme.control_target(), ..self.heading };
         cx.fill(area, PAPER);
         crate::ui::widgets::feedback::processing(cx, message, area, false);
     }
@@ -127,7 +127,7 @@ impl Lookup {
         };
         let r = self.heading;
         let edit = !self.keyboard.visible && !self.picking();
-        let title = Rect { w: r.w - if edit { t.px(44.) } else { t.px(16.) }, ..r };
+        let title = Rect { w: r.w - if edit { t.control_target() } else { t.px(16.) }, ..r };
         let style = if self.picking() { t.dictionary_headword.size(t.px_f32(17.)) } else { t.dictionary_headword };
         let pressed = edit && self.heading_press.is_down();
         if pressed {
@@ -168,7 +168,12 @@ impl Lookup {
         );
 
         if edit {
-            cx.icon(Icon::Pencil, Rect::new(r.right() - t.px(44.), r.y, t.px(44.), r.h), t.px(16.), ink);
+            cx.icon(
+                Icon::Pencil,
+                Rect::new(r.right() - t.control_target(), r.y, t.control_target(), r.h),
+                t.px(16.),
+                ink,
+            );
         }
         self.close.draw(cx);
         if !self.back.rect().is_empty() {
@@ -443,12 +448,12 @@ impl Lookup {
         self.draw_header(cx);
         let rule = |cx: &mut DrawCx, y: i32, r: Rect| cx.fill(Rect::new(r.x, y, r.w, t.hairline), LINE);
         if let Some(p) = &mut self.picker {
-            rule(cx, self.sheet.rect().y + t.px(44.), self.sheet.rect());
+            rule(cx, self.sheet.rect().y + t.control_target(), self.sheet.rect());
             p.draw(cx, &status);
             return;
         }
         if let Some((_, chooser)) = &mut self.chooser {
-            rule(cx, self.sheet.rect().y + t.px(44.), self.sheet.rect());
+            rule(cx, self.sheet.rect().y + t.control_target(), self.sheet.rect());
             chooser.draw(cx);
             return;
         }

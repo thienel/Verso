@@ -297,15 +297,23 @@ impl ReaderLayout {
             if wide { frame.w / 2 - t.px(10.) } else { frame.w },
             if wide { controls_h } else { t.px(140.) },
         );
-        let r = Rect::new(x, y, w - t.px(52.), t.px(44.));
+        let r = Rect::new(x, y, w - t.px(52.), t.control_target());
         self.navigation.place_with_hit(r, r);
-        self.master = ToggleCell::control("", false, Rect::new(x + w - t.px(44.), y, t.px(44.), t.px(44.)), t);
-        self.progress = ToggleCell::control("Progress line", false, Rect::new(x, y + t.px(56.), w, t.px(44.)), t);
+        self.master = ToggleCell::control(
+            "",
+            false,
+            Rect::new(x + w - t.control_target(), y, t.control_target(), t.control_target()),
+            t,
+        );
+        self.progress =
+            ToggleCell::control("Progress line", false, Rect::new(x, y + t.px(56.), w, t.control_target()), t);
         for (i, position) in self.positions.iter_mut().enumerate() {
-            let r = Rect::new(x + i as i32 * (w + t.px(8.)) / 2, y + t.px(104.), (w - t.px(8.)) / 2, t.px(44.));
+            let r =
+                Rect::new(x + i as i32 * (w + t.px(8.)) / 2, y + t.px(104.), (w - t.px(8.)) / 2, t.control_target());
             position.place_with_hit(r, r);
         }
-        self.marks = ToggleCell::control("Chapter marks", false, Rect::new(x, y + t.px(152.), w, t.px(44.)), t);
+        self.marks =
+            ToggleCell::control("Chapter marks", false, Rect::new(x, y + t.px(152.), w, t.control_target()), t);
         self.sync();
     }
     pub fn picker_open(&self) -> bool {
@@ -639,7 +647,7 @@ impl ReaderLayout {
                     );
                     self.picker.divider(&mut c, Rect { y: r.bottom() - t.hairline, h: t.hairline, ..r }, RULE);
                 }
-                let owner = Rect { y: r.bottom() - t.px(44.), h: t.px(44.), ..t.content_column(r) };
+                let owner = Rect { y: r.bottom() - t.control_target(), h: t.control_target(), ..t.content_column(r) };
                 self.pager.place(
                     Placement { owner, parent: r, screen: self.screen, centered: false },
                     &self.collection,
@@ -777,7 +785,7 @@ impl ReaderLayout {
                         label(&mut c, ["Top", "Bottom", "Side"][i], r, 13., ink);
                         c.line(
                             &format!("{value} mm"),
-                            t.text(TypeRole::Value).size(t.px_f32(14.)).weight(Weight::SemiBold).gray(ink),
+                            t.reference_text(TypeRole::Value).weight(Weight::SemiBold).gray(ink),
                             r,
                             HAlign::Right,
                         );
@@ -815,7 +823,7 @@ impl ReaderLayout {
     #[cfg(test)]
     pub fn close_rect(&self) -> Rect {
         let t = &self.theme;
-        Rect::new(self.screen.right() - t.px(52.), self.screen.y, t.px(44.), t.px(44.))
+        Rect::new(self.screen.right() - t.px(52.), self.screen.y, t.control_target(), t.control_target())
     }
 }
 fn content(i: usize) -> Option<BarItem> {

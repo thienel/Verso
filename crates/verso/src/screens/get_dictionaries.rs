@@ -411,7 +411,7 @@ impl GetDictionaries {
             self.keyboard.rect().y
         } else {
             self.note = Rect::new(c.x, s.bottom() - t.px(40.), c.w, t.px(40.));
-            self.pager.place(Rect::new(c.x, self.note.y - t.px(44.), c.w, t.px(44.)), t);
+            self.pager.place(Rect::new(c.x, self.note.y - t.control_target(), c.w, t.control_target()), t);
             self.pager.rect().y
         };
         let rows: Vec<Row> = self
@@ -1037,7 +1037,7 @@ impl PackSheet {
         let content = shell::content(self.screen, t);
         let (x, width) = (content.x, content.w);
         let bottom = self.screen.bottom() - t.px(12.);
-        let actions_h = if self.buttons.is_empty() { 0 } else { t.px(44.) };
+        let actions_h = if self.buttons.is_empty() { 0 } else { t.control_target() };
         let mut action_x = x;
         for (button, _) in &mut self.buttons {
             action_x += shell::place_action(button, action_x, bottom - actions_h, t, text) + t.px(8.);
@@ -1048,11 +1048,11 @@ impl PackSheet {
         let destination_h = (text.measure(&self.destination_name, t.body, Some((width - t.px(120.)) as f32)).1.ceil()
             as i32
             + t.px(16.))
-        .max(t.px(44.));
+        .max(t.control_target());
         self.destination_rect = Rect::new(x, self.notice_rect.y - destination_h, width, destination_h);
-        self.pager.place(Rect::new(x, self.destination_rect.y - t.px(44.), width, t.px(44.)), t);
+        self.pager.place(Rect::new(x, self.destination_rect.y - t.control_target(), width, t.control_target()), t);
         let area = Rect { h: self.pager.rect().y - content.y, ..content };
-        let capacity = area.h.max(t.px(44.));
+        let capacity = area.h.max(t.control_target());
         self.label_width = ["Language", "Download", "Installed size", "Version", "Compatibility"]
             .iter()
             .map(|label| text.width(label, t.body).ceil() as i32)
@@ -1137,7 +1137,7 @@ impl PackSheet {
                         t.body,
                         width - self.label_width - t.px(12.),
                     )) + t.px(16.))
-                    .max(t.px(44.)),
+                    .max(t.control_target()),
                     RecordKind::License => {
                         h(text, &row.label, t.section, width - t.px(24.))
                             + h(text, value, t.body, width - t.px(24.))
@@ -1146,8 +1146,8 @@ impl PackSheet {
                 }
             })
             .collect();
-        let area = if heights.iter().sum::<i32>() <= area.h + t.px(44.) {
-            Rect { h: area.h + t.px(44.), ..area }
+        let area = if heights.iter().sum::<i32>() <= area.h + t.control_target() {
+            Rect { h: area.h + t.control_target(), ..area }
         } else {
             area
         };

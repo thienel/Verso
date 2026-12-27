@@ -160,13 +160,18 @@ impl Sheet {
         if child {
             let mut back = Button::control("Back", ButtonKind::Text).with_leading_icon(Icon::ArrowLeft);
             let width = text.width("Back", theme.text(TypeRole::Body)).ceil() as i32 + theme.px(44.0);
-            let hit = Rect::new(screen.right() - theme.px(8.0) - width, screen.y, width, theme.px(44.0));
+            let hit = Rect::new(screen.right() - theme.px(8.0) - width, screen.y, width, theme.control_target());
             back.place_with_hit(hit, hit);
             sheet.back = Some(back);
         } else {
             let mut close = IconButton::control(Icon::Close);
             close.size = Some(theme.px(16.0));
-            close.place(Rect::new(screen.right() - theme.px(46.0), screen.y, theme.px(44.0), theme.px(44.0)));
+            close.place(Rect::new(
+                screen.right() - theme.px(46.0),
+                screen.y,
+                theme.control_target(),
+                theme.control_target(),
+            ));
             sheet.close = Some(close);
         }
         let title = sheet.title_rect(theme)?;
@@ -244,7 +249,7 @@ impl Sheet {
     /// Where the sheet's contents go: below the title row, if there is one.
     pub fn content(&self, theme: &Theme) -> Rect {
         let header = if self.close.is_some() || self.back.is_some() {
-            if self.reference.is_some() { theme.px(44.0) } else { theme.mm(13.0) }
+            if self.reference.is_some() { theme.control_target() } else { theme.mm(13.0) }
         } else {
             0
         };

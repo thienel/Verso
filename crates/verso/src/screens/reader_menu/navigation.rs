@@ -221,7 +221,7 @@ impl ReaderMenu {
     pub(super) fn draw_navigation(&mut self, cx: &mut DrawCx, book: &MenuBook<'_>) {
         let right = self.draw_return(cx, book.return_reference);
         let t = &self.theme;
-        let style = t.text(TypeRole::Secondary).size(t.px_f32(12.0)).tabular_numbers();
+        let style = t.reference_text(TypeRole::Secondary).tabular_numbers();
 
         if self.book_mode {
             let reference = if book.pages_stale || book.identity.page_map != book.identity.layout {
@@ -322,9 +322,9 @@ impl ReaderMenu {
         }
         let width = width.clamp(t.px(74.0), max_width);
         let pill = Rect::new(self.meta.right() - width, self.meta.center().y - t.px(14.0), width, t.px(28.0));
-        let divider = self.shell.rect().right() - t.px(44.0);
+        let divider = self.shell.rect().right() - t.control_target();
         self.nav.return_hit = Rect::new(pill.x, self.meta.y, divider - pill.x, self.meta.h);
-        self.nav.clear_hit = Rect::new(divider, self.meta.y, t.px(44.0), self.meta.h);
+        self.nav.clear_hit = Rect::new(divider, self.meta.y, t.control_target(), self.meta.h);
         let pressed = self.nav.return_press.is_down() || self.nav.clear_press.is_down();
         let fg = if pressed {
             cx.canvas.fill_rounded_rect(pill, t.px_f32(14.0), INK_FILL);

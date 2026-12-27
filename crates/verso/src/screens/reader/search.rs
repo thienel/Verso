@@ -272,7 +272,12 @@ impl SearchView {
         };
         let t = t.with_reference(ReferenceViewport::new(screen));
         let mut close = IconButton::control(Icon::Close);
-        close.place(Rect::new(screen.right() - t.px(44.), screen.y + t.px(6.), t.px(44.), t.px(44.)));
+        close.place(Rect::new(
+            screen.right() - t.control_target(),
+            screen.y + t.px(6.),
+            t.control_target(),
+            t.control_target(),
+        ));
         let mut field = TextField::search();
         field.place(Rect::new(screen.x + t.px(100.), screen.y, screen.w - t.px(144.), t.px(56.)));
         field.edit(&TextInput::Insert(session.query.clone()));
@@ -280,11 +285,12 @@ impl SearchView {
         let mut keyboard = Keyboard::reference(layouts, Some("Search"));
         keyboard.place(screen, &t);
         keyboard.visible = focus;
-        let status = Rect::new(t.px(16.), screen.bottom() - t.px(44.), t.content_width(screen.w), t.px(44.));
+        let status =
+            Rect::new(t.px(16.), screen.bottom() - t.control_target(), t.content_width(screen.w), t.control_target());
         let top = t.px(56.);
         let list = Rect::new(0, top, screen.w, status.y - top);
         let mut retry = Button::control("Try again", ButtonKind::Secondary);
-        let r = Rect::new(t.px(16.), list.y + t.px(100.), t.px(110.), t.px(44.));
+        let r = Rect::new(t.px(16.), list.y + t.px(100.), t.px(110.), t.control_target());
         retry.place_with_hit(r, r);
         Self {
             theme: t,
@@ -388,7 +394,7 @@ impl SearchView {
                 cx.text.width(s, style.weight(if bold { Weight::SemiBold } else { Weight::Regular })).ceil() as i32
             })
             .len();
-            let h = (t.px(14.) + lines as i32 * t.px(18.) + t.px(20.)).max(t.px(44.));
+            let h = (t.px(14.) + lines as i32 * t.px(18.) + t.px(20.)).max(t.control_target());
             if used + h > self.list.h && used > 0 {
                 self.breaks.push(i);
                 used = 0;
@@ -1027,18 +1033,18 @@ impl SearchBar {
     pub fn new(t: &Theme, screen: Rect) -> Self {
         let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         let rect = screen.split_bottom(t.px(52.)).0;
-        let row = Rect::new(rect.x, rect.y + t.px(4.), rect.w, t.px(44.));
+        let row = Rect::new(rect.x, rect.y + t.px(4.), rect.w, t.control_target());
         let mut back = IconButton::control(Icon::PaginationReturn);
         let r = Rect::new(row.x, row.y, t.px(50.), row.h);
         back.place(r);
         let mut close = IconButton::control(Icon::Close);
-        close.place(Rect::new(row.x + t.px(50.), row.y, t.px(44.), row.h));
+        close.place(Rect::new(row.x + t.px(50.), row.y, t.control_target(), row.h));
         let mut next = IconButton::control(Icon::ChevronRight);
-        next.place(Rect::new(row.right() - t.px(44.), row.y, t.px(44.), row.h));
+        next.place(Rect::new(row.right() - t.control_target(), row.y, t.control_target(), row.h));
         let mut previous = IconButton::control(Icon::ChevronLeft);
-        previous.place(Rect::new(row.right() - t.px(88.), row.y, t.px(44.), row.h));
+        previous.place(Rect::new(row.right() - t.px(88.), row.y, t.control_target(), row.h));
         let mut fold = IconButton::control(Icon::ChevronDown);
-        fold.place(Rect::new(row.right() - t.px(132.), row.y, t.px(44.), row.h));
+        fold.place(Rect::new(row.right() - t.px(132.), row.y, t.control_target(), row.h));
         let query = Rect::new(close.rect().right(), row.y, fold.rect().x - close.rect().right(), row.h);
         let counter = Rect::new(query.x, query.y + t.px(22.), query.w, t.px(20.));
         let mut results = Button::control("", ButtonKind::Text);

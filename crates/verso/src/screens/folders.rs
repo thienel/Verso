@@ -226,9 +226,9 @@ impl FolderPicker {
     pub(crate) fn at(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>, root: PathBuf, start: PathBuf) -> Self {
         let theme = {
             let mut t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-            t.top_bar = t.px(44.);
-            t.row = t.px(44.);
-            t.button_h = t.px(44.);
+            t.top_bar = t.control_target();
+            t.row = t.control_target();
+            t.button_h = t.control_target();
             t.body = t.body.size(t.px_f32(13.));
             t.small = t.small.size(t.px_f32(11.));
             t.title = t.title.size(t.px_f32(20.));
@@ -290,10 +290,15 @@ impl FolderPicker {
                 })
                 .unwrap_or_default();
         self.up_button.place(
-            Rect::new(screen.x + theme.margin, screen.y + theme.px(44.), width - 2 * theme.margin, theme.px(44.)),
+            Rect::new(
+                screen.x + theme.margin,
+                screen.y + theme.control_target(),
+                width - 2 * theme.margin,
+                theme.control_target(),
+            ),
             theme,
         );
-        let y = screen.y + theme.px(44.) + if self.up { theme.px(44.) } else { 0 };
+        let y = screen.y + theme.control_target() + if self.up { theme.control_target() } else { 0 };
         // The path is static text. Reserve the 44 px minimum for the
         // folder rows, parent navigation and footer actions.
         self.path = Rect::new(screen.x + theme.margin, y, width - 2 * theme.margin, theme.px(24.));
@@ -309,7 +314,7 @@ impl FolderPicker {
         );
         self.add.place_with_hit(
             self.add.rect(),
-            Rect::new(self.add.rect().x, bottom - theme.px(54.), theme.px(120.), theme.px(44.)),
+            Rect::new(self.add.rect().x, bottom - theme.px(54.), theme.px(120.), theme.control_target()),
         );
         self.note = Rect::new(self.path.x, bottom - theme.px(94.), self.path.w, theme.px(34.));
         let mut end = bottom - theme.px(60.);
@@ -317,12 +322,12 @@ impl FolderPicker {
         if (!eligible || self.error.is_some()) && reason != PARENT_OVERLAP {
             end = self.note.y;
         }
-        let need_pager = self.entries.len() as i32 * theme.px(44.) > end - self.path.bottom();
+        let need_pager = self.entries.len() as i32 * theme.control_target() > end - self.path.bottom();
         let pager = Rect::new(
             self.path.x,
-            end - if need_pager { theme.px(44.) } else { 0 },
+            end - if need_pager { theme.control_target() } else { 0 },
             self.path.w,
-            if need_pager { theme.px(44.) } else { 0 },
+            if need_pager { theme.control_target() } else { 0 },
         );
         self.pager.place(pager, theme);
         self.list_rect = Rect::new(screen.x, self.path.bottom(), width, (pager.y - self.path.bottom()).max(0));

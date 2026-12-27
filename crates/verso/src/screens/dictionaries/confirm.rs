@@ -40,8 +40,8 @@ impl<T> Confirmation<T> {
             _ => "Delete",
         };
         let mut delete = Button::control(action, ButtonKind::Primary);
-        cancel.place(Rect::new(r.right() - t.px(192.), r.bottom() - t.px(54.), t.px(80.), t.px(44.)), &t);
-        delete.place(Rect::new(r.right() - t.px(104.), r.bottom() - t.px(54.), t.px(88.), t.px(44.)), &t);
+        cancel.place(Rect::new(r.right() - t.px(192.), r.bottom() - t.px(54.), t.px(80.), t.control_target()), &t);
+        delete.place(Rect::new(r.right() - t.px(104.), r.bottom() - t.px(54.), t.px(88.), t.control_target()), &t);
         let text = Rect { y: r.y + t.px(48.), h: r.h - t.px(112.), ..t.content_column(r) };
         Self {
             target,
@@ -108,7 +108,12 @@ impl<T> Confirmation<T> {
             );
             let w = (r.w - t.px(40.)) / 2;
             for (i, b) in [&mut self.cancel, &mut self.delete].into_iter().enumerate() {
-                let hit = Rect::new(r.x + t.px(16.) + i as i32 * (w + t.px(8.)), r.bottom() - t.px(52.), w, t.px(44.));
+                let hit = Rect::new(
+                    r.x + t.px(16.) + i as i32 * (w + t.px(8.)),
+                    r.bottom() - t.px(52.),
+                    w,
+                    t.control_target(),
+                );
                 b.place_in(hit, t.dialog_action_height());
             }
         }
@@ -116,7 +121,7 @@ impl<T> Confirmation<T> {
         let content_h = if self.title != "Sync current position?" && measured <= self.text.h {
             self.text.h
         } else {
-            (self.text.h - t.px(44.)).max(t.body.line_height().ceil() as i32)
+            (self.text.h - t.control_target()).max(t.body.line_height().ceil() as i32)
         };
         self.text_pages = text.pages(&self.message, self.body_style(t), self.text.w, content_h);
         self.pages.count(self.text, self.text_pages.len(), 0, t);

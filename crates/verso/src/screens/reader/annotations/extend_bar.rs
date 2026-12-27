@@ -8,10 +8,10 @@ impl ExtendBar {
         let rect = Rect::new(screen.x, screen.bottom() - t.px(56.), screen.w, t.px(56.));
         let counter = Rect::new(rect.center().x - t.px(38.), rect.y, t.px(76.), rect.h);
         let slots = [
-            Rect::new(counter.x - t.px(44.), rect.y + t.px(6.), t.px(44.), t.px(44.)),
-            Rect::new(counter.right(), rect.y + t.px(6.), t.px(44.), t.px(44.)),
+            Rect::new(counter.x - t.control_target(), rect.y + t.px(6.), t.control_target(), t.control_target()),
+            Rect::new(counter.right(), rect.y + t.px(6.), t.control_target(), t.control_target()),
             Rect::new(rect.right() - t.px(92.), rect.y + t.px(8.), t.px(76.), t.px(40.)),
-            Rect::new(t.px(4.), rect.y + t.px(6.), t.px(72.), t.px(44.)),
+            Rect::new(t.px(4.), rect.y + t.px(6.), t.px(72.), t.control_target()),
         ];
         let buttons = ["", "", "Done", "Cancel"]
             .into_iter()
@@ -23,7 +23,7 @@ impl ExtendBar {
                     1 => Some(Icon::PaginationNext),
                     _ => None,
                 };
-                b.place_with_hit(slots[i], slots[i].center_box(slots[i].w, t.px(44.)));
+                b.place_with_hit(slots[i], slots[i].center_box(slots[i].w, t.control_target()));
                 b
             })
             .collect();

@@ -71,12 +71,19 @@ impl Footnote {
         let height = height.min(available.max(t.px(106.)));
         let rect = Rect::new(s.x, if top { s.y } else { s.bottom() - height }, s.w, height);
         self.sheet = Sheet::contextual(rect, s, true).expect("footnote fits viewport");
-        let go = Rect::new(rect.right() - t.px(16.) - t.px(110.), rect.y, t.px(110.), t.px(44.));
+        let go = Rect::new(rect.right() - t.px(16.) - t.px(110.), rect.y, t.px(110.), t.control_target());
         self.go.place_with_hit(go, go);
         self.text.pager.reference = true;
         self.text.pager.compact = true;
-        self.text
-            .place(Rect::new(rect.x + t.px(16.), rect.y + t.px(44.), rect.w - 2 * t.px(16.), rect.h - t.px(44.)), t);
+        self.text.place(
+            Rect::new(
+                rect.x + t.px(16.),
+                rect.y + t.control_target(),
+                rect.w - 2 * t.px(16.),
+                rect.h - t.control_target(),
+            ),
+            t,
+        );
     }
     #[cfg(test)]
     pub fn go_rect(&self) -> Rect {
@@ -141,7 +148,7 @@ impl Footnote {
         local.line(
             &self.title,
             self.theme.text(TypeRole::ScreenTitle).size(self.theme.px_f32(16.)),
-            Rect::new(r.x + self.theme.px(16.), r.y, r.w - self.theme.px(152.), self.theme.px(44.)),
+            Rect::new(r.x + self.theme.px(16.), r.y, r.w - self.theme.px(152.), self.theme.control_target()),
             HAlign::Left,
         );
         self.go.draw(&mut local);

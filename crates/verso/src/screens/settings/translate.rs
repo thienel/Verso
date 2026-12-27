@@ -274,7 +274,7 @@ impl Page for TranslatePage {
         Action::None
     }
     fn custom_height(&self, _id: RowId, _w: i32, t: &Theme, _text: &mut TextRenderer) -> i32 {
-        t.px(44.)
+        t.control_target()
     }
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
         if matches!(id, "deepl_key" | "remove_key") {

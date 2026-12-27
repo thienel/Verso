@@ -323,11 +323,11 @@ impl TopDrawer {
         let s = self.layout.status;
         let mut home = IconButton::control(Icon::Home);
         home.size = Some(t.px(18.));
-        home.place(Rect::new(s.x + t.px(3.), s.y, t.px(44.), t.px(44.)));
+        home.place(Rect::new(s.x + t.px(3.), s.y, t.control_target(), t.control_target()));
         self.back = Some(home);
         self.settings = IconButton::control(Icon::Settings);
         self.settings.size = Some(t.px(18.));
-        self.settings.place(Rect::new(s.right() - t.px(47.), s.y, t.px(44.), t.px(44.)));
+        self.settings.place(Rect::new(s.right() - t.px(47.), s.y, t.control_target(), t.control_target()));
         self.tiles = kinds.into_iter().map(|k| (k, Press::default())).collect();
         self.rotation = RotationPanel::new(self.screen, self.auto_rotate);
         for (slider, row) in [&mut self.light, &mut self.warmth].into_iter().zip(&self.layout.sliders) {
@@ -409,7 +409,12 @@ impl TopDrawer {
             let row = v.rect(x + 16., y, width - 32., height);
             let mut toggle = Toggle::control(view.confirmed.unwrap_or(false));
             toggle.enabled = view.enabled;
-            let hit = Rect::new(row.right() - t.px(44.), row.y + (row.h - t.px(44.)) / 2, t.px(44.), t.px(44.));
+            let hit = Rect::new(
+                row.right() - t.control_target(),
+                row.y + (row.h - t.control_target()) / 2,
+                t.control_target(),
+                t.control_target(),
+            );
             toggle.place_with_hit(row.right(), hit.center().y, t, hit);
             rows.push((connection, row, toggle));
             y += height;
@@ -437,10 +442,10 @@ impl TopDrawer {
         let mut policy = Toggle::control(self.policy.saved);
         policy.enabled = self.policy.available && !self.policy.saving && self.transfer_available();
         let hit = Rect::new(
-            policy_row.right() - t.px(44.),
-            policy_row.y + (policy_row.h - t.px(44.)) / 2,
-            t.px(44.),
-            t.px(44.),
+            policy_row.right() - t.control_target(),
+            policy_row.y + (policy_row.h - t.control_target()) / 2,
+            t.control_target(),
+            t.control_target(),
         );
         policy.place_with_hit(policy_row.right(), hit.center().y, t, hit);
         y += policy_height;

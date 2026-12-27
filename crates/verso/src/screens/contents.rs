@@ -117,7 +117,7 @@ impl Contents {
         let reference = t.with_reference(ReferenceViewport::new(screen));
         let t = &reference;
         let mut close = IconButton::control(crate::gfx::Icon::Close);
-        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
+        close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.control_target(), t.control_target()));
         let pager = UniversalPagination::default();
         let pagination_theme = t.with_reference(ReferenceViewport::new(screen));
         // The position on the left, the pager on the right.
@@ -125,7 +125,7 @@ impl Contents {
         let pad = t.px(16.);
         // Reserve the frozen collapsed allocation before measuring whole rows.
         // Expansion overlays these rows and never recomputes their capacity.
-        let footer_h = pagination_theme.px(44.0);
+        let footer_h = pagination_theme.control_target();
         let bar = Rect::new(pad, screen.bottom() - footer_h, screen.w - 2 * pad, footer_h);
 
         let mut list = rows::Rows::new(Vec::new());
@@ -137,7 +137,7 @@ impl Contents {
                 let div = Rect::new(pad, row.bottom(), screen.w - 2 * pad, t.border);
                 (Some(cell), div, div.bottom() + t.mm(1.0))
             }
-            None => (None, Rect::default(), t.px(44.)),
+            None => (None, Rect::default(), t.control_target()),
         };
         let area = Rect::new(0, list_top, screen.w, bar.y - list_top);
         list.place(area, t.row, pad);
@@ -417,13 +417,13 @@ impl Contents {
                 self.pagination_theme.px(16.),
                 0,
                 self.screen.w - self.pagination_theme.px(64.),
-                self.pagination_theme.px(44.),
+                self.pagination_theme.control_target(),
             ),
             HAlign::Left,
         );
         self.close.draw(cx);
         cx.hline(
-            self.pagination_theme.px(44.) - self.pagination_theme.hairline,
+            self.pagination_theme.control_target() - self.pagination_theme.hairline,
             self.screen.x,
             self.screen.right(),
             self.pagination_theme.hairline,
@@ -492,7 +492,7 @@ impl Contents {
                 HAlign::Left,
             );
             if self.failed {
-                let r = Rect::new(t.margin, t.px(184.), t.px(110.), t.px(44.));
+                let r = Rect::new(t.margin, t.px(184.), t.px(110.), t.control_target());
                 self.retry.place_with_hit(r, r);
                 self.retry.draw(cx);
             }

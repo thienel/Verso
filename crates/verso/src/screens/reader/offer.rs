@@ -560,7 +560,7 @@ impl Card {
             let row = at(y, 37.);
             self.sheet.divider(&mut c, Rect { h: t.hairline, ..row }, RULE);
             let left = Rect { w: t.px(150.), h: t.px(20.), ..row };
-            c.line(name, t.text(TypeRole::Label).size(t.px_f32(13.)), left, HAlign::Left);
+            c.line(name, t.reference_text(TypeRole::Label), left, HAlign::Left);
             c.line(
                 time,
                 t.text(TypeRole::Label).size(t.px_f32(12.)).gray(SECONDARY),

@@ -178,7 +178,7 @@ impl<P: Page> SettingsPage<P> {
         );
         if pin_profile {
             let bottom = self.content.bottom();
-            let rect = Rect::new(area.x, bottom - t.px(52.), area.w, t.px(44.));
+            let rect = Rect::new(area.x, bottom - t.px(52.), area.w, t.control_target());
             let (control, rest) = rect.split_right(t.px(128.));
             let note = Rect { w: rest.w - t.px(10.), ..rest };
             for (visible, layout) in &mut pages {
@@ -376,13 +376,8 @@ fn draw_service_label(row: &Row, placed: &Placed, cx: &mut DrawCx, pressed: bool
     } else {
         crate::ui::theme::DISABLED_TEXT
     };
-    cx.icon(icon, Rect::new(placed.rect.x, placed.rect.y, t.px(18.), t.px(44.)), t.px(18.), ink);
-    cx.paragraph(
-        &row.label,
-        t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(13.)).gray(ink),
-        placed.label,
-        HAlign::Left,
-    );
+    cx.icon(icon, Rect::new(placed.rect.x, placed.rect.y, t.px(18.), t.control_target()), t.px(18.), ink);
+    cx.paragraph(&row.label, t.reference_text(crate::ui::theme::TypeRole::Label).gray(ink), placed.label, HAlign::Left);
 }
 
 impl<P: Page> Screen for SettingsPage<P> {

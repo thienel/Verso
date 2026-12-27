@@ -195,8 +195,11 @@ impl ReaderText {
         let capacity = if wide { 6 } else { 4 };
         let paged = filtered.len() > capacity;
         let body_h = row_h * filtered.len().clamp(1, capacity) as i32;
-        let picker_panel =
-            if wide { panel } else { screen.split_bottom(header_h + body_h + if paged { t.px(44.) } else { 0 }).0 };
+        let picker_panel = if wide {
+            panel
+        } else {
+            screen.split_bottom(header_h + body_h + if paged { t.control_target() } else { 0 }).0
+        };
         let font_area = Rect::new(picker_panel.x, picker_panel.y + header_h, picker_panel.w, body_h);
         font_rows.place(font_area, row_h, t.px(16.0));
         let capacity = font_rows.paging().range(0).len().max(1);
@@ -871,9 +874,9 @@ impl ReaderText {
         }
         let owner = Rect::new(
             panel.x + theme.px(16.0),
-            panel.bottom() - theme.px(44.0),
+            panel.bottom() - theme.control_target(),
             panel.w - theme.px(32.0),
-            theme.px(44.0),
+            theme.control_target(),
         );
         self.shell.divider(cx, Rect::new(panel.x, owner.y, panel.w, theme.hairline), DIVIDER);
         self.pager.place(

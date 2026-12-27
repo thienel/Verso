@@ -66,8 +66,8 @@ impl Overview {
         self.wide = screen.w > screen.h;
         self.area = area;
         self.nav = Rect { h: t.px(48.), ..area };
-        self.selector_rect = Rect { w: t.px(70.), h: t.px(44.), ..area };
-        self.choices_rect = Rect::new(area.x, area.y + t.px(45.), area.w, t.px(44.));
+        self.selector_rect = Rect { w: t.px(70.), h: t.control_target(), ..area };
+        self.choices_rect = Rect::new(area.x, area.y + t.px(45.), area.w, t.control_target());
         if self.wide {
             self.total = Rect::new(area.x, self.nav.bottom(), t.px(140.), t.px(62.));
             self.metrics = Rect::new(area.x, self.total.bottom(), t.px(140.), t.px(94.));
@@ -89,12 +89,22 @@ impl Overview {
                 (area.bottom() - self.metrics.bottom()).max(t.px(82.)),
             );
         }
-        self.change_rect = Rect::new(self.daily.right() - t.px(88.), self.daily.y, t.px(88.), t.px(44.));
-        self.done_rect = Rect::new(self.daily.right() - t.px(64.), self.daily.y, t.px(64.), t.px(44.));
-        self.retry_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y - t.px(44.), t.px(44.), t.px(44.));
+        self.change_rect = Rect::new(self.daily.right() - t.px(88.), self.daily.y, t.px(88.), t.control_target());
+        self.done_rect = Rect::new(self.daily.right() - t.px(64.), self.daily.y, t.px(64.), t.control_target());
+        self.retry_rect = Rect::new(
+            self.daily.right() - t.control_target(),
+            self.daily.y - t.control_target(),
+            t.control_target(),
+            t.control_target(),
+        );
         self.done.place_in(self.done_rect, t.px(34.));
         // Preserve the pressed side across frames; 40px glyphs sit in full targets.
-        let step = Rect::new(self.daily.right() - t.px(140.), self.daily.y + t.px(44.), t.px(140.), t.px(44.));
+        let step = Rect::new(
+            self.daily.right() - t.px(140.),
+            self.daily.y + t.control_target(),
+            t.px(140.),
+            t.control_target(),
+        );
         self.stepper.place_control_row(step, t.control_target(), t);
     }
     fn controls(&mut self, cx: &mut DrawCx, h: &History) {
@@ -108,9 +118,14 @@ impl Overview {
         };
         let width = samples.iter().map(|s| cx.text.width(s, style).ceil() as i32).max().unwrap() + t.px(6.);
         let right = self.nav.right() + t.px(9.);
-        self.next.place(Rect::new(right - t.px(44.), self.nav.y, t.px(44.), t.px(44.)));
-        self.label = Rect::new(right - t.px(44.) - width, self.nav.y, width, t.px(44.));
-        self.prev.place(Rect::new(self.label.x - t.px(44.), self.nav.y, t.px(44.), t.px(44.)));
+        self.next.place(Rect::new(right - t.control_target(), self.nav.y, t.control_target(), t.control_target()));
+        self.label = Rect::new(right - t.control_target() - width, self.nav.y, width, t.control_target());
+        self.prev.place(Rect::new(
+            self.label.x - t.control_target(),
+            self.nav.y,
+            t.control_target(),
+            t.control_target(),
+        ));
         self.prev.size = Some(t.px(15.));
         self.next.size = Some(t.px(15.));
         self.prev.enabled = h.step(self.period, false).is_some();
@@ -263,7 +278,12 @@ impl Overview {
         let known = h.is_some_and(|h| h.provenance.health == Health::Complete);
         let secs = h.map(|h| h.totals_on(h.today()).secs);
         if self.picker {
-            cx.line("Daily reading goal", serif(t, 17., Weight::Medium), Rect { h: t.px(44.), ..r }, HAlign::Left);
+            cx.line(
+                "Daily reading goal",
+                serif(t, 17., Weight::Medium),
+                Rect { h: t.control_target(), ..r },
+                HAlign::Left,
+            );
             self.done.draw(cx);
             self.stepper.can_less = self.goal > 0;
             self.stepper.can_more = self.goal < MAX_GOAL;
@@ -272,7 +292,7 @@ impl Overview {
             cx.line(
                 "Goal",
                 sans(t, 13., Weight::Regular),
-                Rect::new(r.x, r.y + t.px(44.), r.w - t.px(140.), t.px(44.)),
+                Rect::new(r.x, r.y + t.control_target(), r.w - t.px(140.), t.control_target()),
                 HAlign::Left,
             );
             let (main, sub) = if self.goal == 0 {
@@ -380,7 +400,7 @@ impl Overview {
             }
         }
         if failed.is_some() {
-            let notice = Rect::new(r.x, r.y - t.px(44.), r.w, t.px(44.));
+            let notice = Rect::new(r.x, r.y - t.control_target(), r.w, t.control_target());
             cx.fill(notice, PAPER);
             cx.canvas.stroke_rounded_rect(notice, 0., t.hairline as f32, INK);
             cx.line(

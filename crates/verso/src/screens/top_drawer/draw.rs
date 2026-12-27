@@ -160,7 +160,7 @@ impl TopDrawer {
         if let Some(value) = &self.clock {
             cx.line(
                 value,
-                t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(Weight::Medium).tabular_numbers().gray(INK),
+                t.reference_text(TypeRole::Metadata).weight(Weight::Medium).tabular_numbers().gray(INK),
                 clock,
                 HAlign::Center,
             );
@@ -180,7 +180,7 @@ impl TopDrawer {
             let Some(slider) = slider else { continue };
             let p = row_parts(t, *row);
             cx.icon(icon, p.icon, t.px(16.), INK);
-            cx.line(label, t.text(TypeRole::Label).size(t.px_f32(13.)).gray(colors.label), p.label, HAlign::Left);
+            cx.line(label, t.reference_text(TypeRole::Label).gray(colors.label), p.label, HAlign::Left);
             slider.draw_with_track(cx, colors.divider);
             cx.line(
                 &format!("{}", slider.value.round() as i32),
@@ -256,7 +256,7 @@ impl TopDrawer {
             let view = self.net.connection(*connection);
             let detail = self.panel_detail(*connection);
             let ink = if view.unavailable { colors.disabled_text } else { INK };
-            let icon = Rect::new(row.x, row.y, t.px(18.), t.px(44.));
+            let icon = Rect::new(row.x, row.y, t.px(18.), t.control_target());
             cx.icon(connection.icon(), icon, t.px(18.), ink);
             let label = Rect::new(
                 row.x + t.px(26.),
@@ -264,7 +264,7 @@ impl TopDrawer {
                 row.w - t.px(78.),
                 if detail.is_empty() { row.h } else { t.px(28.) },
             );
-            cx.line(connection.name(), t.text(TypeRole::Label).size(t.px_f32(13.)).gray(ink), label, HAlign::Left);
+            cx.line(connection.name(), t.reference_text(TypeRole::Label).gray(ink), label, HAlign::Left);
             if !detail.is_empty() {
                 cx.paragraph(
                     &detail,
@@ -281,11 +281,16 @@ impl TopDrawer {
         cx.icon(Icon::Transfer, Rect::new(row.x, row.y, t.px(18.), row.h), t.px(18.), ink);
         cx.line(
             "File transfer",
-            t.text(TypeRole::Label).size(t.px_f32(13.)).gray(ink),
+            t.reference_text(TypeRole::Label).gray(ink),
             Rect::new(row.x + t.px(26.), row.y, row.w - t.px(78.), row.h),
             HAlign::Left,
         );
-        cx.icon(Icon::ChevronRight, Rect::new(row.right() - t.px(44.), row.y, t.px(44.), row.h), t.px(13.), ink);
+        cx.icon(
+            Icon::ChevronRight,
+            Rect::new(row.right() - t.control_target(), row.y, t.control_target(), row.h),
+            t.px(13.),
+            ink,
+        );
         cx.fill(Rect::new(row.x, row.bottom() - t.px(1.), row.w, t.px(1.)), colors.divider);
         cx.line(
             "Wi-Fi policy",
@@ -297,7 +302,7 @@ impl TopDrawer {
         let note =
             if !self.policy.available { "Unavailable with this launcher · saved preference retained." } else { "" };
         let label = Rect::new(row.x, row.y, row.w - t.px(52.), if note.is_empty() { row.h } else { t.px(28.) });
-        cx.line("Automatic Wi-Fi", t.text(TypeRole::Label).size(t.px_f32(13.)), label, HAlign::Left);
+        cx.line("Automatic Wi-Fi", t.reference_text(TypeRole::Label), label, HAlign::Left);
         if !note.is_empty() {
             cx.paragraph(
                 note,
@@ -347,12 +352,7 @@ impl TopDrawer {
         let top = rect.center().y - group_height / 2;
         cx.icon(icon, Rect::new(rect.x, top, rect.w, t.px(18.)), t.px(18.), ink);
         let inner = Rect::new(rect.x + t.px(3.), top + t.px(22.), rect.w - t.px(6.), t.px(12.));
-        cx.line(
-            title,
-            t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(Weight::Medium).gray(ink),
-            inner,
-            HAlign::Center,
-        );
+        cx.line(title, t.reference_text(TypeRole::Metadata).weight(Weight::Medium).gray(ink), inner, HAlign::Center);
         if !sub.is_empty() {
             cx.line(
                 &sub,

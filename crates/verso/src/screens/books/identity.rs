@@ -56,7 +56,7 @@ impl Identity {
         } else {
             18. / 14.
         });
-        let author_style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).leading(15. / 11.);
+        let author_style = t.reference_text(TypeRole::Metadata).leading(15. / 11.);
         let mut caption = Caption::new(book, &title);
         if details {
             caption = caption.without_series();

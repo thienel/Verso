@@ -240,7 +240,7 @@ impl InterfaceFontScreen {
         let recovery = if self.recovery().is_some() {
             t.px(88.)
         } else if self.fonts_pending && self.fonts.len() == 1 {
-            t.px(44.)
+            t.control_target()
         } else {
             0
         };
@@ -248,7 +248,7 @@ impl InterfaceFontScreen {
         let area = Rect { y: top, h: s.bottom() - top, ..shell::content(s, &t) };
         let count = self.fonts.len() + 1 + 2 * usize::from(self.more);
         let mut bands = vec![pagination::Band::default(); count];
-        bands[1].fixed = Some(t.px(44.));
+        bands[1].fixed = Some(t.control_target());
         // Charge the heading to Get fonts, then split them for drawing.
         if self.more {
             bands.remove(self.fonts.len() + 1);
@@ -282,7 +282,7 @@ impl InterfaceFontScreen {
         let heights = range
             .map(|i| {
                 if i == 1 {
-                    t.px(44.)
+                    t.control_target()
                 } else if i == self.fonts.len() + 1 {
                     t.px(32.)
                 } else {
@@ -421,7 +421,7 @@ impl Screen for InterfaceFontScreen {
             cx.line(
                 "Loading fonts…",
                 t.small.gray(INK2),
-                Rect::new(self.pages.list.x, self.screen.y + t.px(44.), self.pages.list.w, t.px(44.)),
+                Rect::new(self.pages.list.x, self.screen.y + t.control_target(), self.pages.list.w, t.control_target()),
                 HAlign::Left,
             );
         }

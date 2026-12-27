@@ -361,7 +361,7 @@ impl Screen for SettingsSearch {
             cx.line(
                 "No matches. Try another word.",
                 t.body.gray(INK2),
-                Rect { y: s.y + t.px(92.), h: t.px(44.), ..t.content_column(s) },
+                Rect { y: s.y + t.px(92.), h: t.control_target(), ..t.content_column(s) },
                 HAlign::Left,
             );
         }

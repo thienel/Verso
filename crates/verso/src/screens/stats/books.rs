@@ -147,7 +147,7 @@ impl BooksTab {
         let wide = screen.w > screen.h;
         let toolbar = Rect { h: t.px(if wide { 44. } else { 48. }), ..area };
         // Use the leading gutter for the short All tab's touch padding.
-        let first = Rect { x: (area.x - t.px(14.)).max(screen.x), w: t.px(44.), ..toolbar };
+        let first = Rect { x: (area.x - t.px(14.)).max(screen.x), w: t.control_target(), ..toolbar };
         self.filter_rects = [first, Rect::new(first.right(), area.y, t.px(68.), toolbar.h)];
         for (i, label) in ["All", "Finished"].iter().enumerate() {
             let active = matches!((i, self.filter), (0, Filter::All) | (1, Filter::Finished));
@@ -229,7 +229,7 @@ impl BooksTab {
         if let Some(image) = self.metadata.covers.get(&b.id) {
             covers::resize(image, cover.w as u32, cover.h as u32).blit(cx.canvas, cover);
         } else {
-            cx.fill(cover, 0xee);
+            cx.fill(cover, crate::ui::theme::FILL);
             cx.fill(Rect { w: t.px(3.), ..cover }, LINE);
         }
         // Only available books have a series. Removed books use that line
@@ -299,8 +299,13 @@ impl BooksTab {
         let partial = h.provenance.health != Health::Complete;
         self.back_rect = ReferenceViewport::new(screen).rect(6., 0., 44., 44.);
         child_back(cx, self.back_rect, area, "Books");
-        cx.line("All-time", sans(t, 10., Weight::Regular).gray(INK2), Rect { h: t.px(44.), ..area }, HAlign::Right);
-        let content = Rect::new(area.x, area.y + t.px(44.), area.w, area.h - t.px(44.));
+        cx.line(
+            "All-time",
+            sans(t, 10., Weight::Regular).gray(INK2),
+            Rect { h: t.control_target(), ..area },
+            HAlign::Right,
+        );
+        let content = Rect::new(area.x, area.y + t.control_target(), area.w, area.h - t.control_target());
         let identity_w = if wide { t.px(162.) } else { content.w };
         self.identity_rect = Rect::new(content.x, content.y, identity_w, t.px(if wide { 92. } else { 90. }));
         let identity = identity_text(b, &self.metadata);

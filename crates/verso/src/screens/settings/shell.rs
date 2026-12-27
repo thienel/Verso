@@ -12,11 +12,11 @@ pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
     t.top_bar = t.target;
     t.row = t.target;
     t.row2 = t.target;
-    t.body = t.text(TypeRole::Body).size(t.px_f32(13.));
+    t.body = t.reference_text(TypeRole::Body);
     t.button = t.body;
-    t.small = t.text(TypeRole::Secondary).size(t.px_f32(12.));
+    t.small = t.reference_text(TypeRole::Secondary);
     t.caption = t.small;
-    t.title = t.text(TypeRole::ScreenTitle).size(t.px_f32(20.));
+    t.title = t.reference_text(TypeRole::ScreenTitle);
     t.section = t.body.weight(Weight::SemiBold);
     t
 }
@@ -65,8 +65,12 @@ pub(in crate::screens) fn place_action(
     t: &Theme,
     text: &mut crate::gfx::TextRenderer,
 ) -> i32 {
-    let width = (text.width(&button.label, t.body.weight(Weight::SemiBold)).ceil() as i32 + t.px(26.)).max(t.px(44.));
-    button.place_with_hit(Rect::new(x, y + t.px(3.), width, t.form_action_height()), Rect::new(x, y, width, t.px(44.)));
+    let width =
+        (text.width(&button.label, t.body.weight(Weight::SemiBold)).ceil() as i32 + t.px(26.)).max(t.control_target());
+    button.place_with_hit(
+        Rect::new(x, y + t.px(3.), width, t.form_action_height()),
+        Rect::new(x, y, width, t.control_target()),
+    );
     width
 }
 
@@ -178,7 +182,7 @@ impl Picker {
         let plan = super::pagination::pack(t, self.screen.h - fixed, &bands);
         let row_h = if self.fit_preview { t.px(80.) } else { plan.row };
         let paged = plan.ranges.len() > 1;
-        let footer = if paged { t.px(44.) } else { 0 };
+        let footer = if paged { t.control_target() } else { 0 };
         self.capacity = plan.ranges[0].len().max(1);
         self.pager.set(self.pager.page, self.rows.len().div_ceil(self.capacity));
         let visible = self.visible();
