@@ -353,6 +353,16 @@ pub(super) fn editorial(
             if i > range.start {
                 y += bands[i].gap;
             }
+            // Move the trailing action group as a unit, including guidance and retry rows.
+            // Never take space from the preceding rows or the pager on a crowded page.
+            if sections[si].bottom && (i == range.start || measured[i - 1].0 != si) {
+                let remaining: i32 = bands[i..range.end]
+                    .iter()
+                    .enumerate()
+                    .map(|(j, band)| band.fixed.unwrap_or(plan.row) + band.title + if j == 0 { 0 } else { band.gap })
+                    .sum();
+                y = y.max(area.y + budget - t.px(8.) - remaining);
+            }
             if bands[i].title > 0 {
                 layout.labels.push((sections[si].label.unwrap(), Rect::new(area.x, y, area.w, heading_h)));
                 y += heading_h;
@@ -368,7 +378,7 @@ pub(super) fn editorial(
         pages.push((range.collect::<Vec<_>>(), layout));
     }
     // The owner explicitly requests the Orientation grid to fill its usable
-    // page. Other Settings groups retain their intrinsic B3 row spacing.
+    // page. Other Settings rows keep their measured heights.
     if let Some(index) =
         sections.iter().flat_map(|s| &s.rows).position(|r| r.id == "orientation" && matches!(r.kind, Kind::Custom))
     {
@@ -430,11 +440,7 @@ mod tests {
                 assert_eq!(footer.control.x, area.x);
                 assert!(footer.control.w < area.w);
                 assert!(footer.note.bottom() < footer.control.y);
-                assert!(footer.control.bottom() <= budget_bottom);
-                if visible.len() > 2 {
-                    let previous = layout.rows[visible[visible.len() - 2]];
-                    assert!(footer.rect.y - previous.rect.bottom() <= t.px(12.), "no forced empty action spacer");
-                }
+                assert_eq!(footer.control.bottom(), budget_bottom - t.px(8.));
                 for pair in visible.windows(2) {
                     assert!(layout.rows[pair[0]].rect.bottom() <= layout.rows[pair[1]].rect.y);
                 }

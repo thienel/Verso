@@ -35,6 +35,7 @@ impl Section {
         Self { label: None, rows, bottom: false }
     }
 
+    /// Anchor the final action group above the bottom inset or pager, keeping each row's height.
     pub(super) fn at_bottom(mut self) -> Self {
         self.bottom = true;
         self
