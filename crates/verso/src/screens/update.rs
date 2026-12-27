@@ -62,6 +62,19 @@ impl NotePages {
     fn lay_out(&mut self, text: &mut crate::gfx::TextRenderer) {
         self.text.lay_out(text);
     }
+    /// Measure once at the original size. Only a change in sheet height
+    /// requires the host to reposition its actions and lay out the notes again.
+    fn fitted_sheet(&mut self, sheet: &Sheet, text: &mut crate::gfx::TextRenderer) -> Option<Sheet> {
+        if self.laid_out() {
+            return None;
+        }
+        self.lay_out(text);
+        let height = fitted_height(sheet, self, self.screen)?;
+        Some(
+            Sheet::docked(height.min(self.screen.h), self.screen, ReferenceViewport::new(self.screen), true)
+                .expect("release notes fit"),
+        )
+    }
     fn draw(&mut self, cx: &mut DrawCx) {
         self.text.lay_out(cx.text);
         if self.configured != Some((self.area, self.text.pager.pages)) {
@@ -74,17 +87,7 @@ impl NotePages {
     }
     fn gesture(&mut self, g: &Gesture, cx: &mut EventCx, mode: crate::store::PaginationSwipe) {
         let theme = shell::theme(cx.theme, self.screen);
-        let mut local = EventCx {
-            theme: &theme,
-            screen: cx.screen,
-            now: cx.now,
-            battery: cx.battery,
-            toast: cx.toast,
-            forced: cx.forced,
-            needs_redraw: cx.needs_redraw,
-            swipe: cx.swipe,
-            dark: cx.dark,
-        };
+        let mut local = cx.with_theme(&theme);
         self.pages.gesture(g, self.screen, mode, &mut local);
         local.redraw();
         self.text.pager.page = self.pages.collection.displayed - 1;
@@ -219,14 +222,8 @@ impl OfferSheet {
     /// Lays the notes out. Notes that need pages get the tallest bottom
     /// sheet, for fewer of them; one page, a sheet just tall enough.
     fn lay_out(&mut self, text: &mut crate::gfx::TextRenderer, t: &Theme) {
-        if self.notes.laid_out() {
-            return;
-        }
-        self.notes.lay_out(text);
-        if let Some(height) = fitted_height(&self.sheet, &self.notes, self.screen) {
-            self.sheet =
-                Sheet::docked(height.min(self.screen.h), self.screen, ReferenceViewport::new(self.screen), true)
-                    .expect("offer fits");
+        if let Some(sheet) = self.notes.fitted_sheet(&self.sheet, text) {
+            self.sheet = sheet;
             self.place(t);
             self.notes.lay_out(text);
         }
@@ -865,14 +862,8 @@ impl WhatsNewSheet {
     /// Lays the notes out; notes that need pages get the tallest bottom
     /// sheet, one page a sheet just tall enough.
     fn lay_out(&mut self, text: &mut crate::gfx::TextRenderer, t: &Theme) {
-        if self.notes.laid_out() {
-            return;
-        }
-        self.notes.lay_out(text);
-        if let Some(height) = fitted_height(&self.sheet, &self.notes, self.screen) {
-            self.sheet =
-                Sheet::docked(height.min(self.screen.h), self.screen, ReferenceViewport::new(self.screen), true)
-                    .expect("notice fits");
+        if let Some(sheet) = self.notes.fitted_sheet(&self.sheet, text) {
+            self.sheet = sheet;
             self.place(t);
             self.notes.lay_out(text);
         }

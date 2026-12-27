@@ -129,13 +129,8 @@ impl<T> Confirmation<T> {
     /// App-wide users apply exactly the incumbent Settings/dictionary theme.
     pub fn draw_reference(&mut self, original: &mut DrawCx) {
         let theme = shell::theme(original.theme, self.screen);
-        let mut hints = Vec::new();
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &theme, &mut hints);
-        cx.battery = original.battery;
+        let mut cx = original.with_theme(&theme);
         self.draw(&mut cx);
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
-        }
     }
     pub fn reference_gesture(
         &mut self,
@@ -144,17 +139,7 @@ impl<T> Confirmation<T> {
         mode: crate::store::PaginationSwipe,
     ) -> Option<bool> {
         let theme = shell::theme(cx.theme, self.screen);
-        let mut local = EventCx {
-            theme: &theme,
-            screen: cx.screen,
-            now: cx.now,
-            battery: cx.battery,
-            toast: cx.toast,
-            forced: cx.forced,
-            needs_redraw: cx.needs_redraw,
-            swipe: cx.swipe,
-            dark: cx.dark,
-        };
+        let mut local = cx.with_theme(&theme);
         self.gesture(g, &mut local, mode)
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {

@@ -284,17 +284,7 @@ impl Screen for DownloadsScreen {
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         let t = shell::theme(cx.theme, self.screen);
-        let mut local = EventCx {
-            theme: &t,
-            screen: cx.screen,
-            now: cx.now,
-            battery: cx.battery,
-            dark: cx.dark,
-            toast: cx.toast,
-            forced: cx.forced,
-            needs_redraw: cx.needs_redraw,
-            swipe: cx.swipe,
-        };
+        let mut local = cx.with_theme(&t);
         if let Some(sheet) = &mut self.sheet {
             match sheet.on_gesture(&g, &mut local, self.store.settings().pagination_swipe) {
                 Some(true) => {

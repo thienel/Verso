@@ -614,17 +614,7 @@ impl Screen for TransferScreen {
 
     fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
         let theme = crate::screens::settings::shell::theme(original.theme, self.screen);
-        let mut local = EventCx {
-            theme: &theme,
-            screen: original.screen,
-            now: original.now,
-            battery: original.battery,
-            toast: original.toast,
-            forced: original.forced,
-            needs_redraw: original.needs_redraw,
-            swipe: original.swipe,
-            dark: original.dark,
-        };
+        let mut local = original.with_theme(&theme);
         let cx = &mut local;
         if self.closing {
             return Action::None;
@@ -694,17 +684,7 @@ impl Screen for TransferScreen {
             self.refresh();
         }
         let theme = crate::screens::settings::shell::theme(cx.theme, self.screen);
-        let mut local = EventCx {
-            theme: &theme,
-            screen: cx.screen,
-            now: cx.now,
-            battery: cx.battery,
-            toast: cx.toast,
-            forced: cx.forced,
-            needs_redraw: cx.needs_redraw,
-            swipe: cx.swipe,
-            dark: cx.dark,
-        };
+        let mut local = cx.with_theme(&theme);
         self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, &mut local);
         Action::None
     }

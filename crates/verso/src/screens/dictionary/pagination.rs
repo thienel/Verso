@@ -63,6 +63,37 @@ impl Navigation {
         }
         None
     }
+    /// Both pickers leave page keys to the number editor while it is open.
+    pub(super) fn list_key(&self, pager: &mut Pager, list: &mut List, key: crate::platform::KeyAction) -> bool {
+        if self.editing() {
+            return false;
+        }
+        let Some(page) = pager.on_key(key) else { return false };
+        list.page = page;
+        true
+    }
+
+    /// The pager gets the whole list body, including the blank tail of the
+    /// last page. A consumed swipe must cancel the row pressed on touch-down.
+    pub(super) fn list_tap(
+        &mut self,
+        pager: &mut Pager,
+        list: &mut List,
+        screen: Rect,
+        g: &Gesture,
+        mode: crate::store::PaginationSwipe,
+        cx: &mut EventCx,
+    ) -> Option<usize> {
+        if self.gesture(g, pager, list.body_rect(), screen, mode, cx) {
+            list.cancel_press();
+        }
+        list.page = pager.page;
+        match list.on_gesture(g) {
+            Some(crate::ui::widgets::ListEvent::Tapped(index)) => Some(index),
+            _ => None,
+        }
+    }
+
     pub fn gesture(
         &mut self,
         g: &Gesture,

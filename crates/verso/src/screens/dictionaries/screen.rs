@@ -36,9 +36,7 @@ impl Screen for Dictionaries {
     }
     fn draw(&mut self, original: &mut DrawCx) {
         let t = shell::theme(original.theme, self.screen);
-        let mut hints = vec![];
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
-        cx.battery = original.battery;
+        let mut cx = original.with_theme(&t);
         self.measure(&t, cx.text);
         self.top.draw(&mut cx);
         if let Some(editor) = &mut self.editor {
@@ -141,9 +139,6 @@ impl Screen for Dictionaries {
         }
         if let Some(install) = &mut self.install {
             install.draw(&mut cx);
-        }
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
         }
     }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {

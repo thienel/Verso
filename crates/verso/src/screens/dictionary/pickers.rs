@@ -8,7 +8,7 @@ use crate::{
         gesture::Gesture,
         theme::{INK, INK_FILL, INK2, PAPER, Theme},
         widget::{DrawCx, Press},
-        widgets::{Button, ButtonKind, List, ListEvent, Pager, Row},
+        widgets::{Button, ButtonKind, List, Pager, Row},
     },
 };
 
@@ -178,12 +178,7 @@ impl Chooser {
         self.initial = false;
     }
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
-        if self.navigation.editing() {
-            return false;
-        }
-        let Some(page) = self.pager.on_key(key) else { return false };
-        self.list.page = page;
-        true
+        self.navigation.list_key(&mut self.pager, &mut self.list, key)
     }
 
     pub fn on_gesture(
@@ -195,14 +190,7 @@ impl Chooser {
         if self.back.on_gesture(g) {
             return Some(Chosen::Back);
         }
-        if self.navigation.gesture(g, &mut self.pager, self.list.body_rect(), self.screen, mode, cx) {
-            self.list.cancel_press();
-        }
-        self.list.page = self.pager.page;
-        match self.list.on_gesture(g) {
-            Some(ListEvent::Tapped(i)) => Some(Chosen::Row(i)),
-            _ => None,
-        }
+        self.navigation.list_tap(&mut self.pager, &mut self.list, self.screen, g, mode, cx).map(Chosen::Row)
     }
 
     pub fn tick(&mut self, now: std::time::Instant) -> bool {

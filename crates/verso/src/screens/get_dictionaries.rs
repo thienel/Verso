@@ -626,9 +626,7 @@ impl Screen for GetDictionaries {
 
     fn draw(&mut self, original: &mut DrawCx) {
         let t = shell::theme(original.theme, self.screen);
-        let mut hints = vec![];
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
-        cx.battery = original.battery;
+        let mut cx = original.with_theme(&t);
         if let Some(details) = &mut self.sheet {
             details.draw(&mut cx);
         } else {
@@ -662,9 +660,6 @@ impl Screen for GetDictionaries {
                 self.navigation.draw(&self.pager, self.pager.rect(), self.screen, &mut cx);
                 cx.paragraph(&self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
             }
-        }
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
         }
     }
 

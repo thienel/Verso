@@ -9,7 +9,7 @@ use crate::{
         gesture::Gesture,
         theme::{INK2, Theme},
         widget::DrawCx,
-        widgets::{Button, ButtonKind, List, ListEvent, Pager, Row},
+        widgets::{Button, ButtonKind, List, Pager, Row},
     },
 };
 
@@ -142,12 +142,7 @@ impl DictionaryPicker {
     }
     /// A page button pages the list; true when it moved.
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
-        if self.navigation.editing() {
-            return false;
-        }
-        let Some(page) = self.pager.on_key(key) else { return false };
-        self.list.page = page;
-        true
+        self.navigation.list_key(&mut self.pager, &mut self.list, key)
     }
 
     /// Every gesture is the picker's while it shows.
@@ -178,15 +173,9 @@ impl DictionaryPicker {
             self.sets = !self.sets;
             return Some(PickerEvent::Rows);
         }
-        if self.navigation.gesture(g, &mut self.pager, self.list.body_rect(), self.screen, mode, cx) {
-            self.list.cancel_press();
-        }
-        self.list.page = self.pager.page;
-        match self.list.on_gesture(g) {
-            Some(ListEvent::Tapped(index)) if self.sets => Some(PickerEvent::Set(index)),
-            Some(ListEvent::Tapped(index)) => Some(PickerEvent::Match(index)),
-            _ => None,
-        }
+        self.navigation
+            .list_tap(&mut self.pager, &mut self.list, self.screen, g, mode, cx)
+            .map(|index| if self.sets { PickerEvent::Set(index) } else { PickerEvent::Match(index) })
     }
 
     /// `status` is the switcher's counter, shown above the pager.
