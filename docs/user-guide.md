@@ -213,7 +213,7 @@ the folder comes back, Verso looks for it again the next time the Kindle wakes.
 
 Folders containing supported books share the main collection with books stored
 directly in the current folder. Folder badges count supported books throughout
-that folder's descendants. **Settings → Library → Show empty folders** adds a
+that folder's descendants. **Settings → Library & Home → Show empty folders** adds a
 separate compact shelf for folders confirmed to contain no supported books.
 This is off until you turn it on. Such folders can still contain other files.
 An incomplete or unavailable scan cannot confirm that a folder has no books.
@@ -235,8 +235,8 @@ The shelf and main collection have independent pages.
   metadata) come first, ordered by series and then by number in the series.
   The rest follow, ordered by the first number in their file name or title.
   When only some books of a series have this metadata, check that the order
-  looks right. To show series numbers on covers, turn on **Settings → Library →
-  Covers → Series numbers on covers**.
+  looks right. To show series numbers on covers, turn on **Settings →
+  Library & Home → Series badges**.
 - **Navigation:** tap a folder to open it, and the back arrow to go up. Tap the
   current title and choose a browse mode. Long-press a physical folder title,
   or use **Library options → Folder path**, to see its full location. Swipe in
@@ -244,19 +244,11 @@ The shelf and main collection have independent pages.
   use passive dots; larger collections use a counter that opens the shared
   expanded controls, exact page entry and Return. Swipes keep the pane where
   they began. Home and Library navigation stay centered.
-- **Covers** (**Settings → Library → Covers**):
-  - **Folder previews**: **Stack** (default, three covers with the book you read
-    last in front), **Latest** (the cover of the book you read last under a
-    folder tab), or **Icon** (a folder icon with the number of books).
-  - **Stretch covers to fill** (off by default): stretches book covers to fill
-    their 2:3 frame without margins, instead of keeping their original aspect
-    ratio.
-  - **Series numbers on covers** (on by default): shows each book's series
-    number in the top-right corner of its cover.
-- **Progress bars** appear under covers, and under rows in List view. In
-  **Settings → Library → Progress bars**, choose a **Style**: *Solid* (default)
-  or *Dotted*, where the read part shows as larger dots. **Bar length follows
-  book length** (off by default) gives longer books longer bars, with about a
+- **Progress bars** appear under covers and under rows in List view. In
+  **Settings → Library & Home**, tap **Solid** (default) or **Dotted** beside
+  **Progress style**. Tapping the label switches between them. Dotted shows
+  the part you’ve read as larger dots. **Progress by book length** (off by
+  default) gives longer books longer bars, with about a
   million characters filling the full width. It also shows empty bars under
   books you haven't opened.
 - **Finished books** show a dark check badge and a full progress bar. If you
@@ -408,9 +400,9 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   `README`, `LICENSE`, `COPYING`, `CHANGELOG`, `NOTICE`, `AUTHORS`,
   `INSTALL` and similar (also with a suffix, such as `LICENSE-OFL` or
   `readme_ru`). Amazon's `My Clippings.txt` never shows. Change this in
-  **Settings → Library → Text files**: **Show text files** turns the list on
-  or off, and **Minimum size** is typed in KB (0 shows every size, up to
-  100,000). Names on the list stay hidden at any size. Hiding a file keeps its
+  **Settings → Library & Home → Text files**. Turn **Include text files**
+  on or off, set **Minimum file size** in KB (0 to 100,000) and tap
+  **Save & rescan**. A minimum of 0 allows every size. Names on the list stay hidden at any size. Hiding a file keeps its
   reading progress, which returns when the file shows again.
 - **Markdown frontmatter:** a Markdown file can start with optional YAML
   frontmatter on its first line, with these fields:
@@ -891,24 +883,14 @@ transfer web app also provides highlight downloads for one book or all books.
 
 ## 6. Dictionaries, Wikipedia and Translate
 
-The lookup card has three tabs: **Dictionary**, **Wikipedia** and
-**Translate**. The Dictionary tab works offline; you can download free
-dictionaries straight from Verso or add your own **StarDict** files.
+The lookup card has three tabs, **Dictionary**, **Wikipedia** and
+**Translate**. The Dictionary tab works offline with local **StarDict** files.
 
 ### Installing dictionaries
 
-This development build keeps network dictionary catalogs and pack jobs unavailable.
-Get dictionaries explains the restriction. Your own StarDict files, local sets,
-folders, word forms and rescans remain usable.
-
-- **Get dictionaries:** open **Settings → Dictionaries & translation → Get
-  dictionaries**, or go there from **Manage dictionaries**. It lists free packs
-  (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus, plus Chinese–English
-  (CC-CEDICT), Vietnamese–English and Thai–English), with your books'
-  languages first. You can search for a language by its English or native name.
-  Packs download in the background and pick up where they left off if
-  interrupted. They unpack into `/mnt/us/verso/dictionaries/` and are ready the
-  next time you look a word up.
+- **Get dictionaries** under **Settings → Dictionaries & translation** shows
+  whether downloads are available. This development build disables network
+  downloads. You can still search an existing catalog and manage local files.
 - **Your own StarDict files:** Verso reads `.ifo`, `.idx` and `.dict` files
   (with an optional `.syn`), plain or gzipped, with plain-text, HTML, XDXF or
   Pango entries. On Kindle, **Dictionaries → Folders → Add folder** starts

@@ -236,7 +236,23 @@ Keep the panel height and swipe area stable on a short final page. Respect
 the configured swipe axes, including in unused list space. Preserve dedicated
 gestures on reader pages and the Home carousel.
 
-When reviewing a shared change, check every host. Extend the nearest
+Compare the interaction with an existing screen that serves the same purpose.
+Check what a reader can predict before a tap and what feedback remains afterwards.
+
+- Pair a value with a chevron when it opens a picker. Use visible choices
+  for immediate alternatives and a switch for an independent on/off setting.
+- Use the same validation for enabling Save and handling submit. Test
+  whitespace and clearing a previously valid value. Some optional fields
+  intentionally accept an empty value.
+- Keep a permanent-deletion warning separate from a name that can be shortened.
+  Check the longest warning and all consequence rows together.
+- Check why a list is empty. Keep an unavailable service distinguishable
+  from an unsuccessful search even with the keyboard open.
+- Anchor a bottom action and its guidance together above the inset or pager.
+  Change the number of fields and confirm that the group stays reachable.
+
+Before-and-after captures help spot regressions. When reviewing a shared
+change, also check every host against the intended interaction. Extend the nearest
 [layout test](crates/verso/src/ui/fit.rs) using `touch_screens()` and
 `check_targets`. Exercise the empty state, long labels, returning from the
 last page and rotation with a selection. For a visual change, include the
