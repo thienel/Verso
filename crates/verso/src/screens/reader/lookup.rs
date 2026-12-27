@@ -55,21 +55,12 @@ impl Reader {
         }
     }
     fn lookup_obstacles(&self, t: &Theme) -> Vec<Rect> {
-        let mut obstacles = self.selection.selected.as_ref().map_or_else(Vec::new, |s| s.rects.clone());
-        if let Some(first) = obstacles.first().copied() {
-            obstacles.push(Rect::centered(
-                crate::geom::Point::new(first.x, first.y - t.px(4.5)),
-                t.control_target(),
-                t.control_target(),
-            ));
-        }
-        if let Some(last) = self.selection.selected.as_ref().and_then(|s| s.rects.last()) {
-            obstacles.push(Rect::centered(
-                crate::geom::Point::new(last.right(), last.bottom() + t.px(4.5)),
-                t.control_target(),
-                t.control_target(),
-            ));
-        }
+        let Some(selection) = &self.selection.selected else { return Vec::new() };
+        let lines = &selection.rects;
+        let Some(handles) = SelectionActions::handle_targets(lines, t) else { return Vec::new() };
+        let mut obstacles = Vec::with_capacity(lines.len() + handles.len());
+        obstacles.extend_from_slice(lines);
+        obstacles.extend(handles);
         obstacles
     }
     pub fn lookup_resume(&self) -> Option<(crate::screens::dictionary::Resume, crate::document::Selection)> {

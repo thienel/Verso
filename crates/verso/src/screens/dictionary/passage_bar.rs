@@ -102,29 +102,28 @@ impl SelectionActions {
             picker: None,
         }
     }
+    /// Reserve both endpoint targets for the bar and the lookup card, even
+    /// when the selected text fits on one line. These are collision bounds,
+    /// independent of which handles the reader is currently drawing.
+    pub(in crate::screens) fn handle_targets(lines: &[Rect], t: &Theme) -> Option<[Rect; 2]> {
+        let (first, last) = (lines.first()?, lines.last()?);
+        let side = t.control_target();
+        let offset = t.px(4.5);
+        Some([
+            Rect::centered(crate::geom::Point::new(first.x, first.y - offset), side, side),
+            Rect::centered(crate::geom::Point::new(last.right(), last.bottom() + offset), side, side),
+        ])
+    }
+
     /// Frozen I4.4 composition; incumbent Lookup bars keep their own layout.
     pub fn reader(t: &Theme, screen: Rect, lines: &[Rect], text: &str) -> Self {
         let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         let mut bar = Self::new(&t, screen, Rect::default(), text);
         bar.reference = true;
         let h = t.px(56.0);
-        // Include the independent 44px endpoint targets in collision tests.
-        let mut obstacles = lines.to_vec();
-        if let Some(first) = lines.first() {
-            obstacles.push(Rect::centered(
-                crate::geom::Point::new(first.x, first.y - t.px(4.5)),
-                t.control_target(),
-                t.control_target(),
-            ));
-        }
-        if let Some(last) = lines.last() {
-            obstacles.push(Rect::centered(
-                crate::geom::Point::new(last.right(), last.bottom() + t.px(4.5)),
-                t.control_target(),
-                t.control_target(),
-            ));
-        }
-        let free = |r: Rect| obstacles.iter().all(|o| r.intersect(o).is_none());
+        let handles = Self::handle_targets(lines, &t);
+        let handles = handles.as_slice().as_flattened();
+        let free = |r: Rect| lines.iter().chain(handles).all(|o| r.intersect(o).is_none());
         let right = Rect::new(screen.right() - t.px(128.), screen.y, t.px(128.), screen.h);
         let left = Rect::new(screen.x, screen.y, t.px(128.), screen.h);
         let bottom = Rect::new(screen.x, screen.bottom() - h, screen.w, h);
@@ -137,7 +136,7 @@ impl SelectionActions {
         } else if free(top) {
             top
         } else {
-            let hits = |r: Rect| obstacles.iter().skip(lines.len()).filter(|o| r.intersect(o).is_some()).count();
+            let hits = |r: Rect| handles.iter().filter(|o| r.intersect(o).is_some()).count();
             if hits(top) < hits(bottom) { top } else { bottom }
         };
         let order = if screen.w > screen.h { [3, 4, 5, 2, 6, 1, 0] } else { [2, 6, 1, 0, 3, 4, 5] };

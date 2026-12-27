@@ -96,6 +96,23 @@ fn long_text_is_sent_nowhere_unless_its_tab_was_chosen() {
 }
 
 #[test]
+fn reader_bar_avoids_a_handle_even_when_the_text_clears_the_edge() {
+    for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300)] {
+        let screen = Rect::new(0, 0, w, h);
+        let t = Theme::for_dpi(dpi).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let bounds = |lines: &[Rect]| SelectionActions::reader(&t, screen, lines, "word").bounds(&t);
+        let bottom = bounds(&[]);
+        assert_eq!(bottom.bottom(), h);
+        let line = Rect::new(w / 2, bottom.y - t.px(20.), t.px(40.), t.px(18.));
+        assert!(bottom.intersect(&line).is_none());
+        assert_eq!(bounds(&[line]).y, 0);
+        // With both edges obstructed by a handle, keep the bottom tie-break.
+        let first = Rect { y: bottom.h + t.px(2.), ..line };
+        assert_eq!(bounds(&[first, line]), bottom);
+    }
+}
+
+#[test]
 fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
     for (w, h, dpi) in [(1272, 1696, 300), (1696, 1272, 300), (600, 800, 167), (800, 600, 167)] {
         let t = Theme::for_dpi(dpi);
