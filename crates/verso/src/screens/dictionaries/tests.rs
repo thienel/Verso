@@ -145,6 +145,10 @@ fn management_edits_sets_languages_order_flags_and_resources_through_acknowledge
     );
     // Sets are primary; Word forms and placement are direct category destinations.
     row(&mut s, 2, &t);
+    assert!(!s.editor.as_ref().unwrap().valid_input());
+    submit(&mut s, "   ", &t);
+    assert!(!s.editor.as_ref().unwrap().valid_input());
+    assert_eq!(s.sets.len(), 1);
     submit(&mut s, "English and Russian", &t);
     assert_eq!(s.sets.len(), 2);
     let id = s.sets[1].id.clone();
@@ -156,6 +160,10 @@ fn management_edits_sets_languages_order_flags_and_resources_through_acknowledge
     row(&mut s, 2, &t);
     let rename = s.toolbar[0].rect().center();
     tap(&mut s, rename, &t);
+    assert!(s.editor.as_ref().unwrap().valid_input());
+    submit(&mut s, "", &t);
+    assert!(!s.editor.as_ref().unwrap().valid_input());
+    assert_eq!(s.current_set().unwrap().name, "English and Russian");
     submit(&mut s, "Reading", &t);
     assert_eq!(s.current_set().unwrap().name, "Reading");
     let languages = s.toolbar[1].rect().center();
@@ -506,6 +514,7 @@ fn language_transfers_review_together_cancel_atomically_and_revalidate_at_the_wo
     assert!(s.confirm.is_none());
     assert_eq!(fs::read(store.dictionary_preferences()).unwrap(), before, "Escape retains all owners");
     s.start_editor(Field::Languages("two".into()), String::new(), &t);
+    assert!(s.editor.as_ref().unwrap().valid_input(), "blank clears the language assignment");
     submit(&mut s, "en, ru", &t);
     assert!(s.confirm.is_some() && s.editor.is_some());
     // Another client changes ownership after the review. The serialized owner must reject it.

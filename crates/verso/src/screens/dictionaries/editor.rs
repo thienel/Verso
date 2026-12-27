@@ -3,6 +3,11 @@
 use super::*;
 
 impl Editor {
+    // Clearing a language assignment is valid. A set always needs a name.
+    pub(super) fn valid_input(&self) -> bool {
+        matches!(self.field, Field::Languages(_)) || !self.input.value().trim().is_empty()
+    }
+
     fn new(field: Field, value: String, t: &Theme, screen: Rect, layouts: &[KeyboardLayout]) -> Self {
         let t = &shell::theme(t, screen);
         let body = screen.split_top(t.top_bar).1;
@@ -43,12 +48,12 @@ impl Dictionaries {
             return;
         }
         let Some(editor) = &self.editor else { return };
+        if !editor.valid_input() {
+            cx.contextual_toast("Enter a set name", None);
+            return;
+        }
         let value = editor.input.value().trim().to_owned();
         let edit = match &editor.field {
-            Field::New | Field::Rename(_) if value.is_empty() => {
-                cx.contextual_toast("Enter a set name", None);
-                return;
-            }
             Field::New => {
                 let id = format!(
                     "set-{}",

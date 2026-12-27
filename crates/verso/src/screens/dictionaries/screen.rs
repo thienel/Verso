@@ -40,7 +40,7 @@ impl Screen for Dictionaries {
         self.measure(&t, cx.text);
         self.top.draw(&mut cx);
         if let Some(editor) = &mut self.editor {
-            editor.save.enabled = !self.pending;
+            editor.save.enabled = !self.pending && editor.valid_input();
             editor.cancel.enabled = !self.pending;
             editor.save.label = if self.pending { "Saving…" } else { "Save" }.into();
             editor.input.draw(&mut cx);
