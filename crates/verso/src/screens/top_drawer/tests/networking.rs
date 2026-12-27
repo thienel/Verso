@@ -507,12 +507,16 @@ fn source_owned_pending_unknown_failure_and_lost_prerequisites_share_every_proje
     assert!(!worker.state().connection(Connection::Ssh).enabled);
     ops.fail_read.store(true, Ordering::SeqCst);
     worker.probe();
+    // Drawer busy state covers the first Wi-Fi read. Later radio refreshes
+    // finish independently of the SSH and Bluetooth probe.
+    until(&worker, |state| state.wifi.is_none());
     settle(&worker);
     assert_eq!(worker.state().wifi, None);
     assert!(!worker.state().connection(Connection::Wifi).enabled);
     connectivity_receipt("unknown-unavailable", worker.state());
     ops.fail_read.store(false, Ordering::SeqCst);
     worker.probe();
+    until(&worker, |state| state.wifi == Some(true));
     settle(&worker);
     assert_eq!(worker.state().wifi, Some(true));
     let (started, ready) = mpsc::channel();
