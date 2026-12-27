@@ -769,7 +769,9 @@ books reopen instantly.
     screen's width and steps down the page in screen-high parts that overlap a
     little. *Columns* steps down the left half of the page, then the right
     half.
-  - **Crop margins** trims blank margins automatically.
+  - **Crop margins** trims blank margins automatically. Verso checks each
+    comic page separately. PDFs share margins across odd and even pages
+    respectively to keep the text size steady.
   - **Contrast**, from `-3` to `+5`.
 - **Layout:** open it with **Layout** in the Reader Menu. It's a full-screen editor.
   - **Top bar** (off by default) and **Bottom bar** (on by default, showing the

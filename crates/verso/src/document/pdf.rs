@@ -7,7 +7,8 @@
 //! - **Crop:** one box per book for odd pages and one for even pages, as
 //!   fractions of the page, from up to `CROP_SAMPLES` pages drawn small on
 //!   first open (`Crop`, stored with the view). A crop per page would make
-//!   the text size jump between pages.
+//!   the text size jump between PDF pages. Comics instead measure each image
+//!   on demand, since one panel's blank margins can contain art on the next.
 //! - **Views and parts:** `Page` fits the cropped page in the viewport;
 //!   `Width` fits its width and slices it into screen-high parts that
 //!   overlap a little, the last one aligned to the bottom; `Columns` does
@@ -361,17 +362,18 @@ fn book_crop(pages: usize, samples: &[(usize, Option<CropBox>)]) -> Crop {
         (None, Some(_)) => odd = even,
         _ => {}
     }
-    let finish = |b: Option<CropBox>| {
-        let b = b?;
-        let b = CropBox {
-            left: (b.left - CROP_PADDING).max(0.0),
-            top: (b.top - CROP_PADDING).max(0.0),
-            right: (b.right + CROP_PADDING).min(1.0),
-            bottom: (b.bottom + CROP_PADDING).min(1.0),
-        };
-        ((b.right - b.left) * (b.bottom - b.top) <= KEEP_WHOLE && b.valid()).then_some(b)
+    Crop { pages, odd: padded_crop(odd), even: padded_crop(even) }
+}
+
+fn padded_crop(b: Option<CropBox>) -> Option<CropBox> {
+    let b = b?;
+    let b = CropBox {
+        left: (b.left - CROP_PADDING).max(0.0),
+        top: (b.top - CROP_PADDING).max(0.0),
+        right: (b.right + CROP_PADDING).min(1.0),
+        bottom: (b.bottom + CROP_PADDING).min(1.0),
     };
-    Crop { pages, odd: finish(odd), even: finish(even) }
+    ((b.right - b.left) * (b.bottom - b.top) <= KEEP_WHOLE && b.valid()).then_some(b)
 }
 
 /// The pages sampled for the crop: a few around `near` and the rest spread
@@ -833,6 +835,8 @@ pub struct PdfDocument {
     search: Option<Search>,
     /// A comic: its pages are pictures, which dark mode leaves as they are.
     comic: bool,
+    /// Cache even full-page decisions so multiple parts only sample once.
+    comic_crops: HashMap<usize, Option<CropBox>>,
     path: std::path::PathBuf,
     metadata: Option<Metadata>,
 }
@@ -863,6 +867,7 @@ impl PdfDocument {
             page: 0,
             part: 0,
             sizes: HashMap::new(),
+            comic_crops: HashMap::new(),
             images: HashMap::new(),
             gamma: None,
             search: None,
@@ -872,7 +877,7 @@ impl PdfDocument {
             metadata: None,
         };
         d.set_contrast(d.view.contrast);
-        if d.view.boxes.is_none_or(|c| c.pages != pages) {
+        if !d.comic && d.view.boxes.is_none_or(|c| c.pages != pages) {
             let started = Instant::now();
             d.view.boxes = Some(d.compute_crop(near.min(pages - 1)));
             log::info!("pdf crop {:?} in {:?}", d.view.boxes, started.elapsed());
@@ -931,7 +936,20 @@ impl PdfDocument {
     /// The parts of page `page` in the current view.
     pub fn parts(&mut self, page: usize) -> Result<Vec<Part>> {
         let size = self.size(page)?;
-        let crop = if self.view.crop { self.view.boxes.and_then(|c| c.for_page(page)) } else { None };
+        let crop = if !self.view.crop {
+            None
+        } else if self.comic {
+            // Ignore legacy parity boxes, including when reopening saved views.
+            *self.comic_crops.entry(page).or_insert_with(|| match self.pdf.content_box(page, size, &mut Vec::new()) {
+                Ok(bounds) => padded_crop(bounds),
+                Err(e) => {
+                    log::warn!("comic crop: page {}: {e:#}", page + 1);
+                    None
+                }
+            })
+        } else {
+            self.view.boxes.and_then(|c| c.for_page(page))
+        };
         Ok(page_parts(size, crop, self.view.view, (self.viewport.w, self.viewport.h)))
     }
 
@@ -1308,6 +1326,26 @@ mod tests {
         assert!(crop("columns.pdf").odd.is_some());
         // One full-bleed picture: nothing to trim.
         assert_eq!(crop("image.pdf"), Crop { pages: 1, odd: None, even: None });
+    }
+
+    #[test]
+    fn comic_crops_do_not_apply_the_disc_to_the_cover_even_on_reopen() {
+        // The original two-page WebP used the second page for both parities.
+        let disc = CropBox { left: 0.235, top: 0.31833336, right: 0.7683333, bottom: 0.68388885 };
+        let old = Crop { pages: 2, odd: Some(disc), even: Some(disc) };
+        for screen in [(600, 800), (800, 600)] {
+            let mut d = open("webp.cbz", View::Page, screen);
+            let cover = d.parts(0).unwrap();
+            let b = d.comic_crops[&0].unwrap();
+            assert!(b.left < 0.08 && b.top < 0.05 && b.right > 0.91 && b.bottom > 0.94, "{b:?}");
+            d.parts(1).unwrap();
+            assert!(d.comic_crops[&1].unwrap().close_to(disc));
+            let view = PdfView { boxes: Some(old), ..d.view().clone() };
+            let mut reopened = PdfDocument::open(&d.path, screen, 150, &PageLayout::default(), Some(view), 0).unwrap();
+            assert_eq!(reopened.parts(0).unwrap(), cover);
+            reopened.set_view(PdfView { crop: false, ..reopened.view().clone() });
+            assert_ne!(reopened.parts(0).unwrap(), cover);
+        }
     }
 
     #[test]
