@@ -1013,7 +1013,7 @@ pub(super) struct SearchBar {
     next: IconButton,
     counter: Rect,
     results: Button,
-    back: Button,
+    back: IconButton,
     fold: IconButton,
     close: IconButton,
     owns: bool,
@@ -1028,9 +1028,9 @@ impl SearchBar {
         let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         let rect = screen.split_bottom(t.px(52.)).0;
         let row = Rect::new(rect.x, rect.y + t.px(4.), rect.w, t.px(44.));
-        let mut back = Button::control("Return", ButtonKind::Text);
+        let mut back = IconButton::control(Icon::PaginationReturn);
         let r = Rect::new(row.x, row.y, t.px(50.), row.h);
-        back.place_with_hit(r, r);
+        back.place(r);
         let mut close = IconButton::control(Icon::Close);
         close.place(Rect::new(row.x + t.px(50.), row.y, t.px(44.), row.h));
         let mut next = IconButton::control(Icon::ChevronRight);
@@ -1102,9 +1102,6 @@ impl SearchBar {
             self.edge = Rect::new(self.rect.center().x - t.px(36.), self.rect.bottom() - t.px(3.), t.px(72.), t.px(3.));
             self.edge_touch = Rect::new(self.edge.x, self.rect.bottom() - t.px(28.), self.edge.w, t.px(28.));
         }
-    }
-    pub fn can_unfold_from_edge(&self) -> bool {
-        self.band.is_some() || !self.edge_touch.is_empty()
     }
     pub fn place_folded(&mut self, bottom_bar: Option<Rect>) {
         self.band = bottom_bar;

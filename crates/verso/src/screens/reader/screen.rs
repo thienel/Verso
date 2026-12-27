@@ -128,8 +128,8 @@ impl Screen for Reader {
         matches!(self.overlay, Overlay::Menu(_) | Overlay::Layout(_))
     }
 
-    /// Plain reading (no selection, highlight extension or search bar) and
-    /// the Reader Menu, which the drawer replaces.
+    /// A folded search leaves the top edge free. The drawer also replaces
+    /// a non-editing Reader Menu.
     fn allows_top_drawer(&self) -> bool {
         if self.recovery.is_some() {
             return false;
@@ -140,7 +140,7 @@ impl Screen for Reader {
                 self.selection.selected.is_none()
                     && !self.selection.extending
                     && self.extension.is_none()
-                    && self.search_bar.is_none()
+                    && self.search_bar.as_ref().is_none_or(|bar| bar.folded())
             }
             _ => false,
         }

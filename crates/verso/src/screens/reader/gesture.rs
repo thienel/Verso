@@ -736,11 +736,10 @@ impl Reader {
                         if self.pending_turn {
                             self.commit_turn(cx);
                         }
-                        // A folded search bar takes the whole edge, so
-                        // missing its tap areas doesn't open the menu.
+                        // A narrow bottom margin leaves no room for a handle.
+                        // The swipe must still work without a tap target.
                         if let Some(bar) = &mut self.search_bar
                             && bar.folded()
-                            && bar.can_unfold_from_edge()
                         {
                             bar.set_folded(false);
                             cx.redraw();

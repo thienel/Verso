@@ -659,10 +659,11 @@ a Footnote does not page the note or the book.
   the selected hit. Tap its query to return to Results; X there returns to your
   current reading context and keeps the search session. Tap the exposed reading
   page or **Fold** to tuck the bar away. It also folds when it would cover the hit.
-  **Show search** in the configured bottom bar brings it back. With that bar off,
-  an edge handle appears only when it fits outside the text; otherwise reopen
-  Search from Reader Menu. A manual unfold keeps the current hit’s bar open.
-  **Return** restores the passage where the session began, including after text
+  Swipe up from anywhere along the bottom edge to bring it back, even when
+  there is no room for a handle. You can also tap **Show search** in the bottom
+  bar or tap the handle if visible. The Top Drawer works while Search is folded.
+  Reopening the bar keeps it visible for the current hit.
+  The **Return** arrow restores the passage where the session began, including after text
   changes or rotation, and ends the session only after it is shown. **Close** ends
   at the current passage. Failed navigation retains the session for retry. Partial
   failed searches keep their results; tap the incomplete status for recovery.

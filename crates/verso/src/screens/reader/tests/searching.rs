@@ -178,6 +178,21 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     assert!(matches!(r.overlay, Overlay::None));
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
 
+    // With no bottom band and too little clearance even for the handle,
+    // the right edge must still recover the bar without stealing page taps.
+    assert!(!r.allows_top_drawer());
+    tap(&mut r, &mut cx, fold);
+    let hidden = r.search_bar.as_mut().unwrap();
+    hidden.place_folded(None);
+    hidden.bottom_clearance(0);
+    assert!(hidden.folded_touch()[0].is_empty());
+    assert!(r.allows_top_drawer());
+    swipe(&mut r, &mut cx, Direction::Up, Point::new(screen.right() - 3, screen.bottom() - 3), 500);
+    assert!(!folded(&r));
+    assert!(matches!(r.overlay, Overlay::None));
+    assert!(!r.allows_top_drawer());
+    draw_reader(&mut r, &theme);
+
     // An uncached hit asks the book thread to locate it; only that jump's
     // reply decides the page, not an earlier prefetch. Stepping with the
     // folded › keeps the bar folded.
