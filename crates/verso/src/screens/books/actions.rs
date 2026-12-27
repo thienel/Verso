@@ -762,7 +762,6 @@ impl Books {
             Some(Target::Book(id)) => self.book(id).map(|b| b.metadata.title.clone()),
             _ => None,
         };
-        let intro = name.map(|name| format!("“{name}” will be permanently deleted."));
         let Some(Overlay::Confirm(confirm)) = &mut self.overlay else { return };
         let message = format!(
             "{message}\n\nHidden folder contents and applicable KOReader sidecars are removed. Verso annotations are kept."
@@ -773,7 +772,7 @@ impl Books {
             _ => false,
         };
         let folders = contents.folders + usize::from(matches!(&request, ConfirmRequest::Item(Target::Folder(_))));
-        confirm.management_intro = intro;
+        confirm.management_name = name;
         confirm.impact = Some((contents.books, folders, contents.other_files, has_folders));
         confirm.receipt = Some(receipt);
         confirm.finish_counting(request, message);

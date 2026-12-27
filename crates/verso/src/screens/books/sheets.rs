@@ -429,7 +429,7 @@ pub(crate) struct ConfirmDelete<T> {
     pub(super) working: bool,
     pub(super) receipt: Option<files::DeleteReceipt>,
     management_title: Option<String>,
-    pub(super) management_intro: Option<String>,
+    pub(super) management_name: Option<String>,
     pub(super) impact: Option<(usize, usize, usize, bool)>,
 }
 impl<T> ConfirmDelete<T> {
@@ -465,7 +465,7 @@ impl<T> ConfirmDelete<T> {
             working: false,
             receipt: None,
             management_title: None,
-            management_intro: None,
+            management_name: None,
             impact: None,
         }
     }
@@ -503,42 +503,29 @@ impl<T> ConfirmDelete<T> {
                 HAlign::Left,
             );
             if let Some((books, folders, other, has_folders)) = self.impact.filter(|_| !self.working) {
-                cx.line(
-                    self.management_intro.as_deref().unwrap_or("The selected items will be permanently deleted."),
-                    t.body.size(t.px_f32(12.)),
-                    Rect { h: t.px(30.), ..self.text },
-                    HAlign::Left,
-                );
-                let mut rows = vec![("Supported books", books)];
-                if has_folders {
-                    rows.extend([("Physical folders", folders), ("Other visible files", other)]);
+                // Only the name may be ellipsized. Keep the consequence on its own line.
+                let body = t.body.size(t.px_f32(12.));
+                let DeleteLayout { name, warning, table, effects } = self.delete_layout(t, has_folders);
+                if let Some(title) = &self.management_name {
+                    cx.line(title, body, name, HAlign::Left);
                 }
-                let mut y = self.text.y + t.px(31.);
-                let table = Rect::new(self.text.x, y, self.text.w, rows.len() as i32 * t.px(36.));
+                cx.line(DELETE_WARNING, body.weight(crate::gfx::Weight::SemiBold), warning, HAlign::Left);
+                let rows = [("Supported books", books), ("Physical folders", folders), ("Other visible files", other)];
+                let count = if has_folders { rows.len() } else { 1 };
+                let row_h = table.h / count as i32;
+                let mut y = table.y;
                 cx.fill(table, crate::ui::theme::ROW);
                 cx.canvas.stroke_rounded_rect(table, t.px_f32(2.), t.px_f32(1.), crate::ui::theme::DIVIDER);
-                for (label, value) in rows {
-                    let r = Rect::new(self.text.x + t.px(10.), y, self.text.w - t.px(20.), t.px(36.));
+                for (label, value) in rows.into_iter().take(count) {
+                    let r = Rect::new(self.text.x + t.px(10.), y, self.text.w - t.px(20.), row_h);
                     if y > table.y {
                         cx.hline(y, table.x, table.right(), t.hairline, crate::ui::theme::DIVIDER);
                     }
-                    cx.line(label, t.body.size(t.px_f32(12.)).gray(INK2), r, HAlign::Left);
-                    cx.line(&value.to_string(), t.body.size(t.px_f32(12.)), r, HAlign::Right);
-                    y += t.px(36.);
+                    cx.line(label, body.gray(INK2), r, HAlign::Left);
+                    cx.line(&value.to_string(), body, r, HAlign::Right);
+                    y += row_h;
                 }
-                let effects = if has_folders && books == 0 {
-                    "This also removes hidden folder contents. Verso annotations are kept."
-                } else if has_folders {
-                    "Hidden folder contents are removed. Reading state and applicable KOReader sidecars are removed. Verso annotations are kept."
-                } else {
-                    "Reading state and applicable KOReader sidecars are removed. Verso annotations are kept."
-                };
-                cx.paragraph(
-                    effects,
-                    t.body.size(t.px_f32(12.)).leading(1.4),
-                    Rect::new(self.text.x, y + t.px(8.), self.text.w, self.cancel.rect().y - y - t.px(8.)),
-                    HAlign::Left,
-                );
+                cx.paragraph(delete_effects(has_folders, books), body.leading(1.4), effects, HAlign::Left);
                 self.cancel.draw(cx);
                 self.delete.draw(cx);
                 return;
@@ -560,6 +547,40 @@ impl<T> ConfirmDelete<T> {
         self.delete.on_gesture(g).then_some(true)
     }
 }
+struct DeleteLayout {
+    name: Rect,
+    warning: Rect,
+    table: Rect,
+    effects: Rect,
+}
+
+impl<T> ConfirmDelete<T> {
+    fn delete_layout(&self, t: &Theme, has_folders: bool) -> DeleteLayout {
+        let name = Rect { h: if self.management_name.is_some() { t.px(19.) } else { 0 }, ..self.text };
+        let warning = Rect { y: name.bottom(), h: t.px(19.), ..self.text };
+        let table = Rect {
+            y: warning.bottom() + t.px(8.),
+            h: if has_folders { 3 * t.px(28.) } else { t.px(36.) },
+            ..self.text
+        };
+        let y = table.bottom() + t.px(8.);
+        let effects = Rect { y, h: self.cancel.rect().y - y, ..self.text };
+        DeleteLayout { name, warning, table, effects }
+    }
+}
+
+fn delete_effects(has_folders: bool, books: usize) -> &'static str {
+    if has_folders && books == 0 {
+        "This also removes hidden folder contents. Verso annotations are kept."
+    } else if has_folders {
+        "Hidden folder contents, reading state and applicable KOReader sidecars are removed. Verso annotations are kept."
+    } else {
+        "Reading state and applicable KOReader sidecars are removed. Verso annotations are kept."
+    }
+}
+
+const DELETE_WARNING: &str = "This deletion is permanent.";
+
 impl ConfirmDelete<ConfirmRequest> {
     pub(super) fn start_counting(&mut self) {
         self.message = match &self.target {
@@ -647,6 +668,20 @@ pub(in crate::screens) fn fit_samples(
         Parts::new("ConfirmDelete", confirm.sheet.rect(), [confirm.cancel.rect(), confirm.delete.rect()])
             .body(confirm.text, text_h(text, &confirm.message, t.body, confirm.text.w)),
     ];
+    let mut delete = ConfirmDelete::management(t, screen, (), "Delete folder?", String::new());
+    delete.management_name = Some("A very long folder name ".repeat(8));
+    let reference = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+    let body = reference.body.size(reference.px_f32(12.));
+    let layout = delete.delete_layout(&reference, true);
+    let warning = body.weight(crate::gfx::Weight::SemiBold);
+    assert!(text.width(DELETE_WARNING, warning) <= layout.warning.w as f32);
+    samples.push(
+        Parts::new("Library delete", delete.sheet.rect(), [delete.cancel.rect(), delete.delete.rect()])
+            .reference(16., 16., 44.)
+            .body(layout.name, line(body))
+            .body(layout.warning, line(warning))
+            .body(layout.effects, text_h(text, delete_effects(true, 1), body.leading(1.4), layout.effects.w)),
+    );
     samples.extend(moving::fit_samples(t, screen, text));
     samples
 }
