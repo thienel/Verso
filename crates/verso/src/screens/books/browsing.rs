@@ -369,6 +369,9 @@ impl Books {
                     Rect::new(text_left, r.y, (text_right - text_left).max(0), r.h),
                     HAlign::Left,
                 );
+                if self.inside_moving_folder(path) {
+                    cx.canvas.fade_rect(r);
+                }
             }
             if self.screen.w > self.screen.h {
                 let v = ReferenceViewport::new(self.screen);

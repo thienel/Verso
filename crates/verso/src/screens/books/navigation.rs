@@ -36,6 +36,10 @@ impl Books {
         cx.refresh(self.screen, RefreshMode::Clean);
     }
     pub(super) fn navigate(&mut self, folder: Option<PathBuf>, cx: &mut EventCx) {
+        if folder.as_deref().is_some_and(|path| self.inside_moving_folder(path)) {
+            cx.contextual_toast("Choose a destination outside the moving folder", None);
+            return;
+        }
         if !self.carrying() {
             self.end_selection(cx);
         }

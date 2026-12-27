@@ -6,7 +6,11 @@ use crate::ui::widgets::Toggle;
 use files::{ClashChoice, MoveItem, MoveOutcome};
 use std::path::Path;
 
+const CHOOSE_DESTINATION: &str = "Choose a destination folder";
+const SOURCE_PARENT: &str = "Choose a different folder";
+
 pub(super) struct Carry {
+    summary: String,
     items: Vec<MoveItem>,
     targets: Vec<Target>,
     identities: Vec<files::Identity>,
@@ -19,11 +23,20 @@ impl Carry {
     /// Rendering-only fixture. Filesystem workflows use the disposable native
     /// fixtures below and never use this unexecutable carry.
     pub(super) fn presentation(roots: Vec<PathBuf>) -> Self {
-        Self { items: Vec::new(), targets: Vec::new(), identities: Vec::new(), roots, destination: None, paste: None }
+        Self {
+            summary: "Moving".into(),
+            items: Vec::new(),
+            targets: Vec::new(),
+            identities: Vec::new(),
+            roots,
+            destination: None,
+            paste: None,
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CarryResume {
+    summary: String,
     items: Vec<MoveItem>,
     targets: Vec<Target>,
     identities: Vec<files::Identity>,
@@ -32,6 +45,7 @@ pub(super) struct CarryResume {
 impl Carry {
     pub(super) fn resume(&self) -> CarryResume {
         CarryResume {
+            summary: self.summary.clone(),
             items: self.items.clone(),
             targets: self.targets.clone(),
             identities: self.identities.clone(),
@@ -40,6 +54,7 @@ impl Carry {
     }
     pub(super) fn restore(resume: &CarryResume) -> Self {
         Self {
+            summary: resume.summary.clone(),
             items: resume.items.clone(),
             targets: resume.targets.clone(),
             identities: resume.identities.clone(),
@@ -232,7 +247,15 @@ impl Books {
         let Some(selection) = &mut self.selection else { return };
         selection.items = targets.iter().cloned().collect();
         selection.carrying = true;
-        self.carry = Some(Carry { items, targets, identities, roots, destination: None, paste: None });
+        self.carry = Some(Carry {
+            summary: self.move_summary(&items),
+            items,
+            targets,
+            identities,
+            roots,
+            destination: None,
+            paste: None,
+        });
         if let Some(search) = self.search.take() {
             self.search_cache = search.cache;
         }
@@ -273,6 +296,45 @@ impl Books {
             cx.redraw();
         }
     }
+    // Capture the source label before browsing away. Recompute it for
+    // only the remaining items after a partial failure.
+    fn move_summary(&self, items: &[MoveItem]) -> String {
+        match items {
+            [MoveItem::Folder(path)] => format!("Moving folder · {}", collections::name(path)),
+            [MoveItem::Book(path)] => {
+                let title = self
+                    .index
+                    .books
+                    .iter()
+                    .find(|b| b.path == *path)
+                    .map(crate::screens::reader::book_title)
+                    .unwrap_or_else(|| collections::name(path));
+                format!("Moving book · {title}")
+            }
+            _ => {
+                let folders = items.iter().filter(|item| matches!(item, MoveItem::Folder(_))).count();
+                format!("Moving · {}", smart_counts(folders, items.len() - folders))
+            }
+        }
+    }
+
+    pub(super) fn inside_moving_folder(&self, path: &Path) -> bool {
+        self.carry.as_ref().is_some_and(|carry| {
+            carry.items.iter().any(|item| matches!(item, MoveItem::Folder(p) if path.starts_with(p)))
+        })
+    }
+
+    pub(super) fn carry_caption(&self) -> Option<&str> {
+        let carry = self.carry.as_ref()?;
+        if let Some(status) = self.carry_processing() {
+            return Some(status);
+        }
+        match self.paste_reason() {
+            None | Some(SOURCE_PARENT | CHOOSE_DESTINATION) => Some(&carry.summary),
+            error => error,
+        }
+    }
+
     pub(super) fn carry_processing(&self) -> Option<&'static str> {
         let paste = self.carry.as_ref()?.paste.as_ref()?;
         paste.waiting.then_some(if paste.cancelled { "Finishing the current move…" } else { "Moving…" })
@@ -280,12 +342,12 @@ impl Books {
     pub(super) fn paste_reason(&self) -> Option<&'static str> {
         let carry = self.carry.as_ref()?;
         let Some(dest) = &self.navigation.folder else {
-            return Some("Choose a destination folder");
+            return Some(CHOOSE_DESTINATION);
         };
         if carry.items.iter().any(|item| item.path().parent() == Some(dest.as_path())) {
-            return Some("Choose a different folder");
+            return Some(SOURCE_PARENT);
         }
-        if carry.items.iter().any(|item| matches!(item, MoveItem::Folder(p) if dest.starts_with(p))) {
+        if self.inside_moving_folder(dest) {
             return Some("Cannot paste inside a moving folder");
         }
         if self.store.library_folders() != carry.roots {
@@ -448,8 +510,15 @@ impl Books {
                 selection.carrying = true;
                 selection.place(&t, self.screen, &self.browsing.main);
                 self.selection = Some(selection);
-                self.carry =
-                    Some(Carry { items, targets, identities, roots: carry.roots, destination: None, paste: None });
+                self.carry = Some(Carry {
+                    summary: self.move_summary(&items),
+                    items,
+                    targets,
+                    identities,
+                    roots: carry.roots,
+                    destination: None,
+                    paste: None,
+                });
             }
 
             // Also reconcile the very rare case where a sidecar error and its
@@ -615,6 +684,7 @@ mod tests {
             let p = b.selection.as_ref().unwrap().move_items.rect().center();
             tap(&mut b, p, cx);
             assert!(b.carrying());
+            assert_eq!(b.carry_caption(), Some("Moving book · Title 0"));
             assert!(b.show_new_folder(), "New folder stays visible while carrying");
             assert_eq!(b.paste_reason(), Some("Choose a different folder"));
             assert_eq!(b.library_subtitle(), "Choose a different folder");
@@ -658,7 +728,7 @@ mod tests {
             b.probe_destination();
             wait_deleting(&mut b, cx);
             assert!(b.paste_reason().is_none());
-            assert!(b.paste_reason().is_none(), "the worker confirmed the physical destination");
+            assert_eq!(b.carry_caption(), Some("Moving book · Title 0"));
             assert!(b.show_new_folder());
             let cancel = b.selection.as_ref().unwrap().cancel.rect().center();
             tap(&mut b, cancel, cx);
@@ -668,7 +738,13 @@ mod tests {
             b.probe_destination();
             wait_deleting(&mut b, cx);
             b.start_move(vec![Target::Folder(library.join("Source/Tree"))], cx);
-            b.navigate(Some(library.join("Source/Tree/Child")), cx);
+            assert_eq!(b.carry_caption(), Some("Moving folder · Tree"));
+            for path in ["Source/Tree", "Source/Tree/Child"] {
+                b.navigate(Some(library.join(path)), cx);
+                assert_eq!(b.navigation.folder, Some(library.join("Source")));
+            }
+            // A stale navigation restore must still be rejected at paste.
+            b.navigation.folder = Some(library.join("Source/Tree/Child"));
             b.probe_destination();
             wait_deleting(&mut b, cx);
             assert_eq!(b.paste_reason(), Some("Cannot paste inside a moving folder"));
@@ -708,6 +784,7 @@ mod tests {
             with_cx(&t, screen, |cx| {
                 let original = b.index.clone();
                 b.start_move(vec![Target::Book("0".into()), Target::Book("1".into()), Target::Book("2".into())], cx);
+                assert_eq!(b.carry_caption(), Some("Moving · 3 books"));
                 b.navigate(Some(dest.clone()), cx);
                 b.probe_destination();
                 wait_deleting(&mut b, cx);

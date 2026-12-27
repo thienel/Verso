@@ -204,7 +204,7 @@ impl Books {
             return;
         }
         if selection.carrying {
-            if matches!(target, Target::Book(_)) {
+            if matches!(target, Target::Book(_)) || selection.items.contains(&target) {
                 cx.canvas.fade_rect(cell);
             }
             return;

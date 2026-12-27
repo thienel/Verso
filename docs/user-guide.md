@@ -343,8 +343,9 @@ navigation. Selecting an item never opens a book.
 
 **Move** carries the selection while you browse physical folders. Books stay
 visible with opening disabled, and empty destination folders remain available
-when their normal shelf is hidden. The header shows the carried count and current
-path. **Paste here** becomes available after the worker validates the destination;
+when their normal shelf is hidden. The header shows the destination and the
+book title or folder name being moved. For a selection it shows counts by type.
+A folder being moved is dimmed and cannot be entered. **Paste here** becomes available after the worker validates the destination;
 source parents, protected roots, missing folders and destinations inside a moving
 folder are excluded. Names never silently overwrite or merge an existing file.
 Choose **Skip** or **Keep both** for a collision. **Apply to all conflicts** starts

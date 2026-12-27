@@ -219,9 +219,7 @@ impl Screen for Books {
                 if self.show_browse_close() {
                     self.browsing.close.draw(cx);
                 }
-                if self.carrying() {
-                    let count = self.selection.as_ref().map_or(0, |s| s.items.len());
-                    let path = self.navigation.folder.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                if let Some(caption) = self.carry_caption() {
                     cx.line(
                         &self.browse_title(),
                         t.text(crate::ui::theme::TypeRole::ScreenTitle),
@@ -229,10 +227,7 @@ impl Screen for Books {
                         HAlign::Left,
                     );
                     cx.line(
-                        &self
-                            .carry_processing()
-                            .or_else(|| self.paste_reason())
-                            .map_or_else(|| format!("{count} carried · {path}"), str::to_owned),
+                        caption,
                         t.text(crate::ui::theme::TypeRole::Metadata)
                             .size(t.px_f32(11.))
                             .weight(crate::gfx::Weight::Medium),
@@ -1005,7 +1000,7 @@ impl Screen for Books {
             });
         }
         if let Some(selection) = &self.selection {
-            state["management"] = serde_json::json!({"selected":selection.items.len(),"carrying":selection.carrying,
+            state["management"] = serde_json::json!({"selected":selection.items.len(),"carrying":selection.carrying,"caption":self.carry_caption(),
                 "all":rect(selection.all.rect()),"move":rect(selection.move_items.rect()),"delete":rect(selection.delete.rect()),"cancel":rect(selection.cancel.rect()),"paste":rect(selection.paste.rect()),"paste_reason":self.paste_reason(),"pending":self.pending_deletes.len(),"items":selection.items.iter().map(|t|format!("{t:?}")).collect::<Vec<_>>()});
         }
         if let Some(Overlay::Menu(Target::Folder(path), menu)) = &self.overlay {
