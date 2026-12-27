@@ -280,7 +280,7 @@ impl TopDrawer {
         let ink = if self.transfer_available() { INK } else { colors.disabled_text };
         cx.icon(Icon::Transfer, Rect::new(row.x, row.y, t.px(18.), row.h), t.px(18.), ink);
         cx.line(
-            "File transfer",
+            crate::transfer::LABEL,
             t.reference_text(TypeRole::Label).gray(ink),
             Rect::new(row.x + t.px(26.), row.y, row.w - t.px(78.), row.h),
             HAlign::Left,

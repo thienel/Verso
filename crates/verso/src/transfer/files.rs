@@ -1010,7 +1010,7 @@ impl Files {
                     }
                     Failure::Changed => (409, "This report changed while being read. Retry to select a fresh copy."),
                     Failure::Busy => (503, "Another report copy is being prepared. Wait and retry."),
-                    Failure::Stopped => (503, "Report preparation stopped. Reopen Wi-Fi transfer and sign in again."),
+                    Failure::Stopped => (503, "Report preparation stopped. Reopen File transfer and sign in again."),
                     Failure::Projection => {
                         (500, "Report projection failed. The original was left unchanged; retry or copy it over USB.")
                     }
@@ -1033,7 +1033,7 @@ impl Files {
             'walk: while let Some(dir) = stack.pop() {
                 let Ok(read) = fs::read_dir(&dir) else { continue };
                 if stop.check().is_err() {
-                    return err(503, "Wi-Fi transfer is stopping.");
+                    return err(503, "File transfer is stopping.");
                 }
                 for entry in read.flatten() {
                     if files + folders >= COUNT_LIMIT {

@@ -152,7 +152,7 @@ impl Page for WifiPage {
             services.push(row);
         }
         services.push(
-            Row::link("transfer", "File transfer")
+            Row::link("transfer", crate::transfer::LABEL)
                 .service_icon(crate::gfx::Icon::Transfer)
                 .enabled(!self.switching())
                 .keywords(&["wi-fi transfer", "wifi transfer", "upload", "send", "computer", "browser"]),

@@ -289,9 +289,9 @@ footer { font-size: 10px; min-height: 60px; border-top: 1px solid var(--line); }
 </head>
 <body>
 <section id="signin" class="card" hidden>
-  <div class="pair-brand">Verso <span>Wi-Fi transfer</span></div>
+  <div class="pair-brand">Verso <span>File transfer</span></div>
   <h2>Connect to<br>your {{DEVICE}}</h2>
-  <p>Enter the four-digit code shown on the Wi-Fi transfer screen.</p>
+  <p>Enter the four-digit code shown on the File transfer screen.</p>
   <label for="code">Pairing code</label>
   <form id="form" class="signin-form">
     <input id="code" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code"
@@ -300,17 +300,17 @@ footer { font-size: 10px; min-height: 60px; border-top: 1px solid var(--line); }
   </form>
   <p class="error" id="error" role="alert"></p>
   <p>Keep your phone or computer on the same Wi-Fi network as your {{DEVICE}}.</p>
-  <p>This page isn’t encrypted: use Wi-Fi transfer only on a network you trust.</p>
+  <p>This page isn’t encrypted. Use File transfer only on a network you trust.</p>
 </section>
 
 <section id="gone" class="card" hidden>
-  <h2>Wi-Fi transfer has stopped</h2>
-  <p>Open Wi-Fi transfer on the {{DEVICE}} again, then reload this page.</p>
+  <h2>File transfer has stopped</h2>
+  <p>Open File transfer on the {{DEVICE}} again, then reload this page.</p>
 </section>
 
 <div id="app" hidden>
   <header>
-    <h1>Verso <span class="brand-sub">Wi-Fi transfer</span></h1>
+    <h1>Verso <span class="brand-sub">File transfer</span></h1>
     <div><span id="name"></span><span id="facts"></span></div>
   </header>
   <button id="sections-toggle" type="button" aria-expanded="false" aria-controls="sections"><strong id="section-current">Books</strong><span>Sections ▾</span></button>

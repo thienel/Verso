@@ -93,16 +93,20 @@ impl Error {
     pub fn plain(&self) -> String {
         use FetchError as F;
         match self {
-            Error::WifiOff => format!("Turn it on from the top drawer or {} settings, then retry.", crate::platform::device_name()),
+            Error::WifiOff => {
+                format!("Turn it on from the top drawer or {} settings, then retry.", crate::platform::device_name())
+            }
             Error::Cancelled => "Connectivity changed. Retry to start a new request.".into(),
             Error::Connecting => "Try again in a moment.".into(),
             Error::NoConnection => "Check that a saved network is in range, then retry.".into(),
-            Error::Fetch(F::Tls(_)) => format!("Check that the {}’s date and time are right, then retry.", crate::platform::device_name()),
+            Error::Fetch(F::Tls(_)) => {
+                format!("Check that the {}’s date and time are right, then retry.", crate::platform::device_name())
+            }
             Error::Fetch(F::Timeout) => "The connection may be slow.".into(),
             Error::Fetch(F::Unreachable(_)) => "This network may have no internet access.".into(),
             Error::Fetch(F::Status(429)) => "Too many requests from this network. Wait a minute, then retry.".into(),
             Error::Unauthorized => {
-                "Check your DeepL API key in Settings → Dictionaries & translation → Translate, or paste it in Wi-Fi transfer.".into()
+                "Check your DeepL API key in Settings → Dictionaries & translation → Translation provider & key.".into()
             }
             Error::QuotaExceeded => {
                 "You’ve reached your monthly character limit. Switch to Google in Settings, or try again later.".into()

@@ -231,9 +231,12 @@ impl Page for TranslatePage {
                 rows.push(Row::custom("remove_key", "Remove DeepL key").search("Remove key").enabled(can));
             }
             if deepl {
-                rows.push(Row::link("transfer", "Wi-Fi transfer").enabled(can).keywords(&["paste", "key"]));
-            }
-            if deepl {
+                rows.push(Row::link("transfer", crate::transfer::LABEL).enabled(can).keywords(&[
+                    "wi-fi transfer",
+                    "wifi transfer",
+                    "paste",
+                    "key",
+                ]));
                 rows.push(Row::text("transfer_note", "HTTP blocks computer key entry."));
             }
             sections.push(Section::labelled("DeepL", rows));

@@ -105,7 +105,7 @@ impl Page {
     }
 }
 
-const READY_EMPTY_GUIDANCE: &str = "You’re ready to read.\nBooks can be added later\nwith Wi-Fi transfer.";
+const READY_EMPTY_GUIDANCE: &str = "You’re ready to read.\nBooks can be added later\nwith File transfer.";
 const COMPLETION_TITLE: &str = "Couldn't finish setup";
 
 const KOREADER_INTRO: &str = "Import reading progress, highlights, notes and bookmarks from KOReader.";
@@ -273,7 +273,7 @@ impl SetupScreen {
         let mut folders = FolderChoice::deferred(t, store.clone(), waker.clone(), true);
         // A paged, empty portrait list needs a separate Wi-Fi transfer target.
         folders.place(list_rect, pager, if landscape { 0 } else { t.px(48.) }, t);
-        let transfer = Button::control("Wi-Fi transfer", ButtonKind::Primary).with_icon(Icon::Transfer);
+        let transfer = Button::control(crate::transfer::LABEL, ButtonKind::Primary).with_icon(Icon::Transfer);
         let import = button(
             "Import",
             ButtonKind::Primary,

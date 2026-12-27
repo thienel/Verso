@@ -26,7 +26,7 @@ impl ReportSheet {
 
     fn message(&self) -> String {
         format!(
-            "Saved to:\n{}/reports/{}\n\nCopy this standard report over USB, or open Wi-Fi transfer → Files → Reports for a projected diagnostic copy. The copy omits unrecognized details and attachments.",
+            "Saved to:\n{}/reports/{}\n\nCopy this standard report over USB, or open File transfer → Files → Reports for a projected diagnostic copy. The copy omits unrecognized details and attachments.",
             verso_update::identity::PREFIX,
             self.filename,
         )

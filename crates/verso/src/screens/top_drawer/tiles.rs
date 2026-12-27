@@ -56,7 +56,7 @@ impl Tile {
             Tile::Orientation => "Orientation",
             Tile::Refresh => "Refresh",
             Tile::Connections => "Connections",
-            Tile::Transfer => "Wi-Fi transfer",
+            Tile::Transfer => crate::transfer::LABEL,
             Tile::Settings => "Settings",
             Tile::Sleep => "Sleep",
             Tile::Exit => "Exit",

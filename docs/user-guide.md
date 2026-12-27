@@ -415,7 +415,7 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   - `cover`
 - **Markdown images and covers:** a relative `cover:` path, and images such as
   `![](image.png)`, are looked up in the folder of the `.md` file. Uploading
-  a single file in Wi-Fi transfer's **Books** tab sends only the `.md`, so copy
+  a single file in File transfer's **Books** tab sends only the `.md`, so copy
   its images over USB or with the **Files** tab.
 
 ### Saving and recovery
@@ -569,7 +569,7 @@ and reports the error. The Orientation widget shows **Auto** when the sensor is 
 **Automatic Wi-Fi** is on by default in **Settings → Connections → Wi-Fi
 policy** and in grouped **Connections → Wi-Fi policy**. Eligible lookup requests and active services keep the radio available.
 It turns off after 3 minutes without demand. Direct On with no demand starts the
-same countdown. Direct Off cancels old requests and stops SSH and Wi-Fi transfer
+same countdown. Direct Off cancels old requests and stops SSH and File transfer
 before requesting radio Off; if a required stop cannot be confirmed, shutdown
 is aborted and the actual state stays visible. A fresh eligible request can
 reconnect later. Cached results and opening Settings or the drawer create no demand.
@@ -898,7 +898,7 @@ The lookup card has three tabs, **Dictionary**, **Wikipedia** and
   tap **Add this folder**. Verso searches its subfolders too. You can also
   put unpacked dictionaries in `/mnt/us/verso-redesign/data/dictionaries/`
   or upload `.zip`, `.tar.gz` or `.tar.bz2`
-  archives (or loose files) in the **Dictionaries** tab of the Wi-Fi transfer
+  archives (or loose files) in the **Dictionaries** tab of the File transfer
   web app. You can add KOReader's dictionaries from
   `/mnt/us/koreader/data/dict`. Tap **Rescan** after copying files over USB.
 
@@ -1011,15 +1011,15 @@ If a save outcome is unknown, restart before editing credentials again.
 
 ---
 
-## 7. Wi-Fi transfer web app
+## 7. File transfer web app
 
 Start it from the **Transfer** (`⇄`) icon on Home or Library, from **Top
 Drawer → Connections → File transfer**, or from **Settings → Connections → File
 transfer**. The standalone Transfer shortcut retains its current integration gate.
 
 On a phone or computer on the same Wi-Fi network, scan the **QR code** on the
-Kindle's screen to sign straight in, or open **`http://verso.local`** (or the
-IP address shown) in a browser and enter the **4-digit pairing code**.
+Kindle's screen to sign straight in, or open the address shown on
+the Kindle in a browser and enter the **4-digit pairing code**.
 
 Verso turns Wi-Fi on if needed; if it turned Wi-Fi on itself, it turns it off
 again afterwards (right away when Automatic Wi-Fi is off, or after 3 minutes
@@ -1342,7 +1342,7 @@ Display preferences use the same native owners:
   services first; turning it back on does not restart them.
 
 **Developer mode:** tap the version line on **Updates & downloads** five times
-to turn it on or off. It permits safe app-file edits in Wi-Fi transfer's Files
+to turn it on or off. It permits safe app-file edits in File transfer's Files
 tab; raw reading state, annotations, statistics and other live records remain
 read-only while Redesign runs. It also adds a **Developer** destination under System & support with **Keep awake**. Keep
 awake stops idle sleep, the power button and the sleep cover from putting the
@@ -1426,7 +1426,7 @@ unread. Acknowledging never removes
 the report. Creating a problem report is a separate action.
 
 Copy a standard report over USB and attach it through your existing support workflow.
-For a diagnostic copy over Wi-Fi, open **Wi-Fi transfer → Files → Reports**.
+For a diagnostic copy over Wi-Fi, open **File transfer → Files → Reports**.
 Each download projects recognized events from the selected problem/crash report;
 legacy text, unknown explanations and optional attachments may be omitted.
 The browser receives the complete copy before starting its download. Original
@@ -1461,7 +1461,7 @@ review. Reports outside the isolated fork remain a storage-discovery parity gate
 - **Right-to-left text files:** an Arabic or Hebrew `.txt` book must be saved
   as UTF-8 or UTF-16. Older Arabic and Hebrew encodings aren't recognised in
   text files.
-- **Wi-Fi transfer** uses plain HTTP on your local network and is protected
+- **File transfer** uses plain HTTP on your local network and is protected
   only by the pairing code, so use it only on networks you trust.
 
 ### Desktop writer ownership and direct Open

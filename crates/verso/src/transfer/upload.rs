@@ -65,7 +65,7 @@ pub(super) fn err(status: u16, message: &str) -> Response {
 /// A body that broke off: stopping, a stall, or the client gone.
 pub(super) fn read_error(e: io::Error) -> Response {
     match e.kind() {
-        io::ErrorKind::Interrupted => err(503, "Wi-Fi transfer is stopping."),
+        io::ErrorKind::Interrupted => err(503, "File transfer is stopping."),
         io::ErrorKind::TimedOut => err(408, "The upload timed out."),
         _ => err(400, "The upload didn't finish."),
     }
@@ -135,7 +135,7 @@ impl Space {
         // feedback names only the published filename and authorized relative folder.
         let filename = Path::new(path).file_name().unwrap_or_default().to_string_lossy();
         let data = json!({
-            "error": format!("Published {filename} in {folder}, but storage sync failed. Durability is uncertain. Uploads are paused for this session. Inspect or download the destination file before deciding whether another upload is needed. Inspection or download does not prove physical durability. Then tap Done and reopen Wi-Fi transfer on the device. Do not blindly retry or replace the file."),
+            "error": format!("Published {filename} in {folder}, but storage sync failed. Durability is uncertain. Uploads are paused for this session. Inspect or download the destination file before deciding whether another upload is needed. Inspection or download does not prove physical durability. Then tap Done and reopen File transfer on the device. Do not blindly retry or replace the file."),
             "outcome": "published-uncertain",
             "path": path,
         });

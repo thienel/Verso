@@ -438,6 +438,9 @@ mod tests {
         assert!(head.contains("X-Content-Type-Options: nosniff") && head.contains("X-Frame-Options: DENY"));
         assert!(!head.to_ascii_lowercase().contains("access-control"), "no CORS headers");
         assert_eq!(body, page_html());
+        let label = crate::transfer::LABEL;
+        assert!(body.contains(&format!("<span>{label}</span>")));
+        assert!(body.contains(&format!(r#"<span class="brand-sub">{label}</span>"#)));
         assert_eq!(send(&c, "GET /missing HTTP/1.1\r\nHost: verso.local\r\n", "").0, 404);
     }
 

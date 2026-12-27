@@ -47,6 +47,9 @@ pub use device::Device;
 #[cfg(test)]
 pub(crate) use device::fake;
 
+/// Full name used on the device and in the browser. Compact tiles use “Transfer”.
+pub(crate) const LABEL: &str = "File transfer";
+
 /// How long the screen waits for Wi-Fi to connect before offering Try again
 /// (the same bound as the SSH row's re-reads).
 pub const NETWORK_WAIT: Duration = Duration::from_secs(90);
@@ -396,7 +399,7 @@ impl Session {
             release(&device, &shared);
             if shared.lock().cleanup_error.is_some() {
                 registration.mark_failed();
-                device.wifi.service_failure("Wi-Fi transfer cleanup unconfirmed");
+                device.wifi.service_failure("File transfer cleanup unconfirmed");
             }
             drop(request); // Socket workers and cleanup have actually returned.
             {

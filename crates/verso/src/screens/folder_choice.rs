@@ -31,7 +31,7 @@ use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row};
 /// The status line under the rows: up to three lines of small text
 /// ([`no_books_text`] and [`loose_text`] are the longest).
 pub const STATUS_MM: f32 = 12.0;
-pub const SETUP_EMPTY: &str = "No books found. Add books with Wi-Fi transfer.";
+pub const SETUP_EMPTY: &str = "No books found. Add books with File transfer.";
 pub const SETUP_LOOSE: &str = "Books outside watched folders: add their folder to include them.";
 
 pub fn no_books_text() -> String {
@@ -66,7 +66,7 @@ pub fn loose_text(books: usize) -> String {
         n => format!("{n} books are"),
     };
     format!(
-        "{books} loose at the top of the {}, outside any folder, where Verso doesn’t look. Move them into a folder over USB, or with Files in Wi-Fi transfer.",
+        "{books} loose at the top of the {}, outside any folder, where Verso doesn’t look. Move them into a folder over USB, or with Files in File transfer.",
         crate::platform::device_name()
     )
 }

@@ -121,7 +121,7 @@ impl std::ops::Deref for ConfirmStop {
 }
 impl ConfirmStop {
     fn new(t: &Theme, screen: Rect) -> Self {
-        let mut decision = Confirmation::new(t, screen, (), "Stop Wi-Fi transfer?", STOP_MESSAGE.into());
+        let mut decision = Confirmation::new(t, screen, (), "Stop File transfer?", STOP_MESSAGE.into());
         decision.cancel.label = "Keep waiting".into();
         decision.delete.label = "Stop".into();
         Self { decision }
@@ -347,7 +347,7 @@ impl TransferScreen {
         let saved = || format!("Verso uses the networks saved in {device} settings.");
         Some(match self.snapshot.phase {
             Phase::Ready => return None,
-            Phase::Stopping(_) => ("Stopping Wi-Fi transfer…", "Waiting for session cleanup.".into()),
+            Phase::Stopping(_) => ("Stopping File transfer…", "Waiting for session cleanup.".into()),
             Phase::Failed(Failure::Shutdown) => (
                 "Transfer cleanup failed",
                 "The service stop could not be confirmed. Wi-Fi shutdown was aborted.".into(),
@@ -358,13 +358,13 @@ impl TransferScreen {
                 ("Wi-Fi hasn’t connected", format!("Check the network in {device} settings, then try again."))
             }
             Phase::Stopped(Stop::Idle) => {
-                ("Wi-Fi transfer stopped", "It stops after 10 minutes without activity, to save battery.".into())
+                ("File transfer stopped", "It stops after 10 minutes without activity, to save battery.".into())
             }
-            Phase::Stopped(Stop::Done) => ("Wi-Fi transfer stopped", "Session cleanup completed.".into()),
+            Phase::Stopped(Stop::Done) => ("File transfer stopped", "Session cleanup completed.".into()),
             Phase::Stopped(Stop::RadioOff) => {
-                ("Wi-Fi transfer stopped", "Stopped for Wi-Fi shutdown. Start again to request a new session.".into())
+                ("File transfer stopped", "Stopped for Wi-Fi shutdown. Start again to request a new session.".into())
             }
-            Phase::Stopped(Stop::Slept) => ("Wi-Fi transfer stopped", format!("It stops while the {device} sleeps.")),
+            Phase::Stopped(Stop::Slept) => ("File transfer stopped", format!("It stops while the {device} sleeps.")),
             Phase::Failed(Failure::Wifi) => {
                 ("Couldn’t turn on Wi-Fi", format!("Try again, or turn Wi-Fi on in {device} settings."))
             }
@@ -372,7 +372,7 @@ impl TransferScreen {
                 ("Port 80 is in use", format!("Another program on the {device} is using it."))
             }
             Phase::Failed(Failure::Server) => {
-                ("Couldn’t start Wi-Fi transfer", "Try again. verso.log has the details.".into())
+                ("Couldn’t start File transfer", "Try again. verso.log has the details.".into())
             }
         })
     }
@@ -573,7 +573,7 @@ impl Screen for TransferScreen {
         let cx = &mut local;
         let v = ReferenceViewport::new(self.screen);
         cx.line(
-            "Wi-Fi transfer",
+            crate::transfer::LABEL,
             cx.theme.heading.family(Family::Serif).size(cx.theme.px_f32(19.)),
             v.rect(16., 0., v.logical_width as f32 - 90., 48.),
             HAlign::Left,
@@ -774,7 +774,7 @@ impl Screen for TransferScreen {
 
     /// Exiting (also to connect USB) stops the server and puts Wi-Fi back.
     fn on_quit(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(self.session.close(), "Wi-Fi transfer cleanup not acknowledged");
+        anyhow::ensure!(self.session.close(), "File transfer cleanup not acknowledged");
         self.finish();
         Ok(())
     }
@@ -810,7 +810,7 @@ impl Screen for TransferScreen {
         if !self.session.close() {
             self.exit_refused();
             self.refresh();
-            cx.toast("Wi-Fi transfer cleanup failed. Retry Done to stop the remaining dependency.", None);
+            cx.toast("File transfer cleanup failed. Retry Done to stop the remaining dependency.", None);
             cx.redraw();
             return Action::None;
         }
