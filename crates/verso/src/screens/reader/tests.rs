@@ -50,7 +50,7 @@ fn test_reader(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
     (reader, commands)
 }
 
-fn test_page(generation: u64, number: usize) -> Arc<Page> {
+pub(super) fn test_page(generation: u64, number: usize) -> Arc<Page> {
     Arc::new(Page {
         generation,
         number,

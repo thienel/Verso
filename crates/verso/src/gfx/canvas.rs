@@ -334,6 +334,31 @@ impl Canvas {
         self.darken(rect, gray, tint.shades(self.dark).0);
     }
 
+    /// A light fill that survives the 1-bit touch refresh. Anchor the dots
+    /// to the screen so extending a selection leaves its interior unchanged.
+    pub fn stipple_rect(&mut self, rect: Rect) {
+        let Some(r) = rect.intersect(&self.bounds()) else { return };
+        let dots = |i: usize| {
+            let y = r.y as usize + i;
+            let phase = (y * 3) % 6;
+            let first = (phase + 6 - r.x as usize % 6) % 6;
+            (first..r.w as usize).step_by(6)
+        };
+        self.rows_mut(
+            r,
+            |i, row| {
+                for x in dots(i) {
+                    row[x] = 0;
+                }
+            },
+            |i, row| {
+                for x in dots(i) {
+                    row[x] = [0, 0, 0, 255];
+                }
+            },
+        );
+    }
+
     /// Reader's capped grayscale fill; keeps dark text unchanged.
     pub fn shade_rect(&mut self, rect: Rect, gray: u8) {
         self.darken(rect, gray, Color::gray(gray));

@@ -230,7 +230,10 @@ impl SelectionState {
         let width = cx.canvas.width() as usize;
         for r in &s.rects {
             let Some(r) = r.intersect(&cx.canvas.bounds()) else { continue };
-            if page.color == crate::gfx::ColorMode::Gray8 {
+            if self.dragging {
+                // A flat gray fill would turn white under Fast refresh.
+                cx.canvas.stipple_rect(r);
+            } else if page.color == crate::gfx::ColorMode::Gray8 {
                 let mut patch = Vec::with_capacity((r.w * r.h) as usize);
                 let shade = if page.dark { 170 } else { 212 };
                 for y in r.y..r.bottom() {
@@ -350,6 +353,9 @@ impl SelectionState {
             _ if self.captured => {
                 if g.ends_touch() {
                     self.released = self.dragging;
+                    if self.dragging {
+                        cx.redraw();
+                    }
                     if self.dragging && (self.moved || matches!(g, Gesture::Swipe { .. })) {
                         self.focus(g.pos(), context, worker);
                     }
@@ -647,10 +653,20 @@ mod tests {
             let (word, _) = next(commands);
             state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
             let mut hints = Vec::new();
+            let page = crate::screens::reader::tests::test_page(7, 3);
+            canvas.fill(255);
+            let paper = canvas.gray_data().to_vec();
+            state.draw_fill(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), &page);
+            assert!(canvas.binarize_changed(canvas.bounds(), &paper));
+            let sample = 110 * 600 + 150;
+            let row = &canvas.gray_data()[sample..sample + 60];
+            assert!(row.contains(&0) && row.contains(&255));
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast), "dragging should hint Fast refresh");
             state.on_gesture(Gesture::End(Point::new(120, 110)), CONTEXT, worker, cx);
             hints.clear();
+            state.draw_fill(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), &page);
+            assert!(canvas.gray_data()[sample..sample + 60].iter().all(|&v| v == 212));
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.is_empty(), "releasing should stop hinting Fast refresh");
         });
