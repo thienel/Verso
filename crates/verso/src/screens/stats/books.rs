@@ -166,7 +166,7 @@ impl BooksTab {
             cx.line(&count, sans(t, 11., Weight::Regular).gray(INK2), toolbar, HAlign::Right);
         }
         let list = Rect::new(area.x, toolbar.bottom(), area.w, area.bottom() - toolbar.bottom());
-        let heights = books.iter().map(|b| self.row_height(cx, b, list.w, wide)).collect();
+        let heights = vec![Self::row_height(list, books.len(), t); books.len()];
         self.pages.measure_keeping_row(list, heights, if self.filter == Filter::All { 0 } else { 1 }, t);
         if let Some(first) = self.anchor.take() {
             self.pages.show_row(first);
@@ -207,27 +207,18 @@ impl BooksTab {
         if let Some(series) = self.series(b) {
             lines.push(series);
         }
-        if self.filter == Filter::Finished {
-            lines.push(match b.finished_dates.last() {
-                Some(d) => format!("Last finished {}", long_date(*d)),
-                None => "Last finished — · date unknown".into(),
-            });
-        }
         if !self.available(&b.id) {
             lines.push("Removed from library".into());
         }
         lines
     }
-    fn row_height(&self, cx: &mut DrawCx, b: &BookLine, width: i32, wide: bool) -> i32 {
-        let t = cx.theme;
-        let left_w = width - t.px(44.) - t.px(110.);
-        let title_h =
-            (cx.text.measure(title(b), serif(t, 14., Weight::Medium).leading(19. / 14.), Some(left_w as f32)).1.ceil()
-                as i32)
-                .min(t.px(38.));
-        let metadata = self.row_metadata(b);
-        let meta_h = metadata.len() as i32 * t.px(12.);
-        (title_h + meta_h + t.px(16.)).max(t.px(if wide { 66. } else { 78. }))
+    /// Divide the usable height by the number of full slots. A short
+    /// last page uses the same slots. Only visible books need text layout.
+    fn row_height(list: Rect, count: usize, t: &Theme) -> i32 {
+        let minimum = t.px(56.).max(1);
+        let paged = count > (list.h.max(0) / minimum) as usize;
+        let body = crate::screens::paged_list::split_area(list, paged, t).1;
+        (body.h / (body.h / minimum).max(1)).max(minimum)
     }
     fn draw_row(&self, cx: &mut DrawCx, r: Rect, b: &BookLine, partial: bool, divider: bool) {
         let t = cx.theme;
@@ -241,17 +232,23 @@ impl BooksTab {
             cx.fill(cover, 0xee);
             cx.fill(Rect { w: t.px(3.), ..cover }, LINE);
         }
-        let left = Rect::new(r.x + t.px(44.), r.y + t.px(8.), r.w - t.px(44.) - t.px(110.), r.h - t.px(16.));
-        let style = serif(t, 14., Weight::Medium).leading(19. / 14.);
-        let height = (cx.text.measure(title(b), style, Some(left.w as f32)).1.ceil() as i32).min(t.px(38.));
-        crate::screens::books::captions::Field::fit(cx.text, title(b).to_owned(), style, left.w, height).draw(
-            cx,
-            left,
-            HAlign::Left,
+        // Only available books have a series. Removed books use that line
+        // for their availability, keeping both columns within three lines.
+        let metadata = self.row_metadata(b);
+        let mh = t.px(12.);
+        let meta_h = metadata.len() as i32 * mh;
+        let width = r.w - t.px(44.) - t.px(110.);
+        let heading = crate::screens::books::captions::Field::fit(
+            cx.text,
+            title(b).to_owned(),
+            serif(t, 14., Weight::Medium).leading(19. / 14.),
+            width,
+            (r.h - t.px(6.) - meta_h).min(t.px(38.)),
         );
-        let mut y = left.y + height;
-        for meta in self.row_metadata(b) {
-            let mh = t.px(12.).min((left.bottom() - y).max(0));
+        let left = Rect::new(r.x + t.px(44.), r.y + (r.h - heading.h - meta_h) / 2, width, heading.h);
+        heading.draw(cx, left, HAlign::Left);
+        let mut y = left.bottom();
+        for meta in metadata {
             let style = crate::screens::books::captions::fit_inline(
                 cx.text,
                 &meta,
@@ -261,7 +258,11 @@ impl BooksTab {
             cx.line(&meta, style, Rect::new(left.x, y, left.w, mh), HAlign::Left);
             y += mh;
         }
-        let right = Rect::new(r.right() - t.px(108.), r.center().y - t.px(20.), t.px(108.), t.px(40.));
+        let finished = self.filter == Filter::Finished;
+        let time_h = t.px(20.);
+        let status_h = t.px(14.);
+        let info_h = time_h + if finished { 2 * status_h } else { status_h };
+        let right = Rect::new(r.right() - t.px(108.), r.y + (r.h - info_h) / 2, t.px(108.), info_h);
         let time = if b.totals.secs > 0 {
             duration(b.totals.secs)
         } else if partial {
@@ -272,15 +273,25 @@ impl BooksTab {
         cx.line(
             &time,
             if b.totals.secs == 0 { sans(t, 11., Weight::Regular) } else { serif(t, 14., Weight::Medium) },
-            Rect { h: t.px(22.), ..right },
+            Rect { h: time_h, ..right },
             HAlign::Right,
         );
         cx.line(
             status(b),
             sans(t, 10., Weight::Regular).gray(INK2),
-            Rect { y: right.y + t.px(22.), h: t.px(18.), ..right },
+            Rect { y: right.y + time_h, h: status_h, ..right },
             HAlign::Right,
         );
+        if finished {
+            let last =
+                b.finished_dates.last().map_or_else(|| "Date unknown".into(), |d| format!("Last · {}", long_date(*d)));
+            cx.line(
+                &last,
+                sans(t, 10., Weight::Regular).gray(INK2),
+                Rect { y: right.y + time_h + status_h, h: status_h, ..right },
+                HAlign::Right,
+            );
+        }
     }
     fn draw_detail(&mut self, cx: &mut DrawCx, area: Rect, screen: Rect, h: &History, b: &BookLine) {
         let t = cx.theme;
@@ -483,6 +494,30 @@ fn identity_text(b: &BookLine, metadata: &Metadata) -> (String, String) {
 mod refinement_tests {
     use super::*;
     #[test]
+    fn book_rows_fill_each_page_and_keep_their_height_on_the_last() {
+        for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300)] {
+            for (screen, slots) in [(Rect::new(0, 0, w, h), 5), (Rect::new(0, 0, h, w), 4)] {
+                let t = stats_theme(&Theme::for_dpi(dpi), screen);
+                let list = Rect { h: t.px(if screen.w > screen.h { 271. } else { 343. }), ..screen };
+                let mut pages = Pages::new(1);
+                for count in [slots, slots * 2 + 1] {
+                    let height = BooksTab::row_height(list, count, &t);
+                    pages.measure_keeping_row(list, vec![height; count], 0, &t);
+                    assert_eq!(pages.rows().count(), slots);
+                    if count == slots {
+                        assert_eq!(pages.page_count(), 1);
+                        assert_eq!(pages.list, list);
+                        continue;
+                    }
+                    assert!(pages.list.h - height * (slots as i32) < slots as i32);
+                    pages.show_row(count - 1);
+                    assert_eq!(pages.rows().count(), 1);
+                    assert_eq!(pages.rows().next().unwrap().1.h, height);
+                }
+            }
+        }
+    }
+    #[test]
     fn long_row_metadata_is_bounded_without_changing_authoritative_identity() {
         for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
             let t = stats_theme(&Theme::for_dpi(300), screen);
@@ -506,8 +541,8 @@ mod refinement_tests {
             let mut icons = crate::gfx::IconRenderer::default();
             let mut hints = Vec::new();
             let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
-            let height = tab.row_height(&mut cx, &b, t.px(330.), screen.w > screen.h);
-            assert!(height <= t.px(92.));
+            let height = BooksTab::row_height(screen, 12, &t);
+            assert!(height >= t.px(56.));
             tab.draw_row(&mut cx, Rect::new(0, 0, t.px(330.), height), &b, false, false);
             assert_eq!(b, before);
             assert!(!identity_text(&b, &tab.metadata).0.is_empty());
