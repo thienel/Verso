@@ -59,7 +59,7 @@ fn licence_text(catalog: &Catalog, pack: &Pack) -> String {
     let mut text = format!(
         "{name}\n\n{attribution}\nOriginal work: {home}\nData: {url}\nLicence: {licence} <{licence_url}>\n\n{notice}\n\n\
          Changes: converted to StarDict for Verso with vdict-build, entries reformatted, and {left_out}\
-         fields Verso doesn't show left out. How to rebuild this pack:\n{repo}/blob/master/dist/dictionaries/SOURCES.md\n",
+         fields Verso doesn't show left out. How to rebuild this pack:\n{repo}/blob/redesign/dist/dictionaries/SOURCES.md\n",
         name = pack.name,
         attribution = source.attribution,
         home = source.home,

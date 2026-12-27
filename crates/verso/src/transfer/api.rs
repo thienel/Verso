@@ -21,13 +21,19 @@ use super::server::Handler;
 use super::translate::Translate;
 use super::upload::{err, read_json};
 
-/// The page as written: `{{DEVICE}}` stands for `platform::device_name()`.
+/// Only trusted build constants and the platform name enter the template.
 const PAGE_SOURCE: &str = include_str!("page.html");
+const SOURCE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/tree/", env!("VERSO_SOURCE_REV"));
 
 /// The page as served.
 fn page_html() -> &'static str {
     static PAGE: OnceLock<String> = OnceLock::new();
-    PAGE.get_or_init(|| PAGE_SOURCE.replace("{{DEVICE}}", crate::platform::device_name()))
+    PAGE.get_or_init(|| {
+        PAGE_SOURCE
+            .replace("{{APP}}", verso_update::identity::DISPLAY)
+            .replace("{{SOURCE}}", SOURCE_URL)
+            .replace("{{DEVICE}}", crate::platform::device_name())
+    })
 }
 
 /// What the API needs from the rest of Verso; set up by the session.
@@ -323,7 +329,15 @@ mod tests {
         assert!(policy.contains("connect-src 'self'") && policy.contains("frame-ancestors 'none'"));
         // The footer's links to the website and the source (AGPLv3 §13) are
         // navigation, not requests.
-        let source = "href=\"https://github.com/ShaderCompilation/Verso\"";
+        let revision = env!("VERSO_SOURCE_REV");
+        if env!("VERSO_GIT_COMMIT") == "unknown" {
+            assert_eq!(revision, "redesign");
+        } else {
+            assert!(matches!(revision.len(), 40 | 64) && revision.starts_with(env!("VERSO_GIT_COMMIT")));
+        }
+        let source = concat!("href=\"https://github.com/thienel/Verso/tree/", env!("VERSO_SOURCE_REV"), "\"");
+        assert!(page_html().contains("<title>Verso Redesign · File transfer</title>"));
+        assert!(!page_html().contains("{{"));
         assert!(page_html().contains(source), "the page offers its source");
         let page = page_html().replace("href=\"https://verso-reader.app\"", "").replace(source, "");
         for outside in ["http://", "https://", "//fonts", "src=\"/", "@import"] {

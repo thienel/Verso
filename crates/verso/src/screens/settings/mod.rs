@@ -51,6 +51,10 @@ use model::{Page, RowId, Section};
 use screen::SettingsPage;
 pub(crate) use wifi::select_automatic_wifi;
 
+// About and Updates identify the running binary even when installed.json is older.
+const VERSION_LINE: &str = concat!("Version ", env!("CARGO_PKG_VERSION"));
+const BUILD_LINE: &str = concat!("Build ", env!("VERSO_GIT_COMMIT"));
+
 /// The six root categories and retained native child destinations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageId {

@@ -20,17 +20,24 @@ fn main() {
         }
     }
 
-    let commit = Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
+    // Keep the short build ID for reports and the full revision for the
+    // File transfer source link. An archive may have no Git metadata.
+    let revision = Command::new("git")
+        .args(["rev-parse", "--verify", "HEAD"])
         .output()
         .ok()
         .filter(|out| out.status.success())
         .and_then(|out| String::from_utf8(out.stdout).ok())
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".to_owned());
+        .unwrap_or_default();
+    let (source, commit) = match revision.trim() {
+        sha if git_dir.exists() && matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            (sha, &sha[..8])
+        }
+        _ => ("redesign", "unknown"),
+    };
 
     println!("cargo:rustc-env=VERSO_GIT_COMMIT={commit}");
+    println!("cargo:rustc-env=VERSO_SOURCE_REV={source}");
 
     embed_release_notes();
 }

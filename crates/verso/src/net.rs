@@ -18,7 +18,7 @@ use crate::lock::MutexExt;
 /// What requests say unless a client is told otherwise: the app and its
 /// version, and nothing else.
 pub fn user_agent() -> String {
-    format!("Verso/{}", env!("CARGO_PKG_VERSION"))
+    format!("{}/{}", verso_update::identity::PREFIX, env!("CARGO_PKG_VERSION"))
 }
 
 /// GitHub sends release downloads through one or two redirects.
@@ -739,7 +739,7 @@ pub(crate) mod tests {
         assert_eq!(client(2000).get(&server.url("/latest.json"), 100).unwrap(), b"{}");
         assert_eq!(server.paths(), ["/latest.json", "/download/latest.json"]);
         let agents: Vec<String> = server.requests.lock().unwrap().iter().map(|r| r.user_agent.clone()).collect();
-        assert!(agents.iter().all(|a| *a == format!("Verso/{}", env!("CARGO_PKG_VERSION"))), "{agents:?}");
+        assert!(agents.iter().all(|a| *a == concat!("verso-redesign/", env!("CARGO_PKG_VERSION"))), "{agents:?}");
     }
 
     #[test]

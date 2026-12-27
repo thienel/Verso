@@ -1161,6 +1161,10 @@ or reassigns it. Historical sync separately uses current saved local positions.
 
 ## 10. Updates, downloads and rollback
 
+The version at the top of **Updates** matches the running build shown in
+**About this Kindle**. If the saved installation record lists a different
+version, it appears next to the build ID as **Install record**.
+
 This development build disables official update and optional-module checks and
 installation. Settings shows that restriction and preserves your preferences.
 Downloads still shows locally recorded optional modules when their saved catalog
@@ -1356,9 +1360,12 @@ is using now, so a problem report can carry real numbers. On a Kobo or a
 Tolino, the page is called **About this Kobo** or **About this Tolino**. It
 shows no firmware version there yet.
 
-- **Device:** the model, the firmware version, the Verso version with its
-  build, and the uptime since the Kindle last restarted (on older Kindles
-  that is time awake, as their clock stops while asleep).
+- **Verso Redesign** shows the running version and short commit ID. Include
+  both in a problem report. **Based on Verso** identifies the original
+  project version the fork started from.
+- **Device** shows the model, firmware version and uptime since the Kindle
+  last restarted. On older Kindles the clock stops during sleep, so uptime
+  counts only time awake.
 - **Resources:** **RAM free / total** is the memory still available to
   apps, then all the memory the Kindle has. **Verso RAM used** is how much
   of it Verso itself holds. **Storage free / total** is the space left for

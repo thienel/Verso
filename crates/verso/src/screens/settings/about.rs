@@ -9,12 +9,12 @@
 //! `statvfs` on FUSE, so it runs on a helper thread and shows `…` until it
 //! lands.
 //!
-//! Both blocks are `Kind::Custom` rather than rows: the settings model has
+//! The information blocks use `Kind::Custom` rows because the settings model has
 //! no read-only label/value row, and keeping the live values contiguous lets
 //! `FrameDiff` merge them into one or two refresh rects when they tick.
 use super::layout::{PageLayout, Placed};
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{Env, PageId};
+use super::{BUILD_LINE, Env, PageId, VERSION_LINE};
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::platform::sysinfo::{self, CpuSample, Snapshot, Storage};
@@ -26,11 +26,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const HEADING: f32 = 30.;
-const LINE: f32 = 22.;
+const BASE: &str = "Based on Verso v0.4.0";
+const HEADING: f32 = 26.;
+const LINE: f32 = 20.;
 const GROUP_GAP: f32 = 6.;
 const COLUMN_GAP: f32 = 8.;
-const DEVICE_LINES: usize = 4;
+const APP_LINES: usize = 2;
+const DEVICE_LINES: usize = 3;
 const RESOURCE_LINES: usize = 6;
 /// The line the gap sits above: the first of the running figures.
 const RESOURCE_GROUP_SPLIT: usize = 3;
@@ -195,14 +197,9 @@ impl AboutPage {
     /// The device block: what this device is. None of it changes while the
     /// page is open, so a tick never redraws it.
     fn device_lines(&self) -> Vec<(&'static str, String)> {
-        let version = {
-            let current = self.env.store.updates().status().current;
-            format!("{current} ({})", short_commit())
-        };
         vec![
             ("Model", self.env.store.model_name().unwrap_or_else(|| NONE.into())),
             ("Firmware", self.snap.firmware.clone().unwrap_or_else(|| NONE.into())),
-            ("Verso", version),
             ("Uptime", self.snap.uptime_secs.map_or(NONE.into(), sysinfo::format_uptime)),
         ]
     }
@@ -259,7 +256,11 @@ impl AboutPage {
     }
 
     fn lines(&self, id: RowId) -> Vec<(&'static str, String)> {
-        if id == "device" { self.device_lines() } else { self.resource_lines() }
+        match id {
+            "app" => vec![(VERSION_LINE, BUILD_LINE.into()), (BASE, String::new())],
+            "device" => self.device_lines(),
+            _ => self.resource_lines(),
+        }
     }
 }
 
@@ -269,18 +270,17 @@ pub(super) fn layout(t: &Theme, area: Rect, wide: bool) -> PageLayout {
     let px = |n| t.px(n);
     let heading = px(HEADING);
     let line = px(LINE);
+    let app_h = heading + APP_LINES as i32 * line;
     let device_h = heading + DEVICE_LINES as i32 * line;
     let resources_h = heading + RESOURCE_LINES as i32 * line + px(GROUP_GAP);
     let gap = px(12.);
     let target = px(44.);
     let top = area.y + if wide { px(16.) } else { 0 };
-    let (device, resources) = if wide {
-        let [left, right] = area.columns(px(16.));
-        (Rect { y: top, h: device_h, ..left }, Rect { y: top, h: resources_h, ..right })
-    } else {
-        (Rect::new(area.x, top, area.w, device_h), Rect::new(area.x, top + device_h + gap, area.w, resources_h))
-    };
-    let y = if wide { area.bottom() - px(16.) - target } else { resources.bottom() + px(20.) };
+    let [left, right] = if wide { area.columns(px(16.)) } else { [area, area] };
+    let app = Rect { y: top, h: app_h, ..left };
+    let device = Rect { y: app.bottom() + px(GROUP_GAP), h: device_h, ..left };
+    let resources = Rect { y: if wide { top } else { device.bottom() + px(GROUP_GAP) }, h: resources_h, ..right };
+    let y = if wide { area.bottom() - px(16.) - target } else { resources.bottom() + gap };
     let refresh_w = px(104.);
     let right = if wide { area.right() - refresh_w - gap } else { area.right() };
     let control = Rect::new(right - px(144.), y, px(144.), target);
@@ -293,14 +293,7 @@ pub(super) fn layout(t: &Theme, area: Rect, wide: bool) -> PageLayout {
     };
     let block = |rect| Placed { rect, control: rect, ..Placed::default() };
     let interval = Placed { rect: Rect::new(area.x, y, right - area.x, target), label, control, note };
-    PageLayout { labels: Vec::new(), rows: vec![block(device), block(resources), interval, block(refresh)] }
-}
-
-/// The build's commit, short, beside the version — so a problem report names
-/// the exact build even between releases.
-fn short_commit() -> &'static str {
-    let commit = env!("VERSO_GIT_COMMIT");
-    if commit.len() > 7 { &commit[..7] } else { commit }
+    PageLayout { labels: Vec::new(), rows: vec![block(app), block(device), block(resources), interval, block(refresh)] }
 }
 
 /// KiB as whole MB: these are status figures, not measurements.
@@ -326,7 +319,10 @@ impl Page for AboutPage {
 
     fn sections(&self) -> Vec<Section> {
         vec![
-            Section::new(vec![Row::custom("device", "Device").keywords(&["model", "firmware", "version", "uptime"])]),
+            Section::new(vec![
+                Row::custom("app", verso_update::identity::DISPLAY).keywords(&["version", "build"]),
+                Row::custom("device", "Device").keywords(&["model", "firmware", "uptime"]),
+            ]),
             Section::new(vec![
                 Row::custom("resources", "Resources").keywords(&["memory", "ram", "storage", "cpu", "load"]),
             ]),
@@ -345,9 +341,13 @@ impl Page for AboutPage {
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
         let (label_h, line_h) = (t.px(HEADING), t.px(LINE));
-        let heading = if id == "device" { "Device" } else { "Resources" };
+        let heading = match id {
+            "app" => verso_update::identity::DISPLAY,
+            "device" => "Device",
+            _ => "Resources",
+        };
         super::shell::heading(heading, Rect::new(rect.x, rect.y, rect.w, label_h), cx);
-        let value_style = t.small.gray(INK).tabular_numbers();
+        let value_style = if id == "app" { t.small } else { t.small.gray(INK).tabular_numbers() };
         let gap = t.px(GROUP_GAP);
         for (i, (label, value)) in self.lines(id).into_iter().enumerate() {
             let shift = if id == "resources" && i >= RESOURCE_GROUP_SPLIT { gap } else { 0 };
@@ -358,7 +358,8 @@ impl Page for AboutPage {
             let value_w = (cx.text.width(&value, value_style).ceil() as i32).min(room);
             cx.line(&value, value_style, Rect::new(line.x + line.w - value_w, line.y, value_w, line.h), HAlign::Right);
             let label_w = (line.w - value_w - t.px(COLUMN_GAP)).max(0);
-            cx.line(label, t.small, Rect::new(line.x, line.y, label_w, line.h), HAlign::Left);
+            let label_style = if id == "app" && i == 0 { t.small.gray(INK) } else { t.small };
+            cx.line(label, label_style, Rect::new(line.x, line.y, label_w, line.h), HAlign::Left);
         }
     }
 
@@ -573,9 +574,9 @@ mod tests {
                     assert!(area.contains_rect(&row.rect), "{area:?} {row:?}");
                     assert!(rows[..i].iter().all(|p| p.rect.intersect(&row.rect).is_none()));
                 }
-                for (i, id) in ["device", "resources"].into_iter().enumerate() {
+                for (i, id) in ["app", "device", "resources"].into_iter().enumerate() {
                     let lines = page.lines(id);
-                    assert_eq!(lines.len(), [DEVICE_LINES, RESOURCE_LINES][i]);
+                    assert_eq!(lines.len(), [APP_LINES, DEVICE_LINES, RESOURCE_LINES][i]);
                     for (label, value) in lines {
                         let width = text.width(label, t.small).ceil() as i32
                             + t.px(COLUMN_GAP)
@@ -584,14 +585,14 @@ mod tests {
                     }
                 }
                 if wide {
-                    assert_eq!(rows[2].control.bottom(), area.bottom() - t.px(16.));
-                    assert_eq!(rows[2].control.y, rows[3].control.y);
+                    assert_eq!(rows[3].control.bottom(), area.bottom() - t.px(16.));
+                    assert_eq!(rows[3].control.y, rows[4].control.y);
                 }
-                for row in &rows[2..] {
+                for row in &rows[3..] {
                     assert!(row.control.h >= t.mm(7.));
                 }
                 for note in [NOTE_3S, NOTE_OFF] {
-                    assert!(text.width(note, t.small).ceil() as i32 <= rows[2].note.w);
+                    assert!(text.width(note, t.small).ceil() as i32 <= rows[3].note.w);
                 }
             }
         }
@@ -861,7 +862,10 @@ mod tests {
         let device: Vec<_> = page.device_lines().into_iter().collect();
         assert_eq!(device[0], ("Model", NONE.to_owned()), "no model name plumbed in");
         assert_eq!(device[1], ("Firmware", NONE.to_owned()));
-        assert_eq!(device[3], ("Uptime", NONE.to_owned()));
-        assert!(device[2].1.contains(env!("CARGO_PKG_VERSION")), "the version always reads: {:?}", device[2].1);
+        assert_eq!(device[2], ("Uptime", NONE.to_owned()));
+        let app = page.lines("app");
+        assert_eq!(app[0].0, format!("Version {}", crate::update::app_version()));
+        assert_eq!(app[0].1, format!("Build {}", env!("VERSO_GIT_COMMIT")));
+        assert_eq!(app[1].0, "Based on Verso v0.4.0");
     }
 }

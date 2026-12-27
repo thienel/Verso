@@ -86,7 +86,13 @@ const fn build_abi() -> &'static str {
 fn main() {
     let entry_started = Instant::now();
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
-        println!("Verso Redesign {} ({}, {})", env!("CARGO_PKG_VERSION"), env!("VERSO_GIT_COMMIT"), build_abi());
+        println!(
+            "{} {} ({}, {})",
+            verso_update::identity::DISPLAY,
+            env!("CARGO_PKG_VERSION"),
+            env!("VERSO_GIT_COMMIT"),
+            build_abi()
+        );
         return;
     }
     // The launcher has already authenticated this private executable. The

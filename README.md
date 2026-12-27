@@ -5,8 +5,10 @@ the Rust e-reader for jailbroken Kindles. This fork started from Verso 0.4.0
 (`141e247a`). The original project provides the reading engine integration,
 device support and the foundation of the application.
 
-**Development preview.** The desktop simulator is the easiest way to try the
-changes. Physical testing on the Paperwhite 5 is ongoing. Upstream downloads,
+**Development preview.** The fork uses its own version numbers, starting
+with `1.0.0-beta.1`. Check **About this Kindle** or run `verso --version` to
+identify the running build. The desktop simulator is the easiest way to try
+the changes. Physical testing on the Paperwhite 5 is ongoing. Upstream downloads,
 device compatibility claims and installation instructions apply to
 [original Verso](https://verso-reader.app/).
 

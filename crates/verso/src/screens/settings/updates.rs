@@ -1,5 +1,5 @@
 //! Settings → Updates & downloads: while an update is available, a card
-//! offering it; the installed version (tap it five times for developer
+//! offering it; the running version (tap it five times for developer
 //! mode); Check for updates with when it last checked; What's new; the
 //! automatic check; Go back to the previous version; and Downloads.
 use std::cell::Cell;
@@ -21,10 +21,11 @@ use crate::ui::widgets::{Button, ButtonKind};
 use crate::update::{self, Job, Updates};
 use verso_update::Version;
 use verso_update::check::{CHECK_EVERY, Offer};
+use verso_update::identity::DISPLAY;
 
 use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{Env, PageId, join, relabel_due, save};
+use super::{BUILD_LINE, Env, PageId, VERSION_LINE, join, relabel_due, save};
 
 /// The version line's height.
 const VERSION_HEIGHT: f32 = 96.0;
@@ -32,7 +33,7 @@ const VERSION_HEIGHT: f32 = 96.0;
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let status = store.updates().status();
     if let Some(offer) = status.update() {
-        return format!("Verso {} is available", offer.version);
+        return format!("{DISPLAY} {} is available", offer.version);
     }
     let check = if !store.updates().available() {
         "updates unavailable in this development build"
@@ -43,7 +44,7 @@ pub(super) fn summary(s: &Settings, store: &Store) -> String {
     } else {
         "checks when you ask"
     };
-    join(&[Some(format!("Verso {}", status.current)), Some(check.into())])
+    join(&[Some(format!("{DISPLAY} {}", env!("CARGO_PKG_VERSION"))), Some(check.into())])
 }
 
 /// When something happened, as "2 hours ago".
@@ -117,7 +118,7 @@ impl UpdatesPage {
         let widest = text.width("Update", t.button).ceil() as i32 + t.mm(8.0);
         let button_w = widest.min((rect.w - 2 * pad_x) / 2);
         let text_w = (rect.w - 2 * pad_x - button_w - gap_x).max(0);
-        let title = format!("Verso {} is available", offer.version);
+        let title = format!("{DISPLAY} {} is available", offer.version);
         let mut sub = format!("{} download", update::file_size(offer.download));
         if self.status.state.is_skipped(&offer.version) {
             sub.push_str(" · Skipped");
@@ -199,7 +200,14 @@ impl Page for UpdatesPage {
 
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"version":self.status.current.to_string(),"build":env!("VERSO_GIT_COMMIT"),"checking":self.status.checking,"service_available":self.updates.available(),"rollback":self.go_back.as_ref().map(|(_,p)|p.to_string())})
+        serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "installed": self.status.current.to_string(),
+            "build": env!("VERSO_GIT_COMMIT"),
+            "checking": self.status.checking,
+            "service_available": self.updates.available(),
+            "rollback": self.go_back.as_ref().map(|(_,p)| p.to_string())
+        })
     }
 
     fn sections(&self) -> Vec<Section> {
@@ -319,15 +327,18 @@ impl Page for UpdatesPage {
             }
             _ => {
                 // Canonical centered 32px group heading and 64px version block.
-                cx.line("Verso", t.section, Rect { y: rect.y + t.px(12.), h: t.px(16.), ..rect }, HAlign::Center);
+                cx.line(DISPLAY, t.section, Rect { y: rect.y + t.px(12.), h: t.px(16.), ..rect }, HAlign::Center);
                 cx.line(
-                    &format!("Version {}", self.status.current),
+                    VERSION_LINE,
                     t.body.size(t.px_f32(22.)).weight(Weight::SemiBold).leading(26. / 22.),
                     Rect { y: rect.y + t.px(40.), h: t.px(26.), ..rect },
                     HAlign::Center,
                 );
+                let recorded = self.status.current.to_string();
+                let detail = (recorded != env!("CARGO_PKG_VERSION"))
+                    .then(|| format!("{BUILD_LINE} · Install record {recorded}"));
                 cx.line(
-                    &format!("Build {}", env!("VERSO_GIT_COMMIT")),
+                    detail.as_deref().unwrap_or(BUILD_LINE),
                     t.small.leading(1.5).gray(INK2),
                     Rect { y: rect.y + t.px(70.), h: t.px(18.), ..rect },
                     HAlign::Center,
@@ -550,7 +561,14 @@ mod tests {
         page.page.offer = None;
 
         status.state.available = None;
+        status.current = "0.4.0".parse().unwrap();
         page.page.status = status;
+        #[cfg(feature = "desktop")]
+        {
+            let captured = page.page.capture_state();
+            assert_eq!(captured["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(captured["installed"], "0.4.0");
+        }
         draw(&mut page, &t, screen);
         let check = page.control("check");
         assert!(!page.page.updates.available());

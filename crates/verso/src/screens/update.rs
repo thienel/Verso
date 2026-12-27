@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use verso_update::Version;
 use verso_update::check::Offer;
+use verso_update::identity::DISPLAY;
 use verso_update::launcher::{EXIT_GO_BACK, EXIT_INSTALL, Reason, Rollback};
 
 use crate::geom::Rect;
@@ -775,7 +776,7 @@ impl RollbackSheet {
         if self.updates.dismiss_rollback() {
             return true;
         }
-        self.notice.from = Some("Couldn’t dismiss this notice. Try OK again.".into());
+        self.notice.subtitle = Some("Couldn’t dismiss this notice. Try OK again.".into());
         false
     }
 }
@@ -791,9 +792,9 @@ pub struct WhatsNewSheet {
     title: String,
     heading: Rect,
     screen: Rect,
-    /// "From Verso Y", small, above the notes.
-    from: Option<String>,
-    from_rect: Rect,
+    /// Build information or recovery feedback above the notes.
+    subtitle: Option<String>,
+    subtitle_rect: Rect,
     notes: NotePages,
     ok: Button,
     /// After an update: told on close, so the sheet isn't shown again.
@@ -811,14 +812,15 @@ impl WhatsNewSheet {
     /// line saying there are none.
     pub fn for_version(t: &Theme, screen: Rect, version: &Version) -> Self {
         let notes = whats_new::notes_for(version).unwrap_or_default();
-        Self::new(t, screen, format!("What’s new in Verso {version}"), None, notes, None)
+        // Keep the full prerelease version together on a narrow landscape sheet.
+        Self::new(t, screen, "What’s new".into(), Some(format!("{DISPLAY} {version}")), notes, None)
     }
 
     fn new(
         t: &Theme,
         screen: Rect,
         title: String,
-        from: Option<String>,
+        subtitle: Option<String>,
         notes: &str,
         updates: Option<Arc<Updates>>,
     ) -> Self {
@@ -829,8 +831,8 @@ impl WhatsNewSheet {
             title,
             heading: Rect::default(),
             screen,
-            from,
-            from_rect: Rect::default(),
+            subtitle,
+            subtitle_rect: Rect::default(),
             notes: NotePages::new(notes, screen, t),
             ok: Button::control("OK", ButtonKind::Primary),
             updates,
@@ -839,14 +841,14 @@ impl WhatsNewSheet {
         this
     }
 
-    /// OK along the bottom, "From" at the top, the notes between.
+    /// OK along the bottom, subtitle at the top, notes between.
     fn place(&mut self, t: &Theme) {
         let r = self.sheet.rect();
         let hit = Rect::new(r.x + t.px(16.), r.bottom() - t.px(52.), r.w - 2 * t.px(16.), t.control_target());
         self.ok.place_in(hit, t.dialog_action_height());
         self.heading = Rect::new(r.x + t.px(16.), r.y + t.px(16.), r.w - 2 * t.px(16.), t.px(58.));
-        self.from_rect = Rect::new(self.heading.x, self.heading.bottom() + t.px(4.), self.heading.w, t.px(36.));
-        let top = self.from_rect.bottom() + t.px(8.);
+        self.subtitle_rect = Rect::new(self.heading.x, self.heading.bottom() + t.px(4.), self.heading.w, t.px(36.));
+        let top = self.subtitle_rect.bottom() + t.px(8.);
         self.notes.pager.reference = true;
         self.notes.place(Rect::new(self.heading.x, top, self.heading.w, (hit.y - t.px(8.) - top).max(1)), t);
     }
@@ -872,8 +874,8 @@ impl WhatsNewSheet {
             self.heading,
             HAlign::Left,
         );
-        if let Some(from) = &self.from {
-            cx.paragraph(from, theme.small.gray(INK2), self.from_rect, HAlign::Left);
+        if let Some(subtitle) = &self.subtitle {
+            cx.paragraph(subtitle, theme.small.gray(INK2), self.subtitle_rect, HAlign::Left);
         }
         self.notes.draw(&mut cx);
         self.ok.draw(&mut cx);
@@ -913,7 +915,7 @@ impl WhatsNewSheet {
             if let Some(updates) = &self.updates
                 && !updates.saw_whats_new()
             {
-                self.from = Some("Couldn’t save that you’ve seen this. Try OK again.".into());
+                self.subtitle = Some("Couldn’t save that you’ve seen this. Try OK again.".into());
                 return false;
             }
             return true;
@@ -991,12 +993,12 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
             buttons.push(w.notes.pager.rect());
         }
         let needed = w.notes.one_page_height().unwrap_or(t.body.line_height().ceil() as i32);
-        let from = w.from.clone().unwrap_or_default();
+        let subtitle = w.subtitle.as_deref().unwrap_or_default();
         samples.push(
             Parts::new(name, w.sheet.rect(), buttons)
                 .reference(16., 16., 44.)
                 .body(w.notes.body(), needed)
-                .body(w.from_rect, text_h(text, &from, t.small, w.from_rect.w)),
+                .body(w.subtitle_rect, text_h(text, subtitle, t.small, w.subtitle_rect.w)),
         );
     }
     let mut back = GoBackSheet::new(t, screen, &"10.12.3".parse().unwrap(), &"10.11.0".parse().unwrap());
@@ -1268,7 +1270,7 @@ mod c_tests {
             sheet.on_gesture(&Gesture::Down(p), cx, Default::default());
             assert!(!sheet.on_gesture(&Gesture::Tap(p), cx, Default::default()));
         });
-        assert!(sheet.notice.from.as_ref().unwrap().contains("Couldn’t dismiss"));
+        assert!(sheet.notice.subtitle.as_ref().unwrap().contains("Couldn’t dismiss"));
         std::fs::remove_dir(&rollback).unwrap();
         std::fs::write(&rollback, b"retained until OK").unwrap();
         with_event(&t, screen, |cx| {
@@ -1287,7 +1289,7 @@ mod c_tests {
         let p = sheet.ok.hit_rect().center();
         sheet.on_gesture(&Gesture::Down(p));
         assert!(!sheet.on_gesture(&Gesture::Tap(p)));
-        assert!(sheet.from.as_ref().unwrap().contains("Couldn’t save"));
+        assert!(sheet.subtitle.as_ref().unwrap().contains("Couldn’t save"));
         std::fs::remove_dir(&seen).unwrap();
         sheet.on_gesture(&Gesture::Down(p));
         assert!(sheet.on_gesture(&Gesture::Tap(p)));

@@ -223,6 +223,7 @@ fn cedict_indexes_simplified_and_traditional_forms() {
     let licence = fs::read_to_string(dir.path().join("zh-en-cedict/LICENSE.txt")).unwrap();
     assert!(licence.contains("CC-CEDICT") && licence.contains("CC BY-SA 4.0"), "{licence}");
     assert!(!licence.contains("Wiktionary") && !licence.contains("GNU"), "{licence}");
+    assert!(licence.contains("https://github.com/thienel/Verso/blob/redesign/dist/dictionaries/SOURCES.md"));
     let ifo = dir.path().join("zh-en-cedict/zh-en-cedict.ifo");
     let info = crate::Info::read(&ifo).unwrap();
     let mut index =

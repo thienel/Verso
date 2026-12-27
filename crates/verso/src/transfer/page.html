@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="data:,">
-<title>Verso</title>
+<title>{{APP}} · File transfer</title>
 <style>
 @font-face { font-family: Inter; src: url('/fonts/inter.ttf') format('truetype'); font-weight: 400; font-display: swap; }
 @font-face { font-family: Inter; src: url('/fonts/inter-semibold.ttf') format('truetype'); font-weight: 500 700; font-display: swap; }
@@ -289,7 +289,7 @@ footer { font-size: 10px; min-height: 60px; border-top: 1px solid var(--line); }
 </head>
 <body>
 <section id="signin" class="card" hidden>
-  <div class="pair-brand">Verso <span>File transfer</span></div>
+  <div class="pair-brand">{{APP}} <span>File transfer</span></div>
   <h2>Connect to<br>your {{DEVICE}}</h2>
   <p>Enter the four-digit code shown on the File transfer screen.</p>
   <label for="code">Pairing code</label>
@@ -310,7 +310,7 @@ footer { font-size: 10px; min-height: 60px; border-top: 1px solid var(--line); }
 
 <div id="app" hidden>
   <header>
-    <h1>Verso <span class="brand-sub">File transfer</span></h1>
+    <h1>{{APP}} <span class="brand-sub">File transfer</span></h1>
     <div><span id="name"></span><span id="facts"></span></div>
   </header>
   <button id="sections-toggle" type="button" aria-expanded="false" aria-controls="sections"><strong id="section-current">Books</strong><span>Sections ▾</span></button>
@@ -524,8 +524,8 @@ footer { font-size: 10px; min-height: 60px; border-top: 1px solid var(--line); }
     </section>
   </main>
 </div>
-<footer><a href="https://verso-reader.app" target="_blank" rel="noopener noreferrer">verso-reader.app</a> ·
-  <a href="https://github.com/ShaderCompilation/Verso" target="_blank" rel="noopener noreferrer">Source code (AGPLv3)</a></footer>
+<footer><a href="https://verso-reader.app" target="_blank" rel="noopener noreferrer">Original Verso</a> ·
+  <a href="{{SOURCE}}" target="_blank" rel="noopener noreferrer">Source code (AGPLv3)</a></footer>
 
 <div id="confirm-backdrop" class="modal-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
