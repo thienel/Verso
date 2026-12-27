@@ -158,9 +158,7 @@ impl TextSheet {
             return None;
         }
         let tab = self.tab;
-        if tab == TAB_TEXT
-            && matches!(self.font_press.on_gesture(g, self.font_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
-        {
+        if tab == TAB_TEXT && self.font_press.clicked(g, self.font_rect, true) {
             return Some(TextEvent::Fonts);
         }
         let before = t.clone();

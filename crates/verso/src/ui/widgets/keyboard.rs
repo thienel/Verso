@@ -470,6 +470,12 @@ impl Keyboard {
         self.rect
     }
 
+    /// Bottom edge available for a form, including when the keyboard has
+    /// been dismissed but still remembers its previous placement.
+    pub fn content_bottom(&self, bottom: i32) -> i32 {
+        if self.visible { self.rect.y } else { bottom }
+    }
+
     /// Snapshot of visible state that gestures can change without returning text input.
     pub fn visual_state(&self) -> (bool, usize, bool, u8, Option<usize>) {
         let shift = match self.shift {

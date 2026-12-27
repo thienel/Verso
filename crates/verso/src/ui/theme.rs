@@ -190,6 +190,13 @@ impl Theme {
     pub fn control_target(&self) -> i32 {
         self.px(Self::REFERENCE_TARGET)
     }
+    /// Allocate a square at the trailing edge of a row. Preserve the
+    /// top-biased rounding of an odd amount of vertical space.
+    pub fn trailing_target(&self, row: Rect) -> Rect {
+        let size = self.control_target();
+        Rect::new(row.right() - size, row.y + (row.h - size) / 2, size, size)
+    }
+
     pub fn control_height(&self) -> i32 {
         self.px(36.0)
     }

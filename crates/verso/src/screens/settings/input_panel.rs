@@ -87,8 +87,9 @@ impl InputPanel {
         let column = super::shell::form_column(self.screen.inset_xy(t.margin, 0), t);
         self.field_rect = Rect::new(column.x, self.panel_top + t.px(52.), column.w, t.target);
         let actions = Rect { y: self.field_rect.bottom() + t.px(10.), ..self.field_rect };
-        self.cancel.place(actions.column(2, t.px(10.), 0), t);
-        self.save.place(actions.column(2, t.px(10.), 1), t);
+        let [cancel, save] = actions.columns::<2>(t.px(10.));
+        self.cancel.place(cancel, t);
+        self.save.place(save, t);
     }
 
     pub(super) fn heading_rect(&self) -> Rect {

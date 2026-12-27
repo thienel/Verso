@@ -117,9 +117,7 @@ impl NameSheet {
         self.submit.enabled = !self.working && (self.pending_save || files::folder_name(self.field.value()).is_ok());
     }
     fn layout_visibility(&mut self, t: &Theme) {
-        let top =
-            if self.keyboard.visible { self.keyboard.rect().y - t.px(202.) } else { self.screen.bottom() - t.px(202.) }
-                .max(self.screen.y);
+        let top = (self.keyboard.content_bottom(self.screen.bottom()) - t.px(202.)).max(self.screen.y);
         let delta = top - self.sheet.rect().y;
         if delta == 0 {
             return;

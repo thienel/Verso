@@ -245,7 +245,7 @@ impl SettingsSearch {
         let s = self.screen;
         let content = super::shell::content(s, &t);
         let top = s.y + t.px(112.);
-        let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { s.bottom() };
+        let bottom = self.keyboard.content_bottom(s.bottom());
         let columns = if s.w > s.h { 2 } else { 1 };
         let height = (bottom - top).max(t.target);
         let bands = vec![super::pagination::Band::default(); self.results.len().div_ceil(columns)];

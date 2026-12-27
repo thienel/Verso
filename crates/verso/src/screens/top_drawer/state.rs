@@ -409,12 +409,7 @@ impl TopDrawer {
             let row = v.rect(x + 16., y, width - 32., height);
             let mut toggle = Toggle::control(view.confirmed.unwrap_or(false));
             toggle.enabled = view.enabled;
-            let hit = Rect::new(
-                row.right() - t.control_target(),
-                row.y + (row.h - t.control_target()) / 2,
-                t.control_target(),
-                t.control_target(),
-            );
+            let hit = t.trailing_target(row);
             toggle.place_with_hit(row.right(), hit.center().y, t, hit);
             rows.push((connection, row, toggle));
             y += height;
@@ -441,12 +436,7 @@ impl TopDrawer {
         let policy_row = v.rect(x + 16., y, width - 32., policy_height);
         let mut policy = Toggle::control(self.policy.saved);
         policy.enabled = self.policy.available && !self.policy.saving && self.transfer_available();
-        let hit = Rect::new(
-            policy_row.right() - t.control_target(),
-            policy_row.y + (policy_row.h - t.control_target()) / 2,
-            t.control_target(),
-            t.control_target(),
-        );
+        let hit = t.trailing_target(policy_row);
         policy.place_with_hit(policy_row.right(), hit.center().y, t, hit);
         y += policy_height;
         let content_bottom = v.rect(x, y, 0., 0.).y;

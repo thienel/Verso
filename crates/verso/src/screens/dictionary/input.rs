@@ -246,9 +246,7 @@ impl Lookup {
             }
             return None;
         }
-        let tapped = |press: &mut Press, area: Rect| {
-            matches!(press.on_gesture(g, area), Some(PressEvent::Tap | PressEvent::LongPressEnd))
-        };
+        let tapped = |press: &mut Press, area: Rect| press.clicked(g, area, true);
         if tapped(&mut self.heading_press, self.heading) {
             self.start_editing();
             return None;

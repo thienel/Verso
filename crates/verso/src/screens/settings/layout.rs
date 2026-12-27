@@ -296,12 +296,7 @@ pub(super) fn editorial(
                 p.control = if matches!(row.kind, Kind::Link { .. }) {
                     Rect::new(0, 0, area.w, h)
                 } else {
-                    Rect::new(
-                        area.w - t.control_target(),
-                        (h - t.control_target()) / 2,
-                        t.control_target(),
-                        t.control_target(),
-                    )
+                    t.trailing_target(Rect::new(0, 0, area.w, h))
                 };
                 p.label = Rect::new(
                     t.px(26.),

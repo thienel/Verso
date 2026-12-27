@@ -7,7 +7,7 @@ use crate::{
     ui::{
         gesture::Gesture,
         theme::{INK, INK_FILL, INK2, PAPER, Theme},
-        widget::{DrawCx, Press, PressEvent},
+        widget::{DrawCx, Press},
         widgets::{Button, ButtonKind, List, ListEvent, Pager, Row},
     },
 };
@@ -31,7 +31,7 @@ impl DropDown {
 
     /// True when it was tapped (or long-pressed and released).
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
-        matches!(self.press.on_gesture(g, self.rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+        self.press.clicked(g, self.rect, true)
     }
 
     pub fn draw(&self, cx: &mut DrawCx, label: &str, note: &str) {

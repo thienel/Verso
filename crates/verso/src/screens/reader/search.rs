@@ -259,10 +259,7 @@ pub(super) struct SearchView {
 }
 impl SearchView {
     pub(super) fn notice_area(&self, screen: Rect) -> Rect {
-        Rect {
-            h: if self.keyboard.visible { self.keyboard.rect().y - screen.y } else { self.status.y - screen.y },
-            ..screen
-        }
+        Rect { h: self.keyboard.content_bottom(self.status.y) - screen.y, ..screen }
     }
 
     pub fn new(t: &Theme, screen: Rect, session: &Session, focus: bool, layouts: &[KeyboardLayout]) -> Self {

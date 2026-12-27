@@ -10,7 +10,7 @@ use crate::gfx::HAlign;
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2};
-use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widget::{DrawCx, Press};
 
 #[derive(Default)]
 pub struct TextArea {
@@ -80,7 +80,7 @@ impl TextArea {
         self.rect
     }
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
-        matches!(self.press.on_gesture(g, self.rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+        self.press.clicked(g, self.rect, true)
     }
     /// Returns true only when the text changed.
     pub fn edit(&mut self, input: &TextInput) -> bool {

@@ -264,7 +264,7 @@ impl FontList {
         if self.mode == Mode::Sheet && self.close.on_gesture(g) {
             return Some(FontEvent::Close);
         }
-        if matches!(self.back_press.on_gesture(g, self.back_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
+        if self.back_press.clicked(g, self.back_rect, true) {
             return Some(FontEvent::Back);
         }
         if self.can_compare() && self.compare.on_gesture(g) {

@@ -33,7 +33,7 @@ use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
-use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widget::{DrawCx, Press};
 use crate::ui::widgets::list::two_lines;
 use crate::ui::widgets::{
     IconButton, List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, ToggleCell,

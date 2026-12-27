@@ -104,12 +104,7 @@ impl TextField {
     /// A contextual field can keep its 34 px outline inside a disjoint 44 px
     /// edit allocation. Layout allocation belongs to the owner, as for Button.
     pub fn place_with_hit(&mut self, visual: Rect, hit: Rect) -> bool {
-        if visual.is_empty()
-            || hit.x > visual.x
-            || hit.y > visual.y
-            || hit.right() < visual.right()
-            || hit.bottom() < visual.bottom()
-        {
+        if visual.is_empty() || !hit.contains_rect(&visual) {
             return false;
         }
         if self.rect != visual || self.hit != hit {
@@ -133,7 +128,7 @@ impl TextField {
         } else {
             self.clear_press = Press::default();
         }
-        matches!(self.press.on_gesture(g, self.hit), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+        self.press.clicked(g, self.hit, true)
     }
     /// Returns true only when the text changed (cursor movement is still drawn).
     pub fn edit(&mut self, input: &TextInput) -> bool {

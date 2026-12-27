@@ -199,7 +199,7 @@ impl Press {
 
     /// Single-action controls activate on lift, even after a hold. Disabling
     /// a control mid-press cancels the pending release.
-    pub(super) fn clicked(&mut self, g: &Gesture, area: Rect, enabled: bool) -> bool {
+    pub(crate) fn clicked(&mut self, g: &Gesture, area: Rect, enabled: bool) -> bool {
         if !enabled {
             *self = Self::default();
             return false;

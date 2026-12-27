@@ -12,7 +12,7 @@ use crate::{
         gesture::Gesture,
         theme::{INK2, Theme},
         widget::DrawCx,
-        widget::{Press, PressEvent},
+        widget::Press,
     },
 };
 use std::sync::Arc;
@@ -182,9 +182,11 @@ impl Tabs {
         self.areas[tab.index()].center()
     }
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<Tab> {
-        self.presses.iter_mut().zip(self.areas).enumerate().find_map(|(i, (p, r))| {
-            matches!(p.on_gesture(g, r), Some(PressEvent::Tap | PressEvent::LongPressEnd)).then_some(Tab::ALL[i])
-        })
+        self.presses
+            .iter_mut()
+            .zip(self.areas)
+            .enumerate()
+            .find_map(|(i, (p, r))| p.clicked(g, r, true).then_some(Tab::ALL[i]))
     }
     pub fn draw(&self, cx: &mut DrawCx) {
         use crate::gfx::Icon;

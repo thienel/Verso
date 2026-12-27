@@ -144,7 +144,7 @@ impl View {
                 }
                 self.note.place(area);
                 self.note.draw_editor(cx);
-                let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+                let bottom = self.keyboard.content_bottom(self.screen.bottom());
                 let h = t.px(if self.screen.w > self.screen.h && self.keyboard.visible { 48. } else { 52. });
                 let hit = Rect::new(
                     self.screen.right() - t.px(92.),
@@ -197,7 +197,7 @@ impl View {
                 } else {
                     "Enter the path to this book’s metadata.epub.lua file.".into()
                 };
-                let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+                let bottom = self.keyboard.content_bottom(self.screen.bottom());
                 let status_y = t.px(if self.preview_stage {
                     60.
                 } else if self.screen.w > self.screen.h && self.keyboard.visible {
@@ -314,7 +314,7 @@ impl View {
         } else {
             self.recovery = None;
             if state.save_error.is_some() && !state.pending {
-                let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+                let bottom = self.keyboard.content_bottom(self.screen.bottom());
                 let hit = crate::ui::widgets::recovery::persistent(
                     cx,
                     Rect::new(t.px(16.), bottom - t.px(48.), t.px(96.), t.control_target()),

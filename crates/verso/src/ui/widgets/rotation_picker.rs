@@ -8,7 +8,7 @@ use crate::gfx::Icon;
 use crate::platform::{Edge, Orientation, RefreshMode};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, PAPER, Theme};
-use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widget::{DrawCx, Press};
 
 /// The note beside the picker.
 pub const HINT: &str = "Tap the side that should be the top.";
@@ -67,7 +67,7 @@ impl RotationPicker {
         let mut tapped = None;
         for (i, edge) in Edge::ALL.into_iter().enumerate() {
             let area = self.arrow_rect(edge);
-            if matches!(self.presses[i].on_gesture(g, area), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
+            if self.presses[i].clicked(g, area, true) {
                 tapped = Some(edge);
             }
         }

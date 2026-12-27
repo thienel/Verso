@@ -334,7 +334,7 @@ impl View {
         let t = &self.theme;
         let show = !self.keyboard.visible || self.screen.h >= self.screen.w;
         let y = t.px(if show { 128. } else { 52. });
-        let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { self.screen.bottom() };
+        let bottom = self.keyboard.content_bottom(self.screen.bottom());
         let action = t.px(if self.keyboard.visible && self.screen.w > self.screen.h { 48. } else { 52. });
         (
             show.then(|| Rect::new(t.px(28.), t.px(75.), self.screen.w - t.control_target(), t.px(36.))),
