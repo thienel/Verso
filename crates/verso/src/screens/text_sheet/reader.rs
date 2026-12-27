@@ -6,7 +6,7 @@ use crate::gfx::{Family, Weight};
 use crate::platform::{KeyAction, TextInput};
 use crate::store::PaginationSwipe;
 use crate::ui::layout::ReferenceViewport;
-use crate::ui::theme::{DIVIDER, ROW, RULE, SECONDARY, TypeRole};
+use crate::ui::theme::{DIVIDER, RULE, SECONDARY, TypeRole};
 use crate::ui::widgets::pager::collection::{Bounds, Collection, Navigation, Ticket};
 use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
 use crate::ui::widgets::pager::universal::{Intent, Placement, UniversalPagination};
@@ -824,42 +824,21 @@ impl ReaderText {
         self.shell.divider(cx, Rect::new(panel.x, head.bottom() - theme.hairline, panel.w, theme.hairline), RULE);
         for (i, row) in self.font_rows.visible() {
             let font = &self.fonts[i];
-            if font.name == t.font {
-                cx.fill(row, ROW);
-                cx.fill(Rect { w: theme.px(3.0), ..row }, INK);
-            }
-            let pressed = self.font_rows.is_pressed(i);
-            if pressed {
-                cx.fill(row, INK_FILL);
-                cx.hint(row, RefreshMode::Fast);
-            }
+            let (name_style, ink) = font_row_ink(
+                cx,
+                row,
+                font.name == t.font,
+                self.font_rows.is_pressed(i),
+                theme.text(TypeRole::Metadata).size(theme.px_f32(11.)).weight(Weight::Medium).gray(SECONDARY),
+            );
             let label =
                 Rect::new(row.x + theme.px(16.0), row.y + theme.px(5.0), row.w - theme.px(32.0), theme.px(13.0));
             let name = if self.publisher && i == 0 { "Publisher font · Embedded" } else { &font.name };
-            cx.line(
-                name,
-                theme
-                    .text(TypeRole::Metadata)
-                    .size(theme.px_f32(11.0))
-                    .weight(if font.name == t.font { Weight::SemiBold } else { Weight::Medium })
-                    .gray(if pressed {
-                        PAPER
-                    } else if font.name == t.font {
-                        INK
-                    } else {
-                        SECONDARY
-                    }),
-                label,
-                HAlign::Left,
-            );
+            cx.line(name, name_style, label, HAlign::Left);
             let family = cx.text.book_family(&font.name, font.file.as_deref());
             cx.line(
                 "The pleasure of reading.",
-                theme.text(TypeRole::Body).family(family).size(theme.px_f32(18.0)).gray(if pressed {
-                    PAPER
-                } else {
-                    INK
-                }),
+                theme.text(TypeRole::Body).family(family).size(theme.px_f32(18.0)).gray(ink),
                 Rect { y: row.y + theme.px(22.0), h: theme.px(21.0), ..label },
                 HAlign::Left,
             );

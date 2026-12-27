@@ -421,17 +421,21 @@ impl Preview {
                 Choice::Styles(styles) => styles[i],
             };
             let inner = r.inset_xy(t.px(9.), 0);
-            let fg = if self.list.is_pressed(i) || (selected && !matches!(choice, Choice::Styles(_))) {
-                cx.fill(r, INK_FILL);
-                PAPER
-            } else {
-                INK
+            let pressed = self.list.is_pressed(i);
+            let option_ink = |cx: &mut DrawCx, invert: bool| {
+                if pressed || invert {
+                    cx.fill(r, INK_FILL);
+                    PAPER
+                } else {
+                    INK
+                }
             };
             match choice {
                 Choice::Face(_) => {
+                    let (name, fg) = font_row_ink(cx, r, selected, pressed, note);
                     let f = &self.faces[i];
                     let family = cx.text.book_family(&f.name, f.file.as_deref());
-                    cx.line(&f.name, note.gray(fg), Rect { h: t.px(22.), ..inner }, HAlign::Left);
+                    cx.line(&f.name, name, Rect { h: t.px(22.), ..inner }, HAlign::Left);
                     cx.line(
                         sample,
                         TextStyle::new(t.px_f32(16.), Weight::Regular, family).gray(fg),
@@ -440,6 +444,7 @@ impl Preview {
                     );
                 }
                 Choice::Language => {
+                    let fg = option_ink(cx, selected);
                     let name = SAMPLES.get(i).map_or("Custom", |s| s.0);
                     cx.line(name, label.gray(fg), inner, HAlign::Left);
                     if selected {
@@ -447,6 +452,7 @@ impl Preview {
                     }
                 }
                 Choice::Styles(_) => {
+                    let fg = option_ink(cx, false);
                     let single = std::array::from_fn(|index| index == i);
                     cx.line(STYLES[i], sample_style(label.gray(fg), single), inner, HAlign::Left);
                     let badge = inner.split_right(t.px(18.)).0.center_box(t.px(16.), t.px(16.));
@@ -623,6 +629,29 @@ mod tests {
         assert!(tap(&mut wide, apply).is_none());
         assert!(!wide.cards[0].use_font.enabled);
     }
+    #[test]
+    fn chosen_face_keeps_a_light_sample_until_pressed() {
+        use crate::gfx::{Canvas, IconRenderer};
+
+        let mut p = view(600, 800, 167);
+        let button = p.cards[0].choose.hit_rect();
+        tap(&mut p, button);
+        let i = p.faces.iter().position(|f| f.name == p.draft.pair[0]).unwrap();
+        let row = p.list.row_rect(i);
+        let mut canvas = Canvas::new(600, 800);
+        let (mut text, mut icons, theme) = (TextRenderer::new(), IconRenderer::default(), p.theme.clone());
+        let mut draw = |p: &mut Preview| {
+            p.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+            let pixel = |x| canvas.gray_data()[(row.center().y * 600 + x) as usize];
+            (pixel(row.x), pixel(row.right() - 1))
+        };
+        let (mark, paper) = draw(&mut p);
+        assert_eq!(mark, INK);
+        assert!(paper > INK2);
+        p.gesture(&Gesture::Down(row.center()), Default::default());
+        assert_eq!(draw(&mut p), (INK, INK_FILL));
+    }
+
     #[test]
     fn picker_swipes_return_from_empty_space_and_styles_commit_only_on_done() {
         let mut p = view(800, 600, 167);

@@ -44,6 +44,31 @@ use std::time::Instant;
 use unicode_script::Script;
 use verso_update::check::Module;
 
+/// In both font pickers only a press inverts the sample. A persistent
+/// selection changes the name and margin without reversing the type.
+fn font_row_ink(
+    cx: &mut DrawCx,
+    row: Rect,
+    selected: bool,
+    pressed: bool,
+    name: crate::gfx::TextStyle,
+) -> (crate::gfx::TextStyle, u8) {
+    use crate::gfx::Weight;
+    use crate::ui::theme::ROW;
+
+    let name = if selected { name.weight(Weight::SemiBold).gray(INK) } else { name };
+    if pressed {
+        cx.fill(row, INK_FILL);
+        cx.hint(row, RefreshMode::Fast);
+        return (name.gray(PAPER), PAPER);
+    }
+    if selected {
+        cx.fill(row, ROW);
+        cx.fill(Rect { w: cx.theme.px(3.), ..row }, INK);
+    }
+    (name, INK)
+}
+
 pub enum TextEvent {
     Close,
     Fonts,
