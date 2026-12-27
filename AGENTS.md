@@ -56,6 +56,18 @@ Follow the [UI component and review guide](CONTRIBUTING.md#ui-changes) for new s
 - Preserve approved pagination, footer placement and refresh ownership. Check
   shared controls across their hosts before changing a layout.
 
+## Disk cleanup for every task
+
+- Check free space before large builds or capture batches. Reuse Cargo's
+  `target/` across runs. Avoid routine `cargo clean` or a second build tree.
+- At the end of every task, including a failed run, remove temporary builds,
+  disposable fixtures, duplicate captures and scratch logs once no longer
+  needed. Verify the paths belong to the task and are idle before deleting.
+- Preserve user files, backups, review sheets and their assets, and required
+  evidence. Leave shared caches and active builds intact. If space is tight,
+  measure large directories, prune only confirmed disposable outputs and
+  recheck free space. Report any remaining disk pressure.
+
 ## Commands
 
 | Command | What it does |
