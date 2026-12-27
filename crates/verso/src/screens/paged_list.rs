@@ -133,21 +133,18 @@ impl Pages {
         self.show_page_index(ranges.iter().position(|r| r.contains(&first)).unwrap_or(ranges.len().saturating_sub(1)));
     }
 
-    /// Only complete rows participate in drawing and hit testing.
+    /// Include oversized records for hosts that keep a separate layout per item.
+    pub fn measured_rows(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
+        self.list.measured_rows(self.visible_rows().map(|i| (i, self.rows.heights[i])))
+    }
+
+    /// History only paints and hit-tests rows that clear the footer.
     pub fn rows(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
-        let mut y = self.list.y;
-        self.visible_rows().filter_map(move |i| {
-            let r = Rect::new(self.list.x, y, self.list.w, self.row_height(i));
-            y += r.h;
-            (r.bottom() <= self.list.bottom()).then_some((i, r))
-        })
+        self.measured_rows().filter(|(_, r)| r.bottom() <= self.list.bottom())
     }
 
     pub fn visible_rows(&self) -> std::ops::Range<usize> {
         self.rows.ranges.get(self.collection.displayed - 1).cloned().unwrap_or_default()
-    }
-    pub fn row_height(&self, i: usize) -> i32 {
-        self.rows.heights[i]
     }
     fn intent(&mut self, intent: Intent, cx: &mut EventCx) {
         match intent {
@@ -217,7 +214,7 @@ impl Pages {
         self.widget.draw(cx, &self.collection);
     }
     pub(super) fn row_fit_error(&self) -> bool {
-        self.visible_rows().any(|i| self.row_height(i) > self.list.h)
+        self.visible_rows().any(|i| self.rows.heights[i] > self.list.h)
     }
     pub fn cancel_gesture(&mut self) {
         self.gesture.cancel();

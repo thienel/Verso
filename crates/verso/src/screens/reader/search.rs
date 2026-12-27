@@ -366,18 +366,11 @@ impl SearchView {
     pub fn reveal(&mut self, session: &mut Session) {
         self.reveal_hit = session.current;
     }
-    fn rows(&self, session: &Session) -> Vec<(usize, Rect)> {
+    fn rows(&self, session: &Session) -> impl Iterator<Item = (usize, Rect)> + '_ {
         let p = session.list_page.min(self.breaks.len() - 1);
         let first = self.breaks[p];
         let end = self.breaks.get(p + 1).copied().unwrap_or(self.heights.len()).min(session.hits.len());
-        let mut y = self.list.y;
-        (first..end)
-            .map(|i| {
-                let r = Rect::new(0, y, self.list.w, self.heights[i]);
-                y += r.h;
-                (i, r)
-            })
-            .collect()
+        self.list.measured_rows((first..end).map(|i| (i, self.heights[i])))
     }
     fn measure(&mut self, cx: &mut DrawCx, session: &Session) {
         if self.query != session.query || self.measured > session.hits.len() {
@@ -552,11 +545,15 @@ impl SearchView {
             }
             Outcome::Ignored => {}
         }
-        if let Gesture::Down(p) = g {
-            self.pressed = self.rows(session).iter().find(|(_, r)| r.contains(*p)).map(|(i, _)| *i);
-        }
-        let i = self.pressed?;
-        let r = self.rows(session).iter().find(|(j, _)| *j == i).map(|(_, r)| *r).unwrap_or_default();
+        let (i, r) = if let Gesture::Down(p) = g {
+            let hit = self.rows(session).find(|(_, r)| r.contains(*p));
+            self.pressed = hit.map(|(i, _)| i);
+            hit?
+        } else {
+            let i = self.pressed?;
+            let rect = self.rows(session).find(|(j, _)| *j == i).map(|(_, r)| r).unwrap_or_default();
+            (i, rect)
+        };
         let event = self.press.on_gesture(g, r);
         if !self.press.is_down() {
             self.pressed = None;
@@ -1364,7 +1361,7 @@ impl Reader {
     }
     #[cfg(feature = "desktop")]
     pub(super) fn search_capture(&self) -> serde_json::Value {
-        serde_json::json!({"summary":self.search.summary(),"status":format!("{:?}",self.search.status),"counter":counter(&self.search),"clear":match &self.overlay {Overlay::Search(v)=>{let r=v.field.clear_rect();Some([r.x,r.y,r.w,r.h])},_=>None},"query":self.search.query,"hits":self.search.hits.len(),"current":self.search.current,"origin":self.search.origin.as_ref().map(|o|&o.position.0),"pending":self.search.pending.is_some(),"folded":self.search_bar.as_ref().map(|b|b.folded()),"error":self.search.error,"results":match &self.overlay{Overlay::Search(v)=>v.rows(&self.search).iter().map(|(i,r)|serde_json::json!({"selected":self.search.current==Some(*i),"index":i,"position":self.search.hits[*i].range.start.0,"page":self.search.hits[*i].page,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),_=>vec![]},"pagination":match &self.overlay{Overlay::Search(v)=>Some(serde_json::json!({"expanded":v.navigation.expanded,"editing":v.pager.editing(),"draft":v.pager.field.value(),"counter":[v.pager.geometry.counter.x,v.pager.geometry.counter.y,v.pager.geometry.counter.w,v.pager.geometry.counter.h],"field":[v.pager.geometry.field_hit.x,v.pager.geometry.field_hit.y,v.pager.geometry.field_hit.w,v.pager.geometry.field_hit.h]})),_=>None},"draft":match &self.overlay{Overlay::Search(v)=>Some(v.field.value()),_=>None},"keyboard":matches!(&self.overlay,Overlay::Search(v)if v.keyboard.visible),"marks":self.search.marks.len(),"list_page":self.search.list_page})
+        serde_json::json!({"summary":self.search.summary(),"status":format!("{:?}",self.search.status),"counter":counter(&self.search),"clear":match &self.overlay {Overlay::Search(v)=>{let r=v.field.clear_rect();Some([r.x,r.y,r.w,r.h])},_=>None},"query":self.search.query,"hits":self.search.hits.len(),"current":self.search.current,"origin":self.search.origin.as_ref().map(|o|&o.position.0),"pending":self.search.pending.is_some(),"folded":self.search_bar.as_ref().map(|b|b.folded()),"error":self.search.error,"results":match &self.overlay{Overlay::Search(v)=>v.rows(&self.search).map(|(i,r)|serde_json::json!({"selected":self.search.current==Some(i),"index":i,"position":self.search.hits[i].range.start.0,"page":self.search.hits[i].page,"rect":[r.x,r.y,r.w,r.h]})).collect::<Vec<_>>(),_=>vec![]},"pagination":match &self.overlay{Overlay::Search(v)=>Some(serde_json::json!({"expanded":v.navigation.expanded,"editing":v.pager.editing(),"draft":v.pager.field.value(),"counter":[v.pager.geometry.counter.x,v.pager.geometry.counter.y,v.pager.geometry.counter.w,v.pager.geometry.counter.h],"field":[v.pager.geometry.field_hit.x,v.pager.geometry.field_hit.y,v.pager.geometry.field_hit.w,v.pager.geometry.field_hit.h]})),_=>None},"draft":match &self.overlay{Overlay::Search(v)=>Some(v.field.value()),_=>None},"keyboard":matches!(&self.overlay,Overlay::Search(v)if v.keyboard.visible),"marks":self.search.marks.len(),"list_page":self.search.list_page})
     }
     pub(super) fn open_search(&mut self, prefill: Option<&str>, cx: &mut EventCx) {
         if self.search.origin.is_none() {

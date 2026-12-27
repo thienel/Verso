@@ -184,12 +184,13 @@ impl View {
             }
         }
         self.rows.clear();
-        let mut y = self.list_rect.y;
         let pages = state.pages();
         if let Some(rows) = self.row_pages.get(self.navigation.displayed.saturating_sub(1)) {
-            for &(i, h) in rows {
-                let Some(a) = state.visible_records().get(i) else { continue };
-                let r = Rect::new(self.list_rect.x, y, self.list_rect.w, h);
+            let records = state.visible_records();
+            let present = rows.iter().copied().filter(|(i, _)| *i < records.len());
+            for (i, r) in self.list_rect.measured_rows(present) {
+                let a = &records[i];
+                let y = r.y;
                 self.rows.push((i, r));
                 let x = r.x + t.px(16.);
                 let width = r.w - t.px(48.);
@@ -257,7 +258,6 @@ impl View {
                     SECONDARY,
                 );
                 cx.fill(Rect::new(r.x, r.bottom() - t.hairline, r.w, t.hairline), RULE);
-                y += h;
             }
         }
         if self.ids.is_empty() {

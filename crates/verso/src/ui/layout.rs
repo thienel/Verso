@@ -84,6 +84,17 @@ impl Rect {
         Rect::new(self.x, y, self.w, h)
     }
 
+    /// Stack the supplied records from the top of a page. Keep original
+    /// indices for taps and navigation. The caller owns page breaks and fit.
+    pub fn measured_rows(self, rows: impl Iterator<Item = (usize, i32)>) -> impl Iterator<Item = (usize, Rect)> {
+        let mut y = self.y;
+        rows.map(move |(index, height)| {
+            let r = Rect::new(self.x, y, self.w, height);
+            y += height;
+            (index, r)
+        })
+    }
+
     /// A `cols` × `rows` grid of cells, row by row.
     #[cfg(test)]
     pub fn grid(&self, cols: usize, rows: usize, gap_x: i32, gap_y: i32) -> Vec<Rect> {
@@ -276,6 +287,16 @@ mod tests {
             assert_eq!(rows[i], area.row(3, 2, i));
             assert_eq!(cell.x - area.x, rows[i].y - area.y);
         }
+    }
+
+    #[test]
+    fn measured_rows_keep_filtered_indices_and_leave_overflow_to_the_host() {
+        let area = Rect::new(11, 23, 320, 80);
+        let mut rows = area.measured_rows([(4, 35), (9, 45), (10, 90)].into_iter());
+        assert_eq!(rows.next(), Some((4, Rect::new(11, 23, 320, 35))));
+        assert_eq!(rows.next(), Some((9, Rect::new(11, 58, 320, 45))));
+        assert_eq!(rows.next(), Some((10, Rect::new(11, area.bottom(), 320, 90))));
+        assert_eq!(rows.next(), None);
     }
 
     #[test]

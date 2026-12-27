@@ -289,13 +289,11 @@ impl List {
             .measured
             .as_ref()
             .map_or_else(|| self.paging().range(self.page), |(_, p)| p.get(self.page).cloned().unwrap_or(0..0));
-        let mut y = self.rect.y;
-        range.filter(|_| self.fits()).map(move |i| {
+        let range = if self.fits() { range } else { 0..0 };
+        self.rect.measured_rows(range.map(|i| {
             let h = self.measured.as_ref().map_or(self.row_h, |(h, _)| h[i]);
-            let r = Rect::new(self.rect.x, y, self.rect.w, h);
-            y += h;
-            (i, r)
-        })
+            (i, h)
+        }))
     }
     pub fn fits(&self) -> bool {
         self.measured.as_ref().map_or(self.rect.h >= self.row_h, |(_, p)| !p.is_empty())

@@ -171,13 +171,17 @@ impl DownloadsScreen {
             self.pages.show_page_index(page.saturating_sub(1).min(self.pages.page_count() - 1));
         }
         let mut y = top;
-        for i in self.visible() {
-            let h = self.pages.row_height(i);
-            self.row_rects[i] = Rect::new(r.x, y, r.w, h);
-            let b = Rect::new(r.right() - t.px(80.), y + (h - t.px(44.)) / 2, t.px(80.), t.px(44.));
+        for (i, row) in self.pages.measured_rows() {
+            self.row_rects[i] = row;
+            let b = Rect::new(
+                row.right() - t.px(80.),
+                row.y + (row.h - t.control_target()) / 2,
+                t.px(80.),
+                t.control_target(),
+            );
             self.buttons[i].place(b, t);
             self.buttons[i].enabled = self.rows[i].1 != ModuleState::UpdateFirst && self.updates.available();
-            y += h;
+            y = row.bottom();
         }
         if self.pages.page_count() == 1 {
             let empty_h = if self.rows.is_empty() && self.updates.available() {
