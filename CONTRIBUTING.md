@@ -210,12 +210,26 @@ it with a test.
 | Lay out measured rows | Pass the current page’s indices and heights to [`Rect::measured_rows`](crates/verso/src/ui/layout.rs). Use the same rectangles for drawing and touch. Let the host decide how to report an oversized record. |
 | Page a list | Use [`Pager::on_body_gesture`](crates/verso/src/ui/widgets/pager.rs) for simple lists or [`Pages`](crates/verso/src/screens/paged_list.rs) for in-memory collections with a page counter. Keep the page for preference edits or the first visible row for history. Let one owner handle taps, swipes and page keys. |
 | Place an action | Reserve the whole touch target first. [`Button::place_in`](crates/verso/src/ui/widgets/button.rs) centres the visible button at the theme’s form or dialog height. Use `place_with_hit` when the visual needs an explicit offset. |
-| Edit a value | Put Cancel and Save immediately above the keyboard. Keep an action on the keyboard when submitting the input itself, as in Search or Go to page. |
+| Handle a single action | Use [`Press::clicked`](crates/verso/src/ui/widget.rs) when releasing after a hold should still activate the control. Use `on_gesture` for a distinct hold action or drag. |
+| Edit a value | Use [`Keyboard::content_bottom`](crates/verso/src/ui/widgets/keyboard.rs) so Cancel and Save sit above the visible keyboard and return to the footer when it hides. Keep submit on the keyboard for Search and Go to page. |
 
-Place controls once per layout. Draw and hit-test from the same rectangles.
-Use [theme roles and metrics](crates/verso/src/ui/theme.rs) for text, spacing
-and colours. Round shared edges once. Separate smaller visuals from their
-touch allocations and keep each target at least 7 × 7 mm after clipping.
+Place controls once per layout. Use the same rectangles for drawing and
+hit-testing. Round shared edges once. Keep each touch target at least
+7 × 7 mm after clipping, even when its icon is smaller.
+
+Choose [theme roles and metrics](crates/verso/src/ui/theme.rs) by purpose.
+
+- Use `control_target()` for a reference touch target and `trailing_target(row)`
+  for a square switch slot. Use `space(Space::Related)` between related controls.
+  A cover or diagram with the same dimensions has its own sizing rules.
+- Measure and draw with the same text style. Use `reference_text(role)` for
+  fractional reference sizes. Keep `text(role)` for point sizes or layouts
+  that already round to whole pixels. Switching can change line breaks.
+- Use `EventCx::with_theme` to keep feedback and redraw requests attached
+  to the host. Use `DrawCx::with_theme` to inherit its battery indicator or
+  `content_with_theme` when the surrounding shell owns the indicator. Both
+  append refresh hints directly to the frame. Keep a separate buffer when
+  the host needs to filter or discard hints.
 
 For a paged panel, reserve the header and footer before fitting whole rows.
 Keep the panel height and swipe area stable on a short final page. Respect
