@@ -241,6 +241,10 @@ Check what a reader can predict before a tap and what feedback remains afterward
 
 - Pair a value with a chevron when it opens a picker. Use visible choices
   for immediate alternatives and a switch for an independent on/off setting.
+- Use the same service name on entry points, the destination screen and the
+  companion web page. Keep shorter tile labels and earlier search terms.
+- Keep font samples readable side by side. Use `font_row_ink` to mark the
+  current choice and reserve inversion for the duration of a press.
 - Use the same validation for enabling Save and handling submit. Test
   whitespace and clearing a previously valid value. Some optional fields
   intentionally accept an empty value.
@@ -248,6 +252,10 @@ Check what a reader can predict before a tap and what feedback remains afterward
   Check the longest warning and all consequence rows together.
 - Check why a list is empty. Keep an unavailable service distinguishable
   from an unsuccessful search even with the keyboard open.
+- Center a settled empty result in the remaining list area with
+  `feedback::empty`. Give a next step when one is available. Use
+  `Section::empty` for a whole Settings page. Keep loading and error
+  feedback distinct.
 - Anchor a bottom action and its guidance together above the inset or pager.
   Change the number of fields and confirm that the group stays reachable.
 
