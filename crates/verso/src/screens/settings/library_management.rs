@@ -3,15 +3,15 @@ use super::*;
 use crate::gfx::{HAlign, Icon};
 use crate::screens::folders::FolderPicker;
 use crate::screens::{Action, RelayoutState};
-use crate::store::{GridDensity, LibraryView};
+use crate::store::{GridDensity, LibraryView, ProgressStyle};
 use crate::ui::layout::ReferenceViewport;
-use crate::ui::theme::{INK, RULE, TypeRole};
+use crate::ui::theme::{INK, INK2, RULE, TypeRole};
 use crate::ui::widgets::pager::{
     collection::{Bounds, Collection},
     gesture::{Outcome, PaginationGesture},
     universal::{Intent, Placement, UniversalPagination, Variant},
 };
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Toggle};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Segmented, Toggle};
 use crate::ui::{gesture::Gesture, widget::DrawCx};
 
 #[derive(Clone)]
@@ -100,9 +100,8 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
                 Control::Series => model::Row::switch(c.id(), &label, s.series_badges),
                 Control::Length => model::Row::switch(c.id(), &label, s.library_progress_by_length),
                 Control::Recent => model::Row::switch(c.id(), &label, s.home_recent_books),
-                Control::Style => model::Row::link(c.id(), label).value(
-                    if s.library_progress_style == crate::store::ProgressStyle::Solid { "Solid" } else { "Dotted" },
-                ),
+                Control::Style => model::Row::link(c.id(), label)
+                    .value(if s.library_progress_style == ProgressStyle::Solid { "Solid" } else { "Dotted" }),
                 Control::TextFiles => {
                     model::Row::link(c.id(), label).value(PageId::TextFiles.summary(store)).opens(PageId::TextFiles)
                 }
@@ -130,6 +129,7 @@ fn density_label(density: GridDensity, screen: Rect, t: &Theme) -> String {
 
 pub(super) struct LibraryManagement {
     picker: Option<shell::Picker>,
+    progress: Option<Segmented>,
     env: Env,
     screen: Rect,
     header: shell::Header,
@@ -155,6 +155,7 @@ impl LibraryManagement {
         let reference = shell::theme(t, screen);
         let mut this = Self {
             picker: None,
+            progress: None,
             env,
             screen,
             header: shell::Header::child("Library & Home", screen, &reference),
@@ -239,6 +240,7 @@ impl LibraryManagement {
             })
             .collect();
         self.remove.clear();
+        self.progress = None;
         let range = self.visible_range();
         let mut y = self.body.y;
         let mut previous = None;
@@ -249,7 +251,16 @@ impl LibraryManagement {
             let rect = Rect::new(self.body.x, y, self.body.w, row_h);
             previous = Some(control.group());
             y = rect.bottom();
-            button.place(rect, &t);
+            if matches!(control, Control::Style) {
+                let (choices, label) = rect.split_right(t.px(144.));
+                let dotted = self.env.store.settings().library_progress_style == ProgressStyle::Dotted;
+                let mut progress = Segmented::texts(&["Solid", "Dotted"], usize::from(dotted));
+                progress.place(choices.center_box(choices.w, t.px(40.)));
+                self.progress = Some(progress);
+                button.place(label, &t);
+            } else {
+                button.place(rect, &t);
+            }
             if let Control::Root(path) = control {
                 button.enabled = false;
                 let mut remove = IconButton::new(Icon::FolderMinus);
@@ -311,7 +322,7 @@ impl Screen for LibraryManagement {
             if self.focus == Some(control.id()) {
                 cx.fill(Rect::new(r.x - t.px(6.), r.y + t.px(8.), t.px(2.), r.h - t.px(16.)), INK);
             }
-            cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
+            cx.hline(r.bottom(), r.x, self.body.right(), t.hairline, RULE);
             match control {
                 Control::Root(p) => {
                     cx.icon(Icon::Folder, Rect { w: t.px(16.), ..r }, t.px(16.), crate::ui::theme::INK);
@@ -343,20 +354,22 @@ impl Screen for LibraryManagement {
                         HAlign::Left,
                     );
                 }
-                Control::Density => {
-                    let label = density_label(s.library_grid, self.screen, &t);
-                    cx.line(&button.label, t.body, Rect { w: r.w / 2, ..r }, HAlign::Left);
-                    cx.line(&label, t.body.weight(crate::gfx::Weight::SemiBold), r, HAlign::Right);
-                }
                 Control::Style => {
-                    cx.line(&button.label, t.body, Rect { w: r.w - t.px(110.), ..r }, HAlign::Left);
-                    let value =
-                        if s.library_progress_style == crate::store::ProgressStyle::Solid { "Solid" } else { "Dotted" };
-                    cx.line(value, t.body.weight(crate::gfx::Weight::SemiBold), r, HAlign::Right);
+                    cx.line(&button.label, t.body, Rect { w: r.w - t.px(8.), ..r }, HAlign::Left);
+                    if let Some(progress) = &self.progress {
+                        progress.draw_joined(&mut cx);
+                    }
                 }
-                Control::TextFiles | Control::ProgressImport => {
-                    cx.line(&button.label, t.body, Rect { w: r.w - t.px(20.), ..r }, HAlign::Left);
-                    cx.icon(Icon::ChevronRight, Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h), t.px(12.), INK);
+                Control::Density | Control::TextFiles | Control::ProgressImport => {
+                    let (arrow, mut label) = r.split_right(t.px(20.));
+                    if matches!(control, Control::Density) {
+                        let value = density_label(s.library_grid, self.screen, &t);
+                        let (slot, rest) = label.split_right(label.w / 2);
+                        cx.line(&value, t.body.gray(INK2), slot, HAlign::Right);
+                        label = rest;
+                    }
+                    cx.line(&button.label, t.body, label, HAlign::Left);
+                    cx.icon(Icon::ChevronRight, arrow, t.px(12.), INK2);
                 }
             }
         }
@@ -464,7 +477,12 @@ impl Screen for LibraryManagement {
                 return Action::None;
             }
         }
-        let control = self.controls.iter_mut().find_map(|(c, b)| b.on_gesture(&g).then(|| c.clone()));
+        let style = self.progress.as_mut().and_then(|choices| choices.on_gesture(&g));
+        let control = self
+            .controls
+            .iter_mut()
+            .find_map(|(c, b)| b.on_gesture(&g).then(|| c.clone()))
+            .or_else(|| style.map(|_| Control::Style));
         if let Some(control) = control {
             match control {
                 Control::Density => {
@@ -493,12 +511,13 @@ impl Screen for LibraryManagement {
                         Control::Empty => s.show_empty_folders = !s.show_empty_folders,
                         Control::Series => s.series_badges = !s.series_badges,
                         Control::Style => {
-                            s.library_progress_style = if s.library_progress_style == crate::store::ProgressStyle::Solid
-                            {
-                                crate::store::ProgressStyle::Dotted
-                            } else {
-                                crate::store::ProgressStyle::Solid
-                            }
+                            // Tapping the label retains the single-tap shortcut.
+                            s.library_progress_style = match style {
+                                Some(0) => ProgressStyle::Solid,
+                                Some(_) => ProgressStyle::Dotted,
+                                None if s.library_progress_style == ProgressStyle::Solid => ProgressStyle::Dotted,
+                                None => ProgressStyle::Solid,
+                            };
                         }
                         Control::Length => s.library_progress_by_length = !s.library_progress_by_length,
                         Control::Recent => s.home_recent_books = !s.home_recent_books,
@@ -733,7 +752,7 @@ mod tests {
         tap(&mut page, &t, screen, disabled);
         assert_eq!(store.library_folders().as_slice(), std::slice::from_ref(&b));
         assert!(a.join("sentinel.epub").exists());
-        // The remaining complete value row still owns its entire target.
+        // The label toggles the style. Tapping a specific segment selects it directly.
         let style_page = page.page_for(page.controls.iter().position(|(c, _)| matches!(c, Control::Style)).unwrap());
         page.collection
             .navigate(crate::ui::widgets::pager::collection::Navigation::Page(style_page))
@@ -743,6 +762,12 @@ mod tests {
         let old_style = store.settings().library_progress_style;
         tap(&mut page, &t, screen, Rect { w: 1, ..style });
         assert!(store.settings().library_progress_style != old_style);
+        let segments: Vec<_> = page.progress.as_ref().unwrap().segments().collect();
+        for (index, expected) in [(1, ProgressStyle::Dotted), (1, ProgressStyle::Dotted), (0, ProgressStyle::Solid)] {
+            tap(&mut page, &t, screen, segments[index]);
+            assert_eq!(store.settings().library_progress_style, expected);
+            assert!(page.picker.is_none());
+        }
         let before = page.collection.displayed;
         store.update_settings(|s| s.series_badges = !s.series_badges)?;
         page.reload(&t);
