@@ -266,18 +266,24 @@ impl View {
             }
         }
         if self.ids.is_empty() {
-            let empty = match self.filter.selected {
-                1 => "No highlights yet",
-                2 => "No bookmarks yet",
-                _ => "No highlights or bookmarks yet",
-            };
-            cx.paragraph(
-                &state.load_error.as_ref().map_or_else(|| if state.ready { empty.into() } else { "Loading notes…".into() },
-                    |cause| format!("Couldn’t load notes: {cause}\nClose and reopen this book to retry. Existing annotation files are retained; editing stays unavailable.")),
-                self.style(14., false),
-                self.list_rect.inset(t.px(16.)),
-                HAlign::Left,
-            );
+            let area = self.list_rect.inset(t.px(16.));
+            if let Some(cause) = &state.load_error {
+                cx.paragraph(
+                    &format!("Couldn’t load notes: {cause}\nClose and reopen this book to retry. Existing annotation files are retained; editing stays unavailable."),
+                    self.style(14., false),
+                    area,
+                    HAlign::Left,
+                );
+            } else if !state.ready {
+                cx.paragraph("Loading notes…", self.style(14., false), area, HAlign::Left);
+            } else {
+                let empty = match self.filter.selected {
+                    1 => "No highlights yet",
+                    2 => "No bookmarks yet",
+                    _ => "No highlights or bookmarks yet",
+                };
+                crate::ui::widgets::feedback::empty(cx, area, empty, None);
+            }
         }
         cx.fill(Rect::new(self.list_rect.x, self.list_rect.bottom(), self.list_rect.w, t.hairline), RULE);
         self.import.enabled = state.can_save() && !state.resolving;

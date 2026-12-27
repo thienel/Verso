@@ -30,6 +30,30 @@ impl Feedback {
     }
 }
 
+/// Center a settled empty result in the space left by its host's navigation
+/// and actions. Keep the reason visible even if the optional next step wraps.
+pub fn empty(cx: &mut DrawCx, area: Rect, title: &str, next: Option<&str>) {
+    use crate::gfx::Weight;
+    use crate::ui::theme::{INK2, TypeRole};
+
+    let t = cx.theme;
+    let heading = t.reference_text(TypeRole::Body).weight(Weight::SemiBold);
+    let Some(next) = next else {
+        cx.paragraph(title, heading, area, HAlign::Center);
+        return;
+    };
+    let detail = t.reference_text(TypeRole::Secondary).gray(INK2);
+    let title_h = cx.text.measure(title, heading, Some(area.w as f32)).1.ceil() as i32;
+    let next_h = cx.text.measure(next, detail, Some(area.w as f32)).1.ceil() as i32;
+    let gap = t.px(4.);
+    let group = area.center_box(area.w, (title_h + gap + next_h).min(area.h));
+    let (top, rest) = group.split_top(title_h.min(group.h));
+    cx.paragraph(title, heading, top, HAlign::Center);
+    if rest.h > gap {
+        cx.paragraph(next, detail, rest.split_top(gap).1, HAlign::Center);
+    }
+}
+
 /// Static 18.2 chip, positioned within an existing allocation by its owner.
 pub fn processing(cx: &mut DrawCx, message: &str, area: Rect, trailing: bool) -> Option<Rect> {
     use crate::ui::theme::{INK, PAPER, TypeRole};

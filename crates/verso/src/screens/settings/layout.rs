@@ -220,7 +220,7 @@ fn place_row(
                 }
             }
         }
-        Kind::Picker { .. } => p.control = Rect::new(x, y, w, t.row),
+        Kind::Picker { .. } | Kind::Empty => p.control = Rect::new(x, y, w, t.row),
         Kind::Link { sub, .. } => p.control = Rect::new(x, y, w, if sub.is_some() { t.row2 } else { t.row }),
         Kind::Note => p.note = Rect::new(x, y, w, note_h(text, w)),
         Kind::Custom => {
@@ -250,12 +250,13 @@ pub(super) fn editorial(
         for row in &section.rows {
             let mut p = Placed::default();
             let mut h = match row.kind {
+                Kind::Empty => area.h,
                 Kind::Link { sub: Some(_), .. } => t.px(64.),
                 Kind::Custom => custom(row.id, area.w, text),
                 Kind::Note => row.note.as_ref().map_or(0, |n| measure_note(t, text, n, area.w)) + t.px(8.),
                 _ => t.control_target(),
             };
-            if !matches!(row.kind, Kind::Custom | Kind::Note) {
+            if !matches!(row.kind, Kind::Custom | Kind::Note | Kind::Empty) {
                 let label_w = area.w
                     - match &row.kind {
                         Kind::Switch { .. } => Toggle::size(t).0 + t.px(12.),

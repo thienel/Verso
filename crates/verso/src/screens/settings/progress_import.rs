@@ -87,14 +87,14 @@ impl Page for ProgressImportPage {
             Stage::Preview(preview)
                 if preview.incomplete.is_empty() && preview.ready() == 0 && preview.need_attention() == 0 =>
             {
-                return vec![Section::new(vec![Row::text(
+                return vec![Section::empty(
                     "empty",
                     if preview.checked == 0 {
-                        "No books to check in the selected folders."
+                        "No books to check in the selected folders"
                     } else {
-                        "No newer positions to import."
+                        "No newer positions to import"
                     },
-                )])];
+                )];
             }
             Stage::Preview(preview) => {
                 let roots = preview.roots.iter().map(|root| root.display().to_string()).collect::<Vec<_>>().join("\n");
@@ -314,7 +314,7 @@ mod tests {
     use crate::geom::Rect;
     use crate::screens::settings::{
         screen::SettingsPage,
-        screen::tests::{env, settle, tap, with_cx},
+        screen::tests::{draw, env, settle, tap, with_cx},
     };
     use crate::ui::theme::Theme;
     #[test]
@@ -344,7 +344,10 @@ mod tests {
         assert!(preview.incomplete.is_empty(), "{:?}", preview.incomplete);
         assert_eq!(preview.checked, 0);
         assert!(!preview.importable());
+        draw(&mut page, &t, rect);
         assert_eq!(page.row_ids(), ["empty"]);
+        let theme = crate::screens::settings::shell::theme(&t, rect);
+        assert_eq!(page.control("empty"), crate::screens::settings::shell::content(rect, &theme));
     }
 
     use crate::platform::Waker;

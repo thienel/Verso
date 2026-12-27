@@ -358,7 +358,7 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme, referen
             link.place(placed.control, placed.control.h, 0);
             Widget::Link(link)
         }
-        (Kind::Note | Kind::Custom, _) => return None,
+        (Kind::Note | Kind::Empty | Kind::Custom, _) => return None,
     })
 }
 
@@ -544,6 +544,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                     cx.line(&row.label, t.body.gray(if row.enabled { INK } else { INK2 }), placed.label, HAlign::Left)
                 }
                 Kind::Button { .. } | Kind::Link { .. } | Kind::Picker { .. } | Kind::Note => {}
+                Kind::Empty => crate::ui::widgets::feedback::empty(cx, placed.rect, &row.label, None),
                 Kind::Custom => self.page.draw_custom(row.id, placed.control, cx),
             }
             match self.widgets.get(row.id) {
@@ -1393,7 +1394,7 @@ pub(super) mod tests {
                         }
                         Some(toggle.rect().at_least(t.target, t.target))
                     }
-                    Kind::Note => None,
+                    Kind::Note | Kind::Empty => None,
                     _ => Some(placed.control),
                 };
                 if let Some(target) = target {

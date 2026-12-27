@@ -35,6 +35,11 @@ impl Section {
         Self { label: None, rows, bottom: false }
     }
 
+    /// A single passive result occupies the entire page below its header.
+    pub(super) fn empty(id: RowId, message: &str) -> Self {
+        Self::new(vec![Row::new(id, message, Kind::Empty)])
+    }
+
     /// Anchor the final action group above the bottom inset or pager, keeping each row's height.
     pub(super) fn at_bottom(mut self) -> Self {
         self.bottom = true;
@@ -94,6 +99,8 @@ pub(super) enum Kind {
     Link { value: Option<String>, sub: Option<String> },
     /// Only a gray note (`Row::note`), close under the row above it.
     Note,
+    /// Standalone result from Section::empty.
+    Empty,
     /// Measured, drawn and touched by the page (`Page::custom_height` …).
     Custom,
 }
@@ -203,7 +210,7 @@ impl Row {
     /// picture).
     pub(super) fn search_name(&self) -> Option<&str> {
         match (self.search, &self.kind) {
-            (_, Kind::Note) => None,
+            (_, Kind::Note | Kind::Empty) => None,
             (Some(name), _) => Some(name),
             (None, _) => Some(self.label.as_str()).filter(|l| !l.is_empty()),
         }

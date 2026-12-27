@@ -118,16 +118,7 @@ impl Screen for Dictionaries {
                 } else {
                     "Choose a StarDict folder in Folders, then rescan."
                 };
-                let area = self.list_rect;
-                let height = cx.text.measure(guidance, t.small, Some(area.w as f32)).1.ceil() as i32;
-                let title = Rect { y: area.center().y - (height + t.px(24.)) / 2, h: t.px(24.), ..area };
-                cx.line("No dictionaries found", t.section, title, HAlign::Center);
-                cx.paragraph(
-                    guidance,
-                    t.small.gray(INK2),
-                    Rect { y: title.bottom(), h: height, ..area },
-                    HAlign::Center,
-                );
+                crate::ui::widgets::feedback::empty(&mut cx, self.list_rect, "No dictionaries found", Some(guidance));
             }
             self.navigation.draw(&self.pager, self.pager.rect(), self.screen, &mut cx);
         }
