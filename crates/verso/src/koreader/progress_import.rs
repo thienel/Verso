@@ -653,7 +653,10 @@ mod tests {
             let started = std::time::Instant::now();
             loop {
                 let index = worker.current();
+                // The scan publishes books before the cover pass finishes fingerprinting
+                // them. A new fingerprint between preview and import invalidates consent.
                 if !worker.progress_import_revision().2
+                    && !worker.status_snapshot().working
                     && index.scan_complete
                     && index.books.iter().filter(|b| b.available).count() == names.len()
                 {
