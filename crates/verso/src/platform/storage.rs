@@ -192,8 +192,10 @@ fn kindle(us: &Path) -> DevicePaths {
         storage: Some(us.into()),
         install_root: (!cfg!(test)).then(|| us.into()),
         library_folders: vec![us.join("documents")],
-        browse_root: us.join("verso-redesign"),
-        browse_start: us.join("verso-redesign"),
+        // Dictionary discovery can read user-selected folders alongside
+        // documents. Only the picker uses these paths, never a write owner.
+        browse_root: us.to_owned(),
+        browse_start: us.to_owned(),
         data: us.join("verso-redesign/data"),
         wordforms: us.join("verso-redesign/wordforms"),
         dictionary_downloads: us.join("verso-redesign/dictionaries"),
@@ -340,6 +342,9 @@ mod startup_default_tests {
     fn kindle_documents_is_only_the_discovery_default() {
         let p = kindle(Path::new("/mnt/us"));
         assert_eq!(p.library_folders, vec![PathBuf::from("/mnt/us/documents")]);
+        assert_eq!(p.browse_root, Path::new("/mnt/us"));
+        assert_eq!(p.browse_start, p.browse_root);
+        assert_eq!(p.dictionary_downloads, p.app().join("dictionaries"));
         assert!(p.data.starts_with("/mnt/us/verso-redesign"));
         assert!(p.cache.starts_with("/mnt/us/verso-redesign"));
         assert_eq!(p.temp, PathBuf::from(verso_update::identity::RUNTIME));

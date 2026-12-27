@@ -910,12 +910,14 @@ folders, word forms and rescans remain usable.
   next time you look a word up.
 - **Your own StarDict files:** Verso reads `.ifo`, `.idx` and `.dict` files
   (with an optional `.syn`), plain or gzipped, with plain-text, HTML, XDXF or
-  Pango entries. Put unpacked dictionary folders in
-  `/mnt/us/verso/data/dictionaries/`, or upload `.zip`, `.tar.gz` or `.tar.bz2`
+  Pango entries. On Kindle, **Dictionaries → Folders → Add folder** starts
+  at Kindle storage. Open the folder containing your StarDict files and
+  tap **Add this folder**. Verso searches its subfolders too. You can also
+  put unpacked dictionaries in `/mnt/us/verso-redesign/data/dictionaries/`
+  or upload `.zip`, `.tar.gz` or `.tar.bz2`
   archives (or loose files) in the **Dictionaries** tab of the Wi-Fi transfer
-  web app. Verso also uses KOReader's dictionaries in
-  `/mnt/us/koreader/data/dict`. Add or remove folders in **Dictionaries →
-  Folders**, and tap **Rescan** after copying files over USB.
+  web app. You can add KOReader's dictionaries from
+  `/mnt/us/koreader/data/dict`. Tap **Rescan** after copying files over USB.
 
 ### Sets, languages and word forms
 
