@@ -247,16 +247,10 @@ impl Updates {
                 inner.checking = true;
                 self.bump();
             }
-            let manifest = self.fetch_release(None, &|| false)?;
-            let inner = self.lock();
-            let installed = inner.installed.as_ref().and_then(Option::as_ref);
-            let outcome = check::evaluate(&manifest, installed, &self.app, inner.state.newest_seen.as_ref())
-                .map_err(CheckError::Refused)?;
-            Ok((manifest, outcome))
+            self.fetch_release(None, &|| false)
         });
         let mut inner = self.lock();
         manual |= inner.manual;
-        let current = inner.installed.as_ref().and_then(Option::as_ref).map_or(&self.app, |i| &i.version).clone();
         let save = match result {
             Err(e)
                 if e.before_network()
@@ -274,13 +268,9 @@ impl Updates {
                 inner.state.record_failure(e.plain(), now);
                 true
             }
-            Ok((manifest, outcome)) => {
-                log::info!(
-                    "update check: release {}, installed {current}: {outcome:?} in {:?}",
-                    manifest.version,
-                    started.elapsed()
-                );
-                inner.state.record_success(&manifest, outcome, &current, now);
+            Ok(manifest) => {
+                let outcome = inner.record_release(&manifest, &self.app, now);
+                log::info!("update check: release {} after {:?}: {outcome:?}", manifest.version, started.elapsed());
                 true
             }
         };
@@ -290,5 +280,27 @@ impl Updates {
             self.save(inner);
         }
         true
+    }
+}
+
+impl Inner {
+    /// Checks and downloads must reach the same decision about a verified release.
+    pub(super) fn record_release(&mut self, manifest: &Manifest, app: &Version, now: u64) -> Result<Outcome, Refusal> {
+        let installed = self.installed.as_ref().and_then(Option::as_ref);
+        let outcome = check::evaluate(manifest, installed, app, self.state.newest_seen.as_ref());
+        match &outcome {
+            Ok(result) => {
+                self.state.record_success(manifest, result.clone(), installed.map_or(app, |i| &i.version), now)
+            }
+            Err(reason) => {
+                let text = CheckError::Refused(reason.clone()).plain();
+                if matches!(reason, Refusal::Stale { .. }) {
+                    self.state.record_failure(text, now);
+                } else {
+                    self.state.record_blocked(manifest, text, now);
+                }
+            }
+        }
+        outcome
     }
 }

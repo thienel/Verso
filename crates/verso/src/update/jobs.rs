@@ -109,8 +109,8 @@ impl Updates {
         // The release again: the person agreed to `version`, and the
         // download needs the archives' hashes from a verified manifest.
         let manifest = self.fetch_for_download(Some(version))?;
-        let (outcome, installed) = self.record_release(&manifest);
-        let record = match outcome.map_err(|r| DownloadError::Check(CheckError::Refused(r)))? {
+        let (outcome, installed) = self.record_release(&manifest)?;
+        let record = match outcome {
             Outcome::UpToDate => return Err(DownloadError::UpToDate),
             Outcome::Available(offer) if offer.version != *version => {
                 return Err(DownloadError::ReleaseChanged(offer.version));
@@ -132,10 +132,7 @@ impl Updates {
         self.ensure_read()?;
         let _awake = self.prepare(battery, report)?;
         let manifest = self.fetch_for_download(None)?;
-        let (outcome, installed) = self.record_release(&manifest);
-        if let Err(stale @ Refusal::Stale { .. }) = outcome {
-            return Err(DownloadError::Check(CheckError::Refused(stale)));
-        }
+        let (_, installed) = self.record_release(&manifest)?;
         let module =
             check::installable_module(&manifest, installed.as_ref(), &self.app, id).map_err(DownloadError::Module)?;
         // installable_module refuses a device without installed.json.
@@ -206,19 +203,17 @@ impl Updates {
         manifest.map_err(DownloadError::Check)
     }
 
-    /// What a manifest fetched for a download offers, saved like any
-    /// check's result (a refusal saves nothing), and `installed.json`.
-    fn record_release(&self, manifest: &Manifest) -> (Result<Outcome, Refusal>, Option<Installed>) {
+    /// Re-evaluate before fetching any archives. Re-read the installation in
+    /// case it was repaired or removed since the offer was displayed.
+    fn record_release(&self, manifest: &Manifest) -> Result<(Outcome, Option<Installed>), DownloadError> {
+        let installed =
+            state::read_installed(&self.paths.installed()).map_err(|_| DownloadError::Check(CheckError::Unread))?;
         let mut inner = self.lock();
-        let installed = inner.installed.clone().flatten();
-        let outcome = check::evaluate(manifest, installed.as_ref(), &self.app, inner.state.newest_seen.as_ref());
-        if let Ok(outcome) = &outcome {
-            let current = installed.as_ref().map_or(&self.app, |i| &i.version).clone();
-            inner.state.record_success(manifest, outcome.clone(), &current, (self.device.clock)());
-            self.bump();
-            self.save(inner);
-        }
-        (outcome, installed)
+        inner.installed = Some(installed.clone());
+        let outcome = inner.record_release(manifest, &self.app, (self.device.clock)());
+        self.bump();
+        self.save(inner);
+        outcome.map(|o| (o, installed)).map_err(|r| DownloadError::Check(CheckError::Refused(r)))
     }
 
     /// Downloads, verifies and stages `record`'s components.
@@ -228,6 +223,9 @@ impl Updates {
         record: &Staged,
         report: &mut dyn FnMut(Step) -> bool,
     ) -> Result<(), DownloadError> {
+        if !record.can_stage() {
+            return Err(DownloadError::Check(CheckError::Refused(Refusal::ManualInstall)));
+        }
         let client = Client::for_downloads(self.timeouts.connect, self.timeouts.idle, self.source.https_only());
         let job = download::Job {
             root: &self.paths.root,

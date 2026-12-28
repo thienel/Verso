@@ -64,7 +64,8 @@ impl Updates {
         // A cached offer can outlive the binary or channel that requested it.
         // Keep the recorded installation intact for Settings and recovery.
         state.available = state.available.filter(|offer| {
-            offer.version >= self.app
+            offer.suits_inventory(installed)
+                && offer.version >= self.app
                 && (self.source.direct.is_some() || github::Channel::for_build(&self.app).accepts(&offer.version))
         });
         Status {

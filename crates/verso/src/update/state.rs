@@ -115,7 +115,7 @@ fn write_state(
 /// Missing records are a fresh installation. Present but damaged/newer records
 /// remain owned by their writer: never replace them with defaults or stage from
 /// an invented empty installation. Explicit retry rereads repaired records.
-fn read_installed(path: &Path) -> Result<Option<Installed>, String> {
+pub(super) fn read_installed(path: &Path) -> Result<Option<Installed>, String> {
     match std::fs::read(path) {
         Ok(bytes) => Installed::parse(&bytes).map(Some).map_err(|e| format!("reading {}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

@@ -108,7 +108,9 @@ fn bench_with(server: Server, keeper: Option<Arc<Keeper>>) -> Bench {
         wake_window: Duration::from_millis(1200),
         wifi: Duration::from_millis(300),
     };
-    Bench { root, server, now, link, awake, free, updates: Arc::new(updates) }
+    let b = Bench { root, server, now, link, awake, free, updates: Arc::new(updates) };
+    b.install("0.1.0", false, &[("app", "old")]);
+    b
 }
 
 impl Bench {
@@ -183,7 +185,7 @@ fn finds_an_update_and_saves_it() {
     let status = b.updates.status();
     assert!(!status.checking && status.problem.is_none());
     let offer = status.state.available.clone().unwrap();
-    // No installed.json: the required app only; the optional fonts aren't installed.
+    // Only the app is installed. Optional fonts are not offered.
     assert_eq!(
         (offer.version.clone(), offer.components.clone(), offer.download),
         (v("0.3.0"), vec!["app".into()], APP_ARCHIVE.len() as u64)
@@ -198,6 +200,7 @@ fn finds_an_update_and_saves_it() {
 fn automatic_checks_skip_dev_installs_and_wait_between_checks() {
     let b = bench(serve(MANIFEST, SIG));
     // No installed.json, then a development install: never automatic.
+    std::fs::remove_file(b.root.path().join(INSTALLED_PATH)).unwrap();
     assert!(!b.check(false));
     b.install("0.1.0", true, &[]);
     b.updates.forget();
@@ -205,7 +208,7 @@ fn automatic_checks_skip_dev_installs_and_wait_between_checks() {
     assert!(b.server.paths().is_empty());
     assert!(b.root.path().join(check::STATE_PATH).metadata().is_err(), "nothing saved");
     // A release install checks, then not again until the next one is due.
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     b.updates.forget();
     assert!(b.check(false));
     assert_eq!(b.server.paths().len(), 2);
@@ -224,7 +227,7 @@ fn automatic_checks_skip_dev_installs_and_wait_between_checks() {
 fn a_wake_waits_for_wifi_to_reconnect() {
     // Wi-Fi joins a network during the wait.
     let b = bench(serve(MANIFEST, SIG));
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     b.link.store(1, Ordering::Relaxed);
     let link = b.link.clone();
     let joined = std::thread::spawn(move || {
@@ -242,7 +245,7 @@ fn a_wake_waits_for_wifi_to_reconnect() {
     // Wi-Fi off: no waiting. Never connected: gives up, and no attempt counts.
     for link in [0, 1] {
         let b = bench(serve(MANIFEST, SIG));
-        b.install("0.1.0", false, &[]);
+        b.install("0.1.0", false, &[("app", "old")]);
         b.link.store(link, Ordering::Relaxed);
         let started = Instant::now();
         b.wake();
@@ -255,7 +258,7 @@ fn a_wake_waits_for_wifi_to_reconnect() {
     // Connected but no answer (a stale address): tried again, and only the
     // last failure in the window counts.
     let b = bench(Server::start(vec![("/latest.json", Reply::Silent)]));
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     b.wake();
     assert!(b.server.paths().len() >= 2, "retried");
     assert_eq!(b.saved().error.as_deref(), Some("The update server took too long to answer."));
@@ -264,7 +267,7 @@ fn a_wake_waits_for_wifi_to_reconnect() {
 #[test]
 fn wifi_off_is_quiet_unless_asked() {
     let b = bench(serve(MANIFEST, SIG));
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     for (link, problem) in [(0, CheckError::WifiOff), (1, CheckError::NotConnected)] {
         b.link.store(link, Ordering::Relaxed);
         b.check(false);
@@ -292,7 +295,7 @@ fn automatic_wifi_turns_on_for_the_daily_check_only_when_due_with_enough_battery
     let setup = |checked: Option<u64>| {
         let (radio, keeper) = FakeRadio::auto_keeper();
         let b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
-        b.install("0.1.0", false, &[]);
+        b.install("0.1.0", false, &[("app", "old")]);
         if let Some(checked) = checked {
             let path = b.root.path().join(check::STATE_PATH);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -330,7 +333,7 @@ fn automatic_wifi_turns_on_for_the_daily_check_only_when_due_with_enough_battery
     let radio = FakeRadio::new(false);
     let keeper = Arc::new(Keeper::new(radio.clone(), true));
     let b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     b.check_daily(None);
     assert_eq!((radio.calls(), b.updates.status().problem), (vec!["wifi true".to_owned()], None));
     let tried = State { woke_wifi: Some(START), ..State::default() };
@@ -348,7 +351,7 @@ fn automatic_wifi_turns_on_for_the_daily_check_only_when_due_with_enough_battery
 fn wifi_joining_for_another_hold_runs_a_due_check() {
     let (radio, keeper) = FakeRadio::auto_keeper();
     let b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     assert!(!keeper.take_joined());
     let lookup = keeper.hold("a lookup");
     lookup.wait_connected(Duration::from_secs(5)).unwrap();
@@ -370,7 +373,7 @@ fn wifi_joining_for_another_hold_runs_a_due_check() {
     // Settings asks while such a check finds Wi-Fi off: it turns Wi-Fi on.
     let (radio, keeper) = FakeRadio::auto_keeper();
     let mut b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     let updates = Arc::new(std::sync::OnceLock::<std::sync::Weak<Updates>>::new());
     let (read, asks) = (radio.clone(), updates.clone());
     Arc::get_mut(&mut b.updates).unwrap().device.link = Box::new(move || {
@@ -1030,7 +1033,7 @@ fn finishing_is_a_noncancellable_publication_boundary() {
 #[test]
 fn cached_offers_must_still_suit_the_running_build() {
     let mut b = bench(serve_release());
-    b.install("0.1.0", false, &[]);
+    b.install("0.1.0", false, &[("app", "old")]);
     assert!(b.check(true));
     let updates = Arc::get_mut(&mut b.updates).unwrap();
     updates.source.direct = None;
@@ -1120,4 +1123,30 @@ fn signed_foreign_destinations_are_refused_before_downloading_any_archive() {
     ));
     assert!(b.staged().is_none());
     assert_eq!(b.server.paths(), ["/latest.json", "/latest.json.minisig"]);
+}
+
+#[test]
+fn a_lost_inventory_retracts_the_offer_before_any_archive_request() {
+    let b = bench(serve_release());
+    assert!(b.check(true));
+    assert!(b.updates.status().notice().is_some());
+    std::fs::remove_file(b.root.path().join(INSTALLED_PATH)).unwrap();
+    assert_eq!(
+        b.download("0.3.0", CHARGED),
+        DownloadState::Failed(DownloadError::Check(CheckError::Refused(Refusal::MissingInventory)))
+    );
+    assert!(b.saved().available.is_none());
+    assert_eq!(b.saved().newest_seen, Some(v("0.3.0")));
+    assert!(b.note().contains("installation record"));
+    assert!(b.server.paths().iter().all(|p| !p.ends_with(".tar.gz")));
+    assert!(b.staged().is_none());
+}
+
+#[test]
+fn a_development_install_requires_the_full_package() {
+    let b = bench(serve_release());
+    b.install("0.1.0", true, &[("app", "old")]);
+    assert!(b.check(true));
+    assert!(b.saved().available.is_none());
+    assert!(b.note().contains("Install it manually"));
 }

@@ -65,6 +65,19 @@ fn component_destination(path: &str) -> bool {
         || ["data/cre/", "cre/", "fonts/", "licenses/", "wordforms/"].iter().any(|prefix| tail.starts_with(prefix))
 }
 
+pub(crate) fn protected_component(id: &str) -> bool {
+    id == "tools" || ENTRY_COMPONENTS.contains(&id)
+}
+
+pub(crate) fn optional_payload(component: &Component) -> bool {
+    !component.required
+        && !protected_component(&component.id)
+        && component.files.iter().all(|f| {
+            let path = format!("{}/{}", component.install, f.path);
+            path != "verso-redesign/verso-redesign" && component_destination(&path)
+        })
+}
+
 impl Staged {
     /// The record for staging `ids` of a verified `manifest` over
     /// `installed` (None: nothing recorded, so nothing to remove). A
@@ -179,31 +192,33 @@ impl Staged {
         text
     }
 
+    /// Check the entire switch, including implicit removals, before offering
+    /// a download. Repeat at publication even for plans built by other callers.
+    pub fn can_stage(&self) -> bool {
+        // An installed inventory may still describe the trusted bootstrap.
+        // Ordinary component plans have no authority to install or remove it.
+        let mut destinations = std::collections::HashSet::new();
+        let mut claim = |path: &str| component_destination(path) && destinations.insert(path.to_ascii_lowercase());
+        self.components.iter().all(|c| {
+            crate::manifest::is_id(&c.id)
+                && !protected_component(&c.id)
+                && c.files.iter().all(|f| {
+                    let path = format!("{}/{f}", c.install);
+                    claim(&path)
+                        && (path != "verso-redesign/verso-redesign" || (c.id == "app" && f == "verso-redesign"))
+                })
+        }) && self.installed.components.iter().all(|c| {
+            crate::manifest::is_id(&c.id)
+                && c.files.iter().all(|f| crate::identity::owns(&format!("{}/{f}", c.install)))
+        }) && self.remove.iter().all(|p| p != "verso-redesign/verso-redesign" && claim(p))
+    }
+
     /// Writes the new `installed.json`, the plan and last `staged.json`
     /// into `dir`, durably: each a temporary file, synced, then renamed
     /// into place, and `dir` synced before `staged.json` and after. Every
     /// staged file and folder must be synced first (`unpack` does).
     pub fn write(&self, dir: &Path) -> io::Result<()> {
-        // An installed inventory may still describe the trusted bootstrap.
-        // Ordinary component plans have no authority to install or remove it.
-        let mut destinations = std::collections::HashSet::new();
-        let mut claim = |path: &str| component_destination(path) && destinations.insert(path.to_ascii_lowercase());
-        if !crate::identity::no_symlinks(dir)
-            || !self.components.iter().all(|c| {
-                crate::manifest::is_id(&c.id)
-                    && !ENTRY_COMPONENTS.contains(&c.id.as_str())
-                    && c.files.iter().all(|f| {
-                        let path = format!("{}/{f}", c.install);
-                        claim(&path)
-                            && (path != "verso-redesign/verso-redesign" || (c.id == "app" && f == "verso-redesign"))
-                    })
-            })
-            || !self.installed.components.iter().all(|c| {
-                crate::manifest::is_id(&c.id)
-                    && c.files.iter().all(|f| crate::identity::owns(&format!("{}/{f}", c.install)))
-            })
-            || !self.remove.iter().all(|p| p != "verso-redesign/verso-redesign" && claim(p))
-        {
+        if !crate::identity::no_symlinks(dir) || !self.can_stage() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "foreign fork destination"));
         }
         let mut installed = serde_json::to_vec_pretty(&self.installed).map_err(io::Error::other)?;
@@ -803,13 +818,9 @@ mod tests {
         current.version = "1.0.0-beta.1".parse().unwrap();
         current.components[0].hash = sha256_hex(b"previous app");
 
-        let plan = |installed: Option<&Installed>| {
-            let Outcome::Available(offer) = evaluate(&next, installed, &current.version, None).unwrap() else {
-                panic!("expected a newer app");
-            };
-            Staged::plan(&next, &offer.components, installed)
-        };
-        let staged = plan(Some(&current));
+        let check = |installed: Option<&Installed>| evaluate(&next, installed, &current.version, None);
+        let Ok(Outcome::Available(offer)) = check(Some(&current)) else { panic!("expected app update") };
+        let staged = Staged::plan(&next, &offer.components, Some(&current));
         let dir = tempfile::tempdir().unwrap();
         staged.write(dir.path()).unwrap();
         assert_eq!(staged.components.len(), 1);
@@ -819,12 +830,25 @@ mod tests {
 
         // An absent inventory selects every required component. A changed
         // launcher or tool also cannot enter a normal app switch.
-        let mut blocked = vec![plan(None)];
+        use crate::check::Refusal;
+        assert_eq!(check(None), Err(Refusal::MissingInventory));
+        let ids: Vec<_> = next.components.iter().map(|c| c.id.clone()).collect();
+        let mut blocked = vec![Staged::plan(&next, &ids, None)];
         for i in 1..current.components.len() {
             let mut old = current.clone();
             old.components[i].hash = sha256_hex(b"previous bootstrap");
-            blocked.push(plan(Some(&old)));
+            assert_eq!(check(Some(&old)), Err(Refusal::ManualInstall));
+            blocked.push(Staged::plan(&next, &[ids[0].clone(), ids[i].clone()], Some(&old)));
         }
+        let mut old = current.clone();
+        old.dev = true;
+        assert_eq!(check(Some(&old)), Err(Refusal::ManualInstall));
+        old.dev = false;
+        old.components.remove(0);
+        assert_eq!(check(Some(&old)), Err(Refusal::MissingInventory));
+        let mut removed = next.clone();
+        removed.components.pop();
+        assert_eq!(evaluate(&removed, Some(&current), &current.version, None), Err(Refusal::ManualInstall));
         for staged in blocked {
             let dir = tempfile::tempdir().unwrap();
             assert_eq!(staged.write(dir.path()).unwrap_err().kind(), io::ErrorKind::PermissionDenied);

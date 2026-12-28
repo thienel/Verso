@@ -236,6 +236,12 @@ impl CheckError {
             CheckError::Release(R::UnsupportedFormat(_)) | CheckError::Refused(Refusal::NeedsNewerApp { .. }) => {
                 "This release needs a newer Verso. Install it by hand."
             }
+            CheckError::Refused(Refusal::MissingInventory) => {
+                "The installation record is missing or incomplete. Reinstall the full Redesign package."
+            }
+            CheckError::Refused(Refusal::ManualInstall) => {
+                "This installation needs the full Redesign package. Install it manually."
+            }
             CheckError::Release(R::Manifest(_)) => "The release information is damaged.",
             CheckError::Release(_) => "The release isn’t signed by Verso, so it was ignored.",
             CheckError::Refused(Refusal::Stale { .. }) => {

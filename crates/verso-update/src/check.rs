@@ -5,7 +5,7 @@
 //!
 //! Optional modules require an installation matching the verified release.
 //! Installing or removing one keeps the release version.
-use crate::{Component, Installed, Manifest, Version};
+use crate::{Component, Installed, Manifest, Version, stage::Staged};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -126,6 +126,13 @@ pub struct Offer {
     pub unpacked: u64,
 }
 
+impl Offer {
+    /// Old caches have only ids. The download worker revalidates the full plan.
+    pub fn suits_inventory(&self, installed: Option<&Installed>) -> bool {
+        inventory(installed).is_ok() && !self.components.iter().any(|id| crate::stage::protected_component(id))
+    }
+}
+
 /// What a verified manifest means for this device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -137,6 +144,10 @@ pub enum Outcome {
 /// A verified manifest this device won't act on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
+    /// No trustworthy source inventory for a reversible switch.
+    MissingInventory,
+    /// Developer installs and changes to the trusted bootstrap require an offline install.
+    ManualInstall,
     /// Older than a release seen before: an old manifest served again.
     Stale { offered: Version, seen: Version },
     /// A changed component needs an app newer than the one it would run with.
@@ -158,6 +169,8 @@ pub enum ModuleRefusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Refusal::MissingInventory => f.write_str("missing Redesign installation record"),
+            Refusal::ManualInstall => f.write_str("install the full Redesign package manually"),
             Refusal::Stale { offered, seen } => write!(f, "offered {offered}, older than {seen} seen before"),
             Refusal::NeedsNewerApp { component, min_app } => {
                 write!(f, "component {component:?} needs Verso {min_app} or newer")
@@ -176,9 +189,22 @@ pub fn auto_check_due(state: &State, now: u64) -> bool {
     !recent(state.checked, CHECK_EVERY) && !recent(state.attempted, RETRY_AFTER)
 }
 
-/// Decides what a verified `manifest` offers. `installed` is the device's
-/// `installed.json` (None when there is none: every required component
-/// counts as changed), `app` the running app's version.
+/// An OTA switch must have a previous application to restore.
+pub fn inventory(installed: Option<&Installed>) -> Result<&Installed, Refusal> {
+    let installed = installed.ok_or(Refusal::MissingInventory)?;
+    if installed.dev {
+        return Err(Refusal::ManualInstall);
+    }
+    if !installed
+        .component(APP)
+        .is_some_and(|c| c.install == crate::identity::PREFIX && c.files.iter().any(|p| p == crate::identity::PREFIX))
+    {
+        return Err(Refusal::MissingInventory);
+    }
+    Ok(installed)
+}
+
+/// Decide what a verified manifest can actually install on this device.
 pub fn evaluate(
     manifest: &Manifest,
     installed: Option<&Installed>,
@@ -210,11 +236,16 @@ pub fn evaluate(
     if let Some(c) = changed.iter().find(|c| c.min_app.as_ref().is_some_and(|min| min > app_after)) {
         return Err(Refusal::NeedsNewerApp { component: c.id.clone(), min_app: c.min_app.clone().unwrap() });
     }
+    let installed = inventory(installed)?;
+    let components: Vec<_> = changed.iter().map(|c| c.id.clone()).collect();
+    if !Staged::plan(manifest, &components, Some(installed)).can_stage() {
+        return Err(Refusal::ManualInstall);
+    }
     Ok(Outcome::Available(Offer {
         version: manifest.version.clone(),
         released: manifest.released.clone(),
         notes: manifest.shown_notes().to_owned(),
-        components: changed.iter().map(|c| c.id.clone()).collect(),
+        components,
         download: changed.iter().map(|c| c.archive.size).sum(),
         unpacked: changed.iter().flat_map(|c| &c.files).map(|f| f.size).sum(),
     }))
@@ -244,11 +275,11 @@ pub fn installable_module<'a>(
     app: &Version,
     id: &str,
 ) -> Result<&'a Component, ModuleRefusal> {
-    let module = manifest.component(id).filter(|c| !c.required).ok_or(ModuleRefusal::Unknown)?;
+    let module = manifest.component(id).filter(|c| crate::stage::optional_payload(c)).ok_or(ModuleRefusal::Unknown)?;
     if installed.and_then(|i| i.component(id)).is_some_and(|had| had.hash == module.hash) {
         return Err(ModuleRefusal::Installed);
     }
-    if installed.is_none()
+    if inventory(installed).is_err()
         || !changed(manifest, installed).is_empty()
         || module.min_app.as_ref().is_some_and(|m| m > app)
     {
@@ -267,12 +298,24 @@ impl State {
         if self.newest_seen.as_ref().is_none_or(|seen| manifest.version > *seen) {
             self.newest_seen = Some(manifest.version.clone());
         }
-        self.modules = manifest.components.iter().filter(|c| !c.required).map(Module::of).collect();
+        self.modules =
+            manifest.components.iter().filter(|c| crate::stage::optional_payload(c)).map(Module::of).collect();
         self.available = match outcome {
             Outcome::UpToDate => None,
             Outcome::Available(offer) => Some(offer),
         };
         self.skipped.retain(|v| v > current);
+    }
+
+    /// A verified but non-installable release supersedes older offers.
+    /// Keep the replay floor, even if this installation needs manual repair.
+    pub fn record_blocked(&mut self, manifest: &Manifest, error: String, now: u64) {
+        self.available = None;
+        self.modules.clear();
+        if self.newest_seen.as_ref().is_none_or(|seen| manifest.version > *seen) {
+            self.newest_seen = Some(manifest.version.clone());
+        }
+        self.record_failure(error, now);
     }
 
     /// Records a check that tried the network and failed. The previous
@@ -323,7 +366,7 @@ impl State {
     /// the listed hash. The download checks again against a fresh manifest.
     pub fn module_states(&self, installed: Option<&Installed>, app: &Version) -> Vec<(&Module, ModuleState)> {
         let had = |m: &Module| installed.and_then(|i| i.component(&m.id));
-        let up_to_date = installed.is_some_and(|i| self.update(&i.version).is_none())
+        let up_to_date = inventory(installed).is_ok_and(|i| self.update(&i.version).is_none())
             && self.modules.iter().all(|m| had(m).is_none_or(|c| c.hash == m.hash));
         self.modules
             .iter()
@@ -356,7 +399,7 @@ mod tests {
 
     fn component(id: &str, install: &str, content: &[u8], size: u64) -> Component {
         let files = vec![FileEntry {
-            path: format!("{id}.bin"),
+            path: if id == APP { "verso-redesign".into() } else { format!("{id}.bin") },
             size: content.len() as u64 * 1000,
             sha256: sha256_hex(content),
             mode: if id == APP { MODE_EXEC } else { MODE_FILE },
@@ -379,7 +422,14 @@ mod tests {
         let components = tags
             .iter()
             .enumerate()
-            .map(|(i, (id, tag))| component(id, "verso", format!("{id}{tag}").as_bytes(), 100 * (i as u64 + 1)))
+            .map(|(i, (id, tag))| {
+                component(
+                    id,
+                    if *id == APP { "verso-redesign" } else { "verso-redesign/fonts" },
+                    format!("{id}{tag}").as_bytes(),
+                    100 * (i as u64 + 1),
+                )
+            })
             .collect();
         let m = Manifest {
             format: FORMAT,
@@ -396,6 +446,10 @@ mod tests {
     fn installed_from(m: &Manifest) -> Installed {
         let ids: Vec<&str> = m.components.iter().map(|c| c.id.as_str()).collect();
         Installed::from_manifest(m, &ids, false)
+    }
+
+    fn previous_install() -> Installed {
+        installed_from(&release("0.2.0", &[("app", "1")]))
     }
 
     fn offer(outcome: Result<Outcome, Refusal>) -> Offer {
@@ -428,22 +482,20 @@ mod tests {
     #[test]
     fn offers_only_changed_components() {
         let old = release("0.2.0", &[("app", "1"), ("fonts", "1"), ("wordforms-ru", "1")]);
-        let new = release("0.3.0", &[("app", "2"), ("fonts", "1"), ("wordforms-ru", "2"), ("scriptlet", "1")]);
+        let new = release("0.3.0", &[("app", "2"), ("fonts", "1"), ("wordforms-ru", "2"), ("font-extra", "1")]);
         let installed = installed_from(&old);
         // Existing installed.json without a newly added required component
-        // (`scriptlet`) is offered it alongside changed components.
+        // (`font-extra`) is offered it alongside changed components.
         let o = offer(evaluate(&new, Some(&installed), &v("0.2.0"), None));
         assert_eq!(o.version, v("0.3.0"));
-        assert_eq!(o.components, ["app", "wordforms-ru", "scriptlet"]);
+        assert_eq!(o.components, ["app", "wordforms-ru", "font-extra"]);
         assert_eq!(o.download, 100 + 300 + 400);
-        assert_eq!(o.unpacked, 4000 + 13000 + 10000);
+        assert_eq!(o.unpacked, 4000 + 13000 + 11000);
         assert_eq!(o.notes, "Verso 0.3.0");
         // The full notes, when the manifest has them, are what's shown.
         let detailed = Manifest { details: "## Reading\n- Faster".into(), ..new.clone() };
         assert_eq!(offer(evaluate(&detailed, Some(&installed), &v("0.2.0"), None)).notes, detailed.details);
-        // No installed.json: every required component.
-        let o = offer(evaluate(&new, None, &v("0.2.0"), None));
-        assert_eq!(o.components, ["app", "fonts", "wordforms-ru", "scriptlet"]);
+        assert_eq!(evaluate(&new, None, &v("0.2.0"), None), Err(Refusal::MissingInventory));
     }
 
     #[test]
@@ -555,7 +607,8 @@ mod tests {
         let mut state = State::default();
         let check = |state: &mut State, version: &str| {
             let manifest = m(version);
-            let outcome = evaluate(&manifest, None, &installed, state.newest_seen.as_ref()).unwrap();
+            let outcome =
+                evaluate(&manifest, Some(&previous_install()), &installed, state.newest_seen.as_ref()).unwrap();
             state.record_success(&manifest, outcome, &installed, 1000);
         };
         check(&mut state, "0.3.0");
@@ -581,7 +634,8 @@ mod tests {
         let manifest = release("0.3.0", &[("app", "2")]);
         let mut state = State::default();
         let check = |state: &mut State, now: u64| {
-            let outcome = evaluate(&manifest, None, &installed, state.newest_seen.as_ref()).unwrap();
+            let outcome =
+                evaluate(&manifest, Some(&previous_install()), &installed, state.newest_seen.as_ref()).unwrap();
             state.record_success(&manifest, outcome, &installed, now);
         };
         check(&mut state, 1000);
@@ -606,7 +660,7 @@ mod tests {
         let installed = v("0.2.0");
         let manifest = release("0.3.0", &[("app", "2")]);
         let mut state = State::default();
-        let outcome = evaluate(&manifest, None, &installed, None).unwrap();
+        let outcome = evaluate(&manifest, Some(&previous_install()), &installed, None).unwrap();
         state.record_success(&manifest, outcome, &installed, 1000);
         state.record_failure("Couldn't reach the update server.".into(), 5000);
         assert_eq!((state.checked, state.attempted), (Some(1000), Some(5000)));
@@ -641,7 +695,7 @@ mod tests {
         );
         assert_eq!((modules[0].download, modules[0].unpacked), (200, 12000));
         assert_eq!((&modules[0].min_app, &modules[0].hash), (&Some(v("0.3.0")), &m.components[1].hash));
-        assert_eq!(modules[0].install, "verso");
+        assert_eq!(modules[0].install, "verso-redesign/fonts");
         assert_eq!(State::parse(&serde_json::to_vec(&state).unwrap()).unwrap(), state);
         // A state.json from before modules: an empty list.
         let old = br#"{"checked":5,"attempted":5,"newest_seen":"0.2.0","skipped":["0.1.0"]}"#;
