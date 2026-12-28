@@ -25,6 +25,7 @@ enum Control {
     Length,
     Recent,
     TextFiles,
+    StockImport,
     ProgressImport,
 }
 
@@ -40,6 +41,7 @@ impl Control {
             Self::Length => "length",
             Self::Recent => "recent",
             Self::TextFiles => "text_files",
+            Self::StockImport => "stock_import",
             Self::ProgressImport => "progress_import",
         }
     }
@@ -47,7 +49,7 @@ impl Control {
     fn group(&self) -> u8 {
         match self {
             Self::Root(_) | Self::Add => 0,
-            Self::TextFiles | Self::ProgressImport => 1,
+            Self::TextFiles | Self::StockImport | Self::ProgressImport => 1,
             Self::Empty | Self::Density | Self::Series | Self::Style | Self::Length => 2,
             Self::Recent => 3,
         }
@@ -64,6 +66,7 @@ impl Control {
             Self::Length => "Progress by book length".into(),
             Self::Recent => "Show recent books on Home".into(),
             Self::TextFiles => "Text files".into(),
+            Self::StockImport => PageId::StockImport.title().into(),
             Self::ProgressImport => "Import KOReader reading progress".into(),
         }
     }
@@ -74,6 +77,7 @@ fn controls(store: &Store) -> Vec<Control> {
     controls.extend([
         Control::Add,
         Control::TextFiles,
+        Control::StockImport,
         Control::ProgressImport,
         Control::Empty,
         Control::Density,
@@ -105,6 +109,7 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
                 Control::TextFiles => {
                     model::Row::link(c.id(), label).value(PageId::TextFiles.summary(store)).opens(PageId::TextFiles)
                 }
+                Control::StockImport => model::Row::link(c.id(), label).opens(PageId::StockImport),
                 Control::ProgressImport => model::Row::link(c.id(), label).opens(PageId::ProgressImport),
                 _ => model::Row::link(c.id(), label),
             }
@@ -220,7 +225,7 @@ impl LibraryManagement {
                 ..Default::default()
             })
             .collect();
-        let plan = super::pagination::pack(&t, content.h, &bands);
+        let plan = super::pagination::pack_library(&t, content.h, &bands);
         let row_h = plan.row;
         self.ranges = plan.ranges;
         let pages = self.ranges.len() > 1;
@@ -360,7 +365,7 @@ impl Screen for LibraryManagement {
                         progress.draw_joined(&mut cx);
                     }
                 }
-                Control::Density | Control::TextFiles | Control::ProgressImport => {
+                Control::Density | Control::TextFiles | Control::StockImport | Control::ProgressImport => {
                     let (arrow, mut label) = r.split_right(t.px(20.));
                     if matches!(control, Control::Density) {
                         let value = density_label(s.library_grid, self.screen, &t);
@@ -499,10 +504,13 @@ impl Screen for LibraryManagement {
                         self.roots.clone(),
                     )));
                 }
-                Control::TextFiles | Control::ProgressImport => {
+                Control::TextFiles | Control::StockImport | Control::ProgressImport => {
                     self.focus = Some(control.id());
-                    let page =
-                        if matches!(control, Control::TextFiles) { PageId::TextFiles } else { PageId::ProgressImport };
+                    let page = match control {
+                        Control::TextFiles => PageId::TextFiles,
+                        Control::StockImport => PageId::StockImport,
+                        _ => PageId::ProgressImport,
+                    };
                     return Action::Push(page.open(cx.theme, cx.screen, &self.env));
                 }
                 Control::Root(_) => {}
@@ -549,6 +557,7 @@ mod tests {
                 ("add", "FolderPicker"),
                 ("text_files", PageId::TextFiles.title()),
                 ("progress_import", PageId::ProgressImport.title()),
+                ("stock_import", PageId::StockImport.title()),
             ] {
                 let mut page = LibraryManagement::restore(&t, screen, env(&store), 1, Some(id));
                 draw(&mut page, &t, screen);

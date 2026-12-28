@@ -186,10 +186,20 @@ fn main() {
         build_abi(),
         std::process::id()
     );
-    match run() {
-        Ok(0) => {}
-        // Everything is saved and dropped; the launcher takes it from here.
-        Ok(code) => std::process::exit(code),
+    let mut confirmed = None;
+    match run(&mut confirmed) {
+        Ok(code) => {
+            // Every screen and service belongs to run(). Only the writer
+            // admission outlives that session and the reviewed migration.
+            if let Some(request) = confirmed
+                && store::migration::finish(&root, &mut writer_admission, request).is_err()
+            {
+                log::warn!("Verso import needs a new preview");
+            }
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Err(e) => {
             log::error!("{e:#}");
             std::process::exit(1);
@@ -399,7 +409,7 @@ fn unsupported(e: anyhow::Error) -> Result<i32> {
 }
 
 /// Runs Verso; the exit code for the launcher (0, or one a screen asked for).
-fn run() -> Result<i32> {
+fn run(confirmed: &mut Option<store::migration::Confirmation>) -> Result<i32> {
     if std::env::var("VERSO_SEARCH_BENCH").as_deref() == Ok("1") {
         let store = store::Store::new();
         let ranks = store.opened().unwrap_or_default().ranks();
@@ -569,15 +579,22 @@ fn run() -> Result<i32> {
     }
     app.set_light_range(model.light_range);
     // First-time setup over Home; it shows the untested-model line itself.
+    let outcome = home.then(|| store::migration::take_outcome(&store.root())).flatten();
     if setup {
         log::info!("showing first-time setup");
         let note = screens::setup::untested_note(&store, &model);
-        app.push_screen(Box::new(screens::setup::SetupScreen::new(
+        let mut setup = screens::setup::SetupScreen::new(&theme, bounds, store.clone(), platform.waker(), note);
+        if let Some(result) = outcome {
+            setup.after_import(result);
+        }
+        app.push_screen(Box::new(setup));
+    } else if let Some(result) = outcome {
+        app.push_screen(Box::new(screens::stock_import::ImportScreen::new(
             &theme,
             bounds,
             store.clone(),
             platform.waker(),
-            note,
+            screens::stock_import::Resume::Result(result),
         )));
     } else if screens::untested::due(&store.settings(), &model) {
         log::info!("showing the untested-model notice: {}", model.name);
@@ -744,6 +761,7 @@ fn run() -> Result<i32> {
         }
         if quit || app.wants_exit() {
             if app.on_quit() {
+                *confirmed = app.stock_import.take();
                 log::info!("exit requested");
                 break;
             }

@@ -449,6 +449,9 @@ impl Store {
         Self {
             dictionary_service: Default::default(),
             dictionary_downloads: Default::default(),
+            // The online service owns this credential context. Holding its
+            // registry here would keep the Store alive across import shutdown.
+            online: Default::default(),
             sync: Default::default(),
             wifi: Default::default(),
             ..self.clone()

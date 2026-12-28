@@ -34,6 +34,7 @@ pub mod release_notes;
 pub mod settings;
 pub mod setup;
 pub mod stats;
+pub mod stock_import;
 pub mod text_sheet;
 pub mod top_drawer;
 pub mod transfer;
@@ -80,6 +81,8 @@ pub enum Action {
     /// the staged update or go back (`verso_update::launcher`). Saves like
     /// any exit, and leaves a running SSH server running.
     ExitWith(i32),
+    /// Apply the reviewed batch only after a clean shutdown.
+    ImportVerso(crate::store::migration::Confirmation),
     /// Turn the screen. The app saves like on exit and rebuilds its screens
     /// at the new size as they were (see [`RelayoutState`]).
     Orientation(Orientation),

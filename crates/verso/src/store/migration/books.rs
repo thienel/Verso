@@ -36,6 +36,7 @@ pub(super) fn plan(
     snapshot: &Snapshot,
     changes: &mut Changes,
     report: &mut Report,
+    cancelled: &impl Fn() -> bool,
 ) -> Result<()> {
     let raw = snapshot.get("library.json").unwrap_or(Value::Null);
     let Some(list) = raw["books"].as_array().filter(|_| raw["version"] == LibraryIndex::VERSION) else {
@@ -78,7 +79,7 @@ pub(super) fn plan(
             );
         }
     }
-    let scan = worker::scan_roots(&roots, Some(storage), &settings.text_files(), &previous, false, &|| false, |_| {})
+    let scan = worker::scan_roots(&roots, Some(storage), &settings.text_files(), &previous, false, cancelled, |_| {})
         .context("Library scan interrupted")?;
     if !scan.index.uncertain_paths.is_empty() {
         report.defer("incomplete library scan");
@@ -89,7 +90,7 @@ pub(super) fn plan(
         if !storage::kindle_content_at(&book.path, storage) {
             continue;
         }
-        let fp = worker::fingerprint(&book.path, &|| false)?;
+        let fp = worker::fingerprint(&book.path, cancelled)?;
         ensure!(worker::stamp(&fs::metadata(&book.path)?)? == book.stamp, "Book changed during scan");
         candidates.entry(fp).and_modify(|b| *b = None).or_insert(Some(book));
     }
@@ -103,6 +104,7 @@ pub(super) fn plan(
     let mut proof = BTreeMap::new();
     let mut kept = BTreeSet::new();
     for entry in &entries {
+        ensure!(!cancelled(), "Preview cancelled");
         let Some(Some(book)) = candidates.get(&entry.fingerprint) else {
             report.defer("unmatched or duplicate books");
             continue;

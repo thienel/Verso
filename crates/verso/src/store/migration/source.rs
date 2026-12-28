@@ -103,17 +103,35 @@ fn sanitize(value: &mut Value) {
     }
 }
 
+const READER_FILES: &[&str] = &[
+    "settings.json",
+    "library.json",
+    "dictionaries.json",
+    "dictionary-folders.json",
+    "reading-speed.json",
+    "library-navigation.json",
+];
+const METADATA_FILES: &[&str] = &["calibre.json", "catalogs.json"];
+const GROUPS: &[&str] = &["annotations", "books", "stats"];
+
+/// Probe known paths only, without walking the Library or reading any records.
+pub(super) fn present(dir: &Path) -> bool {
+    no_symlinks(dir)
+        && dir.is_dir()
+        && (READER_FILES
+            .iter()
+            .chain(METADATA_FILES)
+            .any(|file| fs::symlink_metadata(dir.join(file)).is_ok_and(|meta| meta.is_file()))
+            || GROUPS.iter().any(|name| {
+                let group = dir.join(name);
+                fs::symlink_metadata(&group).is_ok_and(|meta| meta.is_dir())
+                    && fs::read_dir(group).is_ok_and(|mut entries| entries.next().is_some())
+            }))
+}
+
 pub(super) fn record(name: &str) -> bool {
     match name.split_once('/') {
-        None => matches!(
-            name,
-            "settings.json"
-                | "library.json"
-                | "dictionaries.json"
-                | "dictionary-folders.json"
-                | "reading-speed.json"
-                | "library-navigation.json"
-        ),
+        None => READER_FILES.contains(&name),
         Some((group, base)) => base.strip_suffix(".json").is_some_and(|id| match group {
             "annotations" | "books" => crate::annotations::valid_id(id),
             "stats" => id == "books" || (id.len() == 4 && id.bytes().all(|b| b.is_ascii_digit())),
@@ -123,7 +141,7 @@ pub(super) fn record(name: &str) -> bool {
 }
 
 fn archivable(name: &str) -> bool {
-    record(name) || matches!(name, "calibre.json" | "catalogs.json")
+    record(name) || METADATA_FILES.contains(&name)
 }
 
 // Service files have narrower rules than reader records. Never restore a
@@ -166,6 +184,24 @@ fn archived_record(name: &str, mut raw: Value) -> Result<String> {
     Ok(text)
 }
 
+fn archive_id(entry: &fs::DirEntry) -> std::io::Result<Option<String>> {
+    let name = entry.file_name();
+    if let Some(id) =
+        name.to_str().and_then(|n| n.strip_prefix("settings.json.")).and_then(|n| n.strip_suffix(".source"))
+        && valid_hash(id)
+        && entry.file_type()?.is_file()
+    {
+        return Ok(Some(id.to_owned()));
+    }
+    Ok(None)
+}
+
+pub(super) fn has_archive(dir: &Path) -> bool {
+    no_symlinks(dir)
+        && fs::read_dir(dir)
+            .is_ok_and(|entries| entries.take(COUNT).flatten().any(|entry| matches!(archive_id(&entry), Ok(Some(_)))))
+}
+
 /// Discover replay candidates without decoding every archive or exposing contents.
 pub(super) fn archives(dir: &Path) -> Result<Vec<String>> {
     ensure!(no_symlinks(dir), "Redirected archive folder");
@@ -176,15 +212,9 @@ pub(super) fn archives(dir: &Path) -> Result<Vec<String>> {
     };
     let mut ids = Vec::new();
     for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        if let Some(id) =
-            name.to_str().and_then(|n| n.strip_prefix("settings.json.")).and_then(|n| n.strip_suffix(".source"))
-            && valid_hash(id)
-            && entry.file_type()?.is_file()
-        {
+        if let Some(id) = archive_id(&entry?)? {
             ensure!(ids.len() < COUNT, "Too many import archives");
-            ids.push(id.to_owned());
+            ids.push(id);
         }
     }
     ids.sort_unstable();
@@ -201,12 +231,12 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    pub fn capture(root: &Path) -> Result<Self> {
+    pub fn capture(root: &Path, cancelled: &impl Fn() -> bool) -> Result<Self> {
         ensure!(no_symlinks(root) && root.is_dir(), "Stock data is unavailable");
         let mut data = Self { version: 1, files: BTreeMap::new(), invalid: 0 };
         let mut budget = TOTAL;
         let mut remaining = COUNT;
-        for folder in ["", "annotations", "books", "stats"] {
+        for folder in std::iter::once("").chain(GROUPS.iter().copied()) {
             let dir = root.join(folder);
             ensure!(no_symlinks(&dir), "Redirected source folder");
             let entries = match fs::read_dir(dir) {
@@ -215,6 +245,7 @@ impl Snapshot {
                 Err(e) => return Err(e.into()),
             };
             for entry in entries {
+                ensure!(!cancelled(), "Preview cancelled");
                 let entry = entry?;
                 remaining = remaining.checked_sub(1).context("Too many source records")?;
                 let name = entry.file_name().into_string().map_err(|_| anyhow::anyhow!("Invalid source name"))?;

@@ -3,6 +3,8 @@
 //! publish changes. No running Store, dictionary service or Reader can see a
 //! partially applied batch. Keep the archived source available for future readers.
 mod books;
+mod interactive;
+pub(crate) use interactive::{Confirmation, Outcome, Source, available, finish, preview, sources, take_outcome};
 mod history;
 mod preferences;
 mod source;
@@ -28,18 +30,29 @@ pub(crate) const PRIVATE: &str = ".stock-import";
 const PENDING: &str = "settings.json.pending";
 
 #[derive(Default, Serialize)]
-struct Report {
-    matched_books: usize,
-    positions: usize,
-    annotations: usize,
-    sessions: usize,
-    conflicts: usize,
-    deferred: BTreeSet<&'static str>,
+pub(crate) struct Report {
+    pub matched_books: usize,
+    pub positions: usize,
+    pub annotations: usize,
+    pub sessions: usize,
+    pub conflicts: usize,
+    pub deferred: BTreeSet<&'static str>,
 }
 impl Report {
     fn defer(&mut self, group: &'static str) {
         self.deferred.insert(group);
     }
+}
+
+#[derive(Serialize)]
+pub(crate) struct Review {
+    pub report: Report,
+    pub records: usize,
+    pub invalid: usize,
+    pub changes: usize,
+    review: String,
+    archive: String,
+    applied: bool,
 }
 
 enum Action {
@@ -59,13 +72,7 @@ pub(super) struct Job {
 impl Job {
     pub(super) fn run(self) -> Result<Value> {
         let root = self.root.as_path();
-        let storage = root.parent().and_then(Path::parent).context("Missing storage root")?;
-        ensure!(
-            storage.is_absolute()
-                && root == storage.join(verso_update::identity::PREFIX).join("data")
-                && verso_update::identity::writable(root),
-            "Import requires a separate Redesign installation"
-        );
+        storage_root(root)?;
         let dir = root.join(PRIVATE);
         if let Some(token) = source::read(&dir.join(PENDING), 64)? {
             transaction::restore(root, &token, true)?;
@@ -80,29 +87,58 @@ impl Job {
             }
             _ => {}
         }
+        Ok(serde_json::to_value(self.plan(&|| false)?)?)
+    }
+
+    // Only the offline writer enters this path with an Apply command.
+    fn plan(self, cancelled: &impl Fn() -> bool) -> Result<Review> {
+        let root = self.root.as_path();
+        let storage = storage_root(root)?;
+        let dir = root.join(PRIVATE);
+        ensure!(!dir.join(PENDING).try_exists()?, "Pending import recovery");
+        ensure!(!cancelled(), "Preview cancelled");
         let snapshot = match &self.archive {
             Some(id) => Snapshot::load(&dir, id)?,
-            None => Snapshot::capture(&storage.join("verso/data"))?,
+            None => Snapshot::capture(&storage.join("verso/data"), cancelled)?,
         };
+        ensure!(!cancelled(), "Preview cancelled");
         let archive = serde_json::to_string(&snapshot)?;
         let id = source::digest(&archive);
         let mut changes = Changes::new(root, id.clone());
         let mut report = Report::default();
         let settings = preferences::plan(storage, &snapshot, &mut changes, &mut report)?;
-        books::plan(storage, root, &settings, &snapshot, &mut changes, &mut report)?;
+        books::plan(storage, root, &settings, &snapshot, &mut changes, &mut report, cancelled)?;
         let token = changes.review()?;
         let applied = matches!(self.action, Action::Apply(_));
         if let Action::Apply(confirmation) = self.action {
             ensure!(token == confirmation, "Import changed. Preview again");
             if self.archive.is_none() {
-                let reread = Snapshot::capture(&storage.join("verso/data"))?;
+                let reread = Snapshot::capture(&storage.join("verso/data"), cancelled)?;
                 ensure!(reread == snapshot, "Stock data changed. Preview again");
             }
             changes.commit(&confirmation, &archive)?;
         }
-        Ok(json!({"applied":applied,"review":token,"archive":id,"records":snapshot.files.len(),
-            "invalid":snapshot.invalid,"changes":changes.len(),"report":report}))
+        Ok(Review {
+            applied,
+            review: token,
+            archive: id,
+            records: snapshot.files.len(),
+            invalid: snapshot.invalid,
+            changes: changes.len(),
+            report,
+        })
     }
+}
+
+fn storage_root(root: &Path) -> Result<&Path> {
+    let storage = root.parent().and_then(Path::parent).context("Missing storage root")?;
+    ensure!(
+        storage.is_absolute()
+            && root == storage.join(verso_update::identity::PREFIX).join("data")
+            && verso_update::identity::writable(root),
+        "Import requires a separate Redesign installation"
+    );
+    Ok(storage)
 }
 
 /// Maintenance entry point. The launcher preflight has already returned.

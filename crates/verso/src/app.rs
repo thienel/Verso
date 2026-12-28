@@ -111,6 +111,7 @@ pub struct App {
     exit_prompt: Option<ExitPrompt>,
     /// The exit code a screen asked for (`Action::ExitWith`).
     exit_code: Option<i32>,
+    pub(crate) stock_import: Option<crate::store::migration::Confirmation>,
     /// Startup notices, one at a time, over any screen.
     notices: std::collections::VecDeque<Notice>,
     stop_ssh_on_exit: bool,
@@ -200,6 +201,7 @@ impl App {
             exit_feedback: false,
             exit_prompt: None,
             exit_code: None,
+            stock_import: None,
             notices: Default::default(),
             stop_ssh_on_exit: false,
             frontlight: None,
@@ -1360,6 +1362,7 @@ impl App {
         self.exit_feedback = false;
         // A launcher code left behind would turn a later plain exit into it.
         self.exit_code = None;
+        self.stock_import = None;
         self.stop_ssh_on_exit = false;
         // Screens that were waiting to exit stop waiting, so input is read again.
         self.stack.iter_mut().for_each(|s| s.exit_refused());
@@ -1728,7 +1731,18 @@ impl App {
                 }
             }
             Action::Exit => self.request_exit(),
+            Action::ImportVerso(request) => {
+                self.stock_import = Some(request);
+                self.exit = true;
+                self.needs_redraw = true;
+                self.exit_code = Some(if verso_update::launcher::protocol() >= 2 {
+                    verso_update::launcher::EXIT_RESTART
+                } else {
+                    0
+                });
+            }
             Action::ExitWith(code) => {
+                self.stock_import = None;
                 self.exit = true;
                 self.exit_code = Some(code);
             }

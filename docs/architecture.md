@@ -299,9 +299,9 @@ syncs `<path>.tmp`, renames and syncs the file and parent (FAT/FUSE directory
 `EINVAL`/`ENOSYS` cached per folder). Settings edits merge into raw JSON and books
 retain unknown fields. Only missing records allow initialization. Reject malformed
 BookState, Statistics, Library, pack metadata and non-object Settings even with a warm cache.
-Leave recovery copies intact. Under exclusive startup admission, `store::migration` runs
-on the position writer before services. Keep reviewed stock snapshots and undo records
-private in `.stock-import/`. Resolve a pending rollback before opening the reader.
+Leave recovery copies intact. Setup and Settings preview stock data read-only. After
+clean shutdown the exclusive position writer rechecks the in-memory confirmation.
+Keep snapshots and undo records in `.stock-import/`. Recover before opening the reader.
 
 ```
 <data>/

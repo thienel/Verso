@@ -63,6 +63,7 @@ pub enum PageId {
     ScreenControls,
     Orientation,
     ProgressImport,
+    StockImport,
     Library,
     Lookup,
     Wifi,
@@ -98,7 +99,7 @@ impl PageId {
         [Self::Reading, Self::Library, Self::Display, Self::Lookup, Self::Wifi, Self::Help];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 32] = [
+    pub const ALL: [PageId; 33] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -110,6 +111,7 @@ impl PageId {
         Self::ScreenControls,
         Self::Orientation,
         Self::ProgressImport,
+        Self::StockImport,
         Self::DarkMode,
         Self::SleepScreen,
         Self::Translate,
@@ -146,6 +148,7 @@ impl PageId {
             Self::ScreenControls => "Screen refresh",
             Self::Orientation => "Orientation",
             Self::ProgressImport => "Import KOReader reading progress",
+            Self::StockImport => "Import from Verso",
             Self::Library => "Library & Home",
             Self::Lookup => "Dictionaries & translation",
             Self::Wifi => "Connections",
@@ -195,7 +198,7 @@ impl PageId {
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
             Self::Orientation | Self::Display | Self::ScreenControls => Icon::SettingsMonitor,
-            Self::Library => Icon::LibraryShelf,
+            Self::StockImport | Self::Library => Icon::LibraryShelf,
             Self::LibraryFolders | Self::Covers | Self::ProgressBars | Self::TextFiles => Icon::Folder,
             Self::Home => Icon::Home,
             Self::Lookup => Icon::SettingsLanguages,
@@ -228,6 +231,7 @@ impl PageId {
             Self::Translate => Some(Self::Lookup),
             Self::About => Some(Self::Help),
             Self::ProgressImport
+            | Self::StockImport
             | Self::LibraryFolders
             | Self::Home
             | Self::Covers
@@ -309,6 +313,7 @@ impl PageId {
             ],
             Self::Highlights => &["underline", "strikethrough"],
             Self::TextFiles => &["txt", "plain text", "readme"],
+            Self::StockImport => &["import", "verso", "migration", "saved copy", "reading progress"],
             Self::ProgressImport => &["local", "koreader", "import", "reading progress"],
             Self::Interface => &["appearance"],
             Self::InterfaceFont => &["typeface", "ui", "menus", "inter"],
@@ -331,6 +336,7 @@ impl PageId {
             Self::ScreenControls => "screen-controls",
             Self::Orientation => "orientation",
             Self::ProgressImport => "progress-import",
+            Self::StockImport => "verso-import",
             Self::Library => "library",
             Self::Lookup => "dictionaries",
             Self::Wifi => "wifi",
@@ -392,6 +398,7 @@ impl PageId {
             Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store)),
             Self::TextFiles => text_files::summary(&s),
             Self::ProgressImport => "One-way local import".into(),
+            Self::StockImport => "Reading data and settings".into(),
             Self::Interface => interface::summary(&s),
             Self::InterfaceFont => interface::font_summary(&s),
             Self::ProgressSync => progress_sync::summary(&s),
@@ -459,6 +466,7 @@ impl PageId {
                     | Self::KeyboardLayouts
                     | Self::TextFiles
                     | Self::ProgressImport
+                    | Self::StockImport
                     | Self::ProgressSync
                     | Self::SyncServer
                     | Self::ProgressSyncOptions
@@ -524,6 +532,13 @@ impl PageId {
             Self::Highlights => page!(reading::HighlightsPage::new(store)),
             Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, env.clone())),
             Self::ProgressImport => page!(progress_import::ProgressImportPage::new(env.clone())),
+            Self::StockImport => Box::new(crate::screens::stock_import::ImportScreen::new(
+                t,
+                screen,
+                store,
+                env.waker.clone(),
+                Default::default(),
+            )),
             Self::Interface => page!(interface::InterfacePage::new(env.clone())),
             Self::InterfaceFont => {
                 let mut page = interface::InterfaceFontScreen::restore(t, screen, env.clone(), number);
@@ -567,6 +582,7 @@ impl PageId {
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
             Self::TextFiles => text_files::TextFilesPage::new(t, screen, env.clone()).sections(),
             Self::ProgressImport => progress_import::search_sections(),
+            Self::StockImport => Vec::new(),
             Self::Interface => interface::InterfacePage::new(env.clone()).sections(),
             Self::ProgressSync => progress_sync::ProgressSyncPage::new(env.clone()).sections(),
             Self::SyncServer => progress_sync::SyncServerPage::new(screen, env.clone()).sections(),
@@ -597,6 +613,7 @@ pub enum SettingsScreen {
     List,
     Page(PageId),
     Drawer(DrawerResume),
+    StockImport(crate::screens::stock_import::Resume),
     Downloads(crate::screens::downloads::DownloadsResume),
     Dictionaries(crate::screens::dictionaries::Resume),
     DictionaryCatalog(Box<crate::screens::get_dictionaries::Resume>),
@@ -629,6 +646,13 @@ pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> 
         .map(|shown| match shown {
             SettingsScreen::List => open_list(t, screen, env),
             SettingsScreen::Page(id) => id.open(t, screen, env),
+            SettingsScreen::StockImport(resume) => Box::new(crate::screens::stock_import::ImportScreen::new(
+                t,
+                screen,
+                env.store.clone(),
+                env.waker.clone(),
+                resume.clone(),
+            )),
             SettingsScreen::Drawer(resume) => {
                 Box::new(drawer::DrawerScreen::restore_resume(t, screen, env.clone(), resume.clone()))
             }

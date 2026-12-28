@@ -34,7 +34,7 @@ pub(super) fn current(root: &Path, name: &str) -> Result<Option<String>> {
     read(&root.join(name), RECORD)
 }
 
-fn write(path: &Path, content: Option<&str>) -> Result<()> {
+pub(super) fn write(path: &Path, content: Option<&str>) -> Result<()> {
     ensure!(writable(path) && !crate::store::frozen(path), "Unavailable import destination");
     if let Some(text) = content {
         let mut temp = path.as_os_str().to_owned();

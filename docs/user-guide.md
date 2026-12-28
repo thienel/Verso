@@ -133,6 +133,27 @@ When a Library scan needs attention, open **Library options → Scan diagnostics
 to read all retained folder and access errors. Check the named locations and use
 **Rescan library** after correcting them. Known books remain available.
 
+### Import from Verso in Redesign
+
+Close the original Verso app first. If Redesign finds reading data or a
+saved copy, setup offers **Import from Verso** after Welcome. Choose **Later**
+to go straight to Library. You can return through **Settings → Library & Home
+→ Import from Verso**. KOReader has a separate import.
+
+Choose **Verso on this device** or a dated copy. Review the matched books,
+notes, reading history and conflicts. Redesign matches books by content and
+leaves the book files and original Verso data in place. Check your Library
+folders if books are missing. Newer local progress takes priority.
+
+Confirm to save a private copy and apply compatible data. Redesign closes
+while saving. Open it again if the launcher does not restart it. If the data
+changed since the preview, review it again before retrying.
+
+When only a copy can be saved, choose **Save a copy**. After an update,
+select the dated copy to check for newly supported data. The copy contains
+private reading records. It excludes sign-in details and skips malformed
+records. Keep your own backup of the original installation.
+
 ### Reading stats
 
 The **Reading stats** top-bar action opens **Statistics**. Time counts only

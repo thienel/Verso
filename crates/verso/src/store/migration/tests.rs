@@ -411,3 +411,53 @@ fn fixed_layout_import_checks_document_pages_and_view_before_adopting_positions(
     }
     Ok(())
 }
+#[test]
+fn confirmed_preview_survives_shutdown_as_a_result_and_a_reusable_copy() -> Result<()> {
+    let v = Volume::new()?;
+    let mut writer = storage::WriterAdmission::acquire(&v.data)?;
+    assert!(available(&v.data));
+    let live = sources(&v.data)?.remove(0);
+    assert!(!live.saved());
+    let review = preview(v.data.clone(), &live, &|| false)?;
+    assert_eq!(review.report.matched_books, 1);
+    assert!(!review.report.deferred.is_empty());
+    assert!(!v.data.join(PRIVATE).exists());
+    let store = Store::at(v.data.clone());
+    let context = store.dictionary_context();
+    let request = review.confirm(&live, &store);
+    drop(store);
+    assert!(request.wait_for_shutdown(std::time::Duration::ZERO).is_err());
+    drop(context);
+    finish(&v.data, &mut writer, request)?;
+    assert_eq!(take_outcome(&v.data), Some(Outcome::Imported));
+    assert_eq!(take_outcome(&v.data), None);
+    assert_eq!(value(&v.data.join(v.state()))?["progress"], 3700);
+    fs::rename(&v.source, v._temp.path().join("removed"))?;
+    assert!(available(&v.data));
+    let saved = sources(&v.data)?;
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].saved());
+    let replay = preview(v.data.clone(), &saved[0], &|| false)?;
+    assert_eq!(replay.changes, 0);
+    assert_eq!(replay.archive, review.archive);
+    Ok(())
+}
+
+#[test]
+fn cancelled_and_stale_interactive_previews_cannot_change_books_or_queue_an_apply() -> Result<()> {
+    let v = Volume::new()?;
+    let mut writer = storage::WriterAdmission::acquire(&v.data)?;
+    let live = sources(&v.data)?.remove(0);
+    assert!(preview(v.data.clone(), &live, &|| true).is_err());
+    assert_eq!(take_outcome(&v.data), None);
+    let review = preview(v.data.clone(), &live, &|| false)?;
+    save(&v.source, "books/old.json", json!({"progress":5000}))?;
+    let request = review.confirm(&live, &Store::at(v.data.clone()));
+    assert!(finish(&v.data, &mut writer, request).is_err());
+    assert!(startup(&v.data, &mut writer, None)?.is_none());
+    assert_eq!(take_outcome(&v.data), Some(Outcome::Failed));
+    assert_eq!(take_outcome(&v.data), None);
+    assert!(!v.data.join(v.state()).exists());
+    assert!(sources(&v.data)?.iter().all(|source| !source.saved()));
+    Ok(())
+}

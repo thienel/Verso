@@ -1,8 +1,8 @@
 //! First-time setup: a few pages over Home on the first launch (Welcome,
-//! Library, Turning pages, Your page, From KOReader, Ready), with Back /
+//! From Verso, Library, Turning pages, Your page, From KOReader, Ready), with Back /
 //! Skip / Next and continuous bottom-edge progress. Every choice
 //! is saved the moment it is made, through the same settings as Settings;
-//! only Skip and Ready set `Settings::setup_done`, so quitting midway
+//! only Skip setup and Ready set `Settings::setup_done`, so quitting midway
 //! shows setup again from Welcome with the choices in place. Settings →
 //! Help → *Run setup again* pushes the same screen over Settings.
 //!
@@ -38,6 +38,7 @@ use crate::screens::paged_list::Pages;
 use crate::screens::reader::layout::{sample_data, sample_toc};
 use crate::screens::reader::page_layout::ReaderLayout;
 use crate::screens::settings::{ZONE_NAMES, setup_diagram, zone_index};
+use crate::screens::stock_import;
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
 use crate::store::{Settings, Store, TapZones};
@@ -72,6 +73,10 @@ pub(crate) fn body_rect(_t: &Theme, screen: Rect) -> Rect {
     v.rect(16., 62., v.logical_width as f32 - 32., v.logical_height as f32 - 126.)
 }
 
+fn next_rect(v: &ReferenceViewport) -> Rect {
+    v.rect(v.logical_width as f32 - 116., v.logical_height as f32 - 51., 100., 38.)
+}
+
 /// Where setup was before the display turned.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SetupResume {
@@ -80,11 +85,13 @@ pub struct SetupResume {
     pub note: Option<String>,
     /// The From KOReader page is shown.
     pub koreader: bool,
+    pub verso: Option<stock_import::Resume>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Welcome,
+    Verso,
     Library,
     Turning,
     Layout,
@@ -96,6 +103,7 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Page::Welcome => "Welcome",
+            Page::Verso => "Import from Verso",
             Page::Library => "Library",
             Page::Turning => "Turning pages",
             Page::Layout => "Your page",
@@ -135,6 +143,7 @@ pub struct SetupScreen {
     completion_recovery: Option<Recovery>,
     /// Between the top bar and the buttons.
     body: Rect,
+    stock: Option<stock_import::Flow>,
     // Welcome
     start: Button,
     skip_setup: Button,
@@ -218,6 +227,9 @@ impl SetupScreen {
         if koreader {
             pages.insert(4, Page::Koreader);
         }
+        if crate::store::migration::available(&store.root()) {
+            pages.insert(1, Page::Verso);
+        }
         let library = koreader.then(|| store.library_worker(waker.clone()));
         let mut top = TopBar::new("", false);
         top.border = false;
@@ -231,7 +243,7 @@ impl SetupScreen {
         let skip = button("Skip setup", ButtonKind::Text, at(width - 112., 6., 100., 44.));
         let mut back = button("Back", ButtonKind::Text, at(16., height - 57., 84., 44.));
         back = back.with_leading_icon(Icon::ArrowLeft);
-        let next = button("Next", ButtonKind::Primary, at(width - 116., height - 51., 100., 38.));
+        let next = button("Next", ButtonKind::Primary, next_rect(&v));
         let finish = button("Start reading", ButtonKind::Primary, at(width - 144., height - 51., 128., 38.));
         let progress = Rect::new(screen.x, screen.bottom() - t.px(3.), screen.w, t.px(3.));
         let body = body_rect(t, screen);
@@ -299,6 +311,7 @@ impl SetupScreen {
             body,
             start,
             skip_setup,
+            stock: None,
             folders,
             intro,
             transfer,
@@ -330,8 +343,20 @@ impl SetupScreen {
     /// Setup rebuilt after the display turned, on the page it showed.
     pub fn resume(t: &Theme, screen: Rect, store: Store, waker: Waker, state: &SetupResume) -> Self {
         let mut this = Self::build(t, screen, store, waker, state.note.clone(), state.koreader);
-        this.go(state.page);
+        // Rotation preserves the conditional step count even if the source disappears.
+        this.pages.retain(|p| *p != Page::Verso);
+        if state.verso.is_some() {
+            this.pages.insert(1, Page::Verso);
+        }
+        this.go_with_source(state.page, state.verso.clone().unwrap_or_default());
         this
+    }
+
+    pub(crate) fn after_import(&mut self, outcome: crate::store::migration::Outcome) {
+        if !self.pages.contains(&Page::Verso) {
+            self.pages.insert(1, Page::Verso);
+        }
+        self.go_with_source(1, stock_import::Resume::Result(outcome));
     }
 
     fn current(&self) -> Page {
@@ -339,7 +364,13 @@ impl SetupScreen {
     }
 
     fn go(&mut self, page: usize) {
+        self.go_with_source(page, stock_import::Resume::Sources);
+    }
+
+    fn go_with_source(&mut self, page: usize, resume: stock_import::Resume) {
         self.page = page.min(self.pages.len() - 1);
+        self.stock = (self.current() == Page::Verso).then(|| stock_import::Flow::new(&self.store, &self.waker, resume));
+        self.next.label = if self.stock.as_ref().is_some_and(|flow| !flow.done()) { "Later" } else { "Next" }.into();
         if self.current() == Page::Library {
             self.folders.reload(&self.theme);
         }
@@ -597,7 +628,7 @@ impl SetupScreen {
     }
 
     fn importing(&self) -> bool {
-        self.flow.as_ref().is_some_and(Flow::importing)
+        self.flow.as_ref().is_some_and(Flow::importing) || self.stock.as_ref().is_some_and(stock_import::Flow::closing)
     }
 
     fn sync_nav_enabled(&mut self) {
@@ -605,6 +636,15 @@ impl SetupScreen {
         self.skip.enabled = enabled;
         self.back.enabled = enabled;
         self.next.enabled = enabled;
+        let t = &self.theme;
+        if self.stock.as_ref().is_some_and(stock_import::Flow::has_setup_action) {
+            self.next.kind = ButtonKind::Text;
+            self.next.place_in(stock_import::setup_footer(self.screen, t).0, t.form_action_height());
+        } else if self.next.kind == ButtonKind::Text {
+            self.next.kind = ButtonKind::Primary;
+            let r = next_rect(&ReferenceViewport::new(self.screen));
+            self.next.place_with_hit(r, r.at_least(r.w, t.control_target()));
+        }
     }
 
     /// Balance one intrinsic intro/status/action group; only long statuses consume the body.
@@ -724,7 +764,13 @@ impl Screen for SetupScreen {
     }
 
     fn allows_top_drawer(&self) -> bool {
-        !self.completion_failed
+        !self.completion_failed && self.stock.is_none()
+    }
+
+    fn exit_refused(&mut self) {
+        if let Some(stock) = &mut self.stock {
+            stock.refused();
+        }
     }
 
     /// Takes the folders the walk found and saves the ticked ones when it
@@ -732,6 +778,9 @@ impl Screen for SetupScreen {
     fn on_background(&mut self, outer: &mut EventCx) {
         let t = self.theme.clone();
         let cx = &mut outer.with_theme(&t);
+        if let Some(stock) = &mut self.stock {
+            stock.poll(cx);
+        }
         let waiting = self.flow.is_none();
         self.sync_koreader();
         let (moved, _) = self.flow.as_mut().map_or((false, None), Flow::on_background);
@@ -758,12 +807,16 @@ impl Screen for SetupScreen {
     /// library scan and the KOReader scan.
     fn busy(&self) -> bool {
         let koreader = self.current() == Page::Koreader && self.flow.as_ref().is_none_or(Flow::busy);
-        self.folders.busy() || koreader
+        self.folders.busy() || koreader || self.stock.as_ref().is_some_and(stock_import::Flow::busy)
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
         let koreader = self.library.is_some();
-        state.setup = Some(SetupResume { page: self.page, note: self.note.clone(), koreader });
+        let verso = self
+            .pages
+            .contains(&Page::Verso)
+            .then(|| self.stock.as_ref().map(stock_import::Flow::resume).unwrap_or_default());
+        state.setup = Some(SetupResume { page: self.page, note: self.note.clone(), koreader, verso });
     }
 
     /// Not during the KOReader import, which a rebuild would cancel, or
@@ -815,6 +868,10 @@ impl Screen for SetupScreen {
         if self.completion_failed {
             return Action::None;
         }
+        if let Some(stock) = &mut self.stock {
+            stock.pages.key(key);
+            cx.redraw();
+        }
         if self.current() == Page::Koreader {
             self.import_pages.key(key);
             cx.redraw();
@@ -826,6 +883,13 @@ impl Screen for SetupScreen {
     }
 
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if let Some(stock) = &mut self.stock {
+            if !stock.pages.active() {
+                return false;
+            }
+            stock.pages.text(input, cx);
+            return true;
+        }
         if self.current() != Page::Koreader {
             return false;
         }
@@ -833,10 +897,10 @@ impl Screen for SetupScreen {
         true
     }
     fn deadline(&self) -> Option<std::time::Instant> {
-        self.import_pages.deadline()
+        self.stock.as_ref().map_or_else(|| self.import_pages.deadline(), |s| s.pages.deadline())
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
-        if self.import_pages.tick(cx.now) {
+        if self.import_pages.tick(cx.now) || self.stock.as_mut().is_some_and(|s| s.pages.tick(cx.now)) {
             cx.redraw();
         }
         Action::None
@@ -872,6 +936,7 @@ impl SetupScreen {
         }
         match page {
             Page::Welcome => {}
+            Page::Verso => self.stock.as_mut().unwrap().draw(self.body, self.screen, true, cx),
             Page::Library => self.draw_library(cx),
             Page::Turning => self.draw_turning(cx),
             // Below: its slot picker opens over the buttons.
@@ -924,10 +989,18 @@ impl SetupScreen {
             self.layout_gesture(&g, cx);
             return Action::None;
         }
+        if let Some(stock) = &mut self.stock
+            && stock.pages.active()
+        {
+            return stock.gesture(&g, &self.store, &self.waker, cx);
+        }
         if page != Page::Ready && self.skip.on_gesture(&g) {
             return self.finish(cx);
         }
         if self.back.on_gesture(&g) {
+            if self.stock.as_mut().is_some_and(|s| s.back(&self.store, &self.waker)) {
+                return Action::None;
+            }
             self.go(self.page.saturating_sub(1));
             return Action::None;
         }
@@ -950,6 +1023,7 @@ impl SetupScreen {
             return Action::None;
         }
         match page {
+            Page::Verso => return self.stock.as_mut().unwrap().gesture(&g, &self.store, &self.waker, cx),
             Page::Library => return self.library_gesture(&g, cx),
             Page::Turning => self.turning_gesture(&g, cx),
             Page::Layout => self.layout_gesture(&g, cx),
@@ -1034,6 +1108,37 @@ mod tests {
             s.on_gesture(Gesture::Down(p), cx);
             s.on_gesture(Gesture::Tap(p), cx)
         })
+    }
+
+    #[test]
+    fn optional_verso_step_can_rotate_skip_and_resume_after_import() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let storage = temp.path().canonicalize()?.join("fixture-kindle/mnt/us");
+        let store = Store::at(storage.join("verso-redesign/data"));
+        let (without, t) = setup(&store);
+        assert_eq!(without.pages[1], Page::Library);
+        let source = storage.join("verso/data");
+        std::fs::create_dir_all(&source)?;
+        assert!(!crate::store::migration::available(&store.root()));
+        std::fs::write(source.join("settings.json"), "{}")?;
+        let (mut s, _) = setup(&store);
+        tap(&mut s, &t, |s| s.start.rect());
+        assert_eq!(s.current(), Page::Verso);
+        assert_eq!(s.next.label, "Later");
+        let mut state = RelayoutState::default();
+        s.relayout_state(&mut state);
+        let landscape = Rect::new(0, 0, SCREEN.h, SCREEN.w);
+        let mut rotated = SetupScreen::resume(&t, landscape, store.clone(), Waker::new(|| {}), &state.setup.unwrap());
+        assert_eq!(rotated.current(), Page::Verso);
+        tap(&mut rotated, &t, |s| s.next.rect());
+        assert_eq!(rotated.current(), Page::Library);
+        assert!(!store.root().join(crate::store::migration::PRIVATE).exists());
+        rotated.after_import(crate::store::migration::Outcome::Imported);
+        assert_eq!(rotated.next.label, "Next");
+        tap(&mut rotated, &t, |s| s.next.rect());
+        assert_eq!(rotated.current(), Page::Library);
+        assert!(!store.settings().setup_done);
+        Ok(())
     }
 
     #[test]

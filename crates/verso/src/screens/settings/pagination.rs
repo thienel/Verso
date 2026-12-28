@@ -24,6 +24,14 @@ pub(in crate::screens) struct Plan {
 /// 44 is the control target, 48 the regular list rhythm and 56 the
 /// spacious Settings category row. Fixed content never shares spare space.
 pub(in crate::screens) fn pack(t: &Theme, height: i32, items: &[Band]) -> Plan {
+    pack_rows(t, height, items, false)
+}
+
+pub(super) fn pack_library(t: &Theme, height: i32, items: &[Band]) -> Plan {
+    pack_rows(t, height, items, true)
+}
+
+fn pack_rows(t: &Theme, height: i32, items: &[Band], avoid_single_row: bool) -> Plan {
     let (min, preferred, max) = (t.control_target(), t.px(48.), t.px(56.));
     let cost = |i: usize, start: usize, row: i32| {
         let item = items[i];
@@ -57,18 +65,30 @@ pub(in crate::screens) fn pack(t: &Theme, height: i32, items: &[Band]) -> Plan {
         fixed = next_fixed;
         flexible = next_flexible;
     }
-    let mut ranges = vec![];
-    let (mut start, mut used) = (0, 0);
-    for i in 0..items.len() {
-        if i > start && used + cost(i, start, row) > budget {
-            ranges.push(start..i);
-            start = i;
-            used = 0;
+    let distribute = |row| {
+        let mut ranges = vec![];
+        let (mut start, mut used) = (0, 0);
+        for i in 0..items.len() {
+            if i > start && used + cost(i, start, row) > budget {
+                ranges.push(start..i);
+                start = i;
+                used = 0;
+            }
+            used += cost(i, start, row);
         }
-        used += cost(i, start, row);
+        ranges.push(start..items.len());
+        Plan { row, ranges }
+    };
+    let plan = distribute(row);
+    // Keep Library's usual spacing unless a tighter layout saves a page
+    // containing just one row. Never shrink below the shared tap target.
+    if avoid_single_row && paged && row > min && plan.ranges.last().is_some_and(|range| range.len() == 1) {
+        let compact = distribute(min);
+        if compact.ranges.len() < plan.ranges.len() {
+            return compact;
+        }
     }
-    ranges.push(start..items.len());
-    Plan { row, ranges }
+    plan
 }
 
 #[test]
