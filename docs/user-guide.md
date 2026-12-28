@@ -153,8 +153,9 @@ Newer local progress takes priority.
 Choose **Import & restart** to apply compatible data. If the original
 installation has nothing new to import, **Save & restart** saves a private
 copy for a future update. A saved copy with no new data needs no action.
-If the button says **exit**, reopen Redesign yourself. If the source
-changed since the preview, review it again before retrying.
+If the button says **exit**, reopen Redesign yourself. If you see
+**Preview out of date**, nothing was imported. Choose **Try again**
+and check the new preview before confirming.
 
 After an update, select the dated copy to check for newly supported data.
 The copy contains private reading records. It excludes sign-in details and

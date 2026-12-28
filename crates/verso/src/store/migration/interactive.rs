@@ -54,8 +54,17 @@ pub(crate) fn sources(root: &Path) -> Result<Vec<Source>> {
     Ok(sources)
 }
 
-pub(crate) fn preview(root: PathBuf, source: &Source, cancelled: &impl Fn() -> bool) -> Result<Review> {
-    Job { root, action: Action::Preview, archive: source.archive.clone() }.plan(cancelled)
+pub(crate) fn preview(store: &Store, source: &Source, cancelled: &impl Fn() -> bool) -> Result<Review> {
+    // Finish an in-flight Home rebuild, then leave optional covers and
+    // fingerprinting for later. The import computes its own content digests.
+    let pause = store.pause_library_covers();
+    if let Some(guard) = &pause {
+        guard.wait_until_parked(cancelled)?;
+    }
+    let mut review =
+        Job { root: store.root(), action: Action::Preview, archive: source.archive.clone() }.plan(cancelled)?;
+    review.pause = pause;
+    Ok(review)
 }
 
 pub(crate) struct Confirmation {
@@ -64,6 +73,9 @@ pub(crate) struct Confirmation {
     // All Store clones, including detached dictionary and sync contexts, share
     // this lock. Observe its lifetime without keeping a writer or service alive.
     session: Weak<Mutex<()>>,
+    // Does not retain WorkerInner. Keep background work paused while the
+    // screen drops and the last Library handle joins the worker.
+    _pause: Option<crate::library::worker::CoverPause>,
 }
 
 impl Confirmation {
@@ -78,8 +90,9 @@ impl Confirmation {
 }
 
 impl Review {
-    pub(crate) fn confirm(&self, source: &Source, store: &Store) -> Confirmation {
+    pub(crate) fn confirm(&mut self, source: &Source, store: &Store) -> Confirmation {
         Confirmation {
+            _pause: self.pause.take(),
             token: self.review.clone(),
             archive: source.archive.clone(),
             session: Arc::downgrade(&store.settings_write),
@@ -92,6 +105,7 @@ pub(crate) enum Outcome {
     Imported,
     Saved,
     Unchanged,
+    Changed,
     Failed,
 }
 
@@ -106,7 +120,13 @@ pub(crate) fn finish(root: &Path, _owner: &mut storage::WriterAdmission, request
     request.wait_for_shutdown(Duration::from_secs(3))?;
     let replay = request.archive.is_some();
     let job = Job { root: root.into(), action: Action::Apply(request.token), archive: request.archive };
-    let report = super::super::position::Writer::stock_import(job)?;
+    let report = match super::super::position::Writer::stock_import(job) {
+        Err(error) if error.is::<StalePreview>() => {
+            log::warn!("Verso import stopped before writing because the preview changed");
+            return save(Outcome::Changed);
+        }
+        result => result?,
+    };
     save(if report["changes"] != 0 {
         Outcome::Imported
     } else if replay {

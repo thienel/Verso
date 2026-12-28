@@ -58,7 +58,19 @@ pub(crate) struct Review {
     review: String,
     archive: String,
     applied: bool,
+    #[serde(skip)]
+    pause: Option<crate::library::worker::CoverPause>,
 }
+
+#[derive(Debug)]
+struct StalePreview;
+
+impl std::fmt::Display for StalePreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Import changed. Preview again")
+    }
+}
+impl std::error::Error for StalePreview {}
 
 enum Action {
     Recover,
@@ -117,14 +129,15 @@ impl Job {
         let token = changes.review()?;
         let applied = matches!(self.action, Action::Apply(_));
         if let Action::Apply(confirmation) = self.action {
-            ensure!(token == confirmation, "Import changed. Preview again");
+            ensure!(token == confirmation, StalePreview);
             if self.archive.is_none() {
                 let reread = Snapshot::capture(&storage.join("verso/data"), cancelled)?;
-                ensure!(reread == snapshot, "Stock data changed. Preview again");
+                ensure!(reread == snapshot, StalePreview);
             }
             changes.commit(&confirmation, &archive)?;
         }
         Ok(Review {
+            pause: None,
             applied,
             review: token,
             archive: id,

@@ -329,6 +329,7 @@ pub(super) struct Shared {
     pub(super) paused: bool,
     /// Number of active [`CoverPause`] guards (e.g. Wi-Fi transfer or KOReader import).
     pub(super) covers_paused: usize,
+    pub(super) parked: bool,
     pub(super) priority: Vec<String>,
     pub(super) latest: Option<Snapshot>,
     /// The worker's current index, readable without emptying `latest`.
@@ -430,16 +431,18 @@ impl Channel {
     pub(super) fn lock(&self) -> MutexGuard<'_, Shared> {
         self.shared.state.lock().unwrap()
     }
-    pub(super) fn wait<'a>(&self, state: MutexGuard<'a, Shared>) -> MutexGuard<'a, Shared> {
+    pub(super) fn wait<'a>(&self, mut state: MutexGuard<'a, Shared>) -> MutexGuard<'a, Shared> {
         #[cfg(test)]
-        let state = {
-            let mut state = state;
+        {
             state.waits += 1;
-            self.shared.applied.notify_all();
-            state
-        };
+        }
+        state.parked = true;
+        if cfg!(test) || state.covers_paused > 0 {
+            self.notify_applied();
+        }
         let started = Instant::now();
-        let state = self.shared.wake.wait(state).unwrap();
+        let mut state = self.shared.wake.wait(state).unwrap();
+        state.parked = false;
         self.waited.set(self.waited.get() + started.elapsed());
         state
     }

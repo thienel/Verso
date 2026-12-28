@@ -156,6 +156,21 @@ pub struct CoverPause {
     shared: Arc<SyncState>,
 }
 
+impl CoverPause {
+    /// Off the UI thread only. Requesting a pause does not mean the startup
+    /// scan has finished publishing Home, or that a stats write has returned.
+    /// Explicit edits can still wake the worker and invalidate an import.
+    pub(crate) fn wait_until_parked(&self, cancelled: &impl Fn() -> bool) -> Result<()> {
+        let mut state = self.shared.state.lock().unwrap();
+        while !state.stop && !state.parked {
+            anyhow::ensure!(!cancelled(), "Preview cancelled");
+            state = self.shared.applied.wait_timeout(state, Duration::from_millis(50)).unwrap().0;
+        }
+        anyhow::ensure!(!state.stop, "Library stopped during preview");
+        Ok(())
+    }
+}
+
 impl Drop for CoverPause {
     fn drop(&mut self) {
         let mut state = self.shared.state.lock().unwrap();

@@ -418,13 +418,13 @@ fn confirmed_preview_survives_shutdown_as_a_result_and_a_reusable_copy() -> Resu
     assert!(available(&v.data));
     let live = sources(&v.data)?.remove(0);
     assert!(!live.saved());
-    let review = preview(v.data.clone(), &live, &|| false)?;
+    let store = Store::at(v.data.clone());
+    let mut review = preview(&store, &live, &|| false)?;
     assert_eq!(review.report.matched_books, 1);
     assert_eq!(review.report.reading_seconds, 40);
     assert!(review.report.preferences);
     assert!(!review.report.deferred.is_empty());
     assert!(!v.data.join(PRIVATE).exists());
-    let store = Store::at(v.data.clone());
     let context = store.dictionary_context();
     let request = review.confirm(&live, &store);
     drop(store);
@@ -439,7 +439,7 @@ fn confirmed_preview_survives_shutdown_as_a_result_and_a_reusable_copy() -> Resu
     let saved = sources(&v.data)?;
     assert_eq!(saved.len(), 1);
     assert!(saved[0].saved());
-    let replay = preview(v.data.clone(), &saved[0], &|| false)?;
+    let replay = preview(&Store::at(v.data.clone()), &saved[0], &|| false)?;
     assert_eq!(replay.changes, 0);
     assert_eq!(replay.report.reading_seconds, 0);
     assert!(!replay.report.preferences);
@@ -452,16 +452,72 @@ fn cancelled_and_stale_interactive_previews_cannot_change_books_or_queue_an_appl
     let v = Volume::new()?;
     let mut writer = storage::WriterAdmission::acquire(&v.data)?;
     let live = sources(&v.data)?.remove(0);
-    assert!(preview(v.data.clone(), &live, &|| true).is_err());
+    assert!(preview(&Store::at(v.data.clone()), &live, &|| true).is_err());
     assert_eq!(take_outcome(&v.data), None);
-    let review = preview(v.data.clone(), &live, &|| false)?;
+    let mut review = preview(&Store::at(v.data.clone()), &live, &|| false)?;
     save(&v.source, "books/old.json", json!({"progress":5000}))?;
     let request = review.confirm(&live, &Store::at(v.data.clone()));
-    assert!(finish(&v.data, &mut writer, request).is_err());
+    finish(&v.data, &mut writer, request)?;
     assert!(startup(&v.data, &mut writer, None)?.is_none());
-    assert_eq!(take_outcome(&v.data), Some(Outcome::Failed));
+    assert_eq!(take_outcome(&v.data), Some(Outcome::Changed));
     assert_eq!(take_outcome(&v.data), None);
     assert!(!v.data.join(v.state()).exists());
     assert!(sources(&v.data)?.iter().all(|source| !source.saved()));
+    Ok(())
+}
+
+#[test]
+fn first_launch_preview_waits_for_library_writes_and_holds_the_pause_through_shutdown() -> Result<()> {
+    use crate::platform::Waker;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    let v = Volume::new()?;
+    let mut writer = storage::WriterAdmission::acquire(&v.data)?;
+    save(&v.data, "settings.json", json!({"library_folders":[v.book.parent()]}))?;
+    let store = Store::at(v.data.clone());
+    let live = sources(&v.data)?.remove(0);
+    // Stop the Library on its first publication, before the cold scan
+    // replaces the empty Home summary and seeds completion history.
+    let (started, startup) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(Some(gate));
+    let timeout = Duration::from_secs(10);
+    let worker = store.library_worker(Waker::new(move || {
+        if let Some(gate) = gate.lock().unwrap().take() {
+            let _ = started.send(());
+            let _ = gate.recv_timeout(timeout);
+        }
+    }));
+    startup.recv_timeout(timeout)?;
+    assert!(preview(&store, &live, &|| true).is_err());
+    assert!(!worker.covers_paused());
+    let context = store.dictionary_context();
+    let source = live.clone();
+    let (waiting, ready) = mpsc::sync_channel(1);
+    let join = std::thread::spawn(move || {
+        preview(&context, &source, &|| {
+            let _ = waiting.try_send(());
+            false
+        })
+    });
+    ready.recv_timeout(timeout)?;
+    assert!(worker.covers_paused());
+    release.send(())?;
+    let mut review = join.join().unwrap()?;
+    assert!(worker.scanned().is_some());
+    assert_eq!(review.report.positions, 1);
+    assert!(worker.covers_paused());
+    let later = preview(&store, &live, &|| false)?;
+    drop(later);
+    assert!(worker.covers_paused(), "a cancelled replacement cannot unpause the current preview");
+    let request = review.confirm(&live, &store);
+    drop(review);
+    assert!(worker.covers_paused(), "closing the screen must not restart background writes");
+    drop(worker);
+    drop(store);
+    finish(&v.data, &mut writer, request)?;
+    assert_eq!(take_outcome(&v.data), Some(Outcome::Imported));
+    assert_eq!(value(&v.data.join(v.state()))?["progress"], 3700);
     Ok(())
 }

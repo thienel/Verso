@@ -112,7 +112,7 @@ impl Changes {
         ensure!(!self.writes.contains_key(name), "Duplicate import destination");
         let before = current(&self.root, name)?;
         if let Some(expected) = self.observed.get(name) {
-            ensure!(&before.as_deref().map(digest) == expected, "Destination changed during planning");
+            ensure!(&before.as_deref().map(digest) == expected, StalePreview);
         }
         if before == after {
             return Ok(());
@@ -141,18 +141,15 @@ impl Changes {
     pub fn commit(&self, token: &str, archive: &str) -> Result<()> {
         let dir = self.root.join(PRIVATE);
         let pending = dir.join(PENDING);
-        ensure!(self.token()? == token && self.backup.source == digest(archive), "Import changed. Preview again");
+        ensure!(self.token()? == token && self.backup.source == digest(archive), StalePreview);
         ensure!(read(&pending, 64)?.is_none(), "An earlier import needs recovery");
         for (name, expected) in &self.observed {
             if !self.writes.contains_key(name) {
-                ensure!(
-                    &current(&self.root, name)?.as_deref().map(digest) == expected,
-                    "Destination changed. Preview again"
-                );
+                ensure!(&current(&self.root, name)?.as_deref().map(digest) == expected, StalePreview);
             }
         }
         for (name, edit) in &self.backup.originals {
-            ensure!(current(&self.root, name)? == edit.before, "Destination changed. Preview again");
+            ensure!(current(&self.root, name)? == edit.before, StalePreview);
         }
         preserve(&dir.join(format!("settings.json.{}.source", self.backup.source)), archive, TOTAL * 3)?;
         if self.writes.is_empty() {

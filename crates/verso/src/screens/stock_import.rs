@@ -51,20 +51,15 @@ struct Pending {
 
 // Keep discovery and preview on one worker, but let the screen acknowledge
 // a single source before the slower book matching pass.
-fn load(
-    root: std::path::PathBuf,
-    request: &mut Resume,
-    stop: &AtomicBool,
-    found: impl FnOnce(&Resume),
-) -> anyhow::Result<State> {
+fn load(store: Store, request: &mut Resume, stop: &AtomicBool, found: impl FnOnce(&Resume)) -> anyhow::Result<State> {
     if matches!(request, Resume::Sources) {
-        let sources = migration::sources(&root)?;
+        let sources = migration::sources(&store.root())?;
         let [source] = sources.as_slice() else { return Ok(State::Sources(sources)) };
         *request = Resume::Review { source: source.clone(), from_list: false, details: false };
         found(request);
     }
     let Resume::Review { source, .. } = request else { unreachable!() };
-    migration::preview(root, source, &|| stop.load(Ordering::Relaxed)).map(State::Ready)
+    migration::preview(&store, source, &|| stop.load(Ordering::Relaxed)).map(State::Ready)
 }
 
 impl Drop for Pending {
@@ -102,7 +97,7 @@ impl Flow {
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
         let wake = waker.clone();
-        let root = store.root();
+        let store = store.dictionary_context();
         let mut request = this.resume.clone();
         let started = std::thread::Builder::new().name("verso-import-preview".into()).spawn(move || {
             let send = |resume, state| {
@@ -110,7 +105,7 @@ impl Flow {
                     wake.wake();
                 }
             };
-            let result = load(root, &mut request, &stop, |r| send(r.clone(), State::Loading));
+            let result = load(store, &mut request, &stop, |r| send(r.clone(), State::Loading));
             send(request, result.unwrap_or(State::Failed));
         });
         if started.is_ok() {
@@ -202,7 +197,7 @@ impl Flow {
                 }
             }
             State::Sources(items) if items.is_empty() => Some("Check again"),
-            State::Failed | State::Result(Outcome::Failed) => Some("Try again"),
+            State::Failed | State::Result(Outcome::Changed | Outcome::Failed) => Some("Try again"),
             State::Result(_) if !setup => Some("Done"),
             _ => None,
         }
@@ -269,6 +264,12 @@ impl Flow {
                 "Preview unavailable",
                 Some("Check the source and available storage, then try again."),
             ),
+            State::Result(Outcome::Changed) => feedback::empty(
+                cx,
+                content,
+                "Preview out of date",
+                Some("The data changed. Nothing was imported. Check the new preview before continuing."),
+            ),
             State::Result(Outcome::Failed) => feedback::empty(
                 cx,
                 content,
@@ -280,7 +281,7 @@ impl Flow {
                     Outcome::Imported => "Import complete",
                     Outcome::Saved => "Copy saved",
                     Outcome::Unchanged => "Already up to date",
-                    Outcome::Failed => unreachable!(),
+                    Outcome::Changed | Outcome::Failed => unreachable!(),
                 };
                 let (mark, title) = content.center_box(content.w, t.px(88.)).split_top(t.px(48.));
                 cx.icon(Icon::Check, mark, t.px(36.), INK);
@@ -316,7 +317,7 @@ impl Flow {
             return Action::None;
         }
         if self.action.as_mut().is_some_and(|b| b.on_gesture(g)) {
-            match (&self.state, &self.resume) {
+            match (&mut self.state, &self.resume) {
                 (State::Ready(review), Resume::Review { source, .. }) => {
                     let request = review.confirm(source, store);
                     self.details_link = None;
@@ -324,7 +325,7 @@ impl Flow {
                     self.pages = Pages::new(0x7611);
                     return Action::ImportVerso(request);
                 }
-                (State::Result(Outcome::Failed) | State::Sources(_), _) => {
+                (State::Result(Outcome::Changed | Outcome::Failed) | State::Sources(_), _) => {
                     *self = Self::new(store, waker, Resume::Sources)
                 }
                 (State::Failed, _) => *self = Self::new(store, waker, self.resume()),
