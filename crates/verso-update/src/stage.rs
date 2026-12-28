@@ -781,6 +781,58 @@ mod tests {
     }
 
     #[test]
+    fn a_beta_update_keeps_the_installed_bootstrap_out_of_the_switch() {
+        use crate::check::{Outcome, evaluate};
+
+        let mut next = release(
+            "1.0.0-beta.2",
+            vec![
+                comp("app", "verso-redesign", &["verso-redesign"]),
+                comp("launcher", "verso-redesign", &["verso-redesign.sh"]),
+                comp("tools", "verso-redesign/bin", &["vrd-mdns"]),
+            ],
+        );
+        for c in &mut next.components {
+            c.files[0].mode = MODE_EXEC;
+            c.hash = component_hash(&c.install, &c.files);
+            c.archive.url = crate::archive_name(&c.id, &next.version);
+        }
+        next.validate().unwrap();
+        next.validate_release(crate::Platform::Kindle).unwrap();
+        let mut current = Installed::from_manifest(&next, &["app", "launcher", "tools"], false);
+        current.version = "1.0.0-beta.1".parse().unwrap();
+        current.components[0].hash = sha256_hex(b"previous app");
+
+        let plan = |installed: Option<&Installed>| {
+            let Outcome::Available(offer) = evaluate(&next, installed, &current.version, None).unwrap() else {
+                panic!("expected a newer app");
+            };
+            Staged::plan(&next, &offer.components, installed)
+        };
+        let staged = plan(Some(&current));
+        let dir = tempfile::tempdir().unwrap();
+        staged.write(dir.path()).unwrap();
+        assert_eq!(staged.components.len(), 1);
+        assert_eq!(staged.components[0].id, "app");
+        assert!(staged.remove.is_empty());
+        assert_eq!(staged.installed.components[1..], current.components[1..]);
+
+        // An absent inventory selects every required component. A changed
+        // launcher or tool also cannot enter a normal app switch.
+        let mut blocked = vec![plan(None)];
+        for i in 1..current.components.len() {
+            let mut old = current.clone();
+            old.components[i].hash = sha256_hex(b"previous bootstrap");
+            blocked.push(plan(Some(&old)));
+        }
+        for staged in blocked {
+            let dir = tempfile::tempdir().unwrap();
+            assert_eq!(staged.write(dir.path()).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
     fn writes_staged_json_last_and_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let m = release("0.3.0", vec![comp("app", "verso-redesign", &["verso-redesign"])]);

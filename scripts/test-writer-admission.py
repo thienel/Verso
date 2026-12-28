@@ -2,6 +2,7 @@
 
 No production override. The first two ARM literals in a disposable copy of
 shared.sh are translated to host test identities for the lifecycle cases.
+The final cases use a fixture EPUB and the desktop first-frame marker.
 --pin-only IMAGE SHA256 UNBOUND_IMAGE checks real ARM bytes without executing them.
 """
 import fcntl
@@ -100,12 +101,25 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir=Path(tempfile.gette
                VERSO_CACHE=str(root / "cache"), XDG_DATA_HOME=str(root / "storage"),
                XDG_CACHE_HOME=str(root / "cache"), TMPDIR=str(root / "tmp"), VERSO_LANGUAGE_BENCH="1")
     shell = f"ROOT={root}\nTMP={root}/tmp\nDEVICE=Kindle\n" + launcher + "\ntrap release_lock EXIT\n"
-    text = ("verso-plan\t1\nidentity\tverso-redesign\nversion\t0.2.0\nfrom\t0.1.0\n"
-            "install\tverso-redesign/update/staged/app/verso-redesign\tverso-redesign/verso-redesign\n"
-            "install\tverso-redesign/update/staged/installed.json\tverso-redesign/installed.json\n")
+
+    def switch_plan(source, target):
+        return (f"verso-plan\t1\nidentity\tverso-redesign\nversion\t{target}\nfrom\t{source}\n"
+                "install\tverso-redesign/update/staged/app/verso-redesign\tverso-redesign/verso-redesign\n"
+                "install\tverso-redesign/update/staged/installed.json\tverso-redesign/installed.json\n")
+
+    text = switch_plan("0.1.0", "0.2.0")
 
     def snapshot():
         return {str(p.relative_to(app)): sha(p) for p in app.rglob("*") if p.is_file() and p != log}
+
+    def reader_files():
+        # A normal first frame can populate caches. Check the reader's
+        # records and shared files separately from the install snapshot.
+        paths = [data / "settings.json", data / "library.json"]
+        for folder in (data / "books", data / "stats", data / "annotations",
+                       root / "shelf", root / "documents", root / "verso", root / "koreader"):
+            paths.extend(folder.rglob("*"))
+        return {str(p.relative_to(root)): sha(p) for p in paths if p.is_file()}
 
     def setup():
         if update.exists():
@@ -121,11 +135,14 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir=Path(tempfile.gette
 
     def run(name, body, success, preserve=True, replace=None):
         before = snapshot()
+        reader_before = reader_files()
         script = shell if not replace else shell.replace(*replace)
         result = subprocess.run(["/bin/sh", "-c", script + body], cwd=app, env=env,
                                 text=True, capture_output=True, timeout=30)
         after = snapshot()
         assert (result.returncode == 0) == success, (name, result, log.read_text()[-800:])
+        reader_after = reader_files()
+        assert reader_before == reader_after, (name, reader_before.items() ^ reader_after.items())
         if preserve:
             assert before == after, (name, before, after)
         assert not (root / "UNVERIFIED").exists()
@@ -313,4 +330,93 @@ with tempfile.TemporaryDirectory(prefix="verso-writer-", dir=Path(tempfile.gette
         run(name + " direct", '"$APP_IMAGE"', False)
     setup()
     run("offline repair and retry", "prepare && run_verso && [ \"$RC\" = 0 ]", True)
+
+    # Let the earlier reader index a real EPUB before measuring preservation.
+    # Both the simulator and the launcher must see the same installed.json.
+    setup()
+    shutil.rmtree(update)
+    put(old, image)
+    original = '{"format":1,"version":"0.4.0","dev":true,"components":[]}'
+    (app / "installed.json").write_text(original)
+    env.update(VERSO_STORAGE_ROOT=str(root), HOME=str(root / "storage"), VERSO_SIM_SIZE="600x800",
+               VERSO_SIM_DPI="167", VERSO_SIM_BATTERY="83")
+    source = root / "shelf/journey.epub"
+    put(Path("crates/verso/tests/fixtures/library2.epub"), source)
+    settings.write_text('{"page_flash":4}')
+    baseline = subprocess.run([str(old), "--screenshot", "/dev/null", "--settle"], cwd=app,
+                              env=dict(env, VERSO_LANGUAGE_BENCH="0"), capture_output=True, timeout=30)
+    assert baseline.returncode == 0, baseline.stderr[-800:]
+    index = json.loads((data / "library.json").read_text())
+    assert index["scan_complete"] and len(index["books"]) == 1
+    assert index["books"][0]["fingerprint"] == sha(source)
+    book_id = index["books"][0]["id"]
+    book = book.rename(data / "books" / f"{book_id}.json")
+    for path, contents in [
+        (data / "annotations" / f"book-{book_id}.json", '{"version":1,"records":["a1"],"sources":[]}'),
+        (data / "annotations/a1.json", json.dumps(dict(
+            version=1, id="a1", book=book_id, fingerprint=sha(source), range=dict(start="/p", end="/p[2]"),
+            quotation="Read again", created="2026-12-17", chapter="One", note="Saved before the switch"))),
+        (root / "documents/shared.epub", "shared book"),
+        (root / "verso/data/settings.json", "stock settings"),
+        (root / "koreader/settings.reader.lua", "other reader settings"),
+    ]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+
+    def stage_beta():
+        put(new, stage)
+        staged_plan.write_text(switch_plan("0.4.0", "1.0.0-beta.1"))
+        (staged_plan.parent / "installed.json").write_text('{"format":1,"version":"1.0.0-beta.1","components":[]}')
+        (staged_plan.parent / "staged.json").write_text('{"format":1}')
+
+    # Both native images run the read-only language probe, which exits
+    # successfully before the normal UI can publish its started marker.
+    stage_beta()
+    run("unbound staged app before backup", "prepare", False, replace=(current, "0" * 64))
+    assert "missing or unreviewed executable" in log.read_text()
+    run("stage compatible beta", "prepare", True, False)
+    assert sha(image) == current and sha(backup) == previous and trial.read_text().strip() == "0"
+    assert not stage.exists() and not list(update.glob("journal-*"))
+
+    # Keep progress recorded after the switch. A launcher unable to
+    # authenticate the fallback must leave both slots for the next try.
+    book.write_text('{"position":"/p[5]","progress":5200}')
+    log.write_text("")
+    run("unbound fallback keeps the pending trial", 'prepare && run_loop && [ "$RC" = 1 ]',
+        True, False, replace=(previous, "0" * 64))
+    assert "missing or unreviewed executable" in log.read_text()
+    assert sha(image) == current and sha(backup) == previous and trial.read_text().strip() == "1"
+    assert not (update / "rollback.json").exists() and not list(update.glob("journal-*"))
+    run("clean exit without started marker restores previous reader",
+        'prepare && run_loop && [ "$RC" = 0 ]', True, False)
+    assert log.read_text().count('"books_detected":') == 3
+    assert sha(image) == previous and (app / "installed.json").read_text() == original
+    assert not backup.exists() and not trial.exists() and not list(update.glob("journal-*"))
+    receipt = json.loads((update / "rollback.json").read_text())
+    assert (receipt["reason"], receipt["status"], receipt["from"], receipt["to"]) == (
+        "exit", 0, "1.0.0-beta.1", "0.4.0")
+    run("restart after beta rollback", 'prepare && run_verso && [ "$RC" = 0 ]', True)
+
+    # Retry with real first frames. Only add the desktop output argument
+    # to the private launcher copy. Never write the started marker here.
+    env.pop("VERSO_LANGUAGE_BENCH")
+    spawn = '"$VERIFIED" --run-writer >>'
+    assert shell.count(spawn) == 1
+    headless = (spawn, '"$VERIFIED" --run-writer --screenshot "$TMP/frame.png" >>')
+
+    def frame(name, expected, command="prepare"):
+        png = root / "tmp/frame.png"
+        png.unlink(missing_ok=True)
+        run(name, command + ' && run_loop && [ "$RC" = 0 ] && [ -f "$STARTED" ]',
+            True, preserve=False, replace=headless)
+        assert png.read_bytes().startswith(b"\x89PNG") and sha(image) == expected
+        assert not trial.exists() and not list(update.glob("journal-*"))
+
+    stage_beta()
+    frame("beta first frame confirms trial", current)
+    assert sha(backup) == previous and not (update / "rollback.json").exists()
+    frame("confirmed beta restarts", current)
+    frame("requested rollback shows previous reader", previous, "prepare && go_back requested ''")
+    assert not backup.exists() and json.loads((update / "rollback.json").read_text())["reason"] == "requested"
+    frame("previous reader restarts", previous)
 print(json.dumps(dict(previous=previous, current=current, passed=len(cases), cases=cases), indent=2))
