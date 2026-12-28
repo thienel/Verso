@@ -1139,9 +1139,27 @@ mod tests {
         assert!(!crate::store::migration::available(&store.root()));
         std::fs::write(source.join("settings.json"), "{}")?;
         let (mut s, _) = setup(&store);
+        // Hold the worker at its first wake to observe discovery separately
+        // from preview, even for a tiny source that finishes immediately.
+        let (notify, first) = std::sync::mpsc::channel();
+        let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let pause = gate.lock().unwrap();
+        let worker_gate = gate.clone();
+        s.waker = Waker::new(move || {
+            let _ = notify.send(());
+            drop(worker_gate.lock().unwrap());
+        });
         tap(&mut s, &t, |s| s.start.rect());
         assert_eq!(s.current(), Page::Verso);
         assert_eq!(s.next.label, "Later");
+        first.recv_timeout(std::time::Duration::from_secs(5))?;
+        with_cx(&t, |cx| s.on_background(cx));
+        let pending = s.stock.as_ref().unwrap();
+        assert!(pending.busy() && !pending.has_setup_action());
+        assert!(matches!(pending.resume(), stock_import::Resume::Review { from_list: false, .. }));
+        draw(&mut s, &t);
+        assert_eq!(s.next.label, "Later");
+        drop(pause);
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
         while s.stock.as_ref().unwrap().busy() {
             assert!(Instant::now() < deadline);

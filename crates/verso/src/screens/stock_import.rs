@@ -49,13 +49,19 @@ struct Pending {
     reply: mpsc::Receiver<(Resume, State)>,
 }
 
-// Source discovery and matching share a worker so there is no intermediate
-// screen or second wake when there is just one source.
-fn load(root: std::path::PathBuf, request: &mut Resume, stop: &AtomicBool) -> anyhow::Result<State> {
+// Keep discovery and preview on one worker, but let the screen acknowledge
+// a single source before the slower book matching pass.
+fn load(
+    root: std::path::PathBuf,
+    request: &mut Resume,
+    stop: &AtomicBool,
+    found: impl FnOnce(&Resume),
+) -> anyhow::Result<State> {
     if matches!(request, Resume::Sources) {
         let sources = migration::sources(&root)?;
         let [source] = sources.as_slice() else { return Ok(State::Sources(sources)) };
         *request = Resume::Review { source: source.clone(), from_list: false, details: false };
+        found(request);
     }
     let Resume::Review { source, .. } = request else { unreachable!() };
     migration::preview(root, source, &|| stop.load(Ordering::Relaxed)).map(State::Ready)
@@ -99,10 +105,13 @@ impl Flow {
         let root = store.root();
         let mut request = this.resume.clone();
         let started = std::thread::Builder::new().name("verso-import-preview".into()).spawn(move || {
-            let result = load(root, &mut request, &stop).unwrap_or(State::Failed);
-            if !stop.load(Ordering::Relaxed) && tx.send((request, result)).is_ok() {
-                wake.wake();
-            }
+            let send = |resume, state| {
+                if !stop.load(Ordering::Relaxed) && tx.send((resume, state)).is_ok() {
+                    wake.wake();
+                }
+            };
+            let result = load(root, &mut request, &stop, |r| send(r.clone(), State::Loading));
+            send(request, result.unwrap_or(State::Failed));
         });
         if started.is_ok() {
             this.pending = Some(Pending { cancelled, reply });
@@ -129,17 +138,22 @@ impl Flow {
         matches!(self.state, State::Result(Outcome::Imported | Outcome::Saved | Outcome::Unchanged))
     }
     pub fn poll(&mut self, cx: &mut EventCx) {
-        let Some(job) = &self.pending else { return };
-        match job.reply.try_recv() {
-            Ok((resume, state)) => {
-                self.resume = resume;
-                self.state = state;
+        // Wakes can coalesce. Drain a fast preview in the same frame so
+        // the progress message never hides an already available result.
+        while let Some(job) = &self.pending {
+            match job.reply.try_recv() {
+                Ok((resume, state)) => {
+                    self.resume = resume;
+                    self.state = state;
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => self.state = State::Failed,
             }
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => self.state = State::Failed,
+            if !matches!(self.state, State::Loading) {
+                self.pending = None;
+            }
+            cx.redraw();
         }
-        self.pending = None;
-        cx.redraw();
     }
     pub fn in_details(&self) -> bool {
         matches!(self.state, State::Ready(_)) && matches!(self.resume, Resume::Review { details: true, .. })
@@ -239,14 +253,15 @@ impl Flow {
             State::Sources(_) => {
                 feedback::empty(cx, content, "No data found", Some("Open Verso, then close it and check again."))
             }
-            State::Loading => {
-                let label = if matches!(self.resume, Resume::Review { .. }) {
-                    "Checking books…"
-                } else {
-                    "Looking for Verso…"
-                };
-                cx.line(label, t.body, content, HAlign::Center);
-            }
+            State::Loading => match &self.resume {
+                Resume::Review { source, .. } if source.saved() => {
+                    cx.line("Reading saved copy…", t.body, content, HAlign::Center)
+                }
+                Resume::Review { .. } => {
+                    feedback::empty(cx, content, "Verso found", Some("Reading data and matching books…"))
+                }
+                _ => cx.line("Looking for Verso…", t.body, content, HAlign::Center),
+            },
             State::Closing => cx.line("Saving…", t.body, content, HAlign::Center),
             State::Failed => feedback::empty(
                 cx,
