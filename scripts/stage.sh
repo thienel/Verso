@@ -155,14 +155,28 @@ else
         copy launcher "$BIN/verso-pin" tools/vrd-pin
         chmod 755 "$STAGE/launcher/tools/vrd-pin"
         check_kindle_elf "$STAGE/launcher/tools/vrd-pin"
-        python3 -I - "$STAGE/launcher/tools/vrd-pin" "$STAGE/launcher/verso-redesign.sh" <<'PYTHON'
+        # Use the previously reviewed verifier, never a fresh per-release build.
+        # An unconfigured bootstrap retains the existing literal pins only.
+        launcher="$STAGE/launcher/verso-redesign.sh"
+        verifier_pin="$(sed -n 's/^RELEASE_VERIFIER_SHA256=//p' "$launcher")"
+        if [ -n "$verifier_pin" ]; then
+            copy launcher "$BIN/verso-verify" tools/vrd-verify
+            chmod 755 "$STAGE/launcher/tools/vrd-verify"
+            check_kindle_elf "$STAGE/launcher/tools/vrd-verify"
+        fi
+        python3 -I - "$launcher" <<'PYTHON'
 import hashlib
 from pathlib import Path
 import sys
 
-digest = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
-if "PIN_TOOL_SHA256=" + digest not in Path(sys.argv[2]).read_text().splitlines():
-    sys.exit("stage.sh: verso-pin does not match the trusted bootstrap")
+launcher = Path(sys.argv[1])
+lines = launcher.read_text().splitlines()
+for name, setting in [("vrd-pin", "PIN_TOOL_SHA256"), ("vrd-verify", "RELEASE_VERIFIER_SHA256")]:
+    if name == "vrd-verify" and setting + "=" in lines:
+        continue
+    digest = hashlib.sha256((launcher.parent / "tools" / name).read_bytes()).hexdigest()
+    if setting + "=" + digest not in lines:
+        sys.exit(f"stage.sh: {name} does not match the trusted bootstrap")
 PYTHON
     fi
     check_kindle_elf "$BIN/verso" "$BIN/verso-mdns" "$BIN/verso-titlebar"

@@ -3,6 +3,7 @@
 //! checks, and staging a downloaded update; also the signed dictionary
 //! catalog. The app reads, verifies and
 //! stages with it; `verso-release` (the `release` feature) writes releases.
+pub mod admission;
 mod catalog;
 pub mod check;
 pub mod identity;

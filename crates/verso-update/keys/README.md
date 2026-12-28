@@ -42,3 +42,48 @@ Use `verso-release verify --release DIR --version VERSION` and add
 instead of the built-in trust list. A successful check covers the OTA
 manifest and the component archives it names. First-install ZIP and KPM
 files, launcher admission and device recovery need separate checks.
+
+## Kindle application admission
+
+Network updates are still off. The source has no verifier pin and trusts
+only the previously reviewed Kindle images. Compiling an ARM binary,
+installing a public key or writing an inventory cannot authorize a new app.
+
+The following steps describe the separate bootstrap review required before
+a public OTA trial.
+
+1. Review both public keys and the standalone verifier. Build the latter
+   with `cargo zigbuild --locked --release -p verso-update --bin verso-verify
+   --no-default-features --target armv7-unknown-linux-musleabihf`. Check
+   its ELF and record the independently reviewed SHA-256 in
+   `RELEASE_VERIFIER_SHA256` in the trusted launcher. Preserve that exact
+   verifier for subsequent releases. The release staging script checks it
+   before including it as `tools/vrd-verify`. Rebuilding the verifier or
+   changing its keys requires a separate bootstrap review and installation.
+2. Review the exact application image, including writer compatibility and
+   recovery. For a release containing the verifier, supply that approved
+   digest as `VERSO_REDESIGN_REVIEWED_APP_SHA256` to the local signing
+   preflight. Obtain it from the review record. The signing key holder
+   authorizes execution for this bootstrap by signing the manifest. Treat
+   control of either signing key as authority to issue code.
+3. A first install needs an independently admitted image or the exact
+   signed `latest.json` and `latest.json.minisig` for its executable under
+   `verso-redesign/update/verified/<app-sha256>/`. These are public evidence.
+   Current unsigned ZIP and KPM fixtures only verify layout and inventory.
+   Delivery of this evidence with a trusted first install still needs a
+   separate check before distribution. A development or incomplete install
+   needs a full offline installation.
+4. An eligible app update retains the signed pair before publishing its plan.
+   The verifier matches the signed hashes of the app, launcher and verifier,
+   and the planned version for an install. It repeats verification on restart
+   and rollback. A data-only update may advance the inventory version without
+   changing the app. Preserve evidence for all recoverable images. A conflicting
+   pair requires manual review. The launcher still checks the writer lock and
+   storage compatibility independently before switching.
+
+The launcher's exported bootstrap hashes are only an early compatibility
+hint. A missing, replaced or redirected verifier fails admission, as do
+an unrecognized signing key, platform, image or bootstrap. Component plans
+cannot update the bootstrap or the evidence directory. This protects the
+application switch under the existing trusted-launcher assumption. It
+does not protect against replacement of the trusted launcher itself.

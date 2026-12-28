@@ -555,6 +555,10 @@ fn downloads_and_stages_the_offer_keeping_the_device_awake() {
     b.check(true);
     assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Ready(v("0.3.0")));
     assert_eq!(ids(&b.staged().unwrap().components), ["app", "fonts"]);
+    let digest = Manifest::parse(MANIFEST).unwrap().component("app").unwrap().files[0].sha256.clone();
+    let proof = b.root.path().join("verso-redesign/update/verified").join(digest);
+    assert_eq!(std::fs::read(proof.join("latest.json")).unwrap(), MANIFEST);
+    assert_eq!(std::fs::read_to_string(proof.join("latest.json.minisig")).unwrap(), SIG);
     // Kept awake during the download only, and the marker is gone.
     assert_eq!(b.awake_changes(), [true, false]);
     assert!(!b.marker());
@@ -1071,6 +1075,7 @@ fn github_checks_use_the_fork_and_downloads_reuse_the_exact_tag() {
                 }
             })
             .unwrap();
+        let manifest = manifest.manifest();
         assert_eq!(manifest.version, tag);
         assert_eq!(requests.len(), if requested.is_some() { 2 } else { 3 });
         assert_eq!(
@@ -1149,4 +1154,22 @@ fn a_development_install_requires_the_full_package() {
     assert!(b.check(true));
     assert!(b.saved().available.is_none());
     assert!(b.note().contains("Install it manually"));
+}
+
+#[test]
+fn a_conflicting_receipt_blocks_the_offer_and_keeps_recovery_evidence() {
+    let b = bench(serve_release());
+    let digest = Manifest::parse(MANIFEST).unwrap().component("app").unwrap().files[0].sha256.clone();
+    let path = b.root.path().join("verso-redesign/update/verified").join(digest);
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("latest.json"), "keep").unwrap();
+    assert!(b.check(true));
+    assert!(b.saved().available.is_none());
+    assert_eq!(
+        b.download("0.3.0", CHARGED),
+        DownloadState::Failed(DownloadError::Check(CheckError::Refused(Refusal::ManualInstall)))
+    );
+    assert!(b.server.paths().iter().all(|p| !p.ends_with(".tar.gz")));
+    assert_eq!(std::fs::read(path.join("latest.json")).unwrap(), b"keep");
+    assert!(b.staged().is_none());
 }

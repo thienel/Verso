@@ -147,7 +147,7 @@ fn stage_all(
     let record = Staged::plan(&release.manifest, &ids, None);
     let job = Job {
         root,
-        manifest: &release.manifest,
+        source: DownloadSource::Fixture(&release.manifest),
         manifest_url: &server.url("/rel/latest.json"),
         record: &record,
         client: &client,
@@ -442,7 +442,7 @@ fn a_full_disk_preserves_downloads_and_removes_only_owned_staging() {
     let free_space = |_: &Path| Err(io::Error::from_raw_os_error(libc::ENOSPC));
     let job = Job {
         root: root.path(),
-        manifest: &rel.manifest,
+        source: DownloadSource::Fixture(&rel.manifest),
         manifest_url: &server.url("/rel/latest.json"),
         record: &Staged::plan(&rel.manifest, &ids, None),
         client: &client,

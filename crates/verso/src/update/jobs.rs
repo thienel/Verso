@@ -108,16 +108,17 @@ impl Updates {
         let _awake = self.prepare(battery, report)?;
         // The release again: the person agreed to `version`, and the
         // download needs the archives' hashes from a verified manifest.
-        let manifest = self.fetch_for_download(Some(version))?;
-        let (outcome, installed) = self.record_release(&manifest)?;
+        let release = self.fetch_for_download(Some(version))?;
+        let manifest = release.manifest();
+        let (outcome, installed) = self.record_release(&release)?;
         let record = match outcome {
             Outcome::UpToDate => return Err(DownloadError::UpToDate),
             Outcome::Available(offer) if offer.version != *version => {
                 return Err(DownloadError::ReleaseChanged(offer.version));
             }
-            Outcome::Available(offer) => Staged::plan(&manifest, &offer.components, installed.as_ref()),
+            Outcome::Available(offer) => Staged::plan(manifest, &offer.components, installed.as_ref()),
         };
-        self.stage_download(&manifest, &record, report)?;
+        self.stage_download(&release, &record, report)?;
         Ok(record)
     }
 
@@ -131,14 +132,15 @@ impl Updates {
     ) -> Result<Staged, DownloadError> {
         self.ensure_read()?;
         let _awake = self.prepare(battery, report)?;
-        let manifest = self.fetch_for_download(None)?;
-        let (_, installed) = self.record_release(&manifest)?;
+        let release = self.fetch_for_download(None)?;
+        let manifest = release.manifest();
+        let (_, installed) = self.record_release(&release)?;
         let module =
-            check::installable_module(&manifest, installed.as_ref(), &self.app, id).map_err(DownloadError::Module)?;
+            check::installable_module(manifest, installed.as_ref(), &self.app, id).map_err(DownloadError::Module)?;
         // installable_module refuses a device without installed.json.
         let installed = installed.ok_or(DownloadError::Module(ModuleRefusal::UpdateFirst))?;
-        let record = Staged::install_module(&manifest, module, &installed);
-        self.stage_download(&manifest, &record, report)?;
+        let record = Staged::install_module(manifest, module, &installed);
+        self.stage_download(&release, &record, report)?;
         Ok(record)
     }
 
@@ -194,7 +196,7 @@ impl Updates {
     }
 
     /// Recheck the requested release and notice cancellation between requests.
-    fn fetch_for_download(&self, requested: Option<&Version>) -> Result<Manifest, DownloadError> {
+    fn fetch_for_download(&self, requested: Option<&Version>) -> Result<SignedRelease, DownloadError> {
         let cancelled = || self.cancel.load(Ordering::Relaxed);
         let manifest = self.fetch_release(requested, &cancelled);
         if cancelled() {
@@ -205,12 +207,13 @@ impl Updates {
 
     /// Re-evaluate before fetching any archives. Re-read the installation in
     /// case it was repaired or removed since the offer was displayed.
-    fn record_release(&self, manifest: &Manifest) -> Result<(Outcome, Option<Installed>), DownloadError> {
+    fn record_release(&self, release: &SignedRelease) -> Result<(Outcome, Option<Installed>), DownloadError> {
         let installed =
             state::read_installed(&self.paths.installed()).map_err(|_| DownloadError::Check(CheckError::Unread))?;
+        let ready = self.app_admission_ready(release);
         let mut inner = self.lock();
         inner.installed = Some(installed.clone());
-        let outcome = inner.record_release(manifest, &self.app, (self.device.clock)());
+        let outcome = inner.record_release(release.manifest(), ready, &self.app, (self.device.clock)());
         self.bump();
         self.save(inner);
         outcome.map(|o| (o, installed)).map_err(|r| DownloadError::Check(CheckError::Refused(r)))
@@ -219,7 +222,7 @@ impl Updates {
     /// Downloads, verifies and stages `record`'s components.
     fn stage_download(
         &self,
-        manifest: &Manifest,
+        release: &SignedRelease,
         record: &Staged,
         report: &mut dyn FnMut(Step) -> bool,
     ) -> Result<(), DownloadError> {
@@ -227,9 +230,10 @@ impl Updates {
             return Err(DownloadError::Check(CheckError::Refused(Refusal::ManualInstall)));
         }
         let client = Client::for_downloads(self.timeouts.connect, self.timeouts.idle, self.source.https_only());
+        let manifest = release.manifest();
         let job = download::Job {
+            source: download::DownloadSource::Signed(release),
             root: &self.paths.root,
-            manifest,
             manifest_url: &self.source.manifest_url(&manifest.version),
             record,
             client: &client,

@@ -144,6 +144,11 @@ PPW5_RETEST_ARM=0d7ae9dbcf890c3b25636ced517a84d12aade6a028d4b255c0bc94205071cd37
 # Separate trusted bootstrap tool (verso-pin 610c5253), never an app identity.
 PIN_TOOL_SHA256=9e0b96caaa95c0490d3b4cba4fb64742ae15a4b9cd6e613918abba12b3d29a81
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
+# Provision separately only after reviewing the verifier and its embedded
+# Redesign public keys. An empty pin disables signed image admission.
+RELEASE_VERIFIER_SHA256=
+RELEASE_VERIFIER="$APP_DIR/tools/vrd-verify"
+export VERSO_REDESIGN_BOOTSTRAP=
 APP_IMAGE="$APP_DIR/verso-redesign"
 BACKUP_IMAGE="$PREVIOUS/files/verso-redesign/verso-redesign"
 STAGE_IMAGE="$STAGED/app/verso-redesign"
@@ -179,7 +184,7 @@ supports_live_compare() {
     [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ] || [ "$1" = "$PPW5_SAVE_ARM" ] || [ "$1" = "$PPW5_INAPP_ARM" ] || [ "$1" = "$PPW5_FOLDER_ARM" ] || [ "$1" = "$PPW5_PERMISSIONS_ARM" ] || [ "$1" = "$PPW5_PHASE8_ARM" ] || [ "$1" = "$PPW5_PHASE10B6_ARM" ] || [ "$1" = "$PPW5_PANELS_ARM" ] || [ "$1" = "$PPW5_RETEST_ARM" ]
 }
 
-# Called only after hashing the private copy and matching a literal above.
+# Called only after authenticating the private copy.
 # On the ordinary first launch, compare the live image byte-for-byte with
 # that copy, before and after writer preflight. Never execute the live file.
 # All older builds, restarts and slot operations keep the two live hashes.
@@ -225,6 +230,24 @@ parallel_pin() {
     startup_mark parallel-pin-ready
 }
 
+# Never ask either application slot to authenticate itself. Verify the
+# private tool before running it, with no writer descriptor or runtime keys.
+# Only a signed release targeting this exact bootstrap is eligible. The
+# exported pair is a compatibility hint for offers, never launch authority.
+verify_release_image() {
+    [ "${#RELEASE_VERIFIER_SHA256}" -eq 64 ] &&
+        [ -x "$RELEASE_VERIFIER" ] && [ "$(image_hash "$RELEASE_VERIFIER")" = "$RELEASE_VERIFIER_SHA256" ] &&
+        no_links "$PRIVATE_DIR/verify" || return 1
+    if [ ! -e "$PRIVATE_DIR/verify" ]; then
+        cp "$RELEASE_VERIFIER" "$PRIVATE_DIR/verify" && chmod 500 "$PRIVATE_DIR/verify" || return 1
+    fi
+    [ "$(image_hash "$PRIVATE_DIR/verify")" = "$RELEASE_VERIFIER_SHA256" ] || return 1
+    bootstrap_hash="$(image_hash "$APP_DIR/verso-redesign.sh")" || return 1
+    if [ "$1" = "$STAGE_IMAGE" ] && [ -z "$2" ]; then return 1; fi
+    "$PRIVATE_DIR/verify" "$ROOT" "$digest" "$bootstrap_hash" "$RELEASE_VERIFIER_SHA256" "$2" 9>&- 2>>"$LOG" || return 1
+    export VERSO_REDESIGN_BOOTSTRAP="$bootstrap_hash:$RELEASE_VERIFIER_SHA256"
+}
+
 # TMP is the launcher's trusted runtime area. Neither slot controls it.
 # Keep the verified copy alive for prelayout, Wi-Fi and framebuffer helpers.
 pin_image() {
@@ -252,6 +275,7 @@ pin_image() {
     fi
     case "$DEVICE:$digest" in
         "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM" | "Kindle:$PPW5_SAVE_ARM" | "Kindle:$PPW5_INAPP_ARM" | "Kindle:$PPW5_FOLDER_ARM" | "Kindle:$PPW5_PERMISSIONS_ARM" | "Kindle:$PPW5_PHASE8_ARM" | "Kindle:$PPW5_PHASE10B6_ARM" | "Kindle:$PPW5_PANELS_ARM" | "Kindle:$PPW5_RETEST_ARM") ;;
+        Kindle:*) verify_release_image "$1" "${2:-}" || return 1 ;;
         *) return 1 ;;
     esac
     # Only the first live comparison for the buffered app was performed
@@ -271,7 +295,7 @@ pin_image() {
 admit_image() {
     startup_mark admission-enter
     activation_layout || { refuse_writer "unsupported launcher data root"; return 1; }
-    pin_image "$1" || { refuse_writer "missing or unreviewed executable"; return 1; }
+    pin_image "$1" "${2:-}" || { refuse_writer "missing or unreviewed executable"; return 1; }
     if [ -z "$WRITER_OPEN" ]; then
         writer_root="${VERSO_DATA-$APP_DIR/data}"
         case "$writer_root" in /*) ;; *) refuse_writer "relative namespace"; return 1 ;; esac
@@ -304,7 +328,7 @@ select_image() {
             rollback) admit_image "$BACKUP_IMAGE" ;;
             install)
                 if [ -f "$STAGE_IMAGE" ]; then
-                    admit_image "$STAGE_IMAGE"
+                    admit_image "$STAGE_IMAGE" "$(plan_value version "$1")"
                 else
                     refuse_writer "missing installation image"
                 fi ;;
@@ -773,7 +797,7 @@ finish_install() {
             fi
             publish_image "$BACKUP_IMAGE" || return 1
         fi
-        admit_image "$STAGE_IMAGE" || return 1
+        admit_image "$STAGE_IMAGE" "$(plan_value version "$PREVIOUS/plan.txt")" || return 1
     fi
     if ! install_moves; then
         [ -z "$REFUSED" ] || return 1

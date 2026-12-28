@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use verso_update::admission::{self, SignedRelease};
 use verso_update::check::{self, Module, ModuleRefusal, ModuleState, Offer, Outcome, Refusal, State};
 use verso_update::launcher::{self, Reason, Rollback};
 use verso_update::stage::{AWAKE_MARKER, Staged};

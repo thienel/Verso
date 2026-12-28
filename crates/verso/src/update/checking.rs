@@ -11,7 +11,7 @@ impl Source {
         app: &Version,
         requested: Option<&Version>,
         mut get: impl FnMut(&str, u64) -> Result<Vec<u8>, CheckError>,
-    ) -> Result<Manifest, CheckError> {
+    ) -> Result<SignedRelease, CheckError> {
         if !self.enabled {
             return Err(CheckError::Release(verso_update::Error::Manifest(
                 "Updates are disabled in Verso Redesign development builds.".into(),
@@ -36,10 +36,9 @@ impl Source {
         let signature =
             String::from_utf8(signature).map_err(|_| CheckError::Release(verso_update::Error::BadSignatureFile))?;
         let keys: Vec<&str> = self.keys.iter().map(String::as_str).collect();
-        let manifest =
-            verso_update::verify_manifest(&bytes, &signature, &keys, PLATFORM).map_err(CheckError::Release)?;
+        let manifest = SignedRelease::verify(bytes, signature, &keys, PLATFORM).map_err(CheckError::Release)?;
         if let Some(version) = expected
-            && manifest.version != version
+            && manifest.manifest().version != version
         {
             return Err(CheckError::Release(verso_update::Error::Manifest(
                 "The manifest does not match the selected GitHub release.".into(),
@@ -54,7 +53,7 @@ impl Updates {
         &self,
         requested: Option<&Version>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Manifest, CheckError> {
+    ) -> Result<SignedRelease, CheckError> {
         let client = Client::new(self.timeouts.connect, self.timeouts.total, self.source.https_only());
         self.source.fetch_with(&self.app, requested, |url, limit| {
             if cancelled() {
@@ -247,7 +246,10 @@ impl Updates {
                 inner.checking = true;
                 self.bump();
             }
-            self.fetch_release(None, &|| false)
+            let release = self.fetch_release(None, &|| false)?;
+            let ready = self.app_admission_ready(&release);
+            let installed = state::read_installed(&self.paths.installed()).map_err(|_| CheckError::Unread)?;
+            Ok((release, ready, installed))
         });
         let mut inner = self.lock();
         manual |= inner.manual;
@@ -268,8 +270,10 @@ impl Updates {
                 inner.state.record_failure(e.plain(), now);
                 true
             }
-            Ok(manifest) => {
-                let outcome = inner.record_release(&manifest, &self.app, now);
+            Ok((release, ready, installed)) => {
+                inner.installed = Some(installed);
+                let manifest = release.manifest();
+                let outcome = inner.record_release(manifest, ready, &self.app, now);
                 log::info!("update check: release {} after {:?}: {outcome:?}", manifest.version, started.elapsed());
                 true
             }
@@ -283,11 +287,33 @@ impl Updates {
     }
 }
 
+impl Updates {
+    /// Read potentially large receipts outside the UI state lock.
+    pub(super) fn app_admission_ready(&self, release: &SignedRelease) -> bool {
+        (!cfg!(feature = "kindle") || matches_bootstrap(release.manifest()))
+            && release.can_retain(&self.paths.root).is_ok()
+    }
+}
+
 impl Inner {
     /// Checks and downloads must reach the same decision about a verified release.
-    pub(super) fn record_release(&mut self, manifest: &Manifest, app: &Version, now: u64) -> Result<Outcome, Refusal> {
+    pub(super) fn record_release(
+        &mut self,
+        manifest: &Manifest,
+        app_ready: bool,
+        app: &Version,
+        now: u64,
+    ) -> Result<Outcome, Refusal> {
         let installed = self.installed.as_ref().and_then(Option::as_ref);
-        let outcome = check::evaluate(manifest, installed, app, self.state.newest_seen.as_ref());
+        let outcome = check::evaluate(manifest, installed, app, self.state.newest_seen.as_ref()).and_then(|outcome| {
+            if let Outcome::Available(offer) = &outcome
+                && offer.components.iter().any(|id| id == check::APP)
+                && !app_ready
+            {
+                return Err(Refusal::ManualInstall);
+            }
+            Ok(outcome)
+        });
         match &outcome {
             Ok(result) => {
                 self.state.record_success(manifest, result.clone(), installed.map_or(app, |i| &i.version), now)
@@ -303,4 +329,13 @@ impl Inner {
         }
         outcome
     }
+}
+
+// This hint can only suppress an offer. The launcher independently
+// authenticates the image and its signed receipt before any execution.
+fn matches_bootstrap(manifest: &Manifest) -> bool {
+    std::env::var("VERSO_REDESIGN_BOOTSTRAP").ok().is_some_and(|pair| {
+        pair.split_once(':')
+            .is_some_and(|(launcher, verifier)| admission::targets_bootstrap(manifest, launcher, verifier))
+    })
 }

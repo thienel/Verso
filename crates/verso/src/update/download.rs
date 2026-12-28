@@ -221,12 +221,38 @@ fn storage(e: io::Error) -> DownloadError {
 /// Bytes free on the filesystem holding a path ([`free_space`] outside tests).
 pub type FreeSpace = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
 
+/// Keep archive selection and the launcher's evidence tied to the same
+/// verified response. Only isolated unpacking tests use unsigned inputs.
+pub(crate) enum DownloadSource<'a> {
+    Signed(&'a super::SignedRelease),
+    #[cfg(test)]
+    Fixture(&'a Manifest),
+}
+
+impl DownloadSource<'_> {
+    fn manifest(&self) -> &Manifest {
+        match self {
+            Self::Signed(release) => release.manifest(),
+            #[cfg(test)]
+            Self::Fixture(manifest) => manifest,
+        }
+    }
+
+    fn retain(&self, root: &Path) -> io::Result<()> {
+        match self {
+            Self::Signed(release) => release.retain(root),
+            #[cfg(test)]
+            Self::Fixture(_) => Ok(()),
+        }
+    }
+}
+
 /// One download: a verified manifest and the record to stage from it,
 /// whose components are downloaded.
 pub(crate) struct Job<'a> {
+    pub source: DownloadSource<'a>,
     /// The storage root (`/mnt/us`).
     pub root: &'a Path,
-    pub manifest: &'a Manifest,
     /// The address the manifest was requested from: archive addresses are
     /// relative to it.
     pub manifest_url: &'a str,
@@ -329,7 +355,10 @@ fn stage(
         .components
         .iter()
         .map(|c| {
-            job.manifest.component(&c.id).ok_or_else(|| DownloadError::Damaged(format!("no component {:?}", c.id)))
+            job.source
+                .manifest()
+                .component(&c.id)
+                .ok_or_else(|| DownloadError::Damaged(format!("no component {:?}", c.id)))
         })
         .collect::<Result<_, _>>()?;
     if !verso_update::identity::no_symlinks(download) {
@@ -411,6 +440,12 @@ fn stage(
     step(report, Step::Finishing)?;
     if !owned.current() {
         return Err(DownloadError::Uncertain);
+    }
+    if job.record.components.iter().any(|c| c.id == verso_update::check::APP) {
+        job.source.retain(job.root).map_err(storage)?;
+        if !owned.current() {
+            return Err(DownloadError::Uncertain);
+        }
     }
     job.record.write(staged).map_err(storage)?;
     for archive in &mut checked {

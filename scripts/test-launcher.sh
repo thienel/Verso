@@ -1124,6 +1124,51 @@ absent "${R}/verso-redesign/running"
 absent "${W}/tmp/verso-fb.dump"
 
 if [ -n "${VERSO_TEST_AUTHORITY:-}" ]; then
+    # The Rust tests exercise actual signatures. This private verifier stub
+    # checks the shell's hash, slot and version handoff, including recovery.
+    for fault in none changed missing link deny wrong-version; do
+        begin "signed slot admission and rollback: $fault"
+        fresh
+        stage_v2
+        tool="$R/verso-redesign/tools/vrd-verify"
+        mkdir -p "${tool%/*}"
+        cat >"$tool" <<'EOF'
+#!/bin/sh
+[ "$#" = 5 ] && [ -n "$3" ] && [ -n "$4" ] || exit 1
+case "$2:$5" in
+    "$FAKE_OLD:") echo old >>"$1/checked" ;;
+    "$FAKE_NEW:0.2.0") echo stage >>"$1/checked" ;;
+    "$FAKE_NEW:") echo new >>"$1/checked" ;;
+    *) exit 1 ;;
+esac
+[ "$2" != "$FAKE_NEW" ] || [ ! -e "$1/deny" ]
+EOF
+        chmod +x "$tool"
+        export FAKE_OLD="$(shasum -a 256 "$R/verso-redesign/verso-redesign" | cut -d' ' -f1)"
+        export FAKE_NEW="$(shasum -a 256 "$U/staged/app/verso-redesign" | cut -d' ' -f1)"
+        tool_hash="$(shasum -a 256 "$tool" | cut -d' ' -f1)"
+        sed -i -e 's/^LEGACY_ARM=.*/LEGACY_ARM=unset/' -e 's/^CURRENT_ARM=.*/CURRENT_ARM=unset/'             -e "s/^RELEASE_VERIFIER_SHA256=.*/RELEASE_VERIFIER_SHA256=$tool_hash/" "$R/verso-redesign/verso-redesign.sh"
+        case "$fault" in
+            changed) echo "# changed" >>"$tool" ;;
+            missing) rm "$tool" ;;
+            link) mv "$tool" "$tool.orig"; ln -s "$tool.orig" "$tool" ;;
+            deny) touch "$R/deny" ;;
+            wrong-version) sed -i 's/0.2.0/0.2.1/' "$U/staged/plan.txt" ;;
+        esac
+        echo crash >"$W/queue-0.2.0"
+        launch
+        if [ "$fault" = none ]; then
+            runs_are "0.2.0 0.1.0"
+            grep -q '^stage$' "$R/checked" && grep -q '^new$' "$R/checked" &&
+                [ "$(tail -1 "$R/checked")" = old ] || fail "missing signed preflight"
+        else
+            runs_are ""
+            present "$U/staged/plan.txt"
+            absent "$U/journal-install"
+        fi
+        [ "$(shasum -a 256 "$R/verso-redesign/verso-redesign" | cut -d' ' -f1)" = "$FAKE_OLD" ] || fail "lost old image"
+        unset FAKE_OLD FAKE_NEW
+    done
     for target in data/books/id.json data/stats/books.json data/.writer.lock DATA/Stats/Books.json books/user.epub update/journal-rollback; do
         for owner in staged install rollback; do
             begin "preserve $target against $owner plan"

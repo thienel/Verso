@@ -125,6 +125,7 @@ fn packs_a_release() {
     // The installed.json for the same stage agrees with the manifest.
     let dev = release::installed(&specs(), &stage, "0.3.0".parse().unwrap(), true).unwrap();
     assert!(dev.dev);
+    assert_eq!(verso_update::check::inventory(Some(&dev)), Err(verso_update::check::Refusal::ManualInstall));
     assert_eq!(dev.components.iter().map(|c| (c.id.clone(), c.hash.clone())).collect::<Vec<_>>(), hashes(&m));
 }
 
@@ -159,6 +160,7 @@ fn zip_installs_required_components() {
     zip.by_name(INSTALLED_PATH).unwrap().read_to_end(&mut json).unwrap();
     let installed = Installed::parse(&json).unwrap();
     assert!(!installed.dev);
+    assert!(verso_update::check::inventory(Some(&installed)).is_ok());
     assert_eq!(installed.version, m.version);
     // The optional component isn't installed by the zip.
     assert_eq!(
@@ -262,6 +264,7 @@ fn kpkg_matches_kpm_v2_schema_and_installs_the_stable_version() {
     assert_eq!(by_path("payload/verso-redesign/installed.json").1, MODE_FILE);
     let installed = Installed::parse(&by_path("payload/verso-redesign/installed.json").2).unwrap();
     assert!(!installed.dev);
+    assert!(verso_update::check::inventory(Some(&installed)).is_ok());
     assert_eq!(installed.version, m.version);
 
     // Unpack the real .kpkg and run its install.sh against a temporary storage root.
@@ -311,7 +314,9 @@ fn prereleases_keep_the_exact_version_in_the_zip_and_refuse_kpm_before_writing()
         let mut archive = zip::ZipArchive::new(zip).unwrap();
         let mut bytes = Vec::new();
         archive.by_name("verso-redesign/installed.json").unwrap().read_to_end(&mut bytes).unwrap();
-        assert_eq!(Installed::parse(&bytes).unwrap().version, manifest.version);
+        let inventory = Installed::parse(&bytes).unwrap();
+        assert_eq!(inventory.version, manifest.version);
+        assert!(verso_update::check::inventory(Some(&inventory)).is_ok());
     }
 }
 

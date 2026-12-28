@@ -157,6 +157,13 @@ fn run() -> Result<()> {
                 let expected = args.version.context("preflight needs --version")?;
                 let manifest = release::preflight(&dir, platform)?;
                 check_version(&manifest, &expected)?;
+                if platform == Platform::Kindle {
+                    let reviewed = std::env::var("VERSO_REDESIGN_REVIEWED_APP_SHA256").ok();
+                    ensure!(
+                        verso_update::admission::signing_review(&manifest, reviewed.as_deref()),
+                        "the application does not match VERSO_REDESIGN_REVIEWED_APP_SHA256"
+                    );
+                }
                 ensure!(!release_keys().is_empty(), "no Redesign release keys are built in (keys/redesign/)");
                 println!("{}", trusted_comment(&manifest.version, platform));
             } else {
