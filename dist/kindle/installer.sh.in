@@ -1,0 +1,233 @@
+#!/bin/sh
+# Name: Install Verso Redesign
+# Author: Verso Redesign
+# DontUseFBInk
+# @ICON@
+
+# Rendered by verso-release installer. Obtain this script and ZIP together
+# from the reviewed release. The script itself is part of the trust boundary.
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+ROOT=/mnt/us
+TMP=/tmp/verso-redesign
+APP="$ROOT/verso-redesign"
+UPDATE="$APP/update"
+WORK="$UPDATE/.install"
+STAGE="$WORK/payload"
+ENTRY=verso-redesign/verso-redesign.sh
+ZIP="$ROOT/documents/verso-redesign-@VERSION@.zip"
+LOCK="$TMP/verso-launcher.lock"
+
+reported=no
+message() {
+    printf '%s\n' "$1"
+    if command -v eips_v2 >/dev/null; then
+        eips_v2 text --scale 3 -x 20 -y 60 "$1" || :
+    elif command -v eips >/dev/null; then
+        eips 1 3 "$1" || :
+    fi
+}
+stop() { reported=yes; message "$1"; exit 1; }
+no_links() {
+    check=$1
+    while [ -n "$check" ]; do
+        if [ -L "$check" ]; then
+            [ "$check" = /tmp ] && [ "$(readlink /tmp)" = /var/tmp ] &&
+                [ ! -L /var ] && [ ! -L /var/tmp ] || return 1
+        fi
+        check=${check%/*}
+    done
+}
+regular() {
+    no_links "$1" && { [ ! -e "$1" ] || [ -f "$1" ]; }
+}
+digest() {
+    sha256sum <"$1" | awk '{print $1}'
+}
+space() {
+    free=$(df -Pk "$1" | awk 'END {print $4}')
+    case "$free" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$free" -ge "$2" ]
+}
+
+# Like the Library entry, detach before SH_Integration unloads. Use the
+# launcher's private script naming convention so its live-PID check sees us.
+no_links "$TMP" && mkdir -p "$TMP" || stop "Check temporary storage"
+case "$0" in
+    "$TMP"/verso-launcher-[0-9]*.sh) ;;
+    *)
+        command -v setsid >/dev/null || stop "Use manual install"
+        self="$TMP/verso-launcher-$$.sh"
+        (set -C; cat "$0" >"$self") || stop "Could not start installer"
+        setsid /bin/sh "$self" </dev/null >/dev/null 2>&1 &
+        exit 0 ;;
+esac
+
+PRIVATE=$(mktemp -d "$TMP/install.XXXXXX") || stop "Check temporary storage"
+FILES="$PRIVATE/files"
+
+# Backups from this process are only used on synchronous failure. After
+# power loss, resume forward from freshly verified bytes, never execute a
+# backup or accept a file list read from removable storage.
+locked=no
+owned=no
+active=no
+resume=no
+restore() {
+    while read -r hash path; do
+        [ "$path" != "$ENTRY" ] || continue
+        live="$ROOT/$path"
+        if [ -f "$WORK/old/$path" ]; then
+            mv -f "$WORK/old/$path" "$live" || return 1
+        elif [ ! -f "$STAGE/$path" ] && [ -f "$live" ]; then
+            [ "$(digest "$live")" = "$hash" ] && rm "$live" || return 1
+        fi
+    done <"$FILES"
+    if [ -f "$WORK/old/$ENTRY" ]; then
+        mv -f "$WORK/old/$ENTRY" "$ROOT/$ENTRY" || return 1
+    elif [ ! -f "$STAGE/$ENTRY" ] && [ -f "$ROOT/$ENTRY" ]; then
+        [ "$(digest "$ROOT/$ENTRY")" = '@LAUNCHER@' ] && rm "$ROOT/$ENTRY" || return 1
+    fi
+    sync
+}
+finish() {
+    rc=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    if [ "$active" = yes ]; then
+        if [ "$resume" = no ] && restore; then
+            message "Install failed. Changes undone."
+        else
+            owned=no
+            message "Retry with the same installer"
+        fi
+    elif [ "$rc" -ne 0 ] && [ "$reported" = no ]; then
+        message "Install failed. Check storage."
+    fi
+    if [ "$owned" = yes ]; then
+        rm -rf "$WORK" || { message "Check installer cleanup"; rc=1; }
+    fi
+    if [ "$locked" = yes ] && [ "$(cat "$LOCK" 2>/dev/null || :)" = "$$" ]; then rm -f "$LOCK"; fi
+    rm -rf "$PRIVATE"
+    rm -f "$0"
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+cat >"$FILES" <<'FILES_END'
+@FILES@
+FILES_END
+
+# An atomic claim shared with launcher take_lock. Never displace a live PID.
+claim() {
+    regular "$LOCK" || return 1
+    echo $$ >"$PRIVATE/owner" || return 1
+    ln "$PRIVATE/owner" "$LOCK" 2>/dev/null && return 0
+    mkdir "$LOCK.recovery" 2>/dev/null || return 1
+    pid=$(cat "$LOCK" 2>/dev/null || :)
+    case "$pid" in
+        ''|*[!0-9]*) ;;
+        *) if ! kill -0 "$pid" 2>/dev/null; then rm -f "$LOCK"; fi ;;
+    esac
+    rmdir "$LOCK.recovery" || return 1
+    ln "$PRIVATE/owner" "$LOCK" 2>/dev/null
+}
+
+for cmd in pidof lipc-get-prop sha256sum unzip df awk sync; do
+    command -v "$cmd" >/dev/null || stop "Missing tool. Use manual install."
+done
+tries=0
+while pidof sh_integration_launcher >/dev/null; do
+    [ "$tries" -lt 8 ] || stop "Exit Library and retry"
+    sleep 1
+    tries=$((tries + 1))
+done
+if pidof verso verso-redesign reader.lua >/dev/null; then stop "Quit readers and retry"; fi
+claim || stop "Verso busy. Retry later."
+locked=yes
+battery=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null || :)
+case "$battery" in ''|*[!0-9]*) stop "Cannot read battery" ;; esac
+[ "$battery" -ge 20 ] && [ "$battery" -le 100 ] || stop "Charge to 20% and retry"
+regular "$ZIP" && [ -f "$ZIP" ] || stop "Copy the matching ZIP to documents"
+no_links "$WORK" && regular "$APP/data/.writer.lock" || stop "Unsafe install location"
+for state in "$UPDATE"/journal-* "$UPDATE"/trial* "$UPDATE"/rollback.json* "$UPDATE/staged" "$UPDATE/previous" "$UPDATE/download"; do
+    [ ! -e "$state" ] && [ ! -L "$state" ] || stop "Finish pending update first"
+done
+space "$TMP" @TMP_KIB@ || stop "Low memory. Restart and retry."
+if [ -e "$WORK" ]; then
+    regular "$WORK/owner" && [ "$(cat "$WORK/owner")" = '@ZIP@' ] ||
+        stop "Check previous installation"
+    resume=yes
+    # Only discard a previous extraction, keeping the saved originals.
+    [ ! -L "$STAGE" ] && regular "$WORK/archive.zip" || stop "Check previous installation"
+    rm -rf "$STAGE"
+    rm -f "$WORK/archive.zip"
+fi
+space "$ROOT" @KIB@ || stop "Free Kindle storage and retry"
+if [ "$resume" = no ]; then
+    mkdir -p "$UPDATE"
+    mkdir "$WORK"
+    owned=yes
+    echo '@ZIP@' >"$WORK/owner"
+fi
+message "Checking Verso Redesign..."
+cp "$ZIP" "$WORK/archive.zip"
+[ "$(digest "$WORK/archive.zip")" = '@ZIP@' ] || stop "Wrong or damaged ZIP"
+mkdir "$STAGE"
+unzip -q "$WORK/archive.zip" -d "$STAGE" || stop "Could not unpack ZIP"
+(cd "$STAGE" && sha256sum -c "$FILES" >/dev/null) || stop "Damaged install files"
+
+# Run only private, hash-checked copies. The application locks the inherited
+# open file description on fd 9 through publication and rollback.
+private_copy() {
+    cp "$STAGE/verso-redesign/$1" "$PRIVATE/$2"
+    [ "$(digest "$PRIVATE/$2")" = "$3" ] || stop "Damaged executable"
+    chmod 700 "$PRIVATE/$2"
+}
+private_copy tools/vrd-verify verify '@VERIFY@'
+"$PRIVATE/verify" --install "$ROOT" '@APP@' '@LAUNCHER@' '@VERIFY@' '@VERSION@' || stop "Check release and installed version"
+private_copy verso-redesign app '@APP@'
+mkdir -p "$APP/data"
+exec 9>>"$APP/data/.writer.lock"
+reply=$(cd "$APP" && env -i PATH="$PATH" "$PRIVATE/app" --check-writer) && [ "$reply" = writer-locked ] ||
+    stop "Check reader and storage"
+
+proof="$UPDATE/verified/@APP@"
+if [ "$resume" = no ] && { [ -e "$proof/latest.json" ] || [ -e "$proof/latest.json.minisig" ]; }; then
+    [ -f "$proof/latest.json" ] && [ -f "$proof/latest.json.minisig" ] || stop "Incomplete existing proof"
+fi
+while read -r hash path; do
+    live="$ROOT/$path"
+    old="$WORK/old/$path"
+    regular "$live" && regular "$old" || stop "Unsafe install destination"
+    case "$path" in
+        verso-redesign/update/verified/*)
+            [ ! -f "$live" ] || [ "$(digest "$live")" = "$hash" ] || stop "Existing proof differs" ;;
+    esac
+    mkdir -p "${live%/*}" "${old%/*}"
+done <"$FILES"
+
+# Withhold the launcher until the new binary, inventory and both signed
+# files are in place. All moves stay on the same storage volume.
+save() {
+    if [ -f "$ROOT/$1" ] && [ ! -f "$WORK/old/$1" ]; then
+        mv "$ROOT/$1" "$WORK/old/$1"
+    fi
+}
+message "Installing Verso Redesign..."
+sync
+active=yes
+save "$ENTRY"
+while read -r hash path; do
+    [ "$path" != "$ENTRY" ] || continue
+    save "$path"
+    mv -f "$STAGE/$path" "$ROOT/$path"
+done <"$FILES"
+sync
+mv -f "$STAGE/$ENTRY" "$ROOT/$ENTRY"
+sync
+active=no
+owned=yes
+message "Installed. Open Verso Redesign."

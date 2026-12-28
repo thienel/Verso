@@ -1,0 +1,258 @@
+//! Run the generated script against a disposable storage tree. Only the
+//! test rewrites firmware paths. No test environment switches ship.
+use super::*;
+use crate::release::{PackOptions, ZipLayout, pack};
+use std::{
+    os::unix::fs::{PermissionsExt, symlink},
+    process::{Command, Output},
+};
+
+const TEST_APP: &str = r#"#!/bin/sh
+[ "$1" = --check-writer ] && [ -d data ] && echo writer-locked
+"#;
+const TEST_VERIFIER: &str = r#"#!/bin/sh
+dir="$2/verso-redesign/update/.install/payload/verso-redesign/update/verified/$3"
+[ $# = 6 ] && [ "$1" = --install ] && [ "$6" = 1.0.0-beta.1 ] && [ "$(cat "$dir/latest.json")" = manifest ] &&
+    [ "$(cat "$dir/latest.json.minisig")" = signature ]
+"#;
+const PROTECTED: &[&str] = &[
+    "verso/data/settings.json",
+    "verso/verso",
+    "documents/Verso.sh",
+    "documents/epub/book.epub",
+    "extensions/verso/menu.json",
+    "koreader/settings.reader.lua",
+    "verso-redesign/data/settings.json",
+    "verso-redesign/data/books/notes.json",
+    "verso-redesign/data/statistics.json",
+    "verso-redesign/data/cre/custom.css",
+    "verso-redesign/fonts/My font.ttf",
+    "verso-redesign/update/verified/other/latest.json",
+];
+
+fn put(path: &Path, contents: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn fixture(dir: &Path) -> (Manifest, String) {
+    let specs: Vec<ComponentSpec> = serde_json::from_str(COMPONENTS).unwrap();
+    let stage = dir.join("stage");
+    let launcher = format!(
+        "RELEASE_VERIFIER_SHA256={}\nPIN_TOOL_SHA256={}\n",
+        sha256_hex(TEST_VERIFIER.as_bytes()),
+        sha256_hex(b"pin")
+    );
+    for (path, text) in [
+        ("app/verso-redesign", TEST_APP),
+        ("launcher/verso-redesign.sh", launcher.as_str()),
+        ("launcher/tools/vrd-pin", "pin"),
+        ("launcher/tools/vrd-verify", TEST_VERIFIER),
+        ("tools/vrd-mdns", "helper"),
+        ("scriptlet/Verso Redesign.sh", "# Icon: data:image/png;base64,dGVzdA==\n"),
+        ("kual/menu.json", "menu"),
+        ("kual/config.xml", "config"),
+        ("fonts/Literata-Regular.ttf", "font"),
+        ("licenses/license $(echo bad).txt", "license"),
+        ("crengine-data/epub.css", "stylesheet"),
+    ] {
+        put(&stage.join(path), text);
+    }
+    let specs: Vec<_> = specs.into_iter().filter(|s| s.required).collect();
+    let manifest = pack(&PackOptions {
+        specs: &specs,
+        stage: &stage,
+        out: &dir.join("release"),
+        version: "1.0.0-beta.1".parse().unwrap(),
+        released: "2026-12-01".into(),
+        notes: "Test".into(),
+        kpm: None,
+        zip: ZipLayout::Kindle,
+    })
+    .unwrap();
+    (manifest, launcher)
+}
+
+#[test]
+fn only_reviewed_images_and_distributed_destinations_enter_the_pair() {
+    let dir = tempfile::tempdir().unwrap();
+    let (manifest, launcher) = fixture(dir.path());
+    let stage = dir.path().join("stage");
+    let approved = sha256_hex(TEST_APP.as_bytes());
+    let check = |m, hash, source| payload(&stage, m, hash, source);
+    assert!(check(&manifest, None, &launcher).is_err());
+    assert!(check(&manifest, Some(&approved), "RELEASE_VERIFIER_SHA256=").is_err());
+    let mut redirected = manifest.clone();
+    redirected.components.iter_mut().find(|c| c.id == "crengine-data").unwrap().install = "verso-redesign/data".into();
+    assert!(check(&redirected, Some(&approved), &launcher).is_err());
+    assert!(!allowed("launcher", "data/.writer.lock"));
+    assert!(!allowed("scriptlet", "Verso.sh"));
+    assert!(!allowed("app", "data/settings.json"));
+    assert!(check(&manifest, Some(&approved), &launcher).is_ok());
+    put(&stage.join("app/verso-redesign"), "changed");
+    assert!(check(&manifest, Some(&approved), &launcher).is_err());
+}
+
+struct Device {
+    _temp: tempfile::TempDir,
+    root: std::path::PathBuf,
+    script: String,
+    zip: std::path::PathBuf,
+    entries: Entries,
+}
+
+impl Device {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let (manifest, launcher) = fixture(&base);
+        let app_hash = sha256_hex(TEST_APP.as_bytes());
+        let mut entries = payload(&base.join("stage"), &manifest, Some(&app_hash), &launcher).unwrap();
+        let proof = format!("{}/{app_hash}", admission::PROOFS);
+        entries.insert(format!("{proof}/latest.json"), (b"manifest\n".to_vec(), MODE_FILE));
+        entries.insert(format!("{proof}/latest.json.minisig"), (b"signature\n".to_vec(), MODE_FILE));
+        let root = base.join("storage");
+        fs::create_dir(&root).unwrap();
+        let docs = root.join("documents");
+        write_pair(&docs, &manifest.version, &entries).unwrap();
+        assert_eq!(fs::read_dir(&docs).unwrap().count(), 2);
+        assert!(write_pair(&docs, &manifest.version, &entries).is_err());
+        let zip = docs.join(zip_name(&manifest.version));
+        let private = root.join("tmp");
+        fs::create_dir(&private).unwrap();
+        let bin = root.join("bin");
+        for (name, body) in [("lipc-get-prop", "echo 80"), ("pidof", "exit 1"), ("sync", "exit 0"), ("eips", "exit 0")]
+        {
+            put(&bin.join(name), &format!("#!/bin/sh\n{body}\n"));
+        }
+        if cfg!(target_os = "macos") {
+            put(&bin.join("sha256sum"), "#!/bin/sh\nexec /usr/bin/shasum -a 256 \"$@\"\n");
+        }
+        let script = fs::read_to_string(docs.join(SCRIPT))
+            .unwrap()
+            .replace("ROOT=/mnt/us", &format!("ROOT='{}'", root.display()))
+            .replace("TMP=/tmp/verso-redesign", "TMP=\"$ROOT/tmp\"")
+            .replace("PATH=/usr/sbin:", &format!("PATH='{}':/usr/sbin:", bin.display()));
+        for path in PROTECTED {
+            put(&root.join(path), path);
+        }
+        Self { _temp: temp, root, script, zip, entries }
+    }
+
+    fn run(&self) -> Output {
+        // Enter as the detached child. Its private copy is removed on exit.
+        let path = self.root.join("tmp/verso-launcher-12345.sh");
+        put(&path, &self.script);
+        let output = Command::new("/bin/sh").arg(&path).current_dir(&self.root).env_clear().output().unwrap();
+        for path in PROTECTED {
+            assert_eq!(fs::read_to_string(self.root.join(path)).unwrap(), *path);
+        }
+        output
+    }
+
+    fn install(&self) {
+        let output = self.run();
+        assert!(output.status.success(), "{output:?}");
+        for (path, (bytes, _)) in &self.entries {
+            assert_eq!(&fs::read(self.root.join(path)).unwrap(), bytes, "{path}");
+        }
+        assert!(!self.root.join("verso-redesign/update/.install").exists());
+        assert!(!self.root.join("tmp/verso-launcher.lock").exists());
+        assert!(self.zip.exists());
+        assert!(self.root.join("documents").join(SCRIPT).exists());
+    }
+}
+
+#[test]
+fn fresh_install_reinstall_and_conflicting_receipt() {
+    let device = Device::new();
+    device.install();
+    device.install();
+    let proof = device.root.join(admission::PROOFS).join(sha256_hex(TEST_APP.as_bytes())).join("latest.json");
+    fs::remove_file(&proof).unwrap();
+    assert!(!device.run().status.success());
+    assert!(!proof.exists());
+    put(&proof, "older proof");
+    assert!(!device.run().status.success());
+    assert_eq!(fs::read_to_string(proof).unwrap(), "older proof");
+}
+
+#[test]
+fn reject_unsafe_inputs_before_replacing_a_development_build() {
+    let mut device = Device::new();
+    let root = &device.root;
+    put(&root.join(LAUNCHER), "dev");
+    let lock = root.join("tmp/verso-launcher.lock");
+    let pid = std::process::id().to_string();
+    put(&lock, &pid);
+    assert!(!device.run().status.success());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), pid);
+    fs::remove_file(lock).unwrap();
+    for (file, body) in
+        [("lipc-get-prop", "echo 19"), ("pidof", "[ \"$1\" = verso ]"), ("df", "echo 'disk 1 1 0 100% /'")]
+    {
+        let command = root.join("bin").join(file);
+        let original = fs::read(&command).ok();
+        put(&command, &format!("#!/bin/sh\n{body}\n"));
+        assert!(!device.run().status.success(), "{file}");
+        if let Some(old) = original { fs::write(command, old).unwrap() } else { fs::remove_file(command).unwrap() }
+    }
+    for state in ["journal-install", "previous", "download", "trial", ".install/owner"] {
+        let path = root.join("verso-redesign/update").join(state);
+        put(&path, "unfinished");
+        assert!(!device.run().status.success(), "{state}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "unfinished");
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir(root.join("verso-redesign/update/.install")).unwrap();
+    let link = root.join("verso-redesign/bin");
+    symlink(root.join("verso"), &link).unwrap();
+    assert!(!device.run().status.success());
+    assert!(!root.join("verso/vrd-mdns").exists());
+    fs::remove_file(link).unwrap();
+    let good = fs::read(&device.zip).unwrap();
+    fs::remove_file(&device.zip).unwrap();
+    assert!(!device.run().status.success());
+    fs::write(&device.zip, b"broken").unwrap();
+    assert!(!device.run().status.success());
+    fs::write(&device.zip, good).unwrap();
+    let original = device.script.clone();
+    device.script = original.replace("1.0.0-beta.1' ||", "1.0.0-beta.2' ||");
+    assert!(!device.run().status.success());
+    device.script = original.replace("--check-writer", "--invalid");
+    assert!(!device.run().status.success());
+    device.script = original;
+    assert_eq!(fs::read_to_string(root.join(LAUNCHER)).unwrap(), "dev");
+    device.install();
+}
+
+#[test]
+fn failed_move_rolls_back_and_a_killed_install_can_resume() {
+    let device = Device::new();
+    let root = &device.root;
+    for path in [APP, LAUNCHER, "documents/Verso Redesign.sh", "verso-redesign/installed.json"] {
+        put(&root.join(path), "dev");
+    }
+    let shim = root.join("bin/mv");
+    for failure in ["exit 1", "kill -9 \"$PPID\"; exit 1"] {
+        put(
+            &shim,
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in */payload/verso-redesign/verso-redesign\\ *) {failure} ;; esac\nexec /bin/mv \"$@\"\n"
+            ),
+        );
+        assert!(!device.run().status.success());
+        if failure == "exit 1" {
+            for path in [APP, LAUNCHER, "documents/Verso Redesign.sh", "verso-redesign/installed.json"] {
+                assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "dev");
+            }
+            assert!(!root.join("verso-redesign/data/cre/epub.css").exists());
+        } else {
+            assert!(!root.join(LAUNCHER).exists());
+            assert!(root.join("verso-redesign/update/.install/old").is_dir());
+        }
+    }
+    fs::remove_file(shim).unwrap();
+    device.install();
+}

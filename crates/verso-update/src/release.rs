@@ -18,6 +18,8 @@ use std::{
 };
 use zip::write::SimpleFileOptions;
 
+pub mod installer;
+
 /// Every archived and zipped file gets this time (2026-01-01 00:00 UTC), so
 /// rebuilding the same files gives the same bytes.
 pub const FIXED_MTIME: u64 = 1_767_225_600;
@@ -471,6 +473,16 @@ pub fn verify_release(dir: &Path, keys: &[&str], platform: Platform) -> Result<M
 
 /// Check a pending signature before replacing an existing one.
 pub fn verify_signed(dir: &Path, signature: &Path, keys: &[&str], platform: Platform) -> Result<Manifest> {
+    Ok(verified_assets(dir, signature, keys, platform)?.0)
+}
+
+// Keep the exact signed bytes for the offline launcher proof.
+fn verified_assets(
+    dir: &Path,
+    signature: &Path,
+    keys: &[&str],
+    platform: Platform,
+) -> Result<(Manifest, Vec<u8>, String)> {
     let manifest_bytes = read_asset(&dir.join("latest.json"), crate::MAX_MANIFEST_BYTES as u64)?;
     let signature = String::from_utf8(
         read_asset(signature, crate::MAX_SIGNATURE_BYTES as u64)
@@ -478,7 +490,7 @@ pub fn verify_signed(dir: &Path, signature: &Path, keys: &[&str], platform: Plat
     )?;
     let manifest = verify_manifest(&manifest_bytes, &signature, keys, platform)?;
     check_components(dir, &manifest)?;
-    Ok(manifest)
+    Ok((manifest, manifest_bytes, signature))
 }
 
 /// Check the unsigned input locally before asking the owner to sign it.

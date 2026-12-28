@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! verso-release pack --components dist/components.json --stage DIR --out DIR --version 0.3.0 --released 2026-12-01 --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
+//! verso-release installer --release DIR --stage DIR --version V --out NEW_DIR
 //! verso-release installed --components dist/components.json --stage DIR --version 0.3.0 [--dev] --out FILE
 //! verso-release trusted-comment --manifest latest.json [--kobo]
 //! verso-release trusted-comment --release DIR --version V [--kobo]
@@ -41,6 +42,7 @@ use verso_update::{
 
 const USAGE: &str =
     "usage: verso-release pack --components FILE --stage DIR --out DIR --version V --released DATE --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
+       verso-release installer --release DIR --stage DIR --version V --out NEW_DIR
        verso-release installed --components FILE --stage DIR --version V [--dev] --out FILE
        verso-release trusted-comment --manifest FILE [--kobo]
        verso-release trusted-comment --release DIR --version V [--kobo]
@@ -130,6 +132,24 @@ fn run() -> Result<()> {
             for c in &manifest.components {
                 println!("{:<14} {:>9} bytes  {}", c.id, c.archive.size, &c.hash[..16]);
             }
+        }
+        "installer" => {
+            ensure!(
+                !args.dev
+                    && !args.kobo
+                    && args.keys.is_empty()
+                    && args.signature.is_none()
+                    && args.root_files.is_empty()
+                    && args.components.is_none()
+                    && args.kpm.is_none(),
+                "installer requires the signed Kindle release and built-in Redesign keys"
+            );
+            release::installer::build(
+                &need(args.release, "release")?,
+                &need(args.stage, "stage")?,
+                &args.version.context("installer needs --version")?,
+                &need(args.out, "out")?,
+            )?;
         }
         "installed" => {
             let specs = release::read_specs(&need(args.components, "components")?)?;

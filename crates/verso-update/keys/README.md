@@ -69,10 +69,9 @@ a public OTA trial.
 3. A first install needs an independently admitted image or the exact
    signed `latest.json` and `latest.json.minisig` for its executable under
    `verso-redesign/update/verified/<app-sha256>/`. These are public evidence.
-   Current unsigned ZIP and KPM fixtures only verify layout and inventory.
-   Delivery of this evidence with a trusted first install still needs a
-   separate check before distribution. A development or incomplete install
-   needs a full offline installation.
+   The unsigned ZIP and KPM from `pack` only verify layout and inventory.
+   Use the [post-signing step](#kindle-first-install) for the Kindle ZIP.
+   A development or incomplete install needs a full offline installation.
 4. An eligible app update retains the signed pair before publishing its plan.
    The verifier matches the signed hashes of the app, launcher and verifier,
    and the planned version for an install. It repeats verification on restart
@@ -87,3 +86,56 @@ an unrecognized signing key, platform, image or bootstrap. Component plans
 cannot update the bootstrap or the evidence directory. This protects the
 application switch under the existing trusted-launcher assumption. It
 does not protect against replacement of the trusted launcher itself.
+
+## Kindle first install
+
+This local step remains gated on the two owner keys, the reviewed verifier
+and the reviewed application above. Preserve the exact stage used to build
+the signed Kindle release. From the repository root, with the independently
+approved digest in `VERSO_REDESIGN_REVIEWED_APP_SHA256`, run
+
+```sh
+version=1.0.0-beta.1
+cargo run --locked -p verso-update --bin verso-release -- installer \
+    --release "target/package/redesign/$version" \
+    --stage target/package/redesign-stage --version "$version" \
+    --out "target/package/installer-$version"
+```
+
+The output directory must be new. The tool verifies the signed bytes and
+archives, matches the staged files to the manifest and checks the launcher
+and Library script against the checkout. It rebuilds the ZIP with the exact
+signed evidence, then embeds the ZIP digest and file list in
+`Install Verso Redesign.sh`. Keep the two outputs together. The script is
+trusted executable code. Its checksum check only binds the ZIP to that
+script. Validate the script independently through the release channel.
+
+The inherited publishing commands do not select these outputs. Keep them
+disabled. Before publication, check the actual downloaded script and ZIP,
+including filenames after upload, against the reviewed pair. KPM delivery
+requires separate review.
+
+### Device checks before distribution
+
+With a verified backup and permission to test, copy both files to
+`documents/`. Quit Verso, Redesign and KOReader. On a Kindle with
+SH_Integration, open **Install Verso Redesign** once. Wait for completion,
+then open **Verso Redesign**. Check USB and stock Verso File Transfer
+separately, including Library indexing. For a fresh installation without
+SH_Integration, the finalized ZIP also has the storage-root layout for
+manual extraction. Manual extraction bypasses the installer's safeguards.
+
+The script requires at least 20% battery, storage for a ZIP copy and
+extraction, and temporary space for executable copies. It refuses pending
+updates, conflicting evidence, unsafe paths and a newer or unreadable
+inventory. Installed optional modules on a release need separate handling.
+Development files outside the required set stay in place. Check the Library
+and optional resources after moving from a development build.
+
+On an ordinary write error the installer attempts to restore the previous
+files. After an interruption, leave `verso-redesign/update/.install/` in
+place and rerun the same pair. It verifies the ZIP again and finishes
+forward. A different or unrecognized transaction needs manual review.
+Confirm startup and data before removing the two downloads. Keep the
+separate `documents/Verso Redesign.sh` launcher. Installation grants no
+permission to import original Verso data.

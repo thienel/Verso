@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 const MANIFEST: &str = "latest.json";
 const SIGNATURE: &str = "latest.json.minisig";
-const PROOFS: &str = "verso-redesign/update/verified";
+pub(crate) const PROOFS: &str = "verso-redesign/update/verified";
 
 /// Verified network response. Re-serializing the parsed manifest would lose
 /// the exact signed bytes. The verifier has no signing secret or network access.
@@ -127,6 +127,34 @@ pub fn admits(root: &Path, digest: &str, launcher: &str, verifier: &str, version
     admits_with_keys(root, digest, launcher, verifier, version, &crate::release_keys())
 }
 
+/// A full install replaces the inventory. Don't downgrade, overwrite
+/// unreadable metadata or silently drop separately installed modules.
+/// Dev builds list all staged modules, even unused ones. Their files stay
+/// on disk while the first release claims only its required components.
+pub fn admits_install(root: &Path, digest: &str, launcher: &str, verifier: &str, version: &str) -> bool {
+    let stage = root.join("verso-redesign/update/.install/payload");
+    load(&stage, digest, &crate::release_keys()).is_some_and(|m| {
+        targets_bootstrap(&m, launcher, verifier) && version == m.version.to_string() && can_replace_inventory(root, &m)
+    })
+}
+
+fn can_replace_inventory(root: &Path, manifest: &Manifest) -> bool {
+    let path = root.join(crate::INSTALLED_PATH);
+    if !identity::no_symlinks(&path) {
+        return false;
+    }
+    if matches!(path.try_exists(), Ok(false)) {
+        return true;
+    }
+    let Some(current) = read(&path, MAX_MANIFEST_BYTES).ok().and_then(|b| crate::Installed::parse(&b).ok()) else {
+        return false;
+    };
+    current.version <= manifest.version
+        && current.components.iter().all(|old| {
+            manifest.component(&old.id).is_some_and(|new| old.install == new.install && (new.required || current.dev))
+        })
+}
+
 fn admits_with_keys(root: &Path, digest: &str, launcher: &str, verifier: &str, version: &str, keys: &[&str]) -> bool {
     load(root, digest, keys).is_some_and(|m| {
         targets_bootstrap(&m, launcher, verifier) && (version.is_empty() || version == m.version.to_string())
@@ -148,6 +176,35 @@ fn load(root: &Path, digest: &str, keys: &[&str]) -> Option<Manifest> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn offline_install_preserves_unknown_newer_and_optional_inventory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join(crate::INSTALLED_PATH);
+        let mut m = Manifest::parse(include_bytes!("../testdata/redesign/admission/latest.json")).unwrap();
+        assert!(can_replace_inventory(root, &m));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"unreadable").unwrap();
+        assert!(!can_replace_inventory(root, &m));
+        let mut old = crate::Installed::from_manifest(&m, &["app", "launcher"], false);
+        let save = |old: &crate::Installed| fs::write(&path, serde_json::to_vec(old).unwrap()).unwrap();
+        save(&old);
+        assert!(can_replace_inventory(root, &m));
+        old.version.major += 1;
+        save(&old);
+        assert!(!can_replace_inventory(root, &m));
+        old.version = m.version.clone();
+        m.components.iter_mut().find(|c| c.id == "launcher").unwrap().required = false;
+        save(&old);
+        assert!(!can_replace_inventory(root, &m));
+        old.dev = true;
+        save(&old);
+        assert!(can_replace_inventory(root, &m));
+        old.components[0].install = "verso".into();
+        save(&old);
+        assert!(!can_replace_inventory(root, &m));
+    }
 
     #[test]
     fn signed_images_require_the_reviewed_bootstrap_and_install_version() {

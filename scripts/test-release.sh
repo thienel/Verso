@@ -113,6 +113,9 @@ mkdir -p "$W/signed"
 cp "$FIX"/latest.json "$FIX"/latest.json.minisig "$FIX"/app-0.3.0.tar.gz "$FIX"/../fonts-0.3.0.tar.gz "$W/signed/"
 check "the built-in key list never trusts fixture signatures" \
     sh -c '! "$1" verify --release "$2" >/dev/null 2>&1' - "$TOOL" "$W/signed"
+check "installer rejects a caller-supplied trust key before creating output" \
+    sh -c '"$1" installer --release "$2" --stage "$2" --version 0.3.0 --key "$3" --out "$4" 2>&1 |
+        grep -q "built-in Redesign keys" && test ! -e "$4"' - "$TOOL" "$W/signed" "$FIX/test.pub" "$W/pair"
 check "a Kindle release verifies as one" \
     sh -c '"$1" verify --release "$2" --key "$3" >/dev/null' - "$TOOL" "$W/signed" "$FIX/test.pub"
 check "and not as a Kobo release" \
