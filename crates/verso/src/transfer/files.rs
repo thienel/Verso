@@ -196,8 +196,11 @@ pub fn classify(layout: Layout, rel: &[String]) -> Class {
     let rel = lower(rel);
     // Apply to every storage/data-root spelling, not only standard installs.
     // Canonical and lexical paths are both checked by resolve/class_for.
-    if rel.iter().any(|part| part.starts_with("settings.drawer-v1.original.json") || part.starts_with("settings.json"))
-    {
+    if rel.iter().any(|part| {
+        part == crate::store::migration::PRIVATE
+            || part.starts_with("settings.drawer-v1.original.json")
+            || part.starts_with("settings.json")
+    }) {
         return Class::Confidential;
     }
     let Some(first) = rel.first() else { return Class::User };

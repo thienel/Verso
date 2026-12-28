@@ -154,7 +154,7 @@ fn main() {
         Some("--check-writer" | "--run-writer") => platform::storage::WriterAdmission::from_launcher(&root),
         _ => platform::storage::WriterAdmission::acquire(&root),
     };
-    let _writer_admission = match admission {
+    let mut writer_admission = match admission {
         Ok(owner) => owner,
         Err(e) => {
             eprintln!("Verso Redesign refused startup: {e:#}");
@@ -165,6 +165,17 @@ fn main() {
         // No services, UI, migrations or recovery writes during slot preflight.
         println!("writer-locked");
         return;
+    }
+    match store::migration::startup(&root, &mut writer_admission, mode.as_deref()) {
+        Ok(None) => {}
+        Ok(Some(report)) => {
+            println!("{report}");
+            return;
+        }
+        Err(error) => {
+            eprintln!("Verso Redesign could not finish the import: {error:#}");
+            std::process::exit(1);
+        }
     }
     logging::init();
     log::info!("startup stage: admission elapsed_us={}", entry_started.elapsed().as_micros());

@@ -18,6 +18,7 @@ pub mod credentials;
 mod dictionary_folders;
 mod drawer;
 mod home;
+pub(crate) mod migration;
 pub mod navigation;
 pub mod position;
 mod settings;

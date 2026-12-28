@@ -1,0 +1,129 @@
+//! Optional stock-reader import. Preview and apply independently build the same
+//! plan under startup admission. Only confirmation of the reviewed digest may
+//! publish changes. No running Store, dictionary service or Reader can see a
+//! partially applied batch. Keep the archived source available for future readers.
+mod books;
+mod history;
+mod preferences;
+mod source;
+#[cfg(test)]
+mod tests;
+mod transaction;
+
+use super::authority::unique_json;
+use crate::platform::storage;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use source::Snapshot;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+use transaction::Changes;
+
+pub(crate) const PRIVATE: &str = ".stock-import";
+const PENDING: &str = "settings.json.pending";
+
+#[derive(Default, Serialize)]
+struct Report {
+    matched_books: usize,
+    positions: usize,
+    annotations: usize,
+    sessions: usize,
+    conflicts: usize,
+    deferred: BTreeSet<&'static str>,
+}
+impl Report {
+    fn defer(&mut self, group: &'static str) {
+        self.deferred.insert(group);
+    }
+}
+
+enum Action {
+    Recover,
+    Archives,
+    Preview,
+    Apply(String),
+    Restore(String),
+}
+
+pub(super) struct Job {
+    root: PathBuf,
+    action: Action,
+    archive: Option<String>,
+}
+
+impl Job {
+    pub(super) fn run(self) -> Result<Value> {
+        let root = self.root.as_path();
+        let storage = root.parent().and_then(Path::parent).context("Missing storage root")?;
+        ensure!(
+            storage.is_absolute()
+                && root == storage.join(verso_update::identity::PREFIX).join("data")
+                && verso_update::identity::writable(root),
+            "Import requires a separate Redesign installation"
+        );
+        let dir = root.join(PRIVATE);
+        if let Some(token) = source::read(&dir.join(PENDING), 64)? {
+            transaction::restore(root, &token, true)?;
+            ensure!(matches!(self.action, Action::Recover), "Previous import rolled back. Preview again");
+        }
+        match self.action {
+            Action::Recover => return Ok(json!({"recovered":true})),
+            Action::Archives => return Ok(json!({"archives": source::archives(&dir)?})),
+            Action::Restore(token) => {
+                transaction::restore(root, &token, false)?;
+                return Ok(json!({"restored":true}));
+            }
+            _ => {}
+        }
+        let snapshot = match &self.archive {
+            Some(id) => Snapshot::load(&dir, id)?,
+            None => Snapshot::capture(&storage.join("verso/data"))?,
+        };
+        let archive = serde_json::to_string(&snapshot)?;
+        let id = source::digest(&archive);
+        let mut changes = Changes::new(root, id.clone());
+        let mut report = Report::default();
+        let settings = preferences::plan(storage, &snapshot, &mut changes, &mut report)?;
+        books::plan(storage, root, &settings, &snapshot, &mut changes, &mut report)?;
+        let token = changes.review()?;
+        let applied = matches!(self.action, Action::Apply(_));
+        if let Action::Apply(confirmation) = self.action {
+            ensure!(token == confirmation, "Import changed. Preview again");
+            if self.archive.is_none() {
+                let reread = Snapshot::capture(&storage.join("verso/data"))?;
+                ensure!(reread == snapshot, "Stock data changed. Preview again");
+            }
+            changes.commit(&confirmation, &archive)?;
+        }
+        Ok(json!({"applied":applied,"review":token,"archive":id,"records":snapshot.files.len(),
+            "invalid":snapshot.invalid,"changes":changes.len(),"report":report}))
+    }
+}
+
+/// Maintenance entry point. The launcher preflight has already returned.
+/// Ordinary startup performs a single marker check and never probes stock data.
+pub(crate) fn startup(root: &Path, _owner: &mut storage::WriterAdmission, mode: Option<&str>) -> Result<Option<Value>> {
+    let explicit = mode == Some("--verso-import");
+    let (action, archive) = if explicit {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            ["archives"] => (Action::Archives, None),
+            ["preview"] | ["preview", _] => (Action::Preview, args.get(1).cloned()),
+            ["apply", token] | ["apply", token, _] => (Action::Apply((*token).into()), args.get(2).cloned()),
+            ["restore", token] => (Action::Restore((*token).into()), None),
+            _ => anyhow::bail!("Expected archives, preview [archive], apply REVIEW [archive] or restore REVIEW"),
+        }
+    } else {
+        if !root.join(PRIVATE).join(PENDING).try_exists()? {
+            return Ok(None);
+        }
+        (Action::Recover, None)
+    };
+    let report = super::position::Writer::stock_import(Job { root: root.into(), action, archive })?;
+    Ok(explicit.then_some(report))
+}

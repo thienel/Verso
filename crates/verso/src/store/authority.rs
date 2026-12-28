@@ -68,10 +68,13 @@ pub(crate) fn read_authority(path: &Path) -> Result<Option<Value>> {
     }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    let raw =
-        serde_json::from_slice::<Unique>(&bytes).map_err(|_| anyhow::anyhow!("Invalid or ambiguous stored record"))?.0;
+    let raw = unique_json(&bytes)?;
     ensure!(raw.is_object(), "Expected an application record");
     Ok(Some(raw))
+}
+
+pub(super) fn unique_json(bytes: &[u8]) -> Result<Value> {
+    Ok(serde_json::from_slice::<Unique>(bytes).map_err(|_| anyhow::anyhow!("Invalid or ambiguous stored record"))?.0)
 }
 
 pub(crate) fn legacy_book(raw: Value) -> Result<BookState> {

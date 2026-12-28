@@ -287,6 +287,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso-redesign", "data", "staging", "a.json"], Class::App),
         // Case doesn't matter: on FAT storage these reach the same files.
         (&["VERSO-REDESIGN", "data", "settings.json"], Class::Confidential),
+        (&["verso-redesign", "data", ".Stock-Import", "pending"], Class::Confidential),
         (&["Verso-Redesign", "Data", "Books", "x"], Class::LiveData),
         (&["VERSO-REDESIGN", "DATA", "Dictionaries", "x"], Class::User),
         (&["Verso-Redesign", "Data", "COVERS"], Class::Cache),

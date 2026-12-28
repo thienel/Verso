@@ -37,7 +37,7 @@ mod scan;
 mod types;
 mod warm;
 
-pub(crate) use scan::{fingerprint, stamp};
+pub(crate) use scan::{fingerprint, scan_roots, stamp};
 #[cfg(test)]
 pub(crate) use scan::{fingerprint_for_test, scan};
 pub(crate) use types::LISTED_STATES;

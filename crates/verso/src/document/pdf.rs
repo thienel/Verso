@@ -252,6 +252,19 @@ pub fn parse_position(p: &Position) -> Option<(usize, usize)> {
     Some((page.parse().ok()?, part.parse().ok()?))
 }
 
+/// Check a stored anchor without rendering or computing a crop. The exact
+/// number of slices depends on the viewport at open time.
+pub(crate) fn accepts_import(path: &Path, position: &Position, view: View) -> bool {
+    let Some((page, part)) = parse_position(position) else { return false };
+    let limit = match view {
+        View::Page => 1,
+        View::Width => MAX_SLICES,
+        View::Columns => 2 * MAX_SLICES,
+    };
+    part < limit as usize
+        && Pdf::open(path, LIBRARY_STORE_BYTES).and_then(|doc| doc.page_count()).is_ok_and(|pages| page < pages)
+}
+
 /// The area of a `width` × `height` screen pages are drawn in: all of its
 /// width, and between any enabled top and bottom bars or progress line
 /// (ignoring reflowable text margins).

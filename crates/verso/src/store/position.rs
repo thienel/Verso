@@ -50,6 +50,7 @@ pub enum Status {
     Resumed(u64),
 }
 enum Command {
+    StockImport(super::migration::Job, mpsc::Sender<Result<serde_json::Value>>),
     Save(Presented),
     ImportProgress(Box<crate::koreader::progress_import::WriteRequest>, mpsc::Sender<Result<bool>>),
     /// Saved in order with positions, so a page-turn save never writes back
@@ -682,6 +683,9 @@ impl Writer {
                         },
                     };
                     match coalesce(command, &commands, &mut pending) {
+                        Command::StockImport(job, done) => {
+                            let _ = done.send(job.run());
+                        }
                         Command::ImportProgress(request, done) => {
                             let _ = done.send(backend.import_progress(&request));
                             waker.wake();
@@ -785,6 +789,20 @@ impl Writer {
             .expect("start position thread");
         Self { tx, results: rx, history: history_rx, join: Some(join), reader_owner: None }
     }
+    /// One batch under exclusive startup admission, before any reader or services.
+    pub(super) fn stock_import(job: super::migration::Job) -> Result<serde_json::Value> {
+        struct Offline;
+        impl Backend for Offline {
+            fn save(&mut self, _: &Presented) -> Result<()> {
+                anyhow::bail!("No open reader during import")
+            }
+        }
+        let writer = Self::start_backend(Waker::new(|| {}), Offline);
+        let (done, result) = mpsc::channel();
+        writer.tx.send(Command::StockImport(job, done)).context("position worker stopped")?;
+        result.recv().context("import interrupted")?
+    }
+
     /// One conditional import, acknowledged after its atomic write. Only a job worker waits.
     pub fn import_progress(
         &self,

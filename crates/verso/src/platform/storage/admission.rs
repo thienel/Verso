@@ -169,7 +169,7 @@ fn protect_namespace_with_library(path: &Path, root: &Path, destination: bool, l
                     None => !destination,
                     Some(entry) => entry.as_os_str().to_string_lossy().to_ascii_lowercase().contains(".json"),
                 },
-                "stats" | "annotations" | ".writer.lock" => true,
+                "stats" | "annotations" | ".writer.lock" | crate::store::migration::PRIVATE => true,
                 _ => key.contains(".json"),
             }
         });

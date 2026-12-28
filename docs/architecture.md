@@ -293,15 +293,15 @@ drops queued refreshes and fast debt.
 
 ## 5. Persistence and file formats
 
-User data: `/mnt/us/verso-redesign/data/` on Kindle; `$XDG_DATA_HOME/verso-redesign`
-or `VERSO_DATA` on desktop. `store::atomic_bytes` writes `<path>.tmp`, syncs,
-renames, syncs the renamed file and parent (tolerating FAT/FUSE directory-sync
-`EINVAL`/`ENOSYS`, cached per folder).
-Writes reject stock paths and symlinks. Settings merge changed fields into raw
-JSON; book records retain unknown fields. Malformed edit reads fail without
-quarantining or defaulting BookState, Statistics, Library or installed-pack metadata;
-existing recovery copies remain untouched. A non-object Settings source blocks writes
-even after the settings cache was populated. Missing records alone allow initialization.
+Data lives in `/mnt/us/verso-redesign/data/` on Kindle and `$XDG_DATA_HOME/verso-redesign`
+or `VERSO_DATA` on desktop. `store::atomic_bytes` rejects stock paths and symlinks,
+syncs `<path>.tmp`, renames and syncs the file and parent (FAT/FUSE directory
+`EINVAL`/`ENOSYS` cached per folder). Settings edits merge into raw JSON and books
+retain unknown fields. Only missing records allow initialization. Reject malformed
+BookState, Statistics, Library, pack metadata and non-object Settings even with a warm cache.
+Leave recovery copies intact. Under exclusive startup admission, `store::migration` runs
+on the position writer before services. Keep reviewed stock snapshots and undo records
+private in `.stock-import/`. Resolve a pending rollback before opening the reader.
 
 ```
 <data>/

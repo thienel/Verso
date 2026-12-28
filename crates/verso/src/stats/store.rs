@@ -160,6 +160,10 @@ fn valid_date(value: &str) -> bool {
 /// and reject an envelope with its version marker stripped.
 pub(crate) fn legacy_books(path: &Path) -> Result<Books> {
     let Some(raw) = crate::store::read_authority(path)? else { return Ok(Books::default()) };
+    parse_books(raw)
+}
+
+pub(crate) fn parse_books(raw: serde_json::Value) -> Result<Books> {
     anyhow::ensure!(
         raw.get("version").and_then(|n| n.as_u64()) == Some(VERSION.into())
             && raw.get("books").is_some_and(|b| b.is_object()),
