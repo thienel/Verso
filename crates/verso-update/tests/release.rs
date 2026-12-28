@@ -472,8 +472,8 @@ fn check_archive_refuses_bad_archives() {
 fn verify_release_checks_signature_then_archives() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();
-    let copy = |name: &str| fs::copy(Path::new("testdata").join(name), dir.join(name)).unwrap();
-    let key = include_str!("../testdata/test.pub");
+    let copy = |name: &str| fs::copy(Path::new("testdata/redesign").join(name), dir.join(name)).unwrap();
+    let key = include_str!("../testdata/redesign/test.pub");
     let err_of = |keys: &[&str]| format!("{:#}", release::verify_release(dir, keys, Platform::Kindle).unwrap_err());
 
     copy("latest.json");
@@ -481,7 +481,7 @@ fn verify_release_checks_signature_then_archives() {
     copy("latest.json.minisig");
     assert!(err_of(&[key]).contains("app-0.3.0.tar.gz"));
     copy("app-0.3.0.tar.gz");
-    copy("fonts-0.3.0.tar.gz");
+    fs::copy("testdata/fonts-0.3.0.tar.gz", dir.join("fonts-0.3.0.tar.gz")).unwrap();
     // Extra artifacts like the zip and .kpkg alongside the signed manifest
     // must not break release verification.
     fs::write(dir.join("verso-redesign-0.3.0.kpkg"), b"kpkg").unwrap();

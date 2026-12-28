@@ -1,30 +1,42 @@
-//! Builds the public keys in `keys/*.pub` into the crate: `catalog.pub` as
-//! the dictionary catalog key, every other one as a release key. Missing keys
-//! give empty lists: such a build can't verify a release or a catalog.
+//! Only reviewed Redesign release keys and the separate catalog key are
+//! eligible. An upstream sync may add other public keys to this tree.
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
-    // Resolved at run time, so a moved checkout reads its own keys.
     let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("keys");
     println!("cargo:rerun-if-changed={}", dir.display());
-    let mut keys = Vec::new();
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "pub") {
-                let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-                keys.push((name, fs::read_to_string(&path).unwrap()));
-            }
+    // Compare key material, ignoring the untrusted comment in each .pub file.
+    let mut seen = std::collections::HashSet::new();
+    for name in ["main.pub", "backup.pub"] {
+        let path = dir.join(name);
+        if path.try_exists().unwrap() {
+            let original = fs::read_to_string(path).unwrap();
+            seen.insert(original.lines().nth(1).unwrap().trim().to_owned());
         }
     }
-    // The catalog key is CI's: it must never sign a release.
-    let (catalog, mut release): (Vec<_>, Vec<_>) = keys.into_iter().partition(|(name, _)| name == "catalog");
-    // The main key first, then the rest by name.
-    release.sort_by(|a, b| (a.0 != "main", &a.0).cmp(&(b.0 != "main", &b.0)));
     let mut out = String::new();
-    for (constant, keys) in [("RELEASE_KEYS", release), ("CATALOG_KEYS", catalog)] {
+    for (constant, folder, names) in [
+        ("CATALOG_KEYS", dir.clone(), &["catalog"][..]),
+        ("RELEASE_KEYS", dir.join("redesign"), &["main", "backup"][..]),
+    ] {
         writeln!(out, "pub const {constant}: &[(&str, &str)] = &[").unwrap();
-        for (name, key) in keys {
+        for name in names {
+            let path = folder.join(format!("{name}.pub"));
+            if !path.try_exists().unwrap() {
+                continue;
+            }
+            assert!(path.symlink_metadata().unwrap().is_file(), "{} must be a regular file", path.display());
+            let key = fs::read_to_string(&path).unwrap();
+            assert!(
+                key.lines().count() == 2 && minisign_verify::PublicKey::decode(&key).is_ok(),
+                "{} must be an Ed25519 minisign public key",
+                path.display()
+            );
+            assert!(
+                seen.insert(key.lines().nth(1).unwrap().trim().to_owned()),
+                "{} reuses another key",
+                path.display()
+            );
             writeln!(out, "    ({name:?}, {key:?}),").unwrap();
         }
         out.push_str("];\n");

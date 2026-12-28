@@ -9,12 +9,12 @@ use std::sync::atomic::{AtomicU8, AtomicU64};
 use verso_update::InstalledComponent;
 use verso_update::stage::{STAGED_DIR, STAGED_FILE, Staged};
 
-const MANIFEST: &[u8] = include_bytes!("../../../verso-update/testdata/latest.json");
-const SIG: &str = include_str!("../../../verso-update/testdata/latest.json.minisig");
-const SIG_OTHER: &str = include_str!("../../../verso-update/testdata/latest.json.other.minisig");
-const SIG_COMMENT: &str = include_str!("../../../verso-update/testdata/latest.json.comment.minisig");
-const TEST_KEY: &str = include_str!("../../../verso-update/testdata/test.pub");
-const APP_ARCHIVE: &[u8] = include_bytes!("../../../verso-update/testdata/app-0.3.0.tar.gz");
+const MANIFEST: &[u8] = include_bytes!("../../../verso-update/testdata/redesign/latest.json");
+const SIG: &str = include_str!("../../../verso-update/testdata/redesign/latest.json.minisig");
+const SIG_OTHER: &str = include_str!("../../../verso-update/testdata/redesign/latest.json.other.minisig");
+const SIG_COMMENT: &str = include_str!("../../../verso-update/testdata/redesign/latest.json.comment.minisig");
+const TEST_KEY: &str = include_str!("../../../verso-update/testdata/redesign/test.pub");
+const APP_ARCHIVE: &[u8] = include_bytes!("../../../verso-update/testdata/redesign/app-0.3.0.tar.gz");
 const FONTS_ARCHIVE: &[u8] = include_bytes!("../../../verso-update/testdata/fonts-0.3.0.tar.gz");
 
 const START: u64 = 1_800_000_000;
@@ -47,10 +47,14 @@ fn serve(manifest: &[u8], signature: &str) -> Server {
 
 /// The signed release with its archives.
 fn serve_release() -> Server {
+    serve_archive(APP_ARCHIVE.to_vec())
+}
+
+fn serve_archive(app: Vec<u8>) -> Server {
     Server::start(vec![
         ("/latest.json", Reply::Ok(MANIFEST.to_vec())),
         ("/latest.json.minisig", Reply::Ok(SIG.as_bytes().to_vec())),
-        ("/app-0.3.0.tar.gz", Reply::Ranged(APP_ARCHIVE.to_vec())),
+        ("/app-0.3.0.tar.gz", Reply::Ranged(app)),
         ("/fonts-0.3.0.tar.gz", Reply::Ranged(FONTS_ARCHIVE.to_vec())),
     ])
 }
@@ -180,7 +184,10 @@ fn finds_an_update_and_saves_it() {
     assert!(!status.checking && status.problem.is_none());
     let offer = status.state.available.clone().unwrap();
     // No installed.json: the required app only; the optional fonts aren't installed.
-    assert_eq!((offer.version.clone(), offer.components.clone(), offer.download), (v("0.3.0"), vec!["app".into()], 94));
+    assert_eq!(
+        (offer.version.clone(), offer.components.clone(), offer.download),
+        (v("0.3.0"), vec!["app".into()], APP_ARCHIVE.len() as u64)
+    );
     assert_eq!(offer.notes, "Faster page turns.");
     assert_eq!(b.saved(), status.state);
     assert_eq!(b.saved().checked, Some(START));
@@ -536,10 +543,6 @@ impl Bench {
     }
 }
 
-fn foreign_destination() -> DownloadState {
-    DownloadState::Failed(DownloadError::Storage("foreign fork destination".into()))
-}
-
 const CHARGED: Option<Battery> = Some(Battery { percent: 80, charging: false });
 
 #[test]
@@ -547,8 +550,8 @@ fn downloads_and_stages_the_offer_keeping_the_device_awake() {
     let b = bench(serve_release());
     b.install("0.2.0", false, &[("app", "old"), ("fonts", "old")]);
     b.check(true);
-    assert_eq!(b.download("0.3.0", CHARGED), foreign_destination());
-    assert!(b.staged().is_none(), "even a signed official release is foreign");
+    assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Ready(v("0.3.0")));
+    assert_eq!(ids(&b.staged().unwrap().components), ["app", "fonts"]);
     // Kept awake during the download only, and the marker is gone.
     assert_eq!(b.awake_changes(), [true, false]);
     assert!(!b.marker());
@@ -564,7 +567,7 @@ fn downloads_and_stages_the_offer_keeping_the_device_awake() {
 fn a_device_already_kept_awake_stays_so() {
     let b = bench(serve_release());
     b.awake.lock().unwrap().0 = true;
-    assert_eq!(b.download("0.3.0", None), foreign_destination());
+    assert_eq!(b.download("0.3.0", None), DownloadState::Ready(v("0.3.0")));
     assert!(b.awake_changes().is_empty());
     assert!(b.awake.lock().unwrap().0);
     assert!(!b.marker());
@@ -585,6 +588,13 @@ fn failures_restore_keep_awake_and_stage_nothing() {
     assert!(!b.marker());
     assert!(b.staged().is_none());
     assert!(!b.root.path().join(STAGED_DIR).exists());
+    // The file still has the expected length, but its SHA-256 has changed.
+    let mut damaged = APP_ARCHIVE.to_vec();
+    damaged[0] ^= 1;
+    let b = bench(serve_archive(damaged));
+    assert!(matches!(b.download("0.3.0", CHARGED), DownloadState::Failed(DownloadError::Damaged(_))));
+    assert!(b.staged().is_none());
+    assert_eq!(b.awake_changes(), [true, false]);
     // Not enough space.
     let b = bench(serve_release());
     b.free.store(1000, Ordering::Relaxed);
@@ -611,7 +621,7 @@ fn battery_and_wifi_are_checked_first() {
     assert!(b.awake_changes().is_empty(), "never kept awake");
     b.link.store(2, Ordering::Relaxed);
     let enough = Some(Battery { percent: 20, charging: false });
-    assert_eq!(b.download("0.3.0", enough), foreign_destination());
+    assert_eq!(b.download("0.3.0", enough), DownloadState::Ready(v("0.3.0")));
 }
 
 #[test]
@@ -643,7 +653,7 @@ fn cancel_stops_the_download_and_restores_keep_awake() {
     assert!(b.server.paths().is_empty());
     // Cancel without a download does nothing.
     b.updates.cancel_download();
-    assert_eq!(b.download("0.3.0", CHARGED), foreign_destination());
+    assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Ready(v("0.3.0")));
 
     // Cancel while Automatic Wi-Fi waits for a network: no waiting it out.
     let radio = FakeRadio::new(false);
@@ -687,7 +697,7 @@ fn the_download_thread_reports_back() {
     });
     assert!(b.updates.start(Job::Update(v("0.3.0")), CHARGED, &waker));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while b.updates.status().download != Some(foreign_destination()) {
+    while b.updates.status().download != Some(DownloadState::Ready(v("0.3.0"))) {
         assert!(Instant::now() < deadline, "{:?}", b.updates.status().download);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -704,8 +714,8 @@ fn installing_a_module_stages_only_it_and_keeps_the_version() {
     // The fonts module needs app 0.3.0.
     Arc::get_mut(&mut b.updates).unwrap().app = v("0.3.0");
     b.install("0.3.0", false, &[("app", &component_hash("app"))]);
-    assert_eq!(b.run_job(Job::InstallModule("fonts".into()), CHARGED), foreign_destination());
-    assert!(b.staged().is_none(), "official module paths are not fork paths");
+    assert_eq!(b.run_job(Job::InstallModule("fonts".into()), CHARGED), DownloadState::Ready(v("0.3.0")));
+    assert_eq!(ids(&b.staged().unwrap().components), ["fonts"]);
     // The release again, then only the module's archive, kept awake meanwhile.
     assert_eq!(b.server.paths(), ["/latest.json", "/latest.json.minisig", "/fonts-0.3.0.tar.gz"]);
     assert_eq!(b.awake_changes(), [true, false]);
@@ -1079,7 +1089,7 @@ fn github_rejects_mismatched_tags_and_archives_even_after_signature_verification
         ["https://example.invalid/app-0.3.0.tar.gz", "../app-0.3.0.tar.gz", "app-0.3.1.tar.gz", "kobo-app-0.3.0.tar.gz"]
     {
         manifest.components[0].archive.url = bad.into();
-        assert!(!github::matches(&manifest, &v("0.3.0"), PLATFORM));
+        assert!(manifest.validate_release(PLATFORM).is_err());
     }
 }
 
@@ -1097,4 +1107,17 @@ fn missing_fork_keys_or_wrong_channel_never_start_requests() {
         Err(CheckError::NoPublishedRelease)
     );
     assert_eq!(source.fetch_with(&build, None, |_, _| Ok(b"[]".to_vec())), Err(CheckError::NoPublishedRelease));
+}
+
+#[test]
+fn signed_foreign_destinations_are_refused_before_downloading_any_archive() {
+    let upstream = include_bytes!("../../../verso-update/testdata/latest.json");
+    let sig = include_str!("../../../verso-update/testdata/redesign/foreign.minisig");
+    let b = bench(serve(upstream, sig));
+    assert!(matches!(
+        b.download("0.3.0", CHARGED),
+        DownloadState::Failed(DownloadError::Check(CheckError::Release(verso_update::Error::Manifest(_))))
+    ));
+    assert!(b.staged().is_none());
+    assert_eq!(b.server.paths(), ["/latest.json", "/latest.json.minisig"]);
 }

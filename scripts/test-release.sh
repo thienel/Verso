@@ -95,15 +95,26 @@ check "and none without" sh -c '! "$1" body "$2" "$3" | grep -q Kobo' - "$ASSETS
 # The test fixture: a 0.3.0 release signed for the Kindle with test.pub.
 (cd "$ROOT" && cargo build --locked --quiet -p verso-update --bin verso-release) || { echo "FAIL build verso-release"; exit 1; }
 TOOL="$ROOT/target/debug/verso-release"
-FIX="$ROOT/crates/verso-update/testdata"
+FIX="$ROOT/crates/verso-update/testdata/redesign"
 check "the Kindle's trusted comment names the version" \
-    test "$("$TOOL" trusted-comment --manifest "$FIX/latest.json")" = "verso 0.3.0"
-check "the Kobo's names the platform too" \
-    test "$("$TOOL" trusted-comment --manifest "$FIX/latest.json" --kobo)" = "verso 0.3.0 kobo"
+    test "$("$TOOL" trusted-comment --manifest "$FIX/latest.json")" = "verso-redesign 0.3.0 kindle"
+check "Kindle archives cannot be signed for Kobo" \
+    sh -c '! "$1" trusted-comment --manifest "$2" --kobo >/dev/null 2>&1' - "$TOOL" "$FIX/latest.json"
+mkdir -p "$W/kobo"
+sed 's/"url": "/&kobo-/g' "$FIX/latest.json" >"$W/kobo/latest.json"
+cp "$FIX/kobo-latest.json.minisig" "$W/kobo/latest.json.minisig"
+cp "$FIX/app-0.3.0.tar.gz" "$W/kobo/kobo-app-0.3.0.tar.gz"
+cp "$FIX/../fonts-0.3.0.tar.gz" "$W/kobo/kobo-fonts-0.3.0.tar.gz"
+check "the Kobo's trusted comment names the platform too" \
+    test "$("$TOOL" trusted-comment --manifest "$W/kobo/latest.json" --kobo)" = "verso-redesign 0.3.0 kobo"
+check "a signed Kobo package verifies with its own archive names" \
+    "$TOOL" verify --release "$W/kobo" --kobo --key "$FIX/test.pub"
 mkdir -p "$W/signed"
-cp "$FIX"/latest.json "$FIX"/latest.json.minisig "$FIX"/*-0.3.0.tar.gz "$W/signed/"
+cp "$FIX"/latest.json "$FIX"/latest.json.minisig "$FIX"/app-0.3.0.tar.gz "$FIX"/../fonts-0.3.0.tar.gz "$W/signed/"
+check "the built-in key list never trusts fixture signatures" \
+    sh -c '! "$1" verify --release "$2" >/dev/null 2>&1' - "$TOOL" "$W/signed"
 check "a Kindle release verifies as one" \
     sh -c '"$1" verify --release "$2" --key "$3" >/dev/null' - "$TOOL" "$W/signed" "$FIX/test.pub"
 check "and not as a Kobo release" \
-    sh -c '"$1" verify --release "$2" --kobo --key "$3" 2>&1 | grep -q "verso 0.3.0 kobo"' - "$TOOL" "$W/signed" "$FIX/test.pub"
+    sh -c '"$1" verify --release "$2" --kobo --key "$3" 2>&1 | grep -q "verso-redesign 0.3.0 kobo"' - "$TOOL" "$W/signed" "$FIX/test.pub"
 exit "$FAILED"

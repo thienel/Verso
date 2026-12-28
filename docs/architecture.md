@@ -13,7 +13,7 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 | `crates/verso` | Main e-reader binary (`desktop`, `kindle` or `kobo` feature; compile error unless exactly one is enabled). |
 | `crates/verso-mdns` | Minimal RFC 6762 IPv4 mDNS responder (`verso-mdns` binary + helper lib, `libc`-only). Separate binary because BusyBox `pidof`/`killall` match by executable name and would confuse a second `verso` process with the main app. Keeps its own crate version so app releases don't churn `tools`. |
 | `crates/verso-titlebar` | `std`-only X11 client the launcher runs below firmware 5.12.4 to shrink the framework's title bar to 1 px and back (kindle-notes.md §4). Own binary and crate version like `verso-mdns`. |
-| `crates/verso-update` | Release manifests (`latest.json`), Ed25519 minisign verification (`keys/main.pub`, `keys/backup.pub`), component SHA-256 hashing, `installed.json`, staging plans, launcher exit codes/rollback types and the `verso-release` packaging CLI. |
+| `crates/verso-update` | Release manifests (`latest.json`), Ed25519 minisign verification (`keys/redesign/`), component SHA-256 hashing, `installed.json`, staging plans, launcher exit codes/rollback types and the `verso-release` packaging CLI. |
 | `crates/verso-dict` | The StarDict disk index (hashed `fold` keys), `.ifo` metadata, and prebuilt indexes from dictionary packs: `build_prebuilt` writes one with `INDEX_FORMAT` in the signature slot, `adopt` stamps the device's fingerprint and renames it into the cache. Bump `INDEX_FORMAT` when the layout or `fold` changes. |
 | `crates/verso-wordforms` | Memory-mapped `.vwf` (`memmap2` + `fst`) form→lemma packs for dictionary base-form lookup, shared Unicode folding (case, Cyrillic stress/ё, Arabic/Hebrew marks, ي/ك) and the `vwf-build` OpenCorpora builder. |
 | `crates/fbink-sys` | Builds `third_party/FBInk` from source via `cc` for the platform its `kindle` or `kobo` feature names (Kobo adds i2c-tools' `smbus.c`), with one pre-generated ARM bindings file for both. |
@@ -340,9 +340,10 @@ pictures are in `sleep/`; prepared copies and the last shown are in
 
 ### Updates and modules (`verso-update`, `update/`)
 
-Redesign keeps network updates disabled. The public source has no trusted
-fork key yet. The desktop fixture path takes an explicit `VERSO_UPDATE_URL`
-and `VERSO_UPDATE_KEY` and still respects the network switch.
+Redesign keeps network updates disabled. The app and release tool only trust
+`main.pub` and `backup.pub` under `keys/redesign/` for public releases. The
+signed comment names the fork, version and platform. Desktop fixtures use
+`VERSO_UPDATE_URL` and `VERSO_UPDATE_KEY` together and respect the network switch.
 
 - **Discovery.** The client lists published releases of `thienel/Verso`.
   Stable builds consider stable versions. Preview builds also consider

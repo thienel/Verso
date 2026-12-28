@@ -102,16 +102,6 @@ pub(super) fn latest(
     Err(CheckError::Fetch(FetchError::Other("incomplete GitHub release list".into())))
 }
 
-/// A redirect, replaced tag or metadata error must not mix versions.
-/// Only the packaged flat asset names can be resolved under the release.
-pub(super) fn matches(manifest: &super::Manifest, version: &Version, platform: Platform) -> bool {
-    let name = match platform {
-        Platform::Kindle => verso_update::archive_name,
-        Platform::Kobo => verso_update::kobo_archive_name,
-    };
-    &manifest.version == version && manifest.components.iter().all(|c| c.archive.url == name(&c.id, version))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
 //! The release manifest (`latest.json`), the record of what is installed
 //! (`installed.json`) and component hashing.
-use crate::{Error, Version};
+use crate::{Error, Platform, Version, identity};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashSet};
@@ -127,6 +127,35 @@ impl Manifest {
 
     pub fn component(&self, id: &str) -> Option<&Component> {
         self.components.iter().find(|c| c.id == id)
+    }
+
+    /// Check a parsed manifest before signing and after signature verification.
+    /// The packager, verifier and downloader must agree on each flat asset name.
+    pub fn validate_release(&self, platform: Platform) -> Result<(), Error> {
+        let name = match platform {
+            Platform::Kindle => archive_name,
+            Platform::Kobo => kobo_archive_name,
+        };
+        for c in &self.components {
+            if c.archive.url != name(&c.id, &self.version) {
+                return Err(Error::Manifest(format!("unexpected archive for component {:?}", c.id)));
+            }
+            let target_matches = match platform {
+                Platform::Kindle => !matches!(c.install.split('/').next(), Some("nm" | "kfmon")),
+                Platform::Kobo => !matches!(c.install.split('/').next(), Some("extensions" | "documents")),
+            };
+            if !target_matches || c.files.iter().any(|file| !identity::owns(&format!("{}/{}", c.install, file.path))) {
+                return Err(Error::Manifest(format!("foreign destination for component {:?}", c.id)));
+            }
+        }
+        if !self.component(crate::check::APP).is_some_and(|app| {
+            app.required
+                && app.install == identity::PREFIX
+                && app.files.iter().any(|f| f.path == identity::PREFIX && f.mode == MODE_EXEC)
+        }) {
+            return Err(Error::Manifest("missing required Redesign executable".into()));
+        }
+        Ok(())
     }
 
     /// The notes a build that reads `details` shows: those, else `notes`.

@@ -1,5 +1,5 @@
-//! Development fork identity and destination policy. Wire formats, component
-//! hashes and signature trust remain upstream-compatible; authorization does not.
+//! Fork identity and destination policy. Redesign retains the upstream manifest
+//! format and component hashes while using a separate signing identity.
 use std::path::{Component, Path};
 
 pub const PREFIX: &str = "verso-redesign";

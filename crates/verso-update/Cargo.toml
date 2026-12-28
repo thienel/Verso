@@ -30,6 +30,9 @@ required-features = ["release"]
 [dev-dependencies]
 tempfile = { workspace = true }
 
+[build-dependencies]
+minisign-verify = "0.3"
+
 [[test]]
 name = "release"
 required-features = ["release"]

@@ -5,8 +5,7 @@
 use crate::{Catalog, Error, Manifest, Version};
 use minisign_verify::{PublicKey, Signature};
 
-// `RELEASE_KEYS` and `CATALOG_KEYS`: the `keys/*.pub` files, as (file stem,
-// contents). Written by build.rs.
+// The explicit release and catalog key lists written by build.rs.
 include!(concat!(env!("OUT_DIR"), "/keys.rs"));
 
 /// The minisign public keys (the contents of `.pub` files) this build trusts:
@@ -33,28 +32,32 @@ pub enum Platform {
     Kobo,
 }
 
-/// The trusted comment a release's signature must carry. It is covered by the
-/// signature, so an old manifest can't be presented as a newer release, nor
-/// one platform's manifest as the other's.
+/// Bind the signed bytes to the fork, exact version and target platform.
 pub fn trusted_comment(version: &Version, platform: Platform) -> String {
-    match platform {
-        // Exactly what every Kindle release so far carries: installed Kindles
-        // check for it.
-        Platform::Kindle => format!("verso {version}"),
-        Platform::Kobo => format!("verso {version} kobo"),
-    }
+    let target = match platform {
+        Platform::Kindle => "kindle",
+        Platform::Kobo => "kobo",
+    };
+    format!("{} {version} {target}", crate::identity::PREFIX)
 }
 
 /// Checks `signature` (the text of `latest.json.minisig`) over the raw
 /// manifest bytes with `keys` (`.pub` file contents or bare base64 keys), and
 /// only then parses and validates the manifest, which must be `platform`'s.
 pub fn verify_manifest(manifest: &[u8], signature: &str, keys: &[&str], platform: Platform) -> Result<Manifest, Error> {
+    if signature.len() > crate::MAX_SIGNATURE_BYTES {
+        return Err(Error::BadSignatureFile);
+    }
+    if manifest.len() > crate::MAX_MANIFEST_BYTES {
+        return Err(Error::Manifest("release manifest is too large".into()));
+    }
     let signature = check_signature(manifest, signature, keys)?;
     let parsed = Manifest::parse(manifest)?;
     let expected = trusted_comment(&parsed.version, platform);
     if signature.trusted_comment() != expected {
         return Err(Error::TrustedComment { expected, found: signature.trusted_comment().to_string() });
     }
+    parsed.validate_release(platform)?;
     Ok(parsed)
 }
 

@@ -144,6 +144,7 @@ fn run() -> Result<()> {
                 println!("{}", catalog_trusted_comment(&Catalog::parse(&fs::read(path)?)?));
             } else {
                 let manifest = Manifest::parse(&fs::read(need(args.manifest, "manifest")?)?)?;
+                manifest.validate_release(platform)?;
                 println!("{}", trusted_comment(&manifest.version, platform));
             }
         }
@@ -184,7 +185,7 @@ fn run() -> Result<()> {
             let files = read_keys(&args.keys)?;
             let (keys, from): (Vec<&str>, String) = if files.is_empty() {
                 let names = release_key_names();
-                ensure!(!names.is_empty(), "no release keys are built in: add crates/verso-update/keys/main.pub");
+                ensure!(!names.is_empty(), "no Redesign release keys are built in (keys/redesign/)");
                 (release_keys(), format!("built-in keys ({})", names.join(", ")))
             } else {
                 (files.iter().map(String::as_str).collect(), "the given keys".into())

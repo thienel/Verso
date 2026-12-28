@@ -39,7 +39,7 @@ impl Source {
         let manifest =
             verso_update::verify_manifest(&bytes, &signature, &keys, PLATFORM).map_err(CheckError::Release)?;
         if let Some(version) = expected
-            && !github::matches(&manifest, &version, PLATFORM)
+            && manifest.version != version
         {
             return Err(CheckError::Release(verso_update::Error::Manifest(
                 "The manifest does not match the selected GitHub release.".into(),

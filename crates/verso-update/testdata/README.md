@@ -32,3 +32,17 @@ minisign -S -s catalog.key -m catalog.json -t "verso-dictionaries 2026-12-01" -x
 minisign -S -s test.key -m catalog.json -t "verso-dictionaries 2026-12-01" -x catalog.json.release.minisig
 rm test.key other.key catalog.key
 ```
+
+## Redesign fixtures
+
+`redesign/latest.json` is a tiny 0.3.0 release for the fork. Its app archive
+contains a six-byte stand-in named `verso-redesign`. The fonts archive is the
+same one as above. The two public keys under `redesign/` are disposable test
+identities. Never copy them into the build's key directory.
+
+The regular and alternate signatures use `verso-redesign 0.3.0 kindle`.
+The wrong-version signature uses `verso-redesign 0.2.0 kindle` and the
+upstream-comment test signs the same bytes with `verso 0.3.0`. The
+`foreign.minisig` fixture signs the original parent manifest with the fork
+comment and key to check that stock installation paths are still refused.
+The older fixtures above remain available for catalog and legacy tests.

@@ -118,10 +118,12 @@ impl Source {
         } else {
             None
         };
-        // The inherited release keys belong to original Verso. Until the
-        // fork has its own keys, no public release can pass verification.
-        let keys = if direct.is_some() { test_key().into_iter().collect() } else { Vec::new() };
-        Self { enabled: verso_update::identity::NETWORK_UPDATES, direct, keys }
+        let keys: Vec<String> = if direct.is_some() {
+            test_key().into_iter().collect()
+        } else {
+            verso_update::release_keys().into_iter().map(str::to_owned).collect()
+        };
+        Self { enabled: verso_update::identity::NETWORK_UPDATES && !keys.is_empty(), direct, keys }
     }
 
     fn manifest_url(&self, version: &Version) -> String {
