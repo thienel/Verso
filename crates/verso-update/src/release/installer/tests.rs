@@ -123,8 +123,31 @@ impl Device {
         let private = root.join("tmp");
         fs::create_dir(&private).unwrap();
         let bin = root.join("bin");
-        for (name, body) in [("lipc-get-prop", "echo 80"), ("pidof", "exit 1"), ("sync", "exit 0"), ("eips", "exit 0")]
-        {
+        // Enter through the Library parent. SH_Integration is still active
+        // while it waits, including when the worker reports an error.
+        for (name, body) in [
+            (
+                "lipc-get-prop",
+                r#"case "$2" in
+    activeApp)
+        if [ -f left ]; then
+            rm left
+            echo com.lab126.KPPMainApp
+        elif [ -f app ]; then
+            cat app
+        else
+            echo com.notmarek.shell_integration.launcher
+        fi ;;
+    state) if [ -f asleep ]; then echo screenSaver; else echo active; fi ;;
+    battLevel) echo 80 ;;
+esac"#,
+            ),
+            ("pidof", "[ \"$1\" = sh_integration_launcher ]"),
+            ("setsid", "exec \"$@\""),
+            ("sleep", "echo wait \"$1\" >> display"),
+            ("sync", "exit 0"),
+            ("eips", "exit 0"),
+        ] {
             put(&bin.join(name), &format!("#!/bin/sh\n{body}\n"));
         }
         if cfg!(target_os = "macos") {
@@ -143,8 +166,7 @@ impl Device {
     }
 
     fn run(&self) -> Output {
-        // Enter as the detached child. Its private copy is removed on exit.
-        let path = self.root.join("tmp/verso-launcher-12345.sh");
+        let path = self.root.join("documents").join(SCRIPT);
         put(&path, &self.script);
         let output = Command::new("/bin/sh").arg(&path).current_dir(&self.root).env_clear().output().unwrap();
         for path in PROTECTED {
@@ -186,18 +208,14 @@ fn fresh_install_reinstall_and_conflicting_receipt() {
 }
 
 #[test]
-fn installer_displays_real_steps_then_returns_to_home() {
+fn library_parent_waits_for_the_last_install_frame_and_cleanup() {
     let device = Device::new();
     let root = &device.root;
     let screen = root.join("display");
     let recorder = "#!/bin/sh\necho \"$*\" >> display\n";
     put(&root.join("bin/eips_v2"), recorder);
-    put(
-        &root.join("bin/lipc-get-prop"),
-        "#!/bin/sh\nif [ \"$2\" = activeApp ]; then echo app://com.lab126.booklet.home; else echo 80; fi\n",
-    );
+    put(&root.join("app"), "app://tech.hackerdude.shell_integration.launcher");
     put(&root.join("bin/lipc-set-prop"), recorder);
-    put(&root.join("bin/sleep"), "#!/bin/sh\nexit 0\n");
     put(&root.join("virtual_size"), "1236,1648\n");
     device.install();
     let trace = fs::read_to_string(&screen).unwrap();
@@ -209,8 +227,9 @@ fn installer_displays_real_steps_then_returns_to_home() {
         assert!(row.starts_with(&format!("text --scale 6 -x 96 -y {y} {}/8  ", i + 1)), "{row}");
     }
     assert_eq!(rows[11], "clear");
-    assert!(rows[12].ends_with("Installed") && rows[13].ends_with("Open Verso Redesign."));
-    assert_eq!(rows[14], "com.lab126.appmgrd start app://com.lab126.booklet.home");
+    assert!(rows[12].ends_with("Installed") && rows[13].ends_with("Returning to Library..."));
+    assert_eq!(&rows[14..], ["wait 2"]);
+    assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
 
     // A second tap must not clear the active installer's screen.
     fs::write(&screen, "").unwrap();
@@ -227,6 +246,24 @@ fn installer_displays_real_steps_then_returns_to_home() {
     let failed = &trace[trace_before.len()..];
     assert!(failed.contains("Install stopped") && failed.contains("matching ZIP") && failed.contains("to documents"));
     assert!(!failed.contains("2/8") && !failed.contains("Installed"));
+    assert!(failed.ends_with("wait 6\n"));
+    assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn leaving_the_scriptlet_stops_drawing_but_not_installation() {
+    let device = Device::new();
+    let root = &device.root;
+    for marker in ["left", "asleep"] {
+        fs::write(root.join("display"), "").unwrap();
+        put(
+            &root.join("bin/eips_v2"),
+            &format!("#!/bin/sh\necho \"$*\" >> display\ncase \"$*\" in *'Checking Kindle') touch {marker} ;; esac\n"),
+        );
+        device.install();
+        let trace = fs::read_to_string(root.join("display")).unwrap();
+        assert!(trace.ends_with("1/8  Checking Kindle\n"), "{marker}: {trace}");
+    }
 }
 
 #[test]
@@ -240,9 +277,18 @@ fn display_failure_falls_back_to_classic_rows_or_stdout() {
     assert!(trace.starts_with("-c\n3 2 Verso Redesign\n"));
     assert!(trace.contains("3 22 8/8  Saving changes\n-c\n3 2 Installed"));
     put(&bin.join("eips"), "#!/bin/sh\nexit 1\n");
-    let output = device.run();
+    // Run the private copy directly to inspect its otherwise redirected stdout.
+    let worker = device.root.join("tmp/verso-launcher-12345.sh");
+    put(&worker, &device.script);
+    let output = Command::new("/bin/sh")
+        .arg(worker)
+        .arg(std::process::id().to_string())
+        .current_dir(&device.root)
+        .env_clear()
+        .output()
+        .unwrap();
     assert!(output.status.success());
-    assert!(String::from_utf8(output.stdout).unwrap().ends_with("Installed. Open Verso Redesign.\n"));
+    assert!(String::from_utf8(output.stdout).unwrap().ends_with("Installed.\n"));
 }
 
 #[test]

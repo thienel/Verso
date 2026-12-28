@@ -121,8 +121,9 @@ requires separate review.
 
 With a verified backup and permission to test, copy both files to
 `documents/`. Quit Verso, Redesign and KOReader. On a Kindle with
-SH_Integration, open **Install Verso Redesign** once. Wait for completion,
-then open **Verso Redesign**. Check USB and stock Verso File Transfer
+SH_Integration, open **Install Verso Redesign** once. After **Installed**,
+check that the Kindle returns to the Library without a tap. Wait for the
+**Verso Redesign** cover to appear, then open it. Check USB and stock Verso File Transfer
 separately, including Library indexing. For a fresh installation without
 SH_Integration, the finalized ZIP also has the storage-root layout for
 manual extraction. Manual extraction bypasses the installer's safeguards.

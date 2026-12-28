@@ -22,9 +22,30 @@ LOCK="$TMP/verso-launcher.lock"
 
 reported=no
 display=none
+# Only paint over our own Library scriptlet. Once it leaves the foreground
+# the detached worker can finish its transaction, but must not draw again.
+presenter=${1:-$$}
+scriptlet_active() {
+    foreground=$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null) || return 1
+    case "${foreground#app://}" in
+        com.notmarek.shell_integration.launcher|tech.hackerdude.shell_integration.launcher) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+on_screen() {
+    [ "$display" != hidden ] || return 1
+    case "$presenter" in ''|*[!0-9]*) return 1 ;; esac
+    if kill -0 "$presenter" 2>/dev/null && scriptlet_active &&
+        [ "$(lipc-get-prop com.lab126.powerd state 2>/dev/null || :)" = active ]; then
+        return 0
+    fi
+    display=hidden
+    return 1
+}
 # The launcher uses 6 x 8 px cells per scale unit on eips_v2. Leave
 # room for all eight steps even when the short edge is vertical.
 begin_display() {
+    on_screen || return 0
     if command -v eips_v2 >/dev/null && eips_v2 clear >/dev/null 2>&1; then
         display=scaled
         scale=5
@@ -41,6 +62,7 @@ begin_display() {
 }
 # Append each milestone once. A display failure cannot abort a file operation.
 line() {
+    [ "$display" != none ] && on_screen || return 0
     case "$display" in
         scaled)
             font_size=$scale
@@ -56,6 +78,7 @@ step() {
 # Do not clear another reader's screen, including an installer already running.
 message() {
     printf '%s\n' "$1"
+    on_screen || return 0
     if [ "$display" = none ]; then
         if command -v eips_v2 >/dev/null; then
             eips_v2 text --scale 4 -x 20 -y 60 "$1" >/dev/null 2>&1 || :
@@ -82,16 +105,6 @@ message() {
         line "$row" "$text"
     )
 }
-# SH_Integration has unloaded. Ask Home for a redraw only if the user
-# is still there. Never pause or signal the system UI.
-return_to_home() {
-    [ "$display" != none ] && command -v lipc-set-prop >/dev/null || return 0
-    sleep "$1" || :
-    case "$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null || :)" in
-        com.lab126.booklet.home|app://com.lab126.booklet.home)
-            lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1 || : ;;
-    esac
-}
 stop() { reported=yes; message "$1"; exit 1; }
 no_links() {
     check=$1
@@ -115,8 +128,9 @@ space() {
     [ "$free" -ge "$2" ]
 }
 
-# Like the Library entry, detach before SH_Integration unloads. Use the
-# launcher's private script naming convention so its live-PID check sees us.
+# SH_Integration returns to the Library when this parent exits. Wait for
+# the private worker so Kindle repaints the Library *after* the last line.
+# Keep the worker in its own session in case the user leaves mid-install.
 no_links "$TMP" && mkdir -p "$TMP" || stop "Check temporary storage"
 case "$0" in
     "$TMP"/verso-launcher-[0-9]*.sh) ;;
@@ -124,7 +138,8 @@ case "$0" in
         command -v setsid >/dev/null || stop "Use manual install"
         self="$TMP/verso-launcher-$$.sh"
         (set -C; cat "$0" >"$self") || stop "Could not start installer"
-        setsid /bin/sh "$self" </dev/null >/dev/null 2>&1 &
+        setsid /bin/sh "$self" "$$" </dev/null >/dev/null 2>&1 &
+        wait "$!"
         exit 0 ;;
 esac
 
@@ -173,14 +188,15 @@ finish() {
         rm -rf "$WORK" || { message "Check installer cleanup"; rc=1; }
     fi
     if [ "$rc" -eq 0 ]; then
-        printf '%s\n' "Installed. Open Verso Redesign."
+        printf '%s\n' "Installed."
         begin_display
         line 0 "Installed"
-        line 2 "Open Verso Redesign."
-        return_to_home 4
+        line 2 "Returning to Library..."
+        delay=2
     else
-        return_to_home 6
+        delay=6
     fi
+    if [ "$display" != none ] && on_screen; then sleep "$delay" || :; fi
     if [ "$locked" = yes ] && [ "$(cat "$LOCK" 2>/dev/null || :)" = "$$" ]; then rm -f "$LOCK"; fi
     rm -rf "$PRIVATE"
     rm -f "$0"
@@ -210,15 +226,11 @@ claim() {
 for cmd in pidof lipc-get-prop sha256sum unzip df awk sync; do
     command -v "$cmd" >/dev/null || stop "Missing tool. Use manual install."
 done
-tries=0
-while pidof sh_integration_launcher >/dev/null; do
-    [ "$tries" -lt 8 ] || stop "Exit Library and retry"
-    sleep 1
-    tries=$((tries + 1))
-done
 if pidof verso verso-redesign reader.lua >/dev/null; then stop "Quit readers and retry"; fi
 claim || stop "Verso busy. Retry later."
 locked=yes
+# Allow appmgrd to finish switching away from Home before the first frame.
+if ! scriptlet_active && pidof sh_integration_launcher >/dev/null; then sleep 1 || :; fi
 begin_display
 line 0 "Verso Redesign"
 line 1 "Installing. Please wait."
