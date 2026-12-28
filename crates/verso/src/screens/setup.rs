@@ -822,7 +822,11 @@ impl Screen for SetupScreen {
     /// Not during the KOReader import, which a rebuild would cancel, or
     /// with the slot picker open on Your page.
     fn can_relayout(&self) -> bool {
-        !self.importing() && !self.layout.picker_open() && !self.completion_failed && !self.folders.unsaved()
+        !self.importing()
+            && !self.layout.picker_open()
+            && !self.completion_failed
+            && !self.folders.unsaved()
+            && !self.stock.as_ref().is_some_and(|s| s.pages.active())
     }
 
     fn can_auto_turn(&self) -> bool {
@@ -930,6 +934,13 @@ impl SetupScreen {
             return;
         }
         self.sync_nav_enabled();
+        if let Some(stock) = &mut self.stock
+            && stock.done()
+        {
+            stock.draw(self.body, self.screen, true, cx);
+            self.next.draw(cx);
+            return;
+        }
         if page != Page::Ready {
             self.top.draw(cx);
             draw_skip(&self.skip, cx);
@@ -948,7 +959,7 @@ impl SetupScreen {
 
         if page == Page::Ready {
             self.finish.draw(cx)
-        } else {
+        } else if !self.stock.as_ref().is_some_and(stock_import::Flow::in_details) {
             self.next.draw(cx)
         }
         if page == Page::Layout {
@@ -984,6 +995,12 @@ impl SetupScreen {
         if self.importing() {
             return Action::None;
         }
+        if self.stock.as_ref().is_some_and(stock_import::Flow::done) {
+            if self.next.on_gesture(&g) {
+                self.go(self.page + 1);
+            }
+            return Action::None;
+        }
         // An open slot picker takes every gesture, also over the buttons.
         if page == Page::Layout && self.layout.picker_open() {
             self.layout_gesture(&g, cx);
@@ -1015,7 +1032,7 @@ impl SetupScreen {
             }
             return Action::None;
         }
-        if self.next.on_gesture(&g) {
+        if !self.stock.as_ref().is_some_and(stock_import::Flow::in_details) && self.next.on_gesture(&g) {
             if page == Page::Library && !self.folders.save(cx) {
                 return Action::None;
             }
@@ -1125,6 +1142,23 @@ mod tests {
         tap(&mut s, &t, |s| s.start.rect());
         assert_eq!(s.current(), Page::Verso);
         assert_eq!(s.next.label, "Later");
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while s.stock.as_ref().unwrap().busy() {
+            assert!(Instant::now() < deadline);
+            with_cx(&t, |cx| s.on_background(cx));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(matches!(s.stock.as_ref().unwrap().resume(), stock_import::Resume::Review { from_list: false, .. }));
+        tap(&mut s, &t, |s| s.stock.as_ref().unwrap().details_rect());
+        assert!(s.stock.as_ref().unwrap().in_details());
+        tap(&mut s, &t, |s| s.next.rect());
+        assert_eq!(s.current(), Page::Verso);
+        tap(&mut s, &t, |s| s.back.rect());
+        let preview = s.stock.as_ref().unwrap();
+        assert!(!preview.in_details() && !preview.busy() && preview.has_setup_action());
+        tap(&mut s, &t, |s| s.back.rect());
+        assert_eq!(s.current(), Page::Welcome);
+        tap(&mut s, &t, |s| s.start.rect());
         let mut state = RelayoutState::default();
         s.relayout_state(&mut state);
         let landscape = Rect::new(0, 0, SCREEN.h, SCREEN.w);
@@ -1135,6 +1169,9 @@ mod tests {
         assert!(!store.root().join(crate::store::migration::PRIVATE).exists());
         rotated.after_import(crate::store::migration::Outcome::Imported);
         assert_eq!(rotated.next.label, "Next");
+        tap(&mut rotated, &t, |s| s.back.rect());
+        tap(&mut rotated, &t, |s| s.skip.rect());
+        assert!(rotated.stock.as_ref().unwrap().done());
         tap(&mut rotated, &t, |s| s.next.rect());
         assert_eq!(rotated.current(), Page::Library);
         assert!(!store.settings().setup_done);

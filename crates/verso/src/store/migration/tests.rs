@@ -420,6 +420,8 @@ fn confirmed_preview_survives_shutdown_as_a_result_and_a_reusable_copy() -> Resu
     assert!(!live.saved());
     let review = preview(v.data.clone(), &live, &|| false)?;
     assert_eq!(review.report.matched_books, 1);
+    assert_eq!(review.report.reading_seconds, 40);
+    assert!(review.report.preferences);
     assert!(!review.report.deferred.is_empty());
     assert!(!v.data.join(PRIVATE).exists());
     let store = Store::at(v.data.clone());
@@ -439,6 +441,8 @@ fn confirmed_preview_survives_shutdown_as_a_result_and_a_reusable_copy() -> Resu
     assert!(saved[0].saved());
     let replay = preview(v.data.clone(), &saved[0], &|| false)?;
     assert_eq!(replay.changes, 0);
+    assert_eq!(replay.report.reading_seconds, 0);
+    assert!(!replay.report.preferences);
     assert_eq!(replay.archive, review.archive);
     Ok(())
 }

@@ -140,19 +140,25 @@ saved copy, setup offers **Import from Verso** after Welcome. Choose **Later**
 to go straight to Library. You can return through **Settings → Library & Home
 → Import from Verso**. KOReader has a separate import.
 
-Choose **Verso on this device** or a dated copy. Review the matched books,
-notes, reading history and conflicts. Redesign matches books by content and
-leaves the book files and original Verso data in place. Check your Library
-folders if books are missing. Newer local progress takes priority.
+If there is only one source, the preview opens automatically. Otherwise,
+choose **Verso on this device** or a dated copy. Reading history shows the
+time from new sessions. **View details** shows whether settings will
+transfer, what Redesign will keep locally and what it can save for later.
+Use **Back** to return to the preview.
 
-Confirm to save a private copy and apply compatible data. Redesign closes
-while saving. Open it again if the launcher does not restart it. If the data
+Redesign matches books by content and leaves the book files and original
+Verso data in place. Check your Library folders if books are missing.
+Newer local progress takes priority.
+
+Choose **Import & restart** to apply compatible data. If the original
+installation has nothing new to import, **Save & restart** saves a private
+copy for a future update. A saved copy with no new data needs no action.
+If the button says **exit**, reopen Redesign yourself. If the source
 changed since the preview, review it again before retrying.
 
-When only a copy can be saved, choose **Save a copy**. After an update,
-select the dated copy to check for newly supported data. The copy contains
-private reading records. It excludes sign-in details and skips malformed
-records. Keep your own backup of the original installation.
+After an update, select the dated copy to check for newly supported data.
+The copy contains private reading records. It excludes sign-in details and
+skips malformed records. Keep your own backup of the original installation.
 
 ### Reading stats
 

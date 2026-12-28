@@ -239,6 +239,9 @@ gestures on reader pages and the Home carousel.
 Compare the interaction with an existing screen that serves the same purpose.
 Check what a reader can predict before a tap and what feedback remains afterwards.
 
+- Show what readers need to decide or do next. Keep warnings that affect
+  the decision visible before confirmation. Put technical explanations
+  and secondary counts in a details view when readers may need them.
 - Pair a value with a chevron when it opens a picker. Use visible choices
   for immediate alternatives and a switch for an independent on/off setting.
 - Use the same service name on entry points, the destination screen and the

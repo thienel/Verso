@@ -76,6 +76,7 @@ fn year(
         raw["book_id"] = json!(id);
         raw["id"] = json!(session.id);
         sessions.push(raw);
+        report.reading_seconds = report.reading_seconds.saturating_add(session.secs);
         seen.insert(key, session);
         report.sessions += 1;
     }

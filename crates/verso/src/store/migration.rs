@@ -35,6 +35,11 @@ pub(crate) struct Report {
     pub positions: usize,
     pub annotations: usize,
     pub sessions: usize,
+    // Presentation only. Keep the serialized migration report stable.
+    #[serde(skip)]
+    pub reading_seconds: u64,
+    #[serde(skip)]
+    pub preferences: bool,
     pub conflicts: usize,
     pub deferred: BTreeSet<&'static str>,
 }
@@ -107,6 +112,7 @@ impl Job {
         let mut changes = Changes::new(root, id.clone());
         let mut report = Report::default();
         let settings = preferences::plan(storage, &snapshot, &mut changes, &mut report)?;
+        report.preferences = changes.len() > 0;
         books::plan(storage, root, &settings, &snapshot, &mut changes, &mut report, cancelled)?;
         let token = changes.review()?;
         let applied = matches!(self.action, Action::Apply(_));
