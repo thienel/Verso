@@ -188,7 +188,7 @@ pub struct PackOptions<'a> {
     /// become `details`, and the short `notes` are derived from them.
     pub notes: String,
     /// When set, holds the KPM hooks (`install.sh`, `launch.sh`, `uninstall.sh`)
-    /// and `pack` also emits `verso-<version>.kpkg` (Kindle only).
+    /// and emits `verso-redesign-<version>.kpkg` for stable Kindle versions only.
     pub kpm: Option<&'a Path>,
     pub zip: ZipLayout<'a>,
 }
@@ -209,9 +209,14 @@ pub const KOBO_INSTALL_DIR: &str = ".adds";
 
 /// Builds a release in `out`: one archive per component, `latest.json`, the
 /// first-install zip (the required components plus `installed.json`), and
-/// optionally `verso-<version>.kpkg`. Signing is a separate step.
+/// optionally `verso-redesign-<version>.kpkg`. Signing is a separate step.
 pub fn pack(opts: &PackOptions) -> Result<Manifest> {
     ensure!(opts.kpm.is_none() || matches!(opts.zip, ZipLayout::Kindle), "KPM packages are for the Kindle");
+    // KPM v2 would advertise a beta or RC as the stable release with the same numbers.
+    ensure!(
+        opts.kpm.is_none() || opts.version.pre.is_empty(),
+        "KPM requires a stable version. Omit --kpm for prereleases."
+    );
     check_stage(opts.specs, opts.stage)?;
     fs::create_dir_all(opts.out)?;
     ensure!(fs::read_dir(opts.out)?.next().is_none(), "{} isn't empty", opts.out.display());
@@ -365,9 +370,7 @@ fn write_zip(entries: &BTreeMap<String, (Vec<u8>, u32)>, out: &Path) -> Result<(
 }
 
 /// KPM v2 package manifest (`manifest.json` at the root of a `.kpkg`).
-/// KPM's `version` field is strictly three integers `[major, minor, patch]`
-/// (no pre-release suffix); `payload/verso/installed.json` carries the full
-/// Verso version string.
+/// KPM represents a version as three integers, without a prerelease suffix.
 #[derive(Serialize)]
 struct KpmManifest<'a> {
     manifest_version: u32,

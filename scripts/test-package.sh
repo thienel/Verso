@@ -56,12 +56,19 @@ with zipfile.ZipFile(first) as z:
     installed = json.loads(z.read('verso-redesign/installed.json'))
     for c in installed['components']:
         assert all(owned(c['install'] + '/' + f) for f in c['files'])
+version = json.loads((out / 'latest.json').read_text())['version']
+assert installed['version'] == version
+if '-' in version:
+    assert not list(out.glob('*.kpkg')), 'KPM cannot represent prereleases'
+    print('ok: prerelease ZIP preserves the complete version and no KPM package was emitted')
+    sys.exit(0)
 kpkg, = out.glob('*.kpkg')
 pkg = w / 'kpkg'
 with tarfile.open(kpkg) as tar:
     tar.extractall(pkg, filter='data')
 meta = json.loads((pkg / 'manifest.json').read_text())
 assert (meta['id'], meta['name']) == ('verso-redesign', 'Verso Redesign')
+assert meta['version'] == [int(part) for part in version.split('.')]
 listing = pkg / 'files.txt'
 original = listing.read_text()
 assert all(owned(p) for p in original.splitlines())

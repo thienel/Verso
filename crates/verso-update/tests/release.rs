@@ -207,7 +207,7 @@ fn kobo_release_names_its_archives_and_installs_under_adds() {
 }
 
 #[test]
-fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
+fn kpkg_matches_kpm_v2_schema_and_installs_the_stable_version() {
     let tmp = TempDir::new().unwrap();
     let stage_dir = stage(tmp.path());
     let out = tmp.path().join("out");
@@ -280,39 +280,36 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
     assert!(root.join("documents/Verso Redesign.sh").is_file());
     assert!(root.join("verso-redesign/installed.json").is_file());
     assert!(root.join("verso-redesign/update/hand-install").is_file());
+}
 
-    // Pre-release versions encode [major, minor, patch] in KPM's manifest.json
-    // while keeping the full pre-release version inside installed.json.
-    let pre_out = tmp.path().join("out-pre");
-    let kpm = kpm_dir();
-    release::pack(&PackOptions {
-        specs: &specs(),
-        stage: &stage_dir,
-        out: &pre_out,
-        version: "0.1.0-beta.3".parse().unwrap(),
-        released: "2026-12-01".into(),
-        notes: String::new(),
-        kpm: Some(&kpm),
-        zip: ZipLayout::Kindle,
-    })
-    .unwrap();
-    let pre_bytes = fs::read(pre_out.join("verso-redesign-0.1.0-beta.3.kpkg")).unwrap();
-    let mut pre_tar = tar::Archive::new(flate2::read::GzDecoder::new(pre_bytes.as_slice()));
-    let mut pre_manifest = None;
-    let mut pre_installed = None;
-    for entry in pre_tar.entries().unwrap() {
-        let mut entry = entry.unwrap();
-        let path = entry.path().unwrap().to_str().unwrap().to_string();
-        let mut data = Vec::new();
-        entry.read_to_end(&mut data).unwrap();
-        if path == "manifest.json" {
-            pre_manifest = Some(serde_json::from_slice::<serde_json::Value>(&data).unwrap());
-        } else if path == "payload/verso-redesign/installed.json" {
-            pre_installed = Some(Installed::parse(&data).unwrap());
-        }
+#[test]
+fn prereleases_keep_the_exact_version_in_the_zip_and_refuse_kpm_before_writing() {
+    let tmp = TempDir::new().unwrap();
+    let staged = stage(tmp.path());
+    for version in ["1.0.0-beta.1", "1.0.0-rc.1"] {
+        let out = tmp.path().join(version);
+        let mut opts = PackOptions {
+            specs: &specs(),
+            stage: &staged,
+            out: &out,
+            version: version.parse().unwrap(),
+            released: "2026-12-01".into(),
+            notes: String::new(),
+            kpm: Some(&kpm_dir()),
+            zip: ZipLayout::Kindle,
+        };
+        assert!(release::pack(&opts).unwrap_err().to_string().contains("KPM requires a stable version"));
+        assert!(!out.exists());
+        opts.kpm = None;
+        let manifest = release::pack(&opts).unwrap();
+        assert_eq!(manifest.version.to_string(), version);
+        assert!(!out.join(release::kpkg_name(&manifest.version)).exists());
+        let zip = fs::File::open(out.join(release::zip_name(&manifest.version))).unwrap();
+        let mut archive = zip::ZipArchive::new(zip).unwrap();
+        let mut bytes = Vec::new();
+        archive.by_name("verso-redesign/installed.json").unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(Installed::parse(&bytes).unwrap().version, manifest.version);
     }
-    assert_eq!(pre_manifest.unwrap()["version"], serde_json::json!([0, 1, 0]));
-    assert_eq!(pre_installed.unwrap().version.to_string(), "0.1.0-beta.3");
 }
 
 #[test]

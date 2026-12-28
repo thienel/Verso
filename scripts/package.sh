@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Builds a Verso release in target/package/<version>/: one archive per
-# component, latest.json (the manifest), verso-<version>.zip (the first
-# install) and verso-<version>.kpkg (the KPM package). Sign it afterwards
-# with scripts/sign-release.sh.
+# Builds a release under target/package/redesign/<version>/ with component
+# archives, latest.json and the first-install ZIP. Only stable Kindle releases
+# also get a KPM package. Sign afterwards with scripts/sign-release.sh.
 #
 #   scripts/package.sh                   package the version in Cargo.toml
 #   scripts/package.sh --allow-dirty     package uncommitted changes, for testing
@@ -83,7 +82,10 @@ if [ "$KOBO" = 1 ]; then
     set -- --components dist/kobo/components.json --stage target/package/redesign-stage-kobo --kobo --root-file "target/package/redesign-kobo-root/Verso Redesign.png"
 else
     scripts/stage.sh
-    set -- --components dist/components.json --stage target/package/redesign-stage --kpm dist/kindle/kpm
+    set -- --components dist/components.json --stage target/package/redesign-stage
+    if [[ "$VERSION" != *-* ]]; then
+        set -- "$@" --kpm dist/kindle/kpm
+    fi
 fi
 
 echo "==> packaging Verso $VERSION ($RELEASED) in $OUT"
