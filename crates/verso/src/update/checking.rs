@@ -3,32 +3,67 @@
 
 use super::*;
 
-/// Downloads and verifies the manifest: the signature is checked over the
-/// raw bytes before anything parses them. `cancelled` is asked between the
-/// two files; when it says yes, the error is for the caller to replace.
-pub fn fetch_release(
-    source: &Source,
-    timeouts: Timeouts,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Manifest, CheckError> {
-    if !source.enabled {
-        return Err(CheckError::Release(verso_update::Error::Manifest(
-            "Updates are disabled in Verso Redesign development builds.".into(),
-        )));
+impl Source {
+    /// Checks discover a release. Downloads go straight to the agreed tag
+    /// even if a newer release has appeared since the last check.
+    pub(super) fn fetch_with(
+        &self,
+        app: &Version,
+        requested: Option<&Version>,
+        mut get: impl FnMut(&str, u64) -> Result<Vec<u8>, CheckError>,
+    ) -> Result<Manifest, CheckError> {
+        if !self.enabled {
+            return Err(CheckError::Release(verso_update::Error::Manifest(
+                "Updates are disabled in Verso Redesign development builds.".into(),
+            )));
+        }
+        if self.keys.is_empty() {
+            return Err(CheckError::Release(verso_update::Error::NoKeys));
+        }
+        let channel = github::Channel::for_build(app);
+        let (url, expected) = if let Some(direct) = &self.direct {
+            (direct.clone(), None)
+        } else {
+            let version = match requested {
+                Some(version) if channel.accepts(version) => version.clone(),
+                Some(_) => return Err(CheckError::NoPublishedRelease),
+                None => github::latest(channel, PLATFORM, &mut get)?.ok_or(CheckError::NoPublishedRelease)?,
+            };
+            (github::manifest_url(&version), Some(version))
+        };
+        let bytes = get(&url, MAX_MANIFEST_BYTES as u64)?;
+        let signature = get(&format!("{url}.minisig"), MAX_SIGNATURE_BYTES as u64)?;
+        let signature =
+            String::from_utf8(signature).map_err(|_| CheckError::Release(verso_update::Error::BadSignatureFile))?;
+        let keys: Vec<&str> = self.keys.iter().map(String::as_str).collect();
+        let manifest =
+            verso_update::verify_manifest(&bytes, &signature, &keys, PLATFORM).map_err(CheckError::Release)?;
+        if let Some(version) = expected
+            && !github::matches(&manifest, &version, PLATFORM)
+        {
+            return Err(CheckError::Release(verso_update::Error::Manifest(
+                "The manifest does not match the selected GitHub release.".into(),
+            )));
+        }
+        Ok(manifest)
     }
-    let client = Client::new(timeouts.connect, timeouts.total, source.https_only());
-    let manifest = client.get(&source.url, MAX_MANIFEST_BYTES as u64)?;
-    if cancelled() {
-        return Err(CheckError::Fetch(FetchError::Other("cancelled".into())));
-    }
-    let signature = client.get(&source.signature_url(), MAX_SIGNATURE_BYTES as u64)?;
-    let signature =
-        String::from_utf8(signature).map_err(|_| CheckError::Release(verso_update::Error::BadSignatureFile))?;
-    let keys: Vec<&str> = source.keys.iter().map(String::as_str).collect();
-    verso_update::verify_manifest(&manifest, &signature, &keys, PLATFORM).map_err(CheckError::Release)
 }
 
 impl Updates {
+    pub(super) fn fetch_release(
+        &self,
+        requested: Option<&Version>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Manifest, CheckError> {
+        let client = Client::new(self.timeouts.connect, self.timeouts.total, self.source.https_only());
+        self.source.fetch_with(&self.app, requested, |url, limit| {
+            if cancelled() {
+                return Err(CheckError::Fetch(FetchError::Other("cancelled".into())));
+            }
+            Ok(client.get(url, limit)?)
+        })
+    }
+
     /// "Check for updates" in Settings: checks now, in the background.
     pub fn check_now(self: &Arc<Self>, waker: &Waker) {
         if self.begin(true) {
@@ -212,7 +247,7 @@ impl Updates {
                 inner.checking = true;
                 self.bump();
             }
-            let manifest = fetch_release(&self.source, self.timeouts, &|| false)?;
+            let manifest = self.fetch_release(None, &|| false)?;
             let inner = self.lock();
             let installed = inner.installed.as_ref().and_then(Option::as_ref);
             let outcome = check::evaluate(&manifest, installed, &self.app, inner.state.newest_seen.as_ref())

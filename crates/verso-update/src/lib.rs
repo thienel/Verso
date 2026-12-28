@@ -19,7 +19,8 @@ pub use catalog::{
 };
 pub use manifest::{
     Archive, Component, FORMAT, FileEntry, INSTALLED_PATH, Installed, InstalledComponent, MAX_MANIFEST_BYTES,
-    MAX_NOTES, MAX_SIGNATURE_BYTES, MODE_EXEC, MODE_FILE, Manifest, component_hash, is_safe_path, sha256_hex,
+    MAX_NOTES, MAX_SIGNATURE_BYTES, MODE_EXEC, MODE_FILE, Manifest, archive_name, component_hash, is_safe_path,
+    kobo_archive_name, sha256_hex,
 };
 pub use sign::{
     Platform, catalog_keys, catalog_trusted_comment, release_key_names, release_keys, trusted_comment, verify_catalog,

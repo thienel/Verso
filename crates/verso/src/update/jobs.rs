@@ -108,7 +108,7 @@ impl Updates {
         let _awake = self.prepare(battery, report)?;
         // The release again: the person agreed to `version`, and the
         // download needs the archives' hashes from a verified manifest.
-        let manifest = self.fetch_for_download()?;
+        let manifest = self.fetch_for_download(Some(version))?;
         let (outcome, installed) = self.record_release(&manifest);
         let record = match outcome.map_err(|r| DownloadError::Check(CheckError::Refused(r)))? {
             Outcome::UpToDate => return Err(DownloadError::UpToDate),
@@ -131,7 +131,7 @@ impl Updates {
     ) -> Result<Staged, DownloadError> {
         self.ensure_read()?;
         let _awake = self.prepare(battery, report)?;
-        let manifest = self.fetch_for_download()?;
+        let manifest = self.fetch_for_download(None)?;
         let (outcome, installed) = self.record_release(&manifest);
         if let Err(stale @ Refusal::Stale { .. }) = outcome {
             return Err(DownloadError::Check(CheckError::Refused(stale)));
@@ -196,11 +196,10 @@ impl Updates {
         Ok((self.keep_awake(), hold))
     }
 
-    /// The release, fetched again for a download; Cancel is noticed between
-    /// its two files and after them.
-    fn fetch_for_download(&self) -> Result<Manifest, DownloadError> {
+    /// Recheck the requested release and notice cancellation between requests.
+    fn fetch_for_download(&self, requested: Option<&Version>) -> Result<Manifest, DownloadError> {
         let cancelled = || self.cancel.load(Ordering::Relaxed);
-        let manifest = fetch_release(&self.source, self.timeouts, &cancelled);
+        let manifest = self.fetch_release(requested, &cancelled);
         if cancelled() {
             return Err(DownloadError::Cancelled);
         }
@@ -233,7 +232,7 @@ impl Updates {
         let job = download::Job {
             root: &self.paths.root,
             manifest,
-            manifest_url: &self.source.url,
+            manifest_url: &self.source.manifest_url(&manifest.version),
             record,
             client: &client,
             free_space: &*self.device.free_space,

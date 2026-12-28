@@ -340,33 +340,33 @@ pictures are in `sleep/`; prepared copies and the last shown are in
 
 ### Updates and modules (`verso-update`, `update/`)
 
-Redesign keeps network updates disabled. Its first public build requires
-a separate signed update channel on the fork's GitHub Releases. The following
-describes the inherited infrastructure. Publication workflows are archived
-outside the Actions workflow directory.
+Redesign keeps network updates disabled. The public source has no trusted
+fork key yet. The desktop fixture path takes an explicit `VERSO_UPDATE_URL`
+and `VERSO_UPDATE_KEY` and still respects the network switch.
 
-- **Upstream hosting:** `.github/upstream-workflows/updates-mirror.yml` copies each published
-  GitHub Release to a public R2 bucket, `updates.verso-reader.app`: the
-  Kindle's files at its root and the Kobo's under `kobo/`, archives first and
-  manifests last, so a manifest never names a missing file. Manifests and
-  catalogs are `no-cache`, archives immutable.
-  Every build keeps the address it shipped with, so it can't move. The host isn't trusted (the manifest is signed), and the app has no
-  GitHub fallback. `release.sh` publishes only plain versions as latest;
-  pre-releases (`--prerelease`) never reach the mirror or devices.
-- **Kobo:** its components are in `dist/kobo/components.json`, its manifest is
-  `kobo/latest.json` with its archives beside it, and its install root is
-  `.adds`, so `verso/` components land in `.adds/verso`. Starting files
-  (`stage::ENTRY_COMPONENTS`) include the NickelMenu and KFMon entries. Its
-  archives are `kobo-<id>-<version>.tar.gz` so both platforms share one
-  GitHub Release, where its manifest is `kobo-latest.json`
-  (`scripts/release-assets.sh` maps the two layouts).
+- **Discovery.** The client lists published releases of `thienel/Verso`.
+  Stable builds consider stable versions. Preview builds also consider
+  `beta.N` and `rc.N`. It selects the greatest eligible version with a matching
+  tag, prerelease flag and uploaded manifest and signature for the platform.
+  An incomplete listing is a failed check. An offer must be newer than the
+  recorded installation and at least as recent as the running binary. This
+  lets a manually updated binary bring older components up to date.
+- **Downloads.** The client constructs the release path from the repository
+  and selected tag. It rechecks the signed manifest at that tag before
+  downloading. Component names must match the packager's versioned archive
+  names. Release notes and asset URLs in the listing carry no authority.
+- **Platforms.** Kindle uses `latest.json` and `<id>-<version>.tar.gz`.
+  Kobo uses `kobo-latest.json` and `kobo-<id>-<version>.tar.gz` in the same
+  GitHub release. Its component list is in `dist/kobo/components.json` and
+  its app installs under `.adds/verso-redesign`. KPM's three integer fields
+  can represent stable Kindle versions. Preview packages use ZIP only.
 - **Components** are listed in `dist/components.json`. A **module** is one with
   `required: false` (data or helper files, never app features): updated only
   once installed. A release changing only absent modules is not an update.
-  `licenses` (`verso/licenses/`) is required, so OTA installs carry the
+  `licenses` (`verso-redesign/licenses/`) is required, so OTA installs carry the
   third-party texts.
 - **Installing a module** needs a device up to date with the newest manifest,
-  the only release whose archives exist (`check::installable_module`).
+  as checked by `check::installable_module`.
   `state.json` keeps the manifest's module list for the Downloads screen.
   Hints elsewhere (font list, Dictionaries, lookup) offer only what
   `Updates::offers` returns: Install in Downloads, under a launcher that installs.
@@ -374,13 +374,14 @@ outside the Actions workflow directory.
   start, rollback), because fonts register at engine start and word-form packs
   are memory-mapped. The release version stays: a plan whose `from` equals its
   `version` hides Go back, and rolling it back skips no version.
-- **Font modules** install to `verso/fonts/<pack>/` (the only font subfolders
+- **Font modules** install to `verso-redesign/fonts/<pack>/` (the only font subfolders
   scanned). They change crengine's font hash, so each book lays out again;
   the hash is part of the pre-layout key, so idle pre-layout redoes them.
 
 ### Dictionary catalog and installer (`verso-update`, `dictionary/downloads.rs`, `verso-dict`)
 
-- **Catalog & key:** `dictionaries/catalog.json` sits on the same R2 bucket,
+- **Catalog and key.** The inherited catalog source is disabled. It uses
+  a separate `dictionaries/catalog.json` on the upstream R2 bucket,
   signed by `keys/catalog.pub` (`CATALOG_KEYS`, trusted comment
   `verso-dictionaries <date>`). Release keys never verify the catalog and
   `catalog.pub` never verifies app releases, so a leaked catalog key can't ship

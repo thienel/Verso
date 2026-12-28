@@ -3,9 +3,8 @@
 //! optional module can be installed from it, and the saved result
 //! (`state.json`).
 //!
-//! A module (an optional component) installs only on a device that is up to
-//! date with the manifest, because archives exist only for the newest
-//! release; installing or removing one keeps the release version.
+//! Optional modules require an installation matching the verified release.
+//! Installing or removing one keeps the release version.
 use crate::{Component, Installed, Manifest, Version};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -194,9 +193,10 @@ pub fn evaluate(
     {
         return Err(Refusal::Stale { offered: manifest.version.clone(), seen: seen.clone() });
     }
-    // Never offer the installed release or an older one: going back is only
-    // the launcher's local rollback.
-    if manifest.version <= *current {
+    // A manually replaced binary may be ahead of the installation. Its own
+    // release can bring the remaining components up to date, but an older
+    // binary must only be restored through the launcher's local rollback.
+    if manifest.version <= *current || manifest.version < *app {
         return Ok(Outcome::UpToDate);
     }
     let changed = changed(manifest, installed);
@@ -505,6 +505,11 @@ mod tests {
         }
         // Without installed.json the running app's version counts.
         assert_eq!(evaluate(&m("0.3.0"), None, &v("0.3.0"), None), Ok(Outcome::UpToDate));
+        // A manual binary replacement can leave an older installed.json behind.
+        let running = v("1.0.0-beta.2");
+        assert_eq!(evaluate(&m("1.0.0-beta.1"), Some(&installed), &running, None), Ok(Outcome::UpToDate));
+        assert_eq!(offer(evaluate(&m("1.0.0-beta.2"), Some(&installed), &running, None)).version, running);
+        assert_eq!(offer(evaluate(&m("1.0.0-beta.10"), Some(&installed), &running, None)).version, v("1.0.0-beta.10"));
         // Newer than installed, but older than a release seen before.
         assert_eq!(
             evaluate(&m("0.3.1"), Some(&installed), &v("0.3.0"), Some(&v("0.3.2"))),

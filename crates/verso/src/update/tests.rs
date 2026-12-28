@@ -71,7 +71,7 @@ fn bench_with(server: Server, keeper: Option<Arc<Keeper>>) -> Bench {
     let root = tempfile::tempdir().unwrap();
     let now = Arc::new(AtomicU64::new(START));
     let link = Arc::new(AtomicU8::new(2));
-    let source = Source { enabled: true, url: server.url("/latest.json"), keys: vec![TEST_KEY.to_owned()] };
+    let source = Source { enabled: true, direct: Some(server.url("/latest.json")), keys: vec![TEST_KEY.to_owned()] };
     let awake = Arc::new(Mutex::new((false, Vec::new())));
     let free = Arc::new(AtomicU64::new(1 << 40));
     let (clock, wifi, get, set, space) = (now.clone(), link.clone(), awake.clone(), awake.clone(), free.clone());
@@ -477,24 +477,25 @@ fn one_check_at_a_time() {
 }
 
 #[test]
-fn each_platform_reads_its_own_manifest() {
-    for (configured, kindle, kobo) in [
-        (None, "https://updates.verso-reader.app/latest.json", "https://updates.verso-reader.app/kobo/latest.json"),
-        (Some("http://localhost:8000/"), "http://localhost:8000/latest.json", "http://localhost:8000/kobo/latest.json"),
-        (Some("http://localhost:8000/my.json"), "http://localhost:8000/my.json", "http://localhost:8000/my.json"),
-    ] {
-        assert_eq!(manifest_url(configured, false), kindle, "{configured:?}");
-        assert_eq!(manifest_url(configured, true), kobo, "{configured:?}");
+fn desktop_overrides_keep_the_package_folder_layout() {
+    use verso_update::Platform::{Kindle, Kobo};
+    let folder = Some("http://localhost:8000/");
+    assert_eq!(direct_manifest(folder, Kindle).as_deref(), Some("http://localhost:8000/latest.json"));
+    assert_eq!(direct_manifest(folder, Kobo).as_deref(), Some("http://localhost:8000/kobo/latest.json"));
+    for platform in [Kindle, Kobo] {
+        let explicit = Some("http://localhost:8000/my.json");
+        assert_eq!(direct_manifest(explicit, platform).as_deref(), explicit);
+        assert_eq!(direct_manifest(None, platform), None);
+        assert_eq!(direct_manifest(Some(" "), platform), None);
     }
-    assert_eq!(manifest_url(Some(" "), true), manifest_url(None, true), "a blank override is none");
 }
 
 #[test]
 fn sources_and_sizes() {
-    let s = Source { enabled: true, url: "http://localhost:8000/latest.json".into(), keys: vec![] };
+    let s = Source { enabled: true, direct: Some("http://localhost:8000/latest.json".into()), keys: vec![] };
     assert!(!s.https_only());
-    assert_eq!(s.signature_url(), "http://localhost:8000/latest.json.minisig");
-    assert!(Source { enabled: true, url: RELEASES_URL.into(), keys: vec![] }.https_only());
+    assert_eq!(s.manifest_url(&v("0.3.0")), "http://localhost:8000/latest.json");
+    assert!(Source { direct: None, ..s }.https_only());
     assert_eq!(file_size(6_095_497), "6.1 MB");
     assert_eq!(file_size(94), "0.1 MB");
     assert_eq!(file_size(2_400_000_000), "2.4 GB");
@@ -947,7 +948,7 @@ fn configured_development_policy_cannot_be_enabled_by_a_server_override() {
     assert_eq!(local[0].1, ModuleState::Installed);
     assert!(b.updates.offers().is_empty());
     assert!(!b.updates.start(Job::RemoveModule("fonts".into()), CHARGED, &Waker::new(|| {})));
-    assert!(fetch_release(&b.updates.source, b.updates.timeouts, &|| false).is_err());
+    assert!(b.updates.fetch_release(None, &|| false).is_err());
     assert!(b.server.paths().is_empty());
     assert!(!can_install());
 }
@@ -1014,4 +1015,86 @@ fn finishing_is_a_noncancellable_publication_boundary() {
     b.updates.inner.lock().unwrap().download = Some(DownloadState::Working(Step::Finishing));
     b.updates.cancel_download();
     assert!(!b.updates.cancel.load(Ordering::Relaxed), "publication does not promise cancellation");
+}
+
+#[test]
+fn cached_offers_must_still_suit_the_running_build() {
+    let mut b = bench(serve_release());
+    b.install("0.1.0", false, &[]);
+    assert!(b.check(true));
+    let updates = Arc::get_mut(&mut b.updates).unwrap();
+    updates.source.direct = None;
+    updates.app = v("0.4.0");
+    for (tag, expected) in [("0.3.0", false), ("0.4.0", true), ("1.0.0-beta.1", false), ("1.0.0", true)] {
+        updates.lock().state.available.as_mut().unwrap().version = v(tag);
+        assert_eq!(updates.status().update().is_some(), expected, "{tag}");
+        assert_eq!(updates.status().notice().is_some(), expected, "{tag}");
+    }
+    assert_eq!(b.saved().available.unwrap().version, v("0.3.0"));
+}
+
+#[test]
+fn github_checks_use_the_fork_and_downloads_reuse_the_exact_tag() {
+    let source = Source { enabled: true, direct: None, keys: vec![TEST_KEY.to_owned()] };
+    let tag = v("0.3.0");
+    let pinned = "https://github.com/thienel/Verso/releases/download/v0.3.0/latest.json";
+    assert_eq!(source.manifest_url(&tag), pinned);
+    for requested in [None, Some(&tag)] {
+        let mut requests = Vec::new();
+        let manifest = source
+            .fetch_with(&v("0.2.0-beta.1"), requested, |url, _| {
+                requests.push(url.to_owned());
+                if url == pinned {
+                    Ok(MANIFEST.to_vec())
+                } else if url == format!("{pinned}.minisig") {
+                    Ok(SIG.as_bytes().to_vec())
+                } else {
+                    assert_eq!(url, "https://api.github.com/repos/thienel/Verso/releases?per_page=10&page=1");
+                    Ok(br#"[{"draft":false,"prerelease":false,"tag_name":"v0.3.0","assets":[
+                    {"name":"latest.json","state":"uploaded","browser_download_url":"https://example.invalid/other"},
+                    {"name":"latest.json.minisig","state":"uploaded"}
+                ]}]"#
+                        .to_vec())
+                }
+            })
+            .unwrap();
+        assert_eq!(manifest.version, tag);
+        assert_eq!(requests.len(), if requested.is_some() { 2 } else { 3 });
+        assert_eq!(
+            download::archive_url(pinned, &manifest.components[0].archive.url),
+            "https://github.com/thienel/Verso/releases/download/v0.3.0/app-0.3.0.tar.gz"
+        );
+    }
+}
+
+#[test]
+fn github_rejects_mismatched_tags_and_archives_even_after_signature_verification() {
+    let source = Source { enabled: true, direct: None, keys: vec![TEST_KEY.to_owned()] };
+    let mismatch = source.fetch_with(&v("0.2.0"), Some(&v("0.4.0")), |url, _| {
+        Ok(if url.ends_with(".minisig") { SIG.as_bytes().to_vec() } else { MANIFEST.to_vec() })
+    });
+    assert!(matches!(mismatch, Err(CheckError::Release(verso_update::Error::Manifest(_)))));
+    let mut manifest = Manifest::parse(MANIFEST).unwrap();
+    for bad in
+        ["https://example.invalid/app-0.3.0.tar.gz", "../app-0.3.0.tar.gz", "app-0.3.1.tar.gz", "kobo-app-0.3.0.tar.gz"]
+    {
+        manifest.components[0].archive.url = bad.into();
+        assert!(!github::matches(&manifest, &v("0.3.0"), PLATFORM));
+    }
+}
+
+#[test]
+fn missing_fork_keys_or_wrong_channel_never_start_requests() {
+    let mut source = Source { enabled: true, direct: None, keys: vec![] };
+    let build = v("1.0.0");
+    assert_eq!(
+        source.fetch_with(&build, None, |_, _| panic!("no keys")),
+        Err(CheckError::Release(verso_update::Error::NoKeys))
+    );
+    source.keys.push(TEST_KEY.to_owned());
+    assert_eq!(
+        source.fetch_with(&build, Some(&v("1.1.0-beta.1")), |_, _| panic!("stable only")),
+        Err(CheckError::NoPublishedRelease)
+    );
+    assert_eq!(source.fetch_with(&build, None, |_, _| Ok(b"[]".to_vec())), Err(CheckError::NoPublishedRelease));
 }

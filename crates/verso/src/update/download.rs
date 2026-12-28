@@ -130,6 +130,7 @@ impl DownloadError {
     pub fn title(&self) -> &'static str {
         use FetchError as F;
         match self {
+            DownloadError::Check(CheckError::NoPublishedRelease) => "No release available",
             DownloadError::Check(CheckError::WifiOff) => "Wi-Fi is off",
             DownloadError::Check(CheckError::NotConnected) => "Wi-Fi isn’t connected",
             DownloadError::Check(CheckError::NoConnection) => "Couldn’t connect to Wi-Fi",

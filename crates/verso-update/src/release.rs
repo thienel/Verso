@@ -92,17 +92,7 @@ pub fn legacy_notes(full: &str) -> String {
     lines.join("\n")
 }
 
-/// The archive name of a component in a release.
-pub fn archive_name(id: &str, version: &Version) -> String {
-    format!("{id}-{version}.tar.gz")
-}
-
-/// The archive name of a component in a Kobo release. The prefix keeps it
-/// apart from the Kindle's archive of the same component in the flat asset
-/// list of a GitHub Release (`scripts/release-assets.sh`).
-pub fn kobo_archive_name(id: &str, version: &Version) -> String {
-    format!("kobo-{}", archive_name(id, version))
-}
+pub use crate::{archive_name, kobo_archive_name};
 
 /// The first-install zip's name.
 pub fn zip_name(version: &Version) -> String {

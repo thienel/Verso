@@ -60,9 +60,16 @@ impl Updates {
     pub fn status(&self) -> Status {
         let inner = self.lock();
         let installed = inner.installed.as_ref().and_then(Option::as_ref);
+        let mut state = if self.source.enabled { inner.state.clone() } else { State::default() };
+        // A cached offer can outlive the binary or channel that requested it.
+        // Keep the recorded installation intact for Settings and recovery.
+        state.available = state.available.filter(|offer| {
+            offer.version >= self.app
+                && (self.source.direct.is_some() || github::Channel::for_build(&self.app).accepts(&offer.version))
+        });
         Status {
             checking: inner.checking,
-            state: if self.source.enabled { inner.state.clone() } else { State::default() },
+            state,
             current: installed.map_or_else(|| self.app.clone(), |i| i.version.clone()),
             dev: !self.source.enabled || installed.is_none_or(|i| i.dev),
             problem: if inner.unread() {

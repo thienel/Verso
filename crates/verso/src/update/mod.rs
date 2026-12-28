@@ -16,6 +16,7 @@
 //! (`check_on_connect`).
 mod checking;
 pub mod download;
+mod github;
 mod jobs;
 mod keep_awake;
 mod launch;
@@ -41,39 +42,15 @@ use crate::platform::{Battery, Waker, awake};
 use download::{DownloadError, Pacer, Step};
 use whats_new::{Due, WhatsNew};
 
-use checking::fetch_release;
 pub use launch::{can_install, mark_started, mark_started_soon, rollback_details, rollback_reason};
 pub use status::file_size;
 #[cfg(test)]
 use status::offered;
 
-/// The newest release, on the R2 bucket that
-/// `.github/workflows/updates-mirror.yml` fills from each published GitHub
-/// Release: each platform's manifest ([`manifest_path`]) under this folder.
-/// Archive URLs resolve against the manifest. `VERSO_UPDATE_URL` replaces it.
-pub const RELEASES_URL: &str = "https://updates.verso-reader.app/";
-
-/// A platform's manifest in a release folder: the Kindle's `latest.json`
-/// at its root, the Kobo's in `kobo/` with the Kobo's archives beside it.
-/// Both list the same versions; the components differ.
-fn manifest_path(kobo: bool) -> &'static str {
-    if kobo { "kobo/latest.json" } else { "latest.json" }
-}
-
-/// The manifest address: `configured` (`VERSO_UPDATE_URL`) when it names
-/// one, the platform's manifest in it when it's a folder ending in `/`,
-/// else the platform's manifest in [`RELEASES_URL`].
-fn manifest_url(configured: Option<&str>, kobo: bool) -> String {
-    match configured.filter(|u| !u.trim().is_empty()) {
-        Some(folder) if folder.ends_with('/') => format!("{folder}{}", manifest_path(kobo)),
-        Some(url) => url.to_owned(),
-        None => format!("{RELEASES_URL}{}", manifest_path(kobo)),
-    }
-}
 /// Whose releases this build takes: the manifest's signature must name it.
 const PLATFORM: verso_update::Platform =
     if cfg!(feature = "kobo") { verso_update::Platform::Kobo } else { verso_update::Platform::Kindle };
-/// A check is two small files; give up rather than keep a thread waiting.
+/// Bound the wait for each release list page, manifest and signature.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// An archive download gives up when no data arrives for this long; a
@@ -125,34 +102,51 @@ impl Paths {
     }
 }
 
-/// Where releases come from and which keys may sign them.
+/// GitHub Releases by default. A desktop fixture can instead point
+/// directly at a local manifest and supply its own test key.
 #[derive(Clone, Debug)]
 pub struct Source {
-    pub(super) enabled: bool,
-    /// The manifest; its signature is the same address plus `.minisig`.
-    pub url: String,
-    pub keys: Vec<String>,
+    enabled: bool,
+    direct: Option<String>,
+    keys: Vec<String>,
 }
 
 impl Source {
-    /// The public releases, or `VERSO_UPDATE_URL` (a manifest address, or a
-    /// release folder ending in `/`, laid out like the public one). The
-    /// simulator also trusts the public key file named by `VERSO_UPDATE_KEY`,
-    /// for testing against a local server with a throwaway key.
     pub fn configured() -> Self {
-        let url = manifest_url(std::env::var("VERSO_UPDATE_URL").ok().as_deref(), cfg!(feature = "kobo"));
-        let keys = verso_update::release_keys().into_iter().map(str::to_owned).chain(test_key()).collect();
-        Self { url, keys, enabled: verso_update::identity::NETWORK_UPDATES }
+        let direct = if cfg!(feature = "desktop") {
+            direct_manifest(std::env::var("VERSO_UPDATE_URL").ok().as_deref(), PLATFORM)
+        } else {
+            None
+        };
+        // The inherited release keys belong to original Verso. Until the
+        // fork has its own keys, no public release can pass verification.
+        let keys = if direct.is_some() { test_key().into_iter().collect() } else { Vec::new() };
+        Self { enabled: verso_update::identity::NETWORK_UPDATES, direct, keys }
     }
 
-    fn signature_url(&self) -> String {
-        format!("{}.minisig", self.url)
+    fn manifest_url(&self, version: &Version) -> String {
+        self.direct.clone().unwrap_or_else(|| github::manifest_url(version))
     }
 
-    /// Plain HTTP only for a local test server someone configured.
     fn https_only(&self) -> bool {
-        !self.url.starts_with("http://")
+        !self.direct.as_ref().is_some_and(|url| url.starts_with("http://"))
     }
+}
+
+/// Desktop test servers use package folders. GitHub assets use flat names.
+fn direct_manifest(configured: Option<&str>, platform: verso_update::Platform) -> Option<String> {
+    let url = configured?.trim();
+    if url.is_empty() {
+        return None;
+    }
+    if !url.ends_with('/') {
+        return Some(url.to_owned());
+    }
+    let name = match platform {
+        verso_update::Platform::Kindle => "latest.json",
+        verso_update::Platform::Kobo => "kobo/latest.json",
+    };
+    Some(format!("{url}{name}"))
 }
 
 /// How long a check may take: per connection, and per request.
@@ -182,8 +176,7 @@ impl Default for Timeouts {
     }
 }
 
-/// The simulator's extra trusted key (`VERSO_UPDATE_KEY`). Never on the
-/// Kindle: only the built-in keys may sign what it installs.
+/// The simulator's fixture key (`VERSO_UPDATE_KEY`), never used for GitHub.
 fn test_key() -> Option<String> {
     if !cfg!(feature = "desktop") {
         return None;
@@ -201,6 +194,7 @@ pub enum CheckError {
     /// Automatic Wi-Fi didn't join a network in time.
     NoConnection,
     Fetch(FetchError),
+    NoPublishedRelease,
     /// The manifest or its signature was refused.
     Release(verso_update::Error),
     Refused(Refusal),
@@ -215,6 +209,7 @@ impl CheckError {
     pub fn plain(&self) -> String {
         use verso_update::Error as R;
         let text = match self {
+            CheckError::NoPublishedRelease => "No release is available for this update channel yet.",
             CheckError::WifiOff => "Wi-Fi is off. Turn it on to check.",
             CheckError::NotConnected => "Wi-Fi hasn’t connected to a network yet.",
             CheckError::NoConnection => "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",

@@ -22,6 +22,18 @@ pub const INSTALLED_PATH: &str = "verso-redesign/installed.json";
 pub const MODE_FILE: u32 = 0o644;
 pub const MODE_EXEC: u32 = 0o755;
 
+/// The archive name of a component in a release.
+pub fn archive_name(id: &str, version: &Version) -> String {
+    format!("{id}-{version}.tar.gz")
+}
+
+/// The archive name of a component in a Kobo release. The prefix keeps it
+/// apart from the Kindle's archive of the same component in the flat asset
+/// list of a GitHub Release (`scripts/release-assets.sh`).
+pub fn kobo_archive_name(id: &str, version: &Version) -> String {
+    format!("kobo-{}", archive_name(id, version))
+}
+
 /// One release: what `latest.json` holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
