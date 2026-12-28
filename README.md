@@ -70,7 +70,8 @@ books and reading data.
 
 Network updates are disabled and progress sync starts off. The Kindle launcher
 checks the exact executable before starting it. A local build needs separate
-review and admission. This branch has no automated installation path.
+review and admission. Maintainers can prepare a [signed offline installer](crates/verso-update/keys/README.md#kindle-first-install)
+for local testing. Public distribution is pending device checks.
 
 For a reproducible report, include the commit, device or simulator preset,
 orientation, steps, expected result and actual result. Review screenshots and

@@ -2,7 +2,8 @@
 
 The app and the release checker share an explicit list of public keys.
 Only `redesign/main.pub` and `redesign/backup.pub` in this directory can
-authorize Redesign releases. Both are currently absent. A build with no
+authorize Redesign releases. The first Kindle beta trusts main key
+`DF8658496EB0A2DE` and backup key `E1AC4D1C5CB79BB5`. A build with no
 fork keys cannot verify a public release. The network switch remains off.
 
 The original `main.pub` and `backup.pub` belong to upstream. They remain
@@ -45,9 +46,10 @@ files, launcher admission and device recovery need separate checks.
 
 ## Kindle application admission
 
-Network updates are still off. The source has no verifier pin and trusts
-only the previously reviewed Kindle images. Compiling an ARM binary,
-installing a public key or writing an inventory cannot authorize a new app.
+Network updates are still off. The [launcher](../../../dist/launcher/shared.sh)
+pins the offline verifier alongside the legacy image allowlist. It can admit
+a new application only with signed evidence for the exact application,
+launcher and verifier. Writing an inventory alone cannot authorize an app.
 
 The following steps describe the separate bootstrap review required before
 a public OTA trial.

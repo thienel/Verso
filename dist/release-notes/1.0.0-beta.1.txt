@@ -1,0 +1,9 @@
+Verso Redesign 1.0.0 beta 1
+
+- Explore the redesigned Home, Library and reading controls.
+- Preview reading data from Verso during setup or later in Library & Home.
+  Import is optional. Redesign keeps its own settings and reading history.
+- Choose a separate book folder to try the app with copies. Moving or
+  deleting a shared book affects every reader that uses the file.
+
+Network updates are disabled. Progress sync starts off.

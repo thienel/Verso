@@ -144,9 +144,9 @@ PPW5_RETEST_ARM=0d7ae9dbcf890c3b25636ced517a84d12aade6a028d4b255c0bc94205071cd37
 # Separate trusted bootstrap tool (verso-pin 610c5253), never an app identity.
 PIN_TOOL_SHA256=9e0b96caaa95c0490d3b4cba4fb64742ae15a4b9cd6e613918abba12b3d29a81
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
-# Provision separately only after reviewing the verifier and its embedded
-# Redesign public keys. An empty pin disables signed image admission.
-RELEASE_VERIFIER_SHA256=
+# Offline verifier for the two Redesign keys. Changing this pin requires
+# independent review and a new bootstrap installation.
+RELEASE_VERIFIER_SHA256=57e124eaaa006c1252d6ef1176c6cac5495f5e5ff6d295e33a1ec96a62d2e470
 RELEASE_VERIFIER="$APP_DIR/tools/vrd-verify"
 export VERSO_REDESIGN_BOOTSTRAP=
 APP_IMAGE="$APP_DIR/verso-redesign"
