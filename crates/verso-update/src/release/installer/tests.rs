@@ -7,6 +7,7 @@ use std::{
     process::{Command, Output},
 };
 
+const LIBRARY_ENTRY: &str = include_str!("../../../../../dist/kindle/documents/Verso.sh");
 const TEST_APP: &str = r#"#!/bin/sh
 [ "$1" = --check-writer ] && [ -d data ] && echo writer-locked
 "#;
@@ -50,7 +51,7 @@ fn fixture(dir: &Path) -> (Manifest, String) {
         ("launcher/tools/vrd-pin", "pin"),
         ("launcher/tools/vrd-verify", TEST_VERIFIER),
         ("tools/vrd-mdns", "helper"),
-        ("scriptlet/Verso Redesign.sh", "# Icon: data:image/png;base64,dGVzdA==\n"),
+        ("scriptlet/Verso Redesign.sh", LIBRARY_ENTRY),
         ("kual/menu.json", "menu"),
         ("kual/config.xml", "config"),
         ("fonts/Literata-Regular.ttf", "font"),
@@ -166,7 +167,12 @@ impl Device {
 
 #[test]
 fn fresh_install_reinstall_and_conflicting_receipt() {
+    fn cover(script: &str) -> &str {
+        script.lines().take(6).find_map(|line| line.strip_prefix("# Icon: data:image/png;base64,iVBOR")).unwrap()
+    }
     let device = Device::new();
+    // SH_Integration reads only the first six lines. Both entries can be on screen together.
+    assert_ne!(cover(&device.script), cover(LIBRARY_ENTRY));
     device.install();
     device.install();
     let proof = device.root.join(admission::PROOFS).join(sha256_hex(TEST_APP.as_bytes())).join("latest.json");

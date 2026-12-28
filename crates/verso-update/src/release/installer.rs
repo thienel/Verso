@@ -132,14 +132,7 @@ fn write_pair(out: &Path, version: &Version, entries: &Entries) -> Result<()> {
             files.push_str(&format!("{}  {path}\n", sha256_hex(data)));
         }
         // Insert paths last, as literal data in a quoted here-document.
-        let library = std::str::from_utf8(&entries["documents/Verso Redesign.sh"].0)?;
-        let icon = library
-            .lines()
-            .take(6)
-            .find(|line| line.starts_with("# Icon: data:image/png;base64,"))
-            .context("missing Library icon")?;
         let script = TEMPLATE
-            .replace("# @ICON@", icon)
             .replace("@VERSION@", &version.to_string())
             .replace("@ZIP@", &sha256_hex(&bytes))
             .replace("@APP@", &sha256_hex(&entries[APP].0))
