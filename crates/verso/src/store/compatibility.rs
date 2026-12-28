@@ -1,4 +1,6 @@
 //! Compatibility regressions at the existing record owners. All roots disposable.
+mod stock;
+
 use super::*;
 use sha2::{Digest, Sha256};
 
