@@ -466,17 +466,47 @@ fn append_tar_dir<W: Write>(tar: &mut tar::Builder<W>, path: &str) -> Result<()>
 /// `keys`, then every archive's size and hash, and that each archive holds
 /// exactly the component's files with the listed hashes and modes.
 pub fn verify_release(dir: &Path, keys: &[&str], platform: Platform) -> Result<Manifest> {
-    let manifest_bytes = fs::read(dir.join("latest.json"))?;
-    let signature =
-        fs::read_to_string(dir.join("latest.json.minisig")).context("reading latest.json.minisig (not signed yet?)")?;
+    verify_signed(dir, &dir.join("latest.json.minisig"), keys, platform)
+}
+
+/// Check a pending signature before replacing an existing one.
+pub fn verify_signed(dir: &Path, signature: &Path, keys: &[&str], platform: Platform) -> Result<Manifest> {
+    let manifest_bytes = read_asset(&dir.join("latest.json"), crate::MAX_MANIFEST_BYTES as u64)?;
+    let signature = String::from_utf8(
+        read_asset(signature, crate::MAX_SIGNATURE_BYTES as u64)
+            .context("reading latest.json.minisig (not signed yet?)")?,
+    )?;
     let manifest = verify_manifest(&manifest_bytes, &signature, keys, platform)?;
+    check_components(dir, &manifest)?;
+    Ok(manifest)
+}
+
+/// Check the unsigned input locally before asking the owner to sign it.
+pub fn preflight(dir: &Path, platform: Platform) -> Result<Manifest> {
+    let manifest = Manifest::parse(&read_asset(&dir.join("latest.json"), crate::MAX_MANIFEST_BYTES as u64)?)?;
+    manifest.validate_release(platform)?;
+    check_components(dir, &manifest)?;
+    Ok(manifest)
+}
+
+fn read_asset(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).with_context(|| format!("reading {}", path.display()))?;
+    ensure!(meta.is_file(), "{} must be a regular file", path.display());
+    ensure!(meta.len() <= limit, "{}: size exceeds the limit", path.display());
+    let mut bytes = Vec::new();
+    File::open(path)?.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= limit, "{}: size exceeds the limit", path.display());
+    Ok(bytes)
+}
+
+fn check_components(dir: &Path, manifest: &Manifest) -> Result<()> {
     for c in &manifest.components {
-        let bytes = fs::read(dir.join(&c.archive.url)).with_context(|| format!("reading {}", c.archive.url))?;
+        let bytes = read_asset(&dir.join(&c.archive.url), c.archive.size)?;
         ensure!(bytes.len() as u64 == c.archive.size, "{}: size differs from the manifest", c.archive.url);
         ensure!(sha256_hex(&bytes) == c.archive.sha256, "{}: hash differs from the manifest", c.archive.url);
         check_archive(&bytes, c).with_context(|| c.archive.url.clone())?;
     }
-    Ok(manifest)
+    Ok(())
 }
 
 /// Reads a component archive without unpacking it and checks it holds
@@ -493,7 +523,7 @@ pub fn check_archive(archive: &[u8], component: &Component) -> Result<()> {
         ensure!(seen.insert(path.clone()), "{path:?} appears twice");
         ensure!(entry.header().mode()? == file.mode, "{path:?} has the wrong mode");
         let mut hasher = Sha256::new();
-        let size = io::copy(&mut entry.by_ref().take(file.size + 1), &mut HashWriter(&mut hasher))?;
+        let size = io::copy(&mut entry.by_ref().take(file.size.saturating_add(1)), &mut HashWriter(&mut hasher))?;
         ensure!(size == file.size, "{path:?} has the wrong size");
         ensure!(crate::manifest::hex(&hasher.finalize()) == file.sha256, "{path:?} has the wrong hash");
     }

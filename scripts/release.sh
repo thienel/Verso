@@ -3,14 +3,14 @@
 #
 #   scripts/release.sh tag                     tag & push v<Cargo.toml version> to trigger CI
 #   scripts/release.sh publish [VERSION]       download CI draft, sign locally, verify & publish
-#   scripts/release.sh publish-local [VERSION] verify local target/package/<V>/ & publish directly
+#   scripts/release.sh publish-local [VERSION] verify local target/package/redesign/<V>/ & publish directly
 #
 # A pre-release version (0.3.0-beta.1) publishes only with --prerelease after
 # publish or publish-local: a GitHub pre-release, not "latest", which the
 # update mirror skips. Without the flag it is refused, so a beta can't become
 # every device's update by accident.
 #
-# A Kobo release in target/package/<V>/kobo/ (scripts/package.sh --kobo) is
+# A Kobo release in target/package/redesign/<V>/kobo/ (scripts/package.sh --kobo) is
 # signed and published with the Kindle's, under the asset names of
 # scripts/release-assets.sh; without one, only the Kindle's is published.
 #
@@ -74,17 +74,18 @@ cmd_publish() {
     check_channel "$version" "$pre"
     need_gh
     tag="v$version"
-    out="target/package/$version"
+    out="target/package/redesign-draft/$version"
     draft="$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null || true)"
     [ -n "$draft" ] || die "no GitHub release found for $tag yet (check: gh run list --workflow=release.yml)"
     [ "$draft" = "true" ] || die "release $tag is already published"
     echo "==> downloading draft release $tag into $out"
-    rm -rf "$out" && mkdir -p "$out"
+    [ ! -e "$out" ] || die "draft folder already exists at $out"
+    mkdir -p "$out"
     gh release download "$tag" --dir "$out"
     scripts/release-assets.sh split "$out"
     [ -f "$out/latest.json" ] || die "downloaded draft has no latest.json"
     echo "==> signing and verifying $version"
-    scripts/sign-release.sh "$version"
+    scripts/sign-release.sh "$version" "$out"
     echo "==> uploading signatures and publishing $tag"
     local sigs=("$out/latest.json.minisig") tmp
     if [ -d "$out/kobo" ]; then
@@ -105,7 +106,7 @@ cmd_publish_local() {
     check_channel "$version" "$pre"
     need_gh
     tag="v$version"
-    out="target/package/$version"
+    out="target/package/redesign/$version"
     notes="dist/release-notes/$version.txt"
     [ -f "$out/latest.json" ] || die "no $out/latest.json; run scripts/package.sh first"
     [ -s "$notes" ] || die "missing release notes: $notes"
@@ -113,13 +114,13 @@ cmd_publish_local() {
     local dirs=("$out") d
     [ ! -d "$out/kobo" ] || dirs+=("$out/kobo")
     if [ ! -f "$out/latest.json.minisig" ] || { [ -d "$out/kobo" ] && [ ! -f "$out/kobo/latest.json.minisig" ]; }; then
-        scripts/sign-release.sh "$version"
+        scripts/sign-release.sh "$version" "$out"
     else
         cargo build --release --locked --quiet -p verso-update --bin verso-release
         for d in "${dirs[@]}"; do
             local platform=()
             [ "$d" = "$out/kobo" ] && platform=(--kobo)
-            target/release/verso-release verify --release "$d" "${platform[@]}"
+            target/release/verso-release verify --release "$d" --version "$version" "${platform[@]}"
         done
     fi
     local assets; assets="$(mktemp -d)"

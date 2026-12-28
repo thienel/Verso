@@ -265,9 +265,12 @@ fn kpkg_matches_kpm_v2_schema_and_installs_the_stable_version() {
     assert_eq!(installed.version, m.version);
 
     // Unpack the real .kpkg and run its install.sh against a temporary storage root.
-    let unpacked = tmp.path().join("unpacked");
+    // macOS TMPDIR can start at the /var symlink. The hook checks the
+    // physical path of both the source payload and the storage root.
+    let physical = tmp.path().canonicalize().unwrap();
+    let unpacked = physical.join("unpacked");
     tar::Archive::new(flate2::read::GzDecoder::new(kpkg_bytes.as_slice())).unpack(&unpacked).unwrap();
-    let root = tmp.path().join("kindle-root");
+    let root = physical.join("kindle-root");
     write(&root.join("verso-redesign/data/settings.json"), b"user", 0o644);
     let status = std::process::Command::new("/bin/sh")
         .arg(unpacked.join("install.sh"))
@@ -487,8 +490,21 @@ fn verify_release_checks_signature_then_archives() {
     fs::write(dir.join("verso-redesign-0.3.0.kpkg"), b"kpkg").unwrap();
     let m = release::verify_release(dir, &[key], Platform::Kindle).unwrap();
     assert_eq!(m.version.to_string(), "0.3.0");
+    assert_eq!(release::preflight(dir, Platform::Kindle).unwrap(), m);
+    assert!(release::preflight(dir, Platform::Kobo).is_err());
 
     assert!(err_of(&[include_str!("../testdata/other.pub")]).contains("unknown key"));
+    let app = dir.join("app-0.3.0.tar.gz");
+    let mut bytes = fs::read(&app).unwrap();
+    bytes[0] ^= 1;
+    fs::write(&app, &bytes).unwrap();
+    assert!(err_of(&[key]).contains("hash"));
+    assert!(release::preflight(dir, Platform::Kindle).unwrap_err().to_string().contains("hash"));
+    fs::rename(&app, dir.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink("elsewhere", &app).unwrap();
+    assert!(err_of(&[key]).contains("regular file"));
+    fs::remove_file(&app).unwrap();
+    copy("app-0.3.0.tar.gz");
     let mut f = fs::OpenOptions::new().append(true).open(dir.join("fonts-0.3.0.tar.gz")).unwrap();
     f.write_all(b"x").unwrap();
     assert!(err_of(&[key]).contains("size"));

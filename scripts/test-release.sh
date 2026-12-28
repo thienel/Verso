@@ -117,4 +117,13 @@ check "a Kindle release verifies as one" \
     sh -c '"$1" verify --release "$2" --key "$3" >/dev/null' - "$TOOL" "$W/signed" "$FIX/test.pub"
 check "and not as a Kobo release" \
     sh -c '"$1" verify --release "$2" --kobo --key "$3" 2>&1 | grep -q "verso-redesign 0.3.0 kobo"' - "$TOOL" "$W/signed" "$FIX/test.pub"
+check "a valid signature for another tag is refused" \
+    sh -c '"$1" verify --release "$2" --version 0.3.0-beta.1 --key "$3" 2>&1 | grep -q "expected version"' - "$TOOL" "$W/signed" "$FIX/test.pub"
+check "a pending signature can be checked before replacing the old one" \
+    "$TOOL" verify --release "$W/signed" --version 0.3.0 --signature "$FIX/latest.json.other.minisig" --key "$FIX/other.pub"
+check "signing preflight requires the requested version" \
+    sh -c '"$1" trusted-comment --release "$2" --version 0.3.1 2>&1 | grep -q "expected version"' - "$TOOL" "$W/signed"
+printf x >>"$W/signed/fonts-0.3.0.tar.gz"
+check "signing preflight checks the bytes of optional modules" \
+    sh -c '"$1" trusted-comment --release "$2" --version 0.3.0 2>&1 | grep -q "size"' - "$TOOL" "$W/signed"
 exit "$FAILED"

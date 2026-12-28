@@ -5,7 +5,8 @@
 //! verso-release pack --components dist/components.json --stage DIR --out DIR --version 0.3.0 --released 2026-12-01 --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
 //! verso-release installed --components dist/components.json --stage DIR --version 0.3.0 [--dev] --out FILE
 //! verso-release trusted-comment --manifest latest.json [--kobo]
-//! verso-release verify --release DIR [--kobo] [--key FILE]...
+//! verso-release trusted-comment --release DIR --version V [--kobo]
+//! verso-release verify --release DIR [--version V] [--signature FILE] [--kobo] [--key FILE]...
 //! verso-release catalog --entries DIR --generated 2026-12-01 --out FILE
 //! verso-release trusted-comment --catalog catalog.json
 //! verso-release verify-catalog --catalog FILE --archives DIR [--key FILE]...
@@ -42,7 +43,8 @@ const USAGE: &str =
     "usage: verso-release pack --components FILE --stage DIR --out DIR --version V --released DATE --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
        verso-release installed --components FILE --stage DIR --version V [--dev] --out FILE
        verso-release trusted-comment --manifest FILE [--kobo]
-       verso-release verify --release DIR [--kobo] [--key FILE]...
+       verso-release trusted-comment --release DIR --version V [--kobo]
+       verso-release verify --release DIR [--version V] [--signature FILE] [--kobo] [--key FILE]...
        verso-release catalog --entries DIR --generated DATE --out FILE
        verso-release trusted-comment --catalog FILE
        verso-release verify-catalog --catalog FILE --archives DIR [--key FILE]...";
@@ -67,6 +69,7 @@ struct Args {
     root_files: Vec<PathBuf>,
     manifest: Option<PathBuf>,
     release: Option<PathBuf>,
+    signature: Option<PathBuf>,
     keys: Vec<PathBuf>,
     dev: bool,
     entries: Option<PathBuf>,
@@ -93,6 +96,7 @@ fn run() -> Result<()> {
             "--root-file" => args.root_files.push(value()?.into()),
             "--manifest" => args.manifest = Some(value()?.into()),
             "--release" => args.release = Some(value()?.into()),
+            "--signature" => args.signature = Some(value()?.into()),
             "--key" => args.keys.push(value()?.into()),
             "--dev" => args.dev = true,
             "--entries" => args.entries = Some(value()?.into()),
@@ -140,11 +144,27 @@ fn run() -> Result<()> {
         }
         "trusted-comment" => {
             // Validated, so a malformed manifest or catalog is never signed.
+            ensure!(
+                usize::from(args.catalog.is_some())
+                    + usize::from(args.manifest.is_some())
+                    + usize::from(args.release.is_some())
+                    == 1,
+                "choose one of --catalog, --manifest and --release"
+            );
             if let Some(path) = args.catalog {
                 println!("{}", catalog_trusted_comment(&Catalog::parse(&fs::read(path)?)?));
+            } else if let Some(dir) = args.release {
+                let expected = args.version.context("preflight needs --version")?;
+                let manifest = release::preflight(&dir, platform)?;
+                check_version(&manifest, &expected)?;
+                ensure!(!release_keys().is_empty(), "no Redesign release keys are built in (keys/redesign/)");
+                println!("{}", trusted_comment(&manifest.version, platform));
             } else {
                 let manifest = Manifest::parse(&fs::read(need(args.manifest, "manifest")?)?)?;
                 manifest.validate_release(platform)?;
+                if let Some(expected) = args.version {
+                    check_version(&manifest, &expected)?;
+                }
                 println!("{}", trusted_comment(&manifest.version, platform));
             }
         }
@@ -190,7 +210,13 @@ fn run() -> Result<()> {
             } else {
                 (files.iter().map(String::as_str).collect(), "the given keys".into())
             };
-            let manifest = release::verify_release(&dir, &keys, platform)?;
+            let manifest = match args.signature {
+                Some(path) => release::verify_signed(&dir, &path, &keys, platform)?,
+                None => release::verify_release(&dir, &keys, platform)?,
+            };
+            if let Some(expected) = args.version {
+                check_version(&manifest, &expected)?;
+            }
             println!(
                 "{} {}: signature and {} archives verified with {from}",
                 dir.display(),
@@ -201,6 +227,11 @@ fn run() -> Result<()> {
         "-h" | "--help" => println!("{USAGE}"),
         other => bail!("unknown command {other:?}\n{USAGE}"),
     }
+    Ok(())
+}
+
+fn check_version(manifest: &Manifest, expected: &Version) -> Result<()> {
+    ensure!(&manifest.version == expected, "expected version {expected}, found {}", manifest.version);
     Ok(())
 }
 

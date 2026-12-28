@@ -1,70 +1,61 @@
 #!/usr/bin/env bash
-# Signs a packaged release's latest.json with minisign, then checks the
-# signature and every archive with the release keys built into Verso
-# (crates/verso-update/keys/). A Kobo release in its kobo/ folder
-# (scripts/package.sh --kobo) is signed with it, under one password prompt,
-# with its own trusted comment.
-#
-#   scripts/sign-release.sh            the version in Cargo.toml
-#   scripts/sign-release.sh 0.3.0      another packaged version
-#
-# VERSO_SIGNING_KEY picks the secret key (default ~/.minisign/verso-main.key),
-# for example the backup key.
+# Locally sign the Redesign OTA manifests after checking every component.
+# Usage: scripts/sign-release.sh [VERSION] [PACKAGE_DIR]
+# Set VERSO_REDESIGN_SIGNING_KEY to use a separate offline backup key.
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
-die() {
-    echo "sign-release.sh: $*" >&2
-    exit 1
-}
+umask 077
+cd "$(dirname "$0")/.."
+die() { echo "sign-release.sh: $*" >&2; exit 1; }
+[ "$#" -le 2 ] || die "usage: $0 [VERSION] [PACKAGE_DIR]"
 VERSION="${1:-$(cargo pkgid -p verso | sed 's/.*[#@]//')}"
-OUT="target/package/$VERSION"
-KEY="${VERSO_SIGNING_KEY:-$HOME/.minisign/verso-main.key}"
-[ -f "$OUT/latest.json" ] || die "no $OUT/latest.json; run scripts/package.sh first"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[1-9][0-9]*)?$ ]] || die "invalid Redesign release version"
+OUT="${2:-target/package/redesign/$VERSION}"
+KEY="${VERSO_REDESIGN_SIGNING_KEY:-$HOME/.minisign/verso-redesign-main.key}"
+[ -d "$OUT" ] && [ ! -L "$OUT" ] || die "expected a package folder at $OUT"
+[ ! -L "$OUT/kobo" ] || die "kobo must be a package folder"
 DIRS=("$OUT")
 if [ -d "$OUT/kobo" ]; then
-    [ -f "$OUT/kobo/latest.json" ] || die "no $OUT/kobo/latest.json; run scripts/package.sh --kobo again"
     DIRS+=("$OUT/kobo")
 fi
-[ -f "$KEY" ] || die "no secret key at $KEY"
 
 cargo build --release --locked --quiet -p verso-update --bin verso-release
 TOOL=target/release/verso-release
-# The signed comment names the version and the platform, so a manifest can't
-# be relabelled as another release or served to the other platform.
-KINDLE_COMMENT="$("$TOOL" trusted-comment --manifest "$OUT/latest.json")"
+run_tool() {
+    local d="$1"; shift
+    if [ "$d" = "$OUT/kobo" ]; then set -- "$@" --kobo; fi
+    "$TOOL" "$@" --release "$d" --version "$VERSION"
+}
+# Finish all checks before prompting. Only the built-in fork keys can authorize
+# the result. An explicit verification key from a fixture cannot override them.
+comments=()
 for d in "${DIRS[@]}"; do
-    # Compared as Kindle comments, which name only the version.
-    [ "$("$TOOL" trusted-comment --manifest "$d/latest.json")" = "$KINDLE_COMMENT" ] ||
-        die "$d/latest.json is for another version than $OUT/latest.json; package both again"
-    rm -f "$d/latest.json.minisig"
-done
-# One comment per minisign call, so a call per manifest. minisign reads the
-# password from stdin when it isn't a terminal, so an encrypted key (its KDF
-# is "Sc") is asked for once and given to each call.
-PASSWORD=""
-ENCRYPTED=0
-if [ "$(sed -n 2p "$KEY" | base64 -d 2>/dev/null | head -c 4 | tail -c 2 | tr -cd A-Za-z)" = Sc ]; then
-    ENCRYPTED=1
-    read -rsp "Password for $KEY: " PASSWORD </dev/tty
-    echo >&2
-fi
-for d in "${DIRS[@]}"; do
-    platform=()
-    [ "$d" = "$OUT/kobo" ] && platform=(--kobo)
-    comment="$("$TOOL" trusted-comment --manifest "$d/latest.json" "${platform[@]}")"
-    if [ "$ENCRYPTED" = 1 ]; then
-        # Its own "Password:" prompt is noise here; its errors are shown.
-        if ! err="$(printf '%s\n' "$PASSWORD" | minisign -S -s "$KEY" -t "$comment" -m "$d/latest.json" 2>&1 >/dev/null)"; then
-            die "minisign failed for $d/latest.json: $err"
-        fi
-    else
-        minisign -S -s "$KEY" -t "$comment" -m "$d/latest.json"
+    sig="$d/latest.json.minisig"
+    if [ -L "$sig" ] || { [ -e "$sig" ] && [ ! -f "$sig" ]; }; then
+        die "unexpected signature destination in $d"
     fi
+    comment="$(run_tool "$d" trusted-comment)"
+    comments+=("$comment")
 done
-for d in "${DIRS[@]}"; do
-    platform=()
-    [ "$d" = "$OUT/kobo" ] && platform=(--kobo)
-    "$TOOL" verify --release "$d" "${platform[@]}"
+
+command -v minisign >/dev/null || die "minisign is required"
+[ -f "$KEY" ] || die "Redesign signing key missing"
+KEY="$(realpath "$KEY")"
+case "$KEY" in
+    "$(pwd -P)"/*) die "keep the signing key outside the checkout" ;;
+esac
+
+# Let minisign handle the passphrase. Each platform has its own signed comment.
+# Keep previous signatures in place if any signature or archive fails to verify.
+pending="$(mktemp -d "$OUT/.sign.XXXXXXXX")"
+trap 'rm -f "$pending/0.minisig" "$pending/1.minisig"; rmdir "$pending"' EXIT
+for i in "${!DIRS[@]}"; do
+    d="${DIRS[$i]}"
+    minisign -S -s "$KEY" -t "${comments[$i]}" -m "$d/latest.json" -x "$pending/$i.minisig"
+done
+for i in "${!DIRS[@]}"; do
+    d="${DIRS[$i]}"
+    run_tool "$d" verify --signature "$pending/$i.minisig"
+done
+for i in "${!DIRS[@]}"; do
+    mv -f "$pending/$i.minisig" "${DIRS[$i]}/latest.json.minisig"
 done

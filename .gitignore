@@ -1,4 +1,6 @@
 /target
+# Minisign secret keys must stay outside the checkout.
+*.key
 /.zig-cache
 *.swp
 .DS_Store
