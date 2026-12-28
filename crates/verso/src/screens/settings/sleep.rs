@@ -26,7 +26,7 @@ const SLEEP_BACKGROUNDS: [(SleepBackground, &str); 3] = [
 ];
 const FIT_NOTE: &str = "Fit keeps the complete image. Fill scales proportionally and crops the center.";
 const SLEEP_FOLDER_NOTE: &str =
-    "Put PNG or JPEG pictures in verso/sleep over USB, or with File transfer → Files → Sleep pictures.";
+    "Add PNG or JPEG files to verso-redesign/sleep over USB or use File transfer → Files → Sleep pictures.";
 
 pub(super) fn sleep_summary(s: &crate::store::Settings) -> &'static str {
     SLEEP_SHOWS.iter().find(|(show, _)| *show == s.sleep_show).map_or("Book cover", |(_, name)| name)

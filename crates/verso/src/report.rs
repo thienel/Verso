@@ -1,6 +1,6 @@
 //! Problem and crash reports.
 //!
-//! Reports are built by `verso/tools/report.sh` (POSIX sh + BusyBox awk) so the
+//! Reports are built by `verso-redesign/tools/report.sh` (POSIX sh + BusyBox awk) so the
 //! same script works from Settings, from KUAL when Verso can't start, and from
 //! the launcher after a crash.
 
@@ -18,7 +18,7 @@ pub(crate) mod export;
 /// A crash report written since the user last dismissed one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrashNotice {
-    /// File name under `verso/reports/`, e.g. `crash-20261122-123000.txt`.
+    /// File name under `verso-redesign/reports/`, e.g. `crash-20261122-123000.txt`.
     pub filename: String,
 }
 
@@ -69,10 +69,11 @@ pub fn dismiss_crash(data: &Path, filename: &str) -> Result<()> {
     crate::store::atomic_bytes(&seen_path(data), format!("{filename}\n").as_bytes())
 }
 
-/// Locates `report.sh`: installed under `<storage_root>/verso/tools/report.sh`,
-/// with a checkout fallback on desktop so the simulator can run it too.
+const REPORT_SCRIPT: &str = "verso-redesign/tools/report.sh";
+
+/// The desktop simulator falls back to the script in the checkout.
 fn report_script(storage_root: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
-    let installed = storage_root.join("verso-redesign/tools/report.sh");
+    let installed = storage_root.join(REPORT_SCRIPT);
     if installed.is_file() {
         return Some((installed, None));
     }
@@ -106,7 +107,7 @@ impl Building {
         Self(rx)
     }
 
-    /// The report's file name (under `verso/reports/`) once it's done.
+    /// The report's file name (under `verso-redesign/reports/`) once it's done.
     pub fn finished(&self) -> Option<Result<String>> {
         match self.0.try_recv() {
             Ok(result) => Some(result),
@@ -125,7 +126,7 @@ impl Building {
 }
 
 /// Runs `report.sh report` and returns the created report's filename (under
-/// `verso/reports/`).
+/// `verso-redesign/reports/`).
 pub fn create_report(data: &Path) -> Result<String> {
     let storage_root = Paths::for_device(data).root;
     anyhow::ensure!(
@@ -133,7 +134,7 @@ pub fn create_report(data: &Path) -> Result<String> {
         "redirected reports path"
     );
     let (script, collector) = report_script(&storage_root)
-        .context("report.sh not found; reinstall Verso to restore verso/tools/report.sh")?;
+        .with_context(|| format!("Reinstall Verso Redesign to restore {REPORT_SCRIPT}."))?;
     let mut cmd = Command::new("sh");
     cmd.arg(&script).arg("report").env("VERSO_STORAGE_ROOT", &storage_root).env("VERSO_DATA", data);
     if let Some(c) = collector {
