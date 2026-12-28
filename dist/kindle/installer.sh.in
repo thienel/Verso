@@ -21,13 +21,76 @@ ZIP="$ROOT/documents/verso-redesign-@VERSION@.zip"
 LOCK="$TMP/verso-launcher.lock"
 
 reported=no
+display=none
+# The launcher uses 6 x 8 px cells per scale unit on eips_v2. Leave
+# room for all eight steps even when the short edge is vertical.
+begin_display() {
+    if command -v eips_v2 >/dev/null && eips_v2 clear >/dev/null 2>&1; then
+        display=scaled
+        scale=5
+        if [ -r /sys/class/graphics/fb0/virtual_size ]; then
+            IFS=, read -r width height </sys/class/graphics/fb0/virtual_size || :
+            case "${width:-}" in
+                [6-9][0-9][0-9]) scale=3 ;;
+                1[2-9][0-9][0-9]|2[0-9][0-9][0-9]) scale=6 ;;
+            esac
+        fi
+    elif command -v eips >/dev/null && eips -c >/dev/null 2>&1; then
+        display=classic
+    fi
+}
+# Append each milestone once. A display failure cannot abort a file operation.
+line() {
+    case "$display" in
+        scaled)
+            font_size=$scale
+            if [ "$1" = 0 ]; then font_size=$((scale + 2)); fi
+            eips_v2 text --scale "$font_size" -x $((scale * 16)) -y $(((16 + 16 * $1) * scale)) "$2" >/dev/null 2>&1 || : ;;
+        classic) eips 3 $((2 + 2 * $1)) "$2" >/dev/null 2>&1 || : ;;
+    esac
+}
+step() {
+    printf '%s/8  %s\n' "$1" "$2"
+    line $(($1 + 2)) "$1/8  $2"
+}
+# Do not clear another reader's screen, including an installer already running.
 message() {
     printf '%s\n' "$1"
-    if command -v eips_v2 >/dev/null; then
-        eips_v2 text --scale 3 -x 20 -y 60 "$1" || :
-    elif command -v eips >/dev/null; then
-        eips 1 3 "$1" || :
+    if [ "$display" = none ]; then
+        if command -v eips_v2 >/dev/null; then
+            eips_v2 text --scale 4 -x 20 -y 60 "$1" >/dev/null 2>&1 || :
+        elif command -v eips >/dev/null; then
+            eips 1 3 "$1" >/dev/null 2>&1 || :
+        fi
+        return 0
     fi
+    begin_display
+    line 0 "Install stopped"
+    # Neither renderer wraps on word boundaries.
+    (
+        set -f
+        row=2
+        text=
+        for word in $1; do
+            if [ $(( ${#text} + ${#word} )) -ge 22 ]; then
+                line "$row" "$text"
+                row=$((row + 1))
+                text=
+            fi
+            text="${text:+$text }$word"
+        done
+        line "$row" "$text"
+    )
+}
+# SH_Integration has unloaded. Ask Home for a redraw only if the user
+# is still there. Never pause or signal the system UI.
+return_to_home() {
+    [ "$display" != none ] && command -v lipc-set-prop >/dev/null || return 0
+    sleep "$1" || :
+    case "$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null || :)" in
+        com.lab126.booklet.home|app://com.lab126.booklet.home)
+            lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home >/dev/null 2>&1 || : ;;
+    esac
 }
 stop() { reported=yes; message "$1"; exit 1; }
 no_links() {
@@ -109,6 +172,15 @@ finish() {
     if [ "$owned" = yes ]; then
         rm -rf "$WORK" || { message "Check installer cleanup"; rc=1; }
     fi
+    if [ "$rc" -eq 0 ]; then
+        printf '%s\n' "Installed. Open Verso Redesign."
+        begin_display
+        line 0 "Installed"
+        line 2 "Open Verso Redesign."
+        return_to_home 4
+    else
+        return_to_home 6
+    fi
     if [ "$locked" = yes ] && [ "$(cat "$LOCK" 2>/dev/null || :)" = "$$" ]; then rm -f "$LOCK"; fi
     rm -rf "$PRIVATE"
     rm -f "$0"
@@ -147,6 +219,10 @@ done
 if pidof verso verso-redesign reader.lua >/dev/null; then stop "Quit readers and retry"; fi
 claim || stop "Verso busy. Retry later."
 locked=yes
+begin_display
+line 0 "Verso Redesign"
+line 1 "Installing. Please wait."
+step 1 "Checking Kindle"
 battery=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null || :)
 case "$battery" in ''|*[!0-9]*) stop "Cannot read battery" ;; esac
 [ "$battery" -ge 20 ] && [ "$battery" -le 100 ] || stop "Charge to 20% and retry"
@@ -172,11 +248,14 @@ if [ "$resume" = no ]; then
     owned=yes
     echo '@ZIP@' >"$WORK/owner"
 fi
-message "Checking Verso Redesign..."
+step 2 "Copying ZIP"
 cp "$ZIP" "$WORK/archive.zip"
+step 3 "Checking ZIP"
 [ "$(digest "$WORK/archive.zip")" = '@ZIP@' ] || stop "Wrong or damaged ZIP"
+step 4 "Unpacking files"
 mkdir "$STAGE"
 unzip -q "$WORK/archive.zip" -d "$STAGE" || stop "Could not unpack ZIP"
+step 5 "Verifying files"
 (cd "$STAGE" && sha256sum -c "$FILES" >/dev/null) || stop "Damaged install files"
 
 # Run only private, hash-checked copies. The application locks the inherited
@@ -186,6 +265,7 @@ private_copy() {
     [ "$(digest "$PRIVATE/$2")" = "$3" ] || stop "Damaged executable"
     chmod 700 "$PRIVATE/$2"
 }
+step 6 "Checking signature"
 private_copy tools/vrd-verify verify '@VERIFY@'
 "$PRIVATE/verify" --install "$ROOT" '@APP@' '@LAUNCHER@' '@VERIFY@' '@VERSION@' || stop "Check release and installed version"
 private_copy verso-redesign app '@APP@'
@@ -216,7 +296,7 @@ save() {
         mv "$ROOT/$1" "$WORK/old/$1"
     fi
 }
-message "Installing Verso Redesign..."
+step 7 "Installing app"
 sync
 active=yes
 save "$ENTRY"
@@ -225,9 +305,9 @@ while read -r hash path; do
     save "$path"
     mv -f "$STAGE/$path" "$ROOT/$path"
 done <"$FILES"
+step 8 "Saving changes"
 sync
 mv -f "$STAGE/$ENTRY" "$ROOT/$ENTRY"
 sync
 active=no
 owned=yes
-message "Installed. Open Verso Redesign."

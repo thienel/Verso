@@ -132,6 +132,7 @@ impl Device {
         }
         let script = fs::read_to_string(docs.join(SCRIPT))
             .unwrap()
+            .replace("/sys/class/graphics/fb0/virtual_size", "virtual_size")
             .replace("ROOT=/mnt/us", &format!("ROOT='{}'", root.display()))
             .replace("TMP=/tmp/verso-redesign", "TMP=\"$ROOT/tmp\"")
             .replace("PATH=/usr/sbin:", &format!("PATH='{}':/usr/sbin:", bin.display()));
@@ -182,6 +183,66 @@ fn fresh_install_reinstall_and_conflicting_receipt() {
     put(&proof, "older proof");
     assert!(!device.run().status.success());
     assert_eq!(fs::read_to_string(proof).unwrap(), "older proof");
+}
+
+#[test]
+fn installer_displays_real_steps_then_returns_to_home() {
+    let device = Device::new();
+    let root = &device.root;
+    let screen = root.join("display");
+    let recorder = "#!/bin/sh\necho \"$*\" >> display\n";
+    put(&root.join("bin/eips_v2"), recorder);
+    put(
+        &root.join("bin/lipc-get-prop"),
+        "#!/bin/sh\nif [ \"$2\" = activeApp ]; then echo app://com.lab126.booklet.home; else echo 80; fi\n",
+    );
+    put(&root.join("bin/lipc-set-prop"), recorder);
+    put(&root.join("bin/sleep"), "#!/bin/sh\nexit 0\n");
+    put(&root.join("virtual_size"), "1236,1648\n");
+    device.install();
+    let trace = fs::read_to_string(&screen).unwrap();
+    let rows: Vec<_> = trace.lines().collect();
+    assert_eq!(rows[0], "clear");
+    assert!(rows[1].starts_with("text --scale 8 ") && rows[1].ends_with("Verso Redesign"));
+    for (i, row) in rows[3..11].iter().enumerate() {
+        let y = (i + 4) * 96;
+        assert!(row.starts_with(&format!("text --scale 6 -x 96 -y {y} {}/8  ", i + 1)), "{row}");
+    }
+    assert_eq!(rows[11], "clear");
+    assert!(rows[12].ends_with("Installed") && rows[13].ends_with("Open Verso Redesign."));
+    assert_eq!(rows[14], "com.lab126.appmgrd start app://com.lab126.booklet.home");
+
+    // A second tap must not clear the active installer's screen.
+    fs::write(&screen, "").unwrap();
+    let lock = root.join("tmp/verso-launcher.lock");
+    put(&lock, &std::process::id().to_string());
+    assert!(!device.run().status.success());
+    assert!(!fs::read_to_string(&screen).unwrap().contains("clear"));
+    fs::remove_file(lock).unwrap();
+
+    fs::remove_file(&device.zip).unwrap();
+    let trace_before = fs::read_to_string(&screen).unwrap();
+    assert!(!device.run().status.success());
+    let trace = fs::read_to_string(&screen).unwrap();
+    let failed = &trace[trace_before.len()..];
+    assert!(failed.contains("Install stopped") && failed.contains("matching ZIP") && failed.contains("to documents"));
+    assert!(!failed.contains("2/8") && !failed.contains("Installed"));
+}
+
+#[test]
+fn display_failure_falls_back_to_classic_rows_or_stdout() {
+    let device = Device::new();
+    let bin = device.root.join("bin");
+    put(&bin.join("eips_v2"), "#!/bin/sh\nexit 1\n");
+    put(&bin.join("eips"), "#!/bin/sh\necho \"$*\" >> classic\n");
+    device.install();
+    let trace = fs::read_to_string(device.root.join("classic")).unwrap();
+    assert!(trace.starts_with("-c\n3 2 Verso Redesign\n"));
+    assert!(trace.contains("3 22 8/8  Saving changes\n-c\n3 2 Installed"));
+    put(&bin.join("eips"), "#!/bin/sh\nexit 1\n");
+    let output = device.run();
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout).unwrap().ends_with("Installed. Open Verso Redesign.\n"));
 }
 
 #[test]
