@@ -1436,9 +1436,9 @@ the step number and whether you used Wi-Fi or a local ZIP.
    details, book titles, paths, addresses and pairing codes. Keep raw logs,
    settings, saved imports, books and credentials private.
 
-Use the feedback channel listed in your Redesign release or test invitation.
-For a suspected vulnerability, follow the [security policy](../SECURITY.md).
-If no contact is listed, keep the report private until one is available.
+For bugs, device reports and feature requests, [choose a Redesign issue form](https://github.com/thienel/Verso/issues/new/choose).
+Issues are public. Report suspected vulnerabilities through the
+[private security channel](../SECURITY.md).
 
 A **Crash report** notice appears near the clock on Home. **Later** leaves
 it unread. **Close report** acknowledges it and keeps the file. Reports can

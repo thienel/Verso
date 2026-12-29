@@ -1,7 +1,6 @@
 name: Device compatibility report
 description: Share your experience running Verso Redesign on a Kindle
 title: "[Device] "
-labels: ["device-report"]
 body:
   - type: markdown
     attributes:

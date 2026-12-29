@@ -6,13 +6,10 @@ Keep vulnerability details private. Avoid posting them in public issues,
 pull requests, discussions or screenshots. This includes problems with
 the installer, the launcher, file transfer and access to reading data.
 
-1. Open the [Security tab for thienel/Verso](https://github.com/thienel/Verso/security).
-   If **Report a vulnerability** is available, follow
-   [GitHub’s private reporting steps](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately).
-2. Otherwise, use the private contact in your Redesign release or test
-   invitation. If Issues is open, you can ask for a private contact there
-   without describing the problem. Keep the details offline until a
-   private channel is available.
+Sign in to GitHub and [report a vulnerability privately to Verso Redesign](https://github.com/thienel/Verso/security/advisories/new).
+Check that the repository is **thienel/Verso**. If the private form is
+unavailable, keep the details offline. You can ask for a private contact
+in Issues without describing the problem.
 
 Include the Redesign version and build ID, the affected feature, the
 steps to reproduce the problem with sample data and the possible impact.

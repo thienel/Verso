@@ -143,10 +143,10 @@ In-app network updates are disabled. Progress sync starts off. On Kindle,
 **Settings → System & support → Updates** shows the running version and
 build ID. On desktop, run `verso --version`.
 
-See [how to report a problem](docs/user-guide.md#problem-reports) for the
-steps to include and how to share a diagnostic copy. Keep credentials,
-books, saved imports and raw logs private. For security concerns, read the
-[security policy](SECURITY.md).
+[Report a bug, describe your Kindle or suggest a feature](https://github.com/thienel/Verso/issues/new/choose).
+Before sharing [diagnostics](docs/user-guide.md#problem-reports), remove
+personal details. Keep credentials, books, saved imports and raw logs private.
+For security concerns, use the [private reporting channel](SECURITY.md).
 
 ## For reviewers
 

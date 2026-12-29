@@ -3,6 +3,6 @@ contact_links:
   - name: Install or recover Verso Redesign
     url: https://github.com/thienel/Verso/blob/redesign/docs/user-guide.md#1-install-launch-and-uninstall
     about: Install over Wi-Fi or from a local ZIP, import reading data or retry an interrupted installation.
-  - name: Security concerns
-    url: https://github.com/thienel/Verso/blob/redesign/SECURITY.md
-    about: Read the security policy before sharing any vulnerability details.
+  - name: Report a vulnerability privately
+    url: https://github.com/thienel/Verso/security/advisories/new
+    about: Send security concerns directly to the Redesign maintainer.
