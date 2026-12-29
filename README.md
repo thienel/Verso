@@ -1,13 +1,81 @@
-# Verso Redesign
+# ![Verso Redesign](docs/images/redesign/verso-redesign.png)
 
-An independent interface redesign of [Verso](https://github.com/ShaderCompilation/Verso),
-the Rust e-reader for jailbroken Kindles. This fork started from Verso 0.4.0
-(`141e247a`). The original project provides the reading engine integration,
-device support and the foundation of the application.
+**Verso Redesign** is an independent fork of [Verso](https://github.com/ShaderCompilation/Verso),
+the Rust e-reader for jailbroken Kindles.
 
-**Development preview.** Redesign has its own version numbers, starting
-with `1.0.0-beta.1`. Public distribution is pending. You can
-[try the desktop simulator](#run-the-desktop-simulator) now.
+**Development preview** · `1.0.0-beta.1` · Public distribution is pending.
+
+[Desktop simulator](#run-the-desktop-simulator) · [Kindle setup](#on-kindle) · [User guide](docs/user-guide.md)
+
+## Screenshots
+
+Captured in the Paperwhite 5 simulator with sample books and reading data.
+Select an image to enlarge it.
+
+### Home and Library
+
+Resume a book from Home or check its place in a series. For larger covers,
+open **Settings → Library & Home → Library grid**.
+
+| Now reading | Library grid | Book details |
+| :---: | :---: | :---: |
+| [![Home shows The Night Ferry at 42% above four recent books][home]][home] | [![Twelve books arranged in a four-column grid with titles and authors][library]][library] | [![Details for The Night Ferry, book two in The Sound, with reading progress and format][details]][details] |
+
+[home]: docs/images/redesign/home.png
+[library]: docs/images/redesign/library.png
+[details]: docs/images/redesign/book-details.png
+
+### Reading and lookup
+
+Tap the bottom of the page to open the reader menu. Hold a word to look it up
+in an installed dictionary, add a note or highlight the passage.
+
+| Reader menu | Dictionary | Dark mode |
+| :---: | :---: | :---: |
+| [![Reading progress and shortcuts to Contents, Notes, Text and Layout][menu]][menu] | [![The definition of harbour opens over the current page][dictionary]][dictionary] | [![The opening of The Crossing in light text on a black page][dark]][dark] |
+
+[menu]: docs/images/redesign/reader-menu.png
+[dictionary]: docs/images/redesign/dictionary.png
+[dark]: docs/images/redesign/dark-mode.png
+
+### Typography in landscape
+
+Adjust line spacing with the page in view. Open **Text → Font → Preview & compare**
+to try the same passage in two typefaces before choosing one.
+
+| Live preview | Compare fonts |
+| :---: | :---: |
+| [![Line spacing controls beside the open book][text]][text] | [![Literata and Inter side by side at 15 points][compare]][compare] |
+
+[text]: docs/images/redesign/text.png
+[compare]: docs/images/redesign/compare-fonts.png
+
+### Page layout and controls
+
+Choose what appears in the page bars, adjust the margins and set the tap
+zones for turning pages. Open **Orientation** from the Top Drawer to rotate
+the screen.
+
+| Page layout | Tap zones | Orientation |
+| :---: | :---: | :---: |
+| [![Page preview with margin guides and a progress line along the bottom][layout]][layout] | [![Tap map for page turns, the bookmark corner and the two menus][controls]][controls] | [![Four page orientations illustrated with rotated text][orientation]][orientation] |
+
+[layout]: docs/images/redesign/page-layout.png
+[controls]: docs/images/redesign/reading-controls.png
+[orientation]: docs/images/redesign/orientation.png
+
+### Reading statistics
+
+Set a daily goal, check which days you reached it and see how much time you
+spent with each book.
+
+| Weekly overview | Calendar | Time by book |
+| :---: | :---: | :---: |
+| [![Bar chart of a week with four hours and 39 minutes of reading][week]][week] | [![December calendar with days that met the 30-minute goal in black][calendar]][calendar] | [![Reading history with book covers, total time and completion status][history]][history] |
+
+[week]: docs/images/redesign/week.png
+[calendar]: docs/images/redesign/calendar.png
+[history]: docs/images/redesign/reading-history.png
 
 ## On Kindle
 
@@ -25,17 +93,6 @@ The original Verso website distributes [original Verso](https://verso-reader.app
 On a Paperwhite 5 we tested installation from a local ZIP and verified a
 small GitHub release download over Wi-Fi. Installing the full ZIP over Wi-Fi
 and recovering from an interrupted installation still need device testing.
-
-## What to try
-
-- **Home and Library.** Browse books by folder, inspect series and reading
-  progress, then try **Settings → Library & Home → Library grid**. Compare
-  larger covers with a denser shelf in both orientations.
-- **Reading.** Open the reader menu, move between chapters and jump back.
-  Compare fonts with the same sample text. In Page layout, try the margin
-  guides in portrait and landscape.
-- **Top Drawer and Settings.** Change orientation, try a nested setting and
-  compare Back with Close. Available controls depend on the device.
 
 ## Run the desktop simulator
 
@@ -92,6 +149,10 @@ books, saved imports and raw logs private. For security concerns, read the
 [security policy](SECURITY.md).
 
 ## For reviewers
+
+This fork started from Verso 0.4.0 (`141e247a`) and uses the original project’s
+reading engine integration and device support. Redesign has its own version
+numbers starting with `1.0.0-beta.1`.
 
 The launcher checks the exact executable before starting it. A local build
 needs separate review and admission. See the [Kindle installer checks](crates/verso-update/keys/README.md#kindle-first-install).
