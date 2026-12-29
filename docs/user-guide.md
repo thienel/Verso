@@ -1,35 +1,91 @@
 # Verso Redesign User Guide
 
-**New here?** [Install in three steps with pictures](../README.md#on-kindle).
+[**Install over Wi-Fi in three steps →**](../README.md#on-kindle)
 
-[Installation help](#if-installation-stops) · [Import](#import-from-verso-in-redesign) · [Library](#2-home-and-library) · [Reading](#3-reading) · [Transfer and sync](#4-transfer-and-sync) · [Support](#problem-reports)
+## Contents
+
+| Topic | Jump to |
+| --- | --- |
+| Setup | [Offline install](#offline-install) · [USB](#connecting-over-usb) · [Installation help](#if-installation-stops) · [Update or uninstall](#manage-redesign) |
+| Import | [Original Verso](#import-from-verso-in-redesign) · [KOReader](#import-from-koreader) |
+| Library | [Add books](#2-home-and-library) · [Organize](#organize-books) · [Reading stats](#reading-stats) |
+| Reading | [Gestures](#3-reading) · [Fonts and layout](#fonts-and-layout) · [Notes](#highlights-and-notes) · [Dictionaries](#dictionaries-and-translation) |
+| Connections | [Send books](#send-books-to-redesign) · [Progress sync](#progress-sync) · [Wi-Fi and SSH](#wi-fi-and-ssh) |
+| Support | [Display](#5-display-and-support) · [Saving](#saving-problems) · [Report a problem](#problem-reports) |
 
 ## 1. Install, launch and uninstall
 
+### Offline install
+
+If Wi-Fi is unavailable or the download fails, follow the
+[Kindle prerequisites](../README.md#on-kindle) and copy both files from
+[1.0.0-beta.1][release] into `documents/` over USB.
+
+- [Install-Verso-Redesign.sh][installer]
+- [verso-redesign-1.0.0-beta.1.zip][zip]
+
+Keep the ZIP unopened and both names unchanged. Eject and unplug.
+Tap **Install Verso Redesign** once in the Kindle Library. Wait for
+**Installed** and the Library to return, then open **Verso Redesign**.
+
 <details>
-<summary>Install over Wi-Fi with just the script</summary>
+<summary>Where else can I put the ZIP?</summary>
 
-Follow the [Kindle prerequisites](../README.md#on-kindle). Download only
-[Install-Verso-Redesign.sh][installer] for the beta. Copy it to
-`documents/Install Verso Redesign.sh`. Eject, unplug and connect the Kindle
-to Wi-Fi. Tap **Install Verso Redesign** once. Wait for **Installed** and
-the Library to return before opening **Verso Redesign**.
+The installer checks `documents/` first, then the top level of Kindle
+storage beside `documents/`. Only when both locations lack the matching
+ZIP does it download one from GitHub. The script stays in `documents/`.
 
-The installer downloads its matching ZIP from GitHub only if it’s missing
-from both `documents/` and the top level of Kindle storage.
-If the download fails, use the [offline method](../README.md#on-kindle). We tested a small Wi-Fi download
-on a Paperwhite 5. A full Wi-Fi installation still needs device testing.
+</details>
+
+### Connecting over USB
+
+If Redesign is running, choose **Exit to connect to computer**.
+**Keep reading** only charges the Kindle. Open the Kindle drive or its
+internal storage to find `documents/`.
+
+### If installation stops
+
+Keep the recovery files. Never unzip the app over an existing installation.
+
+<details>
+<summary>The installer is missing from the Kindle Library</summary>
+
+Check for `documents/Install-Verso-Redesign.sh`. Make sure the name ends
+in `.sh` and that [Universal Hotfix](https://github.com/KindleModding/Hotfix)
+is installed. If you uploaded through Verso, exit File transfer and quit
+Verso. If you used USB, eject the Kindle. Wait for the Library to refresh.
 
 </details>
 
 <details>
-<summary>Keep the ZIP outside documents</summary>
+<summary>Download, ZIP, storage or busy errors</summary>
 
-You can put the unopened ZIP beside `documents/` at the top of Kindle
-storage. The script stays inside `documents/`. It checks that folder
-first, then the top level. Keep the exact ZIP name from the same release.
+- **Download failed** — Check Wi-Fi or [install offline](#offline-install).
+- **Wrong or damaged ZIP** — Check both ZIP locations. Move suspect files
+  to your computer and download a fresh copy from the [same release][release].
+  GitHub’s **Source code** archives cannot install the app.
+- **Free Kindle storage and retry** — Move backed-up files off the Kindle
+  to make room for both the ZIP and the unpacked app.
+- **Quit readers and retry** or **Verso busy** — Quit all readers and let
+  any other installation finish before retrying.
 
 </details>
+
+<details>
+<summary>Installation was interrupted or the reader won’t open</summary>
+
+- **Retry with the same installer** or an interruption — Leave
+  `verso-redesign/update/.install/` intact. Run the same installer with its
+  matching ZIP or Wi-Fi. Wait for **Installed** and the Library to return.
+- **Install failed. Changes undone.** — The installer restored your previous
+  files. Check free space and the release files before retrying.
+- **Finish pending update first**, **Check previous installation** or
+  **Check release and installed version** — Stop. [Ask for help](#problem-reports)
+  with the exact message before replacing anything.
+
+</details>
+
+### Manage Redesign
 
 <details>
 <summary>Open with KUAL or repeat setup</summary>
@@ -70,61 +126,7 @@ Keep your books and original Verso’s `verso/`, `extensions/verso/` and
 
 </details>
 
-### Connecting over USB
-
-<details>
-<summary>My computer only charges the Kindle or I can’t find documents</summary>
-
-Choose **Exit to connect to computer** in Redesign. **Keep reading**
-only charges the Kindle. Open the Kindle drive or its internal storage.
-The folder containing `documents/` is the top level, also called `/mnt/us/`.
-
-</details>
-
-### If installation stops
-
-Keep the recovery files. Never unzip the app over an existing installation.
-
-<details>
-<summary>The installer is missing from the Kindle Library</summary>
-
-Check for `documents/Install Verso Redesign.sh`. Make sure the name ends
-in `.sh` and **SH_Integration** works. Eject and wait for the Library to refresh.
-
-</details>
-
-<details>
-<summary>Download, ZIP, storage or busy errors</summary>
-
-- **Download failed** — Check Wi-Fi or copy the matching ZIP over USB.
-- **Wrong or damaged ZIP** — Check both ZIP locations. Move suspect files
-  to your computer and download a fresh copy from the [same release][releases].
-  GitHub’s **Source code** archives cannot install the app.
-- **Free Kindle storage and retry** — Move backed-up files off the Kindle
-  to make room for both the ZIP and the unpacked app.
-- **Quit readers and retry** or **Verso busy** — Quit all readers and let
-  any other installation finish before retrying.
-
-</details>
-
-<details>
-<summary>Installation was interrupted or the reader won’t open</summary>
-
-- **Retry with the same installer** or an interruption — Leave
-  `verso-redesign/update/.install/` intact. Run the same installer with its
-  matching ZIP or Wi-Fi. Wait for **Installed** and the Library to return.
-- **Install failed. Changes undone.** — The installer restored your previous
-  files. Check free space and the release files before retrying.
-- **Finish pending update first**, **Check previous installation** or
-  **Check release and installed version** — Stop. [Ask for help](#problem-reports)
-  with the exact message before replacing anything.
-
-</details>
-
-## Import from Verso in Redesign
-
-<details>
-<summary>Bring over reading progress, notes and settings</summary>
+### Import from Verso in Redesign
 
 Quit original Verso. Keep the books on your Kindle. Import copies data
 once. Reading in either app later won’t update the other.
@@ -137,8 +139,6 @@ once. Reading in either app later won’t update the other.
    Choose **Import & restart** to confirm. If the button says **exit**,
    reopen Redesign yourself.
 4. Check a familiar book’s position and notes before retiring your backup.
-
-</details>
 
 <details>
 <summary>Books are missing, saved for later or skipped</summary>
@@ -157,8 +157,7 @@ some changes may have been saved. Check storage and preview again.
 
 </details>
 
-<details>
-<summary>Import positions or annotations from KOReader</summary>
+### Import from KOReader
 
 - For a newer position when opening a book, enable **Settings → Reading →
   Check KOReader progress**. **Stay here** keeps your current place.
@@ -172,14 +171,11 @@ Redesign leaves KOReader’s files alone. Repeating an import won’t duplicate
 annotations or restore ones you removed. KOReader positions for `.txt`
 files cannot be matched.
 
-</details>
+[↑ Contents](#contents)
 
 ## 2. Home and Library
 
-<details>
-<summary>Add books or find a missing title</summary>
-
-Copy DRM-free books into `documents/` over USB or [send them over Wi-Fi](#4-transfer-and-sync).
+Copy DRM-free books into `documents/` over USB or [send them over Wi-Fi](#send-books-to-redesign).
 Redesign reads EPUB, PDF, FB2, CBZ, CBT, Markdown and plain text. It can’t
 open AZW3, KFX, MOBI or DRM-protected books.
 
@@ -191,10 +187,7 @@ Choose **Library options → Rescan library**. If a book still doesn’t
 appear, open **Scan diagnostics**. For short `.txt` books, check **Library
 & Home → Text files**. The default minimum is 50 KB.
 
-</details>
-
-<details>
-<summary>Browse, search or pin a book</summary>
+### Organize books
 
 Tap the Library title to switch from folders to **All books** or group
 by author, series, genre or status. Use **Sort** to switch between tiles
@@ -203,8 +196,6 @@ folder or group.
 
 Hold a book and choose **Pin to Home**. You can pin up to four books.
 **Remove from Home** leaves the book in your Library.
-
-</details>
 
 <details>
 <summary>Move or delete books safely</summary>
@@ -219,20 +210,16 @@ folder and tap **Paste here**. For duplicate names, choose **Skip** or
 
 </details>
 
-<details>
-<summary>Check reading time and set a daily goal</summary>
+### Reading stats
 
 Open **Reading stats** on Home. Use **Overview → Change goal** to set
 your daily target. Tap a date in **Calendar** to review that day.
 **Books** includes finished titles. If history is incomplete, totals may
 be low. Don’t mark a book finished again to repair a missing history entry.
 
-</details>
+[↑ Contents](#contents)
 
 ## 3. Reading
-
-<details>
-<summary>Turn pages, open menus and jump back</summary>
 
 | Action | Gesture |
 | --- | --- |
@@ -245,10 +232,7 @@ be low. Don’t mark a book finished again to repair a missing history entry.
 Change tap zones under **Settings → Reading → Reading controls**.
 **Display & interface → Pagination swipe** controls swipes in lists and panels.
 
-</details>
-
-<details>
-<summary>Change fonts, margins or page numbers</summary>
+### Fonts and layout
 
 Tap the bottom center and choose **Text**. Select a setting, then use
 **−** or **+**. Open **Font → Preview & compare** to compare two fonts
@@ -263,8 +247,6 @@ Page counts may disappear briefly while Redesign lays out the book again.
 **Book** uses supplied labels where available. Jumps still use screen
 pages, or document pages for PDFs and comics.
 
-</details>
-
 <details>
 <summary>Read PDFs and comics</summary>
 
@@ -277,8 +259,7 @@ Comics turn left to right and have no text search or contents list.
 
 </details>
 
-<details>
-<summary>Highlight, take notes or export</summary>
+### Highlights and notes
 
 Hold and drag across a passage. Adjust the handles or choose **Extend**
 to continue onto another page. Choose **Highlight** or **Note**.
@@ -288,10 +269,7 @@ Open **Reader Menu → Notes** to return to a passage or edit an entry.
 Choose **Export** in the overflow menu to save Markdown at the path
 shown. For several books, use **File transfer → Highlights**.
 
-</details>
-
-<details>
-<summary>Look up or translate words</summary>
+### Dictionaries and translation
 
 Hold a word to open its dictionary card. To add a local StarDict dictionary,
 copy its `.ifo`, `.idx` and `.dict` files together to
@@ -308,22 +286,14 @@ Translation uses Google by default and can fall back to Google if DeepL
 is unavailable for a language. Enter a DeepL key on the device under
 **Translation provider & key**. The key is stored locally in plain text.
 
-</details>
-
-<details>
-<summary>Fix a failed save</summary>
-
-Keep the book open. Tap **Not saved** and choose **Retry saving**.
-For a note, **Keep editing** retains the draft in memory. A power loss
-can still erase unsaved work. If a settings save has an unknown outcome,
-quit and reopen Redesign before editing it again.
-
-</details>
+[↑ Contents](#contents)
 
 ## 4. Transfer and sync
 
-<details>
-<summary>Send books from a phone or computer</summary>
+### Send books to Redesign
+
+For the installer, use [Files in original Verso](../README.md#on-kindle).
+For books, use **Books** in Redesign.
 
 Use a trusted Wi-Fi network. File transfer uses unencrypted HTTP.
 Keep the QR code and pairing code private.
@@ -343,10 +313,7 @@ If the connection drops or a storage warning appears, inspect the
 destination before uploading again. A file may already be there.
 If uploads are paused, tap **Done** and start a new session.
 
-</details>
-
-<details>
-<summary>Sync your place between devices</summary>
+### Progress sync
 
 Sync starts **Off**. Open **Settings → Reading → Progress sync → Server**.
 Choose a server, enter your credentials and tap **Save profile**.
@@ -363,10 +330,7 @@ Turning Sync off keeps pending work and leaves completed uploads on the
 server. To recover a retained position locally, turn Sync off, open the
 book and choose **Progress sync → Review retained data**.
 
-</details>
-
-<details>
-<summary>Change Wi-Fi behavior or use SSH</summary>
+### Wi-Fi and SSH
 
 **Settings → Connections → Wi-Fi policy → Automatic Wi-Fi** is on by
 default. Online lookups can turn Wi-Fi on. File transfer can start Wi-Fi
@@ -376,12 +340,9 @@ transfer and SSH sessions.
 SSH uses key-only login on port 2222. Put public keys in
 `verso-redesign/ssh/authorized_keys`. Use the address shown on the device.
 
-</details>
+[↑ Contents](#contents)
 
 ## 5. Display and support
-
-<details>
-<summary>Rotate the screen, reduce ghosting or change the sleep image</summary>
 
 Open the Top Drawer and choose **Orientation**. Selecting a direction
 turns off auto-rotate. Auto-rotate requires a supported sensor.
@@ -393,7 +354,12 @@ For a custom sleep image, put PNG or JPEG files directly in
 `verso-redesign/sleep/` and choose **Sleep screen → Pictures**.
 Select **Fit** to show the whole image.
 
-</details>
+### Saving problems
+
+Keep the book open. Tap **Not saved** and choose **Retry saving**.
+For a note, **Keep editing** retains the draft in memory. A power loss
+can still erase unsaved work. If a settings save has an unknown outcome,
+quit and reopen Redesign before editing it again.
 
 <details>
 <summary>The desktop simulator won’t open a book</summary>
@@ -416,6 +382,10 @@ Issues are public. [Review reports](diagnostics.md) and remove personal
 details before sharing. Keep raw logs, books, credentials and saved
 imports private. [Report security issues privately](../SECURITY.md).
 
+[↑ Contents](#contents)
+
 [installer]: https://github.com/thienel/Verso/releases/download/v1.0.0-beta.1/Install-Verso-Redesign.sh
+[release]: https://github.com/thienel/Verso/releases/tag/v1.0.0-beta.1
+[zip]: https://github.com/thienel/Verso/releases/download/v1.0.0-beta.1/verso-redesign-1.0.0-beta.1.zip
 [releases]: https://github.com/thienel/Verso/releases
 [issues]: https://github.com/thienel/Verso/issues/new/choose

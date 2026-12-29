@@ -7,31 +7,33 @@ the Rust e-reader for jailbroken Kindles.
 
 ## On Kindle
 
-You need a **jailbroken Kindle** with **SH_Integration** (Universal Hotfix)
-and at least **20% battery**. Quit all readers. Back up your books and any
-`verso/` and `verso-redesign/` folders, including hidden files.
+You need a jailbroken Kindle with [Universal Hotfix](https://github.com/KindleModding/Hotfix),
+Wi-Fi and at least **20% battery**. Back up your books and any `verso/`
+and `verso-redesign/` folders, including hidden files.
 
-**1. Download both files** for [1.0.0-beta.1][release] on your computer.
+**1. [Download Install-Verso-Redesign.sh][installer]** · [1.0.0-beta.1][release]
 
-[**↓ Installer (.sh)**][installer] · [**↓ App (.zip)**][zip]
+This is the only file you need. The installer downloads and verifies the app over Wi-Fi.
 
-**2. Copy both to `documents/` over USB.** Rename `Install-Verso-Redesign.sh`
-using spaces as shown below. Keep the ZIP unopened and its name unchanged.
+**2. Put the script in `documents/`.** Keep the filename as downloaded.
 
-> **Kindle → documents/**<br>
-> `├─ Install Verso Redesign.sh`<br>
-> `└─ verso-redesign-1.0.0-beta.1.zip`
+- **File transfer in original Verso** — Tap **⇄** on Home or Library.
+  On the same trusted Wi-Fi network, scan the QR code or open the address
+  shown on the Kindle and enter the pairing code. In the browser, open
+  **Files → Everything → documents**. Select **Choose files** and upload
+  the script. Wait for confirmation, then tap **Done** on the Kindle and quit Verso.
+- **Over USB** — Copy the script to `Kindle → documents`, then eject and unplug.
 
-**3. Eject and unplug.** In the Kindle Library, tap the black cover once.
-Stay unplugged until **Installed** appears and the Library returns.
-Then open the white cover and tap **Start setup**.
+**3. Quit all readers and check that the Kindle is on Wi-Fi.** In the Kindle Library,
+tap **Install Verso Redesign** once. Stay unplugged until **Installed** appears
+and the Library returns. Open **Verso Redesign** and tap **Start setup**.
 
 | Tap once to install | Open to read |
 | :---: | :---: |
 | <img src="docs/images/redesign/installer.png" width="94" alt="Black cover with a download arrow and INSTALL"> | <img src="docs/images/redesign/launcher.png" width="94" alt="White Verso Redesign cover"> |
 | **Install Verso Redesign** | **Verso Redesign** |
 
-[Install over Wi-Fi](docs/user-guide.md#1-install-launch-and-uninstall) · [Installation help](docs/user-guide.md#if-installation-stops) · [Import from Verso](docs/user-guide.md#import-from-verso-in-redesign)
+[Install offline](docs/user-guide.md#offline-install) · [Installation help](docs/user-guide.md#if-installation-stops) · [Import from Verso](docs/user-guide.md#import-from-verso-in-redesign)
 
 <details>
 <summary>Can I keep original Verso? Which files can I remove?</summary>
@@ -39,13 +41,12 @@ Then open the white cover and tap **Start setup**.
 Yes. Each app saves its own progress. **Moving or deleting a shared book
 affects both apps.** To try Redesign safely, select only a folder of copies.
 
-Once Redesign opens, you can remove `Install Verso Redesign.sh` and the ZIP.
+Once Redesign opens, you can remove `Install-Verso-Redesign.sh`.
 Keep `Verso Redesign.sh` to open the reader.
 
 </details>
 
 [installer]: https://github.com/thienel/Verso/releases/download/v1.0.0-beta.1/Install-Verso-Redesign.sh
-[zip]: https://github.com/thienel/Verso/releases/download/v1.0.0-beta.1/verso-redesign-1.0.0-beta.1.zip
 [release]: https://github.com/thienel/Verso/releases/tag/v1.0.0-beta.1
 
 ## Screenshots
