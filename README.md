@@ -90,9 +90,10 @@ The original Verso website distributes [original Verso](https://verso-reader.app
 - **Installation stopped?** Keep the installer and recovery files in place.
   [Find the message you saw](docs/user-guide.md#if-installation-stops) before retrying.
 
-On a Paperwhite 5 we tested installation from a local ZIP and verified a
-small GitHub release download over Wi-Fi. Installing the full ZIP over Wi-Fi
-and recovering from an interrupted installation still need device testing.
+On a Paperwhite 5 we tested a clean install from `documents/` and recovered
+an interrupted reinstall using the ZIP at the top level of Kindle storage.
+We also verified a small GitHub download over Wi-Fi. The full Wi-Fi install
+still needs device testing.
 
 ## Run the desktop simulator
 

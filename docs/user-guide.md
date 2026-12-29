@@ -41,8 +41,8 @@ or deleting a shared book in one reader affects the other.
    | Offline | Also copy `verso-redesign-<version>.zip` from the same release into `documents/` or beside it at the top level. Keep its exact name and leave it zipped. |
 
 4. Eject and unplug the Kindle. If using Wi-Fi, connect now. In the Kindle
-   Library, tap **Install Verso Redesign** once. Leave it open until
-   **Installed** appears and the Library returns.
+   Library, tap **Install Verso Redesign** once. Keep the cable unplugged
+   until you see **Installed** and the Library returns.
 5. Open **Verso Redesign** to read. This is a separate Library item.
    If you use KUAL, you can also choose **KUAL → Verso Redesign → Start
    Verso Redesign** after installation.
@@ -93,7 +93,7 @@ After checking your books and reading data, you can tidy up over USB.
 | **Wrong or damaged ZIP** | Check both locations. Move suspect ZIPs to your computer and copy a fresh ZIP from the script’s release. |
 | **Free Kindle storage and retry** | Move backed-up files off the Kindle to free space. Keep the Redesign folders intact. |
 | **Install failed. Changes undone.** | The installer restored the previous files. Check space and the release files before retrying. |
-| **Retry with the same installer** or an interrupted install | Leave `verso-redesign/update/.install/` in place. Run the same installer again with the matching ZIP or Wi-Fi. It verifies the package again before continuing. |
+| **Retry with the same installer**, an interrupted install or a failed launch after interruption | Leave `verso-redesign/update/.install/` in place. Tap **Install Verso Redesign** again with the matching ZIP or Wi-Fi. Wait for **Installed** and the Library to return before opening **Verso Redesign**. |
 | **Finish pending update first**, **Check previous installation** or **Check release and installed version** | Stop and record the message. Keep the current installation and its recovery files. [Ask for help](#problem-reports) before replacing anything. |
 
 If an error persists, note the step number and exact message. Avoid
