@@ -26,9 +26,9 @@ or deleting a shared book in one reader affects the other.
 ### Install from the Kindle Library
 
 1. On your computer, open the [Redesign release](https://github.com/thienel/Verso/releases)
-   you want. Download its **Install Verso Redesign** script (`.sh`) from
-   **Assets**. Use only the script from this fork because it runs code on
-   your Kindle. The **Source code** archives cannot install the app.
+   you want. Download `Install-Verso-Redesign.sh` from **Assets**. Use only
+   the script from this fork because it runs code on your Kindle.
+   The **Source code** archives cannot install the app.
 2. Connect the Kindle over USB. Open the top level of its storage, where
    you see `documents/`. Copy the script into that folder as
    `Install Verso Redesign.sh`.

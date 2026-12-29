@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# Checks scripts/release.sh's channel guard with a fake gh that records its
-# calls and fails (nothing is published): a pre-release version publishes
-# only with --prerelease, and --prerelease only a pre-release version. Then
-# checks scripts/release-assets.sh: a Kindle and a Kobo release share one flat
-# asset list with the Kindle's names unchanged, and split restores the
-# package layout the update mirror serves. Last, verso-release's trusted
-# comments: the Kobo's names the platform, so a Kindle manifest fails its check.
-#
-#   scripts/test-release.sh
+# Check that inherited publishers stay disabled, verify the local beta
+# review with disposable assets and exercise legacy layout and signatures.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,36 +24,30 @@ echo "ok   upstream publishers stay outside active workflows"
 W="$(mktemp -d "${TMPDIR:-/tmp}/verso-release-test.XXXXXX")" || exit 1 # an empty $W would put the fake gh in /bin
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/bin"
-printf '#!/bin/sh\necho "gh $*" >>"%s/gh.log"\nexit 1\n' "$W" >"$W/bin/gh"
-chmod +x "$W/bin/gh"
+for cmd in gh git cargo minisign; do
+    printf '#!/bin/sh\necho "$0" >>"%s/called"\nexit 1\n' "$W" >"$W/bin/$cmd"
+    chmod +x "$W/bin/$cmd"
+done
 FAILED=0
 
-# expect NAME OUTPUT-PATTERN GH-CALLED(yes|no) ARGS...
-expect() {
-    local name="$1" pattern="$2" called="$3" out
-    shift 3
-    rm -f "$W/gh.log"
-    if out="$(PATH="$W/bin:$PATH" "$ROOT/scripts/release.sh" "$@" 2>&1)"; then
-        echo "FAIL $name: release.sh succeeded"; FAILED=1; return
+disabled() {
+    local script="$1" out
+    shift
+    rm -f "$W/called"
+    if out="$(PATH="$W/bin:$PATH" "$ROOT/scripts/$script" "$@" 2>&1)" ||
+        [[ $out != *"Automatic publishing is disabled"* || -e "$W/called" ]]; then
+        echo "FAIL $script $* did not stop safely"
+        FAILED=1
+        return
     fi
-    if ! grep -q -- "$pattern" <<<"$out"; then
-        echo "FAIL $name: expected '$pattern' in: $out"; FAILED=1; return
-    fi
-    if [ "$called" = no ] && [ -e "$W/gh.log" ]; then
-        echo "FAIL $name: gh was called: $(cat "$W/gh.log")"; FAILED=1; return
-    fi
-    if [ "$called" = yes ] && [ ! -e "$W/gh.log" ]; then
-        echo "FAIL $name: stopped before gh: $out"; FAILED=1; return
-    fi
-    echo "ok   $name"
+    echo "ok   blocked $script $*"
 }
-
-expect "publish refuses a pre-release" "is a pre-release version" no publish 0.3.0-beta.1
-expect "publish-local refuses a pre-release" "is a pre-release version" no publish-local 0.3.0-rc.2
-expect "--prerelease refuses a release" "is not a pre-release version" no publish --prerelease 0.3.0
-expect "--prerelease publishes a pre-release" "gh is not logged in" yes publish --prerelease 0.3.0-beta.1
-expect "publish takes a release" "gh is not logged in" yes publish-local 0.3.0
-expect "tag takes no --prerelease" "usage" no tag --prerelease
+disabled release-all.sh
+disabled release.sh tag
+for action in publish publish-local; do
+    disabled release.sh "$action" 1.0.0
+    disabled release.sh "$action" --prerelease 1.0.0-beta.1
+done
 
 ASSETS="$ROOT/scripts/release-assets.sh"
 # check NAME COMMAND...: the command succeeds.
@@ -87,10 +74,46 @@ cp "$P/kobo/latest.json" "$P/kobo/kobo-app-0.3.0.tar.gz" "$W/clash/kobo/"
 cp "$P/app-0.3.0.tar.gz" "$W/clash/kobo/"
 check "flat refuses a Kobo file with a Kindle name" \
     sh -c '! "$1" flat "$2" "$3" 2>/dev/null' - "$ASSETS" "$W/clash" "$W/clash-flat"
-check "the release text has a Kobo line with a Kobo release" \
-    sh -c '"$1" body "$2" "$3" | grep -qx "Kobo (.*): verso-redesign-0.3.0-kobo.zip"' - "$ASSETS" "$P/latest.json" "$P"
-rm -r "$P/kobo"
-check "and none without" sh -c '! "$1" body "$2" "$3" | grep -q Kobo' - "$ASSETS" "$P/latest.json" "$P"
+
+# Use a separate checkout layout so the positive case cannot approve a
+# real release. Reject every mismatch before printing any release text.
+review="$W/review/scripts/release-assets.sh"
+notes="$W/review/dist/release-notes"
+assets="$W/test pair"
+v=1.0.0-beta.1
+script=Install-Verso-Redesign.sh
+zip="verso-redesign-$v.zip"
+mkdir -p "$notes" "$assets" "$W/review/scripts"
+cp "$ASSETS" "$review"
+echo "test release" >"$notes/$v.github.md"
+echo "script" >"$assets/$script"
+echo "installer ZIP" >"$assets/$zip"
+(cd "$assets" && shasum -a 256 "$script" "$zip") >"$notes/$v.sha256" || exit 1
+check "beta prints notes and both verified asset names and digests" \
+    sh -c '"$1" beta "$2" "$3" >"$4" && grep -qx "test release" "$4" && grep -Fxf "$5" "$4" | cmp -s "$5" -' \
+    - "$review" "$v" "$assets" "$W/output" "$notes/$v.sha256"
+refused() {
+    ! "$review" "$@" >"$W/output" 2>/dev/null && [[ ! -s $W/output ]]
+}
+check "legacy release text is unavailable" refused body "$notes/$v.github.md" "$P"
+check "a stable channel is refused" refused beta 1.0.0 "$assets"
+check "an unreviewed version is refused" refused beta 1.0.0-beta.2 "$assets"
+touch "$assets/.hidden"
+check "extra files are refused" refused beta "$v" "$assets"
+rm "$assets/.hidden"
+mv "$assets/$script" "$W/original"
+check "a missing installer is refused" refused beta "$v" "$assets"
+ln -s "$W/original" "$assets/$script"
+check "linked assets are refused" refused beta "$v" "$assets"
+rm "$assets/$script"
+cp "$W/original" "$assets/Install Verso Redesign.sh"
+check "a misnamed script is refused" refused beta "$v" "$assets"
+mv "$assets/Install Verso Redesign.sh" "$assets/$script"
+echo "stale" >>"$assets/$script"
+check "an older installer is refused" refused beta "$v" "$assets"
+cp "$W/original" "$assets/$script"
+echo "provisional ZIP" >"$assets/$zip"
+check "a different ZIP with the right name is refused" refused beta "$v" "$assets"
 
 # The test fixture: a 0.3.0 release signed for the Kindle with test.pub.
 (cd "$ROOT" && cargo build --locked --quiet -p verso-update --bin verso-release) || { echo "FAIL build verso-release"; exit 1; }

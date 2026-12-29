@@ -39,9 +39,25 @@ permissions. The Kindle and Kobo job runs only on pushes to `master`.
 Only the CI workflow is active in this tree. The upstream release, update
 mirror, dictionary publisher and site hook are retained in
 [`.github/upstream-workflows/`](.github/upstream-workflows/) for reference.
-Do not run the inherited `release.sh` or `release-all.sh` commands for this
-fork. They can push tags or publish assets. Keep network updates disabled
-until the fork's own signed GitHub Releases path has been verified.
+The inherited `release.sh` and `release-all.sh` commands stop without
+tagging, signing or publishing. Keep network updates disabled.
+
+### Review the Kindle beta
+
+Use the output of `verso-release installer` after verifying the signed
+release. The ZIP from `pack` has the same name but lacks the files used to
+verify an installation. Keep the installer ZIP and a copy of the script
+named `Install-Verso-Redesign.sh` in a directory by themselves.
+
+```sh
+scripts/release-assets.sh beta 1.0.0-beta.1 /path/to/pair
+```
+
+This local check prints the GitHub release text only when both filenames
+and SHA-256 digests match the review in [dist/release-notes](dist/release-notes/).
+It does not sign or publish anything. The `flat` and `split` commands are
+for legacy package tests. Review each new pair separately and keep the
+signed release’s `.txt` notes unchanged.
 
 Run `scripts/test-release.sh` before pushing upstream changes. It checks
 for restored publisher filenames and identical copies under other names.

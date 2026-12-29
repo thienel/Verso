@@ -1,28 +1,7 @@
 #!/usr/bin/env bash
-# Maps a packaged release to the flat asset list of a GitHub Release and back.
-# package.sh writes the Kindle's release in target/package/<version>/ and the
-# Kobo's in its kobo/ folder, where the update mirror serves them too
-# (<releases>/latest.json and <releases>/kobo/latest.json). A GitHub Release
-# has no folders, so the Kobo's files must be named apart: its archives are
-# already kobo-<id>-<version>.tar.gz and its zip verso-<version>-kobo.zip,
-# and only its manifest and signature are renamed, to kobo-latest.json and
-# kobo-latest.json.minisig. The Kindle's names never change: existing
-# devices fetch them by name from the mirror.
-#
-#   scripts/release-assets.sh flat PACKAGE DEST   copy PACKAGE's files into DEST
-#                                                 (new or empty) under their
-#                                                 asset names
-#   scripts/release-assets.sh split DIR           move the Kobo assets in DIR
-#                                                 to DIR/kobo/ under their
-#                                                 package names
-#   scripts/release-assets.sh body NOTES DIR      print the GitHub Release text:
-#                                                 NOTES, the optional
-#                                                 <version>.github.md beside
-#                                                 it (thanks to reporters;
-#                                                 never shown on a device),
-#                                                 a Kobo line when DIR
-#                                                 (either layout) has a Kobo
-#                                                 release, the install guide
+# beta VERSION DIR prints release notes for a reviewed installer pair.
+# flat PACKAGE DEST and split DIR exercise the legacy archive layout in
+# package tests. Those archives are not the signed Kindle installer pair.
 set -euo pipefail
 
 die() {
@@ -75,22 +54,34 @@ split() {
     [ ! -d "$dir/kobo" ] || [ -f "$dir/kobo/latest.json" ] || die "$dir has Kobo files but no kobo-latest.json"
 }
 
-body() {
-    local notes="$1" dir="$2" zip
-    [ -s "$notes" ] || die "missing release notes: $notes"
-    cat "$notes"
-    [ ! -s "${notes%.txt}.github.md" ] || { echo; cat "${notes%.txt}.github.md"; }
-    for zip in "$dir"/verso-redesign-*-kobo.zip "$dir"/kobo/verso-redesign-*-kobo.zip; do
-        [ -f "$zip" ] || continue
-        printf '\nKobo (experimental): %s\n' "${zip##*/}"
-        break
+# Compare both exact asset names and bytes. A provisional package ZIP has
+# the same name as the installer ZIP but lacks its verification files.
+beta() {
+    local version="$1" dir="$2" notes installer=Install-Verso-Redesign.sh zip actual file
+    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]] || die "expected a beta version"
+    notes="$(cd "$(dirname "$0")/../dist/release-notes" && pwd)/$version"
+    [[ -s $notes.github.md && -s $notes.sha256 ]] || die "no reviewed beta for $version"
+    zip="verso-redesign-$version.zip"
+    [[ -d $dir && ! -L $dir ]] || die "expected a pair directory"
+    shopt -s nullglob dotglob
+    local entries=("$dir"/*)
+    [[ ${#entries[@]} -eq 2 ]] || die "expected exactly the installer and ZIP"
+    for file in "${entries[@]}"; do
+        [[ -f $file && ! -L $file ]] || die "expected regular files"
+        case "${file##*/}" in
+            "$installer"|"$zip") ;;
+            *) die "unexpected asset name" ;;
+        esac
     done
-    printf '\nInstall guide: https://verso-reader.app/install\n'
+    actual=$(cd -- "$dir" && shasum -a 256 "$installer" "$zip") || die "cannot read beta assets"
+    printf '%s\n' "$actual" | cmp -s "$notes.sha256" - || die "installer or ZIP differs from review"
+    cat "$notes.github.md"
+    printf '\n## SHA-256\n\n```text\n%s\n```\n' "$actual"
 }
 
 case "${1:-}" in
+beta) [ $# -eq 3 ] || die "usage: $0 beta VERSION DIR"; beta "$2" "$3" ;;
 flat) [ $# -eq 3 ] || die "usage: $0 flat PACKAGE DEST"; flat "$2" "$3" ;;
 split) [ $# -eq 2 ] || die "usage: $0 split DIR"; split "$2" ;;
-body) [ $# -eq 3 ] || die "usage: $0 body NOTES DIR"; body "$2" "$3" ;;
-*) echo "usage: $0 flat PACKAGE DEST | split DIR | body NOTES DIR" >&2; exit 2 ;;
+*) echo "usage: $0 beta VERSION DIR | flat PACKAGE DEST | split DIR" >&2; exit 2 ;;
 esac
