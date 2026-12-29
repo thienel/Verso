@@ -176,6 +176,7 @@ esac"#,
     }
 
     fn install(&self) {
+        let original = fs::read(&self.zip).ok();
         let output = self.run();
         assert!(output.status.success(), "{output:?}");
         for (path, (bytes, _)) in &self.entries {
@@ -183,7 +184,7 @@ esac"#,
         }
         assert!(!self.root.join("verso-redesign/update/.install").exists());
         assert!(!self.root.join("tmp/verso-launcher.lock").exists());
-        assert!(self.zip.exists());
+        assert_eq!(fs::read(&self.zip).ok(), original);
         assert!(self.root.join("documents").join(SCRIPT).exists());
     }
 }
@@ -205,6 +206,33 @@ fn fresh_install_reinstall_and_conflicting_receipt() {
     put(&proof, "older proof");
     assert!(!device.run().status.success());
     assert_eq!(fs::read_to_string(proof).unwrap(), "older proof");
+}
+
+#[test]
+fn prefer_documents_then_root_and_leave_both_local_copies_alone() {
+    let device = Device::new();
+    let root_zip = device.root.join(device.zip.file_name().unwrap());
+    let good = fs::read(&device.zip).unwrap();
+    let mut bad = good.clone();
+    bad[0] ^= 1;
+    fs::write(&root_zip, &good).unwrap();
+    put(&device.root.join("bin/cp"), "#!/bin/sh\necho \"$1\" >> copies\nexec /bin/cp \"$@\"\n");
+    device.install();
+    let copies = fs::read_to_string(device.root.join("copies")).unwrap();
+    assert_eq!(copies.lines().next().unwrap(), device.zip.to_str().unwrap());
+
+    for bytes in [&bad[..], b"short"] {
+        fs::write(&device.zip, bytes).unwrap();
+        device.install();
+    }
+    fs::remove_file(&device.zip).unwrap();
+    device.install();
+    assert_eq!(fs::read(&root_zip).unwrap(), good);
+    fs::write(&root_zip, &bad).unwrap();
+    assert!(!device.run().status.success());
+    fs::remove_file(&root_zip).unwrap();
+    symlink(&device.zip, root_zip).unwrap();
+    assert!(!device.run().status.success());
 }
 
 #[test]

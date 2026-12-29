@@ -121,7 +121,8 @@ fn payload(stage: &Path, manifest: &Manifest, approved: Option<&str>, reviewed: 
 fn write_pair(out: &Path, version: &Version, entries: &Entries) -> Result<()> {
     // Never replace an existing pair, a staging tree or the signed release.
     fs::create_dir(out).with_context(|| format!("need a fresh output directory {}", out.display()))?;
-    let zip = out.join(zip_name(version));
+    let filename = zip_name(version);
+    let zip = out.join(&filename);
     let result = (|| -> Result<()> {
         write_zip(entries, &zip)?;
         let bytes = fs::read(&zip)?;
@@ -134,6 +135,8 @@ fn write_pair(out: &Path, version: &Version, entries: &Entries) -> Result<()> {
         // Insert paths last, as literal data in a quoted here-document.
         let script = TEMPLATE
             .replace("@VERSION@", &version.to_string())
+            .replace("@ZIP_NAME@", &filename)
+            .replace("@ZIP_BYTES@", &bytes.len().to_string())
             .replace("@ZIP@", &sha256_hex(&bytes))
             .replace("@APP@", &sha256_hex(&entries[APP].0))
             .replace("@LAUNCHER@", &sha256_hex(&entries[LAUNCHER].0))

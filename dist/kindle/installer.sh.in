@@ -17,7 +17,8 @@ UPDATE="$APP/update"
 WORK="$UPDATE/.install"
 STAGE="$WORK/payload"
 ENTRY=verso-redesign/verso-redesign.sh
-ZIP="$ROOT/documents/verso-redesign-@VERSION@.zip"
+ZIP_NAME='@ZIP_NAME@'
+ZIP_BYTES=@ZIP_BYTES@
 LOCK="$TMP/verso-launcher.lock"
 
 reported=no
@@ -122,6 +123,24 @@ regular() {
 digest() {
     sha256sum <"$1" | awk '{print $1}'
 }
+# Only the named pair belongs to this script. If both copies exist, a
+# corrupt documents copy must not hide a good one at the storage root.
+local_zip() {
+    ZIP=
+    found=no
+    for candidate in "$ROOT/documents/$ZIP_NAME" "$ROOT/$ZIP_NAME"; do
+        regular "$candidate" || stop "Unsafe ZIP location"
+        [ -f "$candidate" ] || continue
+        found=yes
+        [ "$(wc -c <"$candidate")" -eq "$ZIP_BYTES" ] || continue
+        if [ "$candidate" != "$ROOT/$ZIP_NAME" ] && [ -f "$ROOT/$ZIP_NAME" ]; then
+            [ "$(digest "$candidate")" = '@ZIP@' ] || continue
+        fi
+        ZIP=$candidate
+        return 0
+    done
+    [ "$found" = no ] || stop "Wrong or damaged ZIP"
+}
 space() {
     free=$(df -Pk "$1" | awk 'END {print $4}')
     case "$free" in ''|*[!0-9]*) return 1 ;; esac
@@ -223,7 +242,7 @@ claim() {
     ln "$PRIVATE/owner" "$LOCK" 2>/dev/null
 }
 
-for cmd in pidof lipc-get-prop sha256sum unzip df awk sync; do
+for cmd in pidof lipc-get-prop sha256sum unzip df awk sync wc; do
     command -v "$cmd" >/dev/null || stop "Missing tool. Use manual install."
 done
 if pidof verso verso-redesign reader.lua >/dev/null; then stop "Quit readers and retry"; fi
@@ -238,7 +257,8 @@ step 1 "Checking Kindle"
 battery=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null || :)
 case "$battery" in ''|*[!0-9]*) stop "Cannot read battery" ;; esac
 [ "$battery" -ge 20 ] && [ "$battery" -le 100 ] || stop "Charge to 20% and retry"
-regular "$ZIP" && [ -f "$ZIP" ] || stop "Copy the matching ZIP to documents"
+local_zip
+[ -n "$ZIP" ] || stop "Copy the matching ZIP to documents or Kindle storage root"
 no_links "$WORK" && regular "$APP/data/.writer.lock" || stop "Unsafe install location"
 for state in "$UPDATE"/journal-* "$UPDATE"/trial* "$UPDATE"/rollback.json* "$UPDATE/staged" "$UPDATE/previous" "$UPDATE/download"; do
     [ ! -e "$state" ] && [ ! -L "$state" ] || stop "Finish pending update first"
