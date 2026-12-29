@@ -107,24 +107,38 @@ cargo run --locked -p verso-update --bin verso-release -- installer \
 The output directory must be new. The tool verifies the signed bytes and
 archives, matches the staged files to the manifest and checks the launcher
 and Library script against the checkout. It rebuilds the ZIP with the exact
-signed evidence, then embeds the ZIP digest and file list in
+signed evidence, then embeds the ZIP name, size, digest and file list in
 `Install Verso Redesign.sh`. Keep the two outputs together. The script is
 trusted executable code. Its checksum check only binds the ZIP to that
 script. Validate the script independently through the release channel.
 
 The inherited publishing commands do not select these outputs. Keep them
-disabled. Before publication, check the actual downloaded script and ZIP,
-including filenames after upload, against the reviewed pair. KPM delivery
-requires separate review.
+disabled. Online installation requires the **finalized** ZIP on
+`thienel/Verso` under the matching tag `v<version>`. The earlier ZIP from
+`pack` has the same name and lacks the signed evidence. Check downloaded
+bytes and filenames against the reviewed pair before directing readers to
+the release. KPM delivery requires separate review.
 
 ### Device checks before distribution
 
-With a verified backup and permission to test, copy both files to
-`documents/`. Quit Verso, Redesign and KOReader. On a Kindle with
-SH_Integration, open **Install Verso Redesign** once. After **Installed**,
-check that the Kindle returns to the Library without a tap. Wait for the
-**Verso Redesign** cover to appear, then open it. Check USB and stock Verso File Transfer
-separately, including Library indexing. For a fresh installation without
+With a verified backup and permission to test, copy `Install Verso Redesign.sh`
+to `documents/`. Quit Verso, Redesign and KOReader. Check each source separately.
+
+- **Offline** — Copy `verso-redesign-<version>.zip` to `documents/` or the top
+  of Kindle storage. The installer prefers a matching copy in `documents/`.
+  If a local ZIP with that name is damaged and neither copy matches, replace
+  it with the reviewed ZIP. The installer leaves local copies in place.
+- **Wi-Fi** — After the finalized ZIP is available on GitHub, leave both
+  locations free of that ZIP and connect to Wi-Fi. The installer uses the
+  firmware's curl and certificate store. If the download fails, check the
+  connection or use the offline method. It never enables Wi-Fi. This step
+  is independent of in-app updates.
+
+On a Kindle with SH_Integration, open **Install Verso Redesign** once.
+After **Installed**, check that the Kindle returns to the Library without
+a tap. Wait for the **Verso Redesign** cover to appear, then open it.
+Check USB and stock Verso File Transfer separately, including Library
+indexing. For a fresh installation without
 SH_Integration, the finalized ZIP also has the storage-root layout for
 manual extraction. Manual extraction bypasses the installer's safeguards.
 
@@ -137,8 +151,8 @@ and optional resources after moving from a development build.
 
 On an ordinary write error the installer attempts to restore the previous
 files. After an interruption, leave `verso-redesign/update/.install/` in
-place and rerun the same pair. It verifies the ZIP again and finishes
-forward. A different or unrecognized transaction needs manual review.
-Confirm startup and data before removing the two downloads. Keep the
+place and rerun the same script. It obtains and verifies the ZIP again
+and finishes forward. A different or unrecognized transaction needs manual review.
+Confirm startup and data before removing any installer files. Keep the
 separate `documents/Verso Redesign.sh` launcher. Installation grants no
 permission to import original Verso data.

@@ -70,8 +70,11 @@ books and reading data.
 
 Network updates are disabled and progress sync starts off. The Kindle launcher
 checks the exact executable before starting it. A local build needs separate
-review and admission. Maintainers can prepare a [signed offline installer](crates/verso-update/keys/README.md#kindle-first-install)
-for local testing. Public distribution is pending device checks.
+review and admission. Maintainers can test the [Kindle installer](crates/verso-update/keys/README.md#kindle-first-install)
+with the matching ZIP in `documents` or at the top of Kindle storage. Without
+either copy, the installer tries the same version on this fork’s GitHub
+Releases over Wi-Fi. That path requires a published installer ZIP. Public
+distribution is pending device checks.
 
 For a reproducible report, include the commit, device or simulator preset,
 orientation, steps, expected result and actual result. Review screenshots and

@@ -4,8 +4,8 @@
 # DontUseFBInk
 # Icon: data:image/png;base64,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
 
-# Rendered by verso-release installer. Obtain this script and ZIP together
-# from the reviewed release. The script itself is part of the trust boundary.
+# Obtain this trusted script from the reviewed release. Without a local ZIP
+# it downloads only that release, with the same checks as an offline install.
 set -eu
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -19,6 +19,7 @@ STAGE="$WORK/payload"
 ENTRY=verso-redesign/verso-redesign.sh
 ZIP_NAME='@ZIP_NAME@'
 ZIP_BYTES=@ZIP_BYTES@
+ZIP_URL="@REPOSITORY@/releases/download/v@VERSION@/$ZIP_NAME"
 LOCK="$TMP/verso-launcher.lock"
 
 reported=no
@@ -141,6 +142,63 @@ local_zip() {
     done
     [ "$found" = no ] || stop "Wrong or damaged ZIP"
 }
+check_readers() {
+    if pidof verso verso-redesign reader.lua >/dev/null; then stop "Quit readers and retry"; fi
+}
+check_battery() {
+    battery=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null || :)
+    case "$battery" in ''|*[!0-9]*) stop "Cannot read battery" ;; esac
+    [ "$battery" -ge 20 ] && [ "$battery" -le 100 ] || stop "Charge to 20% and retry"
+}
+# First install cannot depend on an existing reader or its network settings.
+# Never enable the radio or relax TLS on firmware without a working client.
+require_download() {
+    command -v curl >/dev/null && command -v head >/dev/null ||
+        stop "Copy the matching ZIP to documents or Kindle storage root"
+    [ "$(lipc-get-prop com.lab126.wifid enable 2>/dev/null || :)" = 1 ] ||
+        stop "Connect to Wi-Fi and retry or copy the matching ZIP to documents"
+}
+fetch_zip() {
+    # Older curl versions only enforce --max-filesize with a known length.
+    # Limit the stream too. One excess byte makes an oversized response fail.
+    # POSIX pipelines report head's status, so require curl's own receipt.
+    (
+        env -i PATH="$PATH" curl -q --silent --fail --location --max-redirs 4 \
+            --proto '=https' --proto-redir '=https' --interface 'if!wlan0' \
+            --connect-timeout 12 --max-time 180 --speed-limit 1024 --speed-time 25 \
+            --max-filesize "$ZIP_BYTES" "$ZIP_URL" && : >"$PRIVATE/received"
+    ) | head -c "$((ZIP_BYTES + 1))"
+}
+download_progress() {
+    # Repaint one fixed-width line at most once per tenth of the ZIP.
+    progress=$(awk -v n="$1" 'BEGIN {
+        printf "GitHub  [%s] %3d%%", substr("##########..........", 11-n, 10), n*10
+    }') || return 0
+    line 2 "$progress"
+}
+download_zip() {
+    step 2 "Downloading ZIP"
+    download_progress 0
+    fetch_zip >"$WORK/archive.zip" &
+    transfer=$!
+    shown=0
+    while kill -0 "$transfer" 2>/dev/null; do
+        sleep 1
+        [ -f "$WORK/archive.zip" ] || continue
+        bytes=$(wc -c <"$WORK/archive.zip")
+        tenth=$((bytes * 10 / ZIP_BYTES))
+        if [ "$tenth" -gt "$shown" ] && [ "$tenth" -lt 10 ]; then
+            download_progress "$tenth"
+            shown=$tenth
+        fi
+    done
+    if ! wait "$transfer" || [ ! -f "$PRIVATE/received" ] ||
+        [ "$(wc -c <"$WORK/archive.zip")" -ne "$ZIP_BYTES" ]; then
+        rm -f "$WORK/archive.zip"
+        stop "Download failed. Check Wi-Fi or copy the matching ZIP to documents"
+    fi
+    download_progress 10
+}
 space() {
     free=$(df -Pk "$1" | awk 'END {print $4}')
     case "$free" in ''|*[!0-9]*) return 1 ;; esac
@@ -245,7 +303,7 @@ claim() {
 for cmd in pidof lipc-get-prop sha256sum unzip df awk sync wc; do
     command -v "$cmd" >/dev/null || stop "Missing tool. Use manual install."
 done
-if pidof verso verso-redesign reader.lua >/dev/null; then stop "Quit readers and retry"; fi
+check_readers
 claim || stop "Verso busy. Retry later."
 locked=yes
 # Allow appmgrd to finish switching away from Home before the first frame.
@@ -254,11 +312,9 @@ begin_display
 line 0 "Verso Redesign"
 line 1 "Installing. Please wait."
 step 1 "Checking Kindle"
-battery=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null || :)
-case "$battery" in ''|*[!0-9]*) stop "Cannot read battery" ;; esac
-[ "$battery" -ge 20 ] && [ "$battery" -le 100 ] || stop "Charge to 20% and retry"
+check_battery
 local_zip
-[ -n "$ZIP" ] || stop "Copy the matching ZIP to documents or Kindle storage root"
+[ -n "$ZIP" ] || require_download
 no_links "$WORK" && regular "$APP/data/.writer.lock" || stop "Unsafe install location"
 for state in "$UPDATE"/journal-* "$UPDATE"/trial* "$UPDATE"/rollback.json* "$UPDATE/staged" "$UPDATE/previous" "$UPDATE/download"; do
     [ ! -e "$state" ] && [ ! -L "$state" ] || stop "Finish pending update first"
@@ -280,10 +336,19 @@ if [ "$resume" = no ]; then
     owned=yes
     echo '@ZIP@' >"$WORK/owner"
 fi
-step 2 "Copying ZIP"
-cp "$ZIP" "$WORK/archive.zip"
+if [ -n "$ZIP" ]; then
+    step 2 "Copying ZIP"
+    cp "$ZIP" "$WORK/archive.zip"
+else
+    download_zip
+    check_readers
+    check_battery
+fi
 step 3 "Checking ZIP"
-[ "$(digest "$WORK/archive.zip")" = '@ZIP@' ] || stop "Wrong or damaged ZIP"
+[ "$(digest "$WORK/archive.zip")" = '@ZIP@' ] || {
+    rm -f "$WORK/archive.zip"
+    stop "Wrong or damaged ZIP"
+}
 step 4 "Unpacking files"
 mkdir "$STAGE"
 unzip -q "$WORK/archive.zip" -d "$STAGE" || stop "Could not unpack ZIP"

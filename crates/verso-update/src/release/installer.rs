@@ -134,6 +134,7 @@ fn write_pair(out: &Path, version: &Version, entries: &Entries) -> Result<()> {
         }
         // Insert paths last, as literal data in a quoted here-document.
         let script = TEMPLATE
+            .replace("@REPOSITORY@", env!("CARGO_PKG_REPOSITORY"))
             .replace("@VERSION@", &version.to_string())
             .replace("@ZIP_NAME@", &filename)
             .replace("@ZIP_BYTES@", &bytes.len().to_string())

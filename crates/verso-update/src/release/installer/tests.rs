@@ -40,6 +40,8 @@ fn put(path: &Path, contents: &str) {
 fn fixture(dir: &Path) -> (Manifest, String) {
     let specs: Vec<ComponentSpec> = serde_json::from_str(COMPONENTS).unwrap();
     let stage = dir.join("stage");
+    // Make even a half ZIP larger than a buffered head(1) write on Linux.
+    let sample: String = (0..1024u32).map(|i| sha256_hex(&i.to_le_bytes())).collect();
     let launcher = format!(
         "RELEASE_VERIFIER_SHA256={}\nPIN_TOOL_SHA256={}\n",
         sha256_hex(TEST_VERIFIER.as_bytes()),
@@ -55,7 +57,7 @@ fn fixture(dir: &Path) -> (Manifest, String) {
         ("kual/menu.json", "menu"),
         ("kual/config.xml", "config"),
         ("fonts/Literata-Regular.ttf", "font"),
-        ("licenses/license $(echo bad).txt", "license"),
+        ("licenses/license $(echo bad).txt", sample.as_str()),
         ("crengine-data/epub.css", "stylesheet"),
     ] {
         put(&stage.join(path), text);
@@ -139,13 +141,16 @@ impl Device {
             echo com.notmarek.shell_integration.launcher
         fi ;;
     state) if [ -f asleep ]; then echo screenSaver; else echo active; fi ;;
-    battLevel) echo 80 ;;
+    battLevel) if [ -f low ]; then echo 19; else echo 80; fi ;;
+    enable) if [ -f wifi ]; then echo 1; else echo 0; fi ;;
 esac"#,
             ),
             ("pidof", "[ \"$1\" = sh_integration_launcher ]"),
             ("setsid", "exec \"$@\""),
             ("sleep", "echo wait \"$1\" >> display"),
             ("sync", "exit 0"),
+            // Never consult the host network, even on a missing-ZIP regression.
+            ("curl", "echo called >> network; exit 1"),
             ("eips", "exit 0"),
         ] {
             put(&bin.join(name), &format!("#!/bin/sh\n{body}\n"));
@@ -163,6 +168,41 @@ esac"#,
             put(&root.join(path), path);
         }
         Self { _temp: temp, root, script, zip, entries }
+    }
+
+    fn online() -> Self {
+        let device = Self::new();
+        let root = &device.root;
+        fs::rename(&device.zip, root.join("asset")).unwrap();
+        put(&root.join("wifi"), "");
+        put(&root.join("bin/sleep"), "#!/bin/sh\nif [ \"$1\" = 1 ]; then /bin/sleep 0.02; fi\n");
+        put(
+            &root.join("bin/curl"),
+            r#"#!/bin/sh
+echo "$*" >> network
+case "$(cat response 2>/dev/null)" in
+    offline) exit 6 ;;
+    interrupted) cat asset; exit 18 ;;
+    short) head -c 512 asset ;;
+    large) cat asset; echo excess ;;
+    corrupt) wc -c <asset | awk '{for (i=0;i<$1;i++) printf "x"}' ;;
+    drained) touch low; cat asset ;;
+    slow)
+        half=$(( $(wc -c <asset) / 2 ))
+        head -c "$half" asset
+        # Wait for the first in-flight frame instead of racing the UI.
+        n=0
+        while ! grep -Fq 'GitHub  [#' display; do
+            n=$((n + 1))
+            [ "$n" -lt 150 ] || exit 28
+            /bin/sleep 0.02
+        done
+        tail -c "+$((half + 1))" asset ;;
+    *) cat asset ;;
+esac
+"#,
+        );
+        device
     }
 
     fn run(&self) -> Output {
@@ -211,6 +251,7 @@ fn fresh_install_reinstall_and_conflicting_receipt() {
 #[test]
 fn prefer_documents_then_root_and_leave_both_local_copies_alone() {
     let device = Device::new();
+    put(&device.root.join("wifi"), "");
     let root_zip = device.root.join(device.zip.file_name().unwrap());
     let good = fs::read(&device.zip).unwrap();
     let mut bad = good.clone();
@@ -233,6 +274,55 @@ fn prefer_documents_then_root_and_leave_both_local_copies_alone() {
     fs::remove_file(&root_zip).unwrap();
     symlink(&device.zip, root_zip).unwrap();
     assert!(!device.run().status.success());
+    assert!(!device.root.join("network").exists());
+}
+
+#[test]
+fn missing_local_pair_downloads_only_the_pinned_release_and_shows_progress() {
+    let device = Device::online();
+    let root = &device.root;
+    put(&root.join("bin/eips_v2"), "#!/bin/sh\necho \"$*\" >> display\n");
+    put(&root.join("response"), "slow");
+    device.install();
+    let size = fs::metadata(root.join("asset")).unwrap().len();
+    let url = "https://github.com/thienel/Verso/releases/download/v1.0.0-beta.1/verso-redesign-1.0.0-beta.1.zip";
+    let request = fs::read_to_string(root.join("network")).unwrap();
+    assert_eq!(request.lines().count(), 1);
+    assert!(request.starts_with("-q --silent --fail --location --max-redirs 4 "));
+    assert!(request.contains("--proto =https --proto-redir =https --interface if!wlan0 "));
+    assert!(request.contains("--connect-timeout 12 --max-time 180 "));
+    assert!(request.ends_with(&format!("--max-filesize {size} {url}\n")));
+    let trace = fs::read_to_string(root.join("display")).unwrap();
+    assert!(trace.contains("Downloading ZIP") && trace.contains("GitHub  [..........]   0%"));
+    assert!(trace.contains("GitHub  [##########] 100%"));
+    assert!((3..=11).contains(&trace.matches("GitHub  [").count()), "{trace}");
+    assert!(trace.contains("Checking ZIP") && trace.contains("Checking signature"));
+    assert!(trace.ends_with("Returning to Library...\n"));
+    assert!(!root.join(device.zip.file_name().unwrap()).exists());
+}
+
+#[test]
+fn failed_downloads_leave_the_installed_reader_intact_and_allow_retry() {
+    let device = Device::online();
+    let root = &device.root;
+    put(&root.join(APP), "working app");
+    put(&root.join(LAUNCHER), "working launcher");
+    put(&root.join("bin/df"), "#!/bin/sh\necho 'disk 1 1 0 100% /'\n");
+    assert!(!device.run().status.success());
+    assert!(!root.join("network").exists());
+    fs::remove_file(root.join("bin/df")).unwrap();
+    for response in ["offline", "interrupted", "short", "large", "corrupt", "drained"] {
+        put(&root.join("response"), response);
+        assert!(!device.run().status.success(), "{response}");
+        assert_eq!(fs::read_to_string(root.join(APP)).unwrap(), "working app");
+        assert_eq!(fs::read_to_string(root.join(LAUNCHER)).unwrap(), "working launcher");
+        assert!(!root.join("verso-redesign/update/.install").exists());
+        assert!(fs::read_dir(root.join("tmp")).unwrap().next().is_none());
+    }
+    assert_eq!(fs::read_to_string(root.join("network")).unwrap().lines().count(), 6);
+    fs::remove_file(root.join("response")).unwrap();
+    fs::remove_file(root.join("low")).unwrap();
+    device.install();
 }
 
 #[test]
@@ -272,7 +362,8 @@ fn library_parent_waits_for_the_last_install_frame_and_cleanup() {
     assert!(!device.run().status.success());
     let trace = fs::read_to_string(&screen).unwrap();
     let failed = &trace[trace_before.len()..];
-    assert!(failed.contains("Install stopped") && failed.contains("matching ZIP") && failed.contains("to documents"));
+    assert!(failed.contains("Install stopped") && failed.contains("Wi-Fi") && failed.contains("matching ZIP"));
+    assert!(!root.join("network").exists());
     assert!(!failed.contains("2/8") && !failed.contains("Installed"));
     assert!(failed.ends_with("wait 6\n"));
     assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
@@ -395,5 +486,14 @@ fn failed_move_rolls_back_and_a_killed_install_can_resume() {
         }
     }
     fs::remove_file(shim).unwrap();
+    // A failed network retry must leave the interrupted install's backups available.
+    put(&root.join("wifi"), "");
+    fs::rename(&device.zip, root.join("offline")).unwrap();
+    assert!(!device.run().status.success());
+    assert!(root.join("network").exists());
+    let work = root.join("verso-redesign/update/.install");
+    assert_eq!(fs::read_to_string(work.join("old").join(LAUNCHER)).unwrap(), "dev");
+    assert!(!work.join("archive.zip").exists());
+    fs::rename(root.join("offline"), &device.zip).unwrap();
     device.install();
 }
