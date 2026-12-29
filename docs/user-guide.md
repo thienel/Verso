@@ -4,9 +4,8 @@
 
 ## 1. Install, launch and uninstall
 
-> **Development preview.** Public distribution is pending. These instructions
-> cover the Redesign installer. If the [Redesign releases page](https://github.com/thienel/Verso/releases)
-> has no Kindle installer and matching ZIP, wait for a release or
+> **Kindle beta** · [Get the installer and ZIP for 1.0.0-beta.1](https://github.com/thienel/Verso/releases/tag/v1.0.0-beta.1).
+> For the tested offline method, download both files. You can also
 > [try the desktop simulator](../README.md#run-the-desktop-simulator).
 
 Redesign can live alongside [original Verso](https://github.com/ShaderCompilation/Verso).

@@ -3,7 +3,7 @@
 **Verso Redesign** is an independent fork of [Verso](https://github.com/ShaderCompilation/Verso),
 the Rust e-reader for jailbroken Kindles.
 
-**Development preview** · `1.0.0-beta.1` · Public distribution is pending.
+**Kindle beta** · `1.0.0-beta.1` · [Download the installer and ZIP](https://github.com/thienel/Verso/releases/tag/v1.0.0-beta.1)
 
 [Desktop simulator](#run-the-desktop-simulator) · [Kindle setup](#on-kindle) · [User guide](docs/user-guide.md)
 
