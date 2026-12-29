@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a new feature or an improvement to Verso
+description: Suggest a new feature or an improvement to Verso Redesign
 labels: ["enhancement"]
 body:
   - type: markdown
@@ -34,7 +34,7 @@ body:
   - type: input
     id: verso_version
     attributes:
-      label: Verso version
-      placeholder: e.g. 0.2.5
+      label: Redesign version and build ID
+      placeholder: See Settings → System & support → Updates
     validations:
       required: false

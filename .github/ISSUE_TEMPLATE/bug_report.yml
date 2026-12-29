@@ -1,17 +1,20 @@
 name: Bug report
-description: Report a bug, crash, or unexpected behaviour in Verso
+description: Report a bug, crash, or unexpected behaviour in Verso Redesign
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! If this happened on a Kindle, a redacted problem report from **Settings → Help → Create problem report** (or **KUAL → Verso → Create problem report** if using KUAL; saved in `verso/reports/`) helps a lot.
+        For a possible vulnerability, follow the [security policy](https://github.com/thienel/Verso/blob/redesign/SECURITY.md) privately.
+        For an installation problem, include the release tag, Wi-Fi or local ZIP, step number and exact error.
+        For an import problem, include the original Verso version if known and whether you selected a saved copy.
+        Use sample book names. Leave out personal reading data, pairing codes and credentials.
 
   - type: textarea
     id: description
     attributes:
       label: What happened?
-      description: Describe the issue and what you expected instead.
+      description: Describe what you expected, the actual result and the screen orientation.
     validations:
       required: true
 
@@ -45,15 +48,18 @@ body:
   - type: input
     id: verso_version
     attributes:
-      label: Verso version
-      placeholder: e.g. 0.2.0
+      label: Redesign version and build ID
+      placeholder: See Settings → System & support → Updates, or give the installer release tag
     validations:
       required: true
 
   - type: textarea
     id: report
     attributes:
-      label: Problem report or logs
-      description: Drag and drop the redacted report from `verso/reports/` here, or paste relevant log lines.
+      label: Reviewed problem report
+      description: |
+        If helpful, create a report in **Settings → System & support → Create problem report**.
+        Review your copy from `verso-redesign/reports/` or **File transfer → Files → Reports** before attaching it.
+        Omit raw logs, books, settings and saved imports.
     validations:
       required: false

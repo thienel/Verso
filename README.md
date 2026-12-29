@@ -5,12 +5,26 @@ the Rust e-reader for jailbroken Kindles. This fork started from Verso 0.4.0
 (`141e247a`). The original project provides the reading engine integration,
 device support and the foundation of the application.
 
-**Development preview.** The fork uses its own version numbers, starting
-with `1.0.0-beta.1`. Check **About this Kindle** or run `verso --version` to
-identify the running build. The desktop simulator is the easiest way to try
-the changes. Physical testing on the Paperwhite 5 is ongoing. Upstream downloads,
-device compatibility claims and installation instructions apply to
-[original Verso](https://verso-reader.app/).
+**Development preview.** Redesign has its own version numbers, starting
+with `1.0.0-beta.1`. Public distribution is pending. You can
+[try the desktop simulator](#run-the-desktop-simulator) now.
+
+## On Kindle
+
+Use the [Redesign install guide](docs/user-guide.md#1-install-launch-and-uninstall)
+with a matching installer from [this fork’s releases](https://github.com/thienel/Verso/releases).
+The guide covers Wi-Fi and offline installation, first launch and removal.
+The original Verso website distributes [original Verso](https://verso-reader.app/).
+
+- **Already using Verso?** [Preview your import](docs/user-guide.md#import-from-verso-in-redesign)
+  during setup or later in **Settings → Library & Home**. The two apps keep
+  separate reading data but can share the same book files.
+- **Installation stopped?** Keep the installer and recovery files in place.
+  [Find the message you saw](docs/user-guide.md#if-installation-stops) before retrying.
+
+On a Paperwhite 5 we tested installation from a local ZIP and verified a
+small GitHub release download over Wi-Fi. Installing the full ZIP over Wi-Fi
+and recovering from an interrupted installation still need device testing.
 
 ## What to try
 
@@ -68,20 +82,19 @@ books and reading data.
 
 ## Device status and feedback
 
-Network updates are disabled and progress sync starts off. The Kindle launcher
-checks the exact executable before starting it. A local build needs separate
-review and admission. Maintainers can test the [Kindle installer](crates/verso-update/keys/README.md#kindle-first-install)
-with the matching ZIP in `documents` or at the top of Kindle storage. Without
-either copy, the installer tries the same version on this fork’s GitHub
-Releases over Wi-Fi. That path requires a published installer ZIP. Public
-distribution is pending device checks.
+In-app network updates are disabled. Progress sync starts off. On Kindle,
+**Settings → System & support → Updates** shows the running version and
+build ID. On desktop, run `verso --version`.
 
-For a reproducible report, include the commit, device or simulator preset,
-orientation, steps, expected result and actual result. Review screenshots and
-[diagnostics](docs/diagnostics.md) for personal information before sharing.
-Keep raw logs, device identifiers, private keys and library data private.
+See [how to report a problem](docs/user-guide.md#problem-reports) for the
+steps to include and how to share a diagnostic copy. Keep credentials,
+books, saved imports and raw logs private. For security concerns, read the
+[security policy](SECURITY.md).
 
 ## For reviewers
+
+The launcher checks the exact executable before starting it. A local build
+needs separate review and admission. See the [Kindle installer checks](crates/verso-update/keys/README.md#kindle-first-install).
 
 | Area | Start here |
 | --- | --- |

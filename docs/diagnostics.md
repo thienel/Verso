@@ -1,30 +1,35 @@
 # Diagnostic reports and optional local context
 
-Use **Settings → System & support → Create problem report**, the existing Drawer
-Report action, or **KUAL → Verso → Create problem report** when the app cannot start.
-Crashes also create reports. Copy the resulting standard report over USB and attach
-it using your existing bug-report workflow. There is no additional privacy-review
-wizard or required raw-log review for an ordinary standard report.
+If a problem is easy to reproduce, start with a short description and
+[steps to reproduce it](user-guide.md#problem-reports). A report can help
+diagnose a crash or a failure specific to your Kindle.
 
-Standard reports keep bounded ordered events, timestamps, session/performance and
-hardware information, storage/network/worker causes and crash/recovery context.
-They omit arbitrary log payloads and private settings. A standard report is the
-starting point; the optional procedure below is for an unusual explanation, panic
-detail or module/symbol that the standard projection cannot represent.
+Choose **Settings → System & support → Create problem report** or the
+**Report** tile if it is in your Top Drawer. If the app cannot start and
+its KUAL entry is installed, choose **KUAL → Verso Redesign → Create
+problem report**. Crashes can also create reports.
+
+Copy the relevant file from `verso-redesign/reports/` over USB or use
+[File transfer → Files → Reports](#storage-and-retrieval-limits) on a
+trusted network. Review your copy before sharing it. Keep raw logs, books,
+credentials and saved imports private. For a possible security issue,
+follow the [security policy](../SECURITY.md).
+
+Standard reports include recent events, timestamps, performance and hardware
+information, and details about storage, network or crash problems. They omit
+private settings and raw log text. Use the optional procedure below only if
+a standard report leaves out important context, such as an error message.
 
 ## Find existing files over USB
 
-Connect the Kindle using its existing USB-storage workflow. The computer's mounted
-Kindle volume corresponds to `/mnt/us` on the device. Mount names vary: use the
-volume actually shown by your computer, not an assumed name. MTP-only devices may
-not expose a POSIX pathname (see the existing [USB guide](user-guide.md#1-install-launch-and-uninstall)).
-For those, use the existing computer file-transfer workflow to copy only the chosen
-source file directly into a confirmed private local folder, never a shared/web/cloud
-folder, then select/review the excerpt there. That private source copy is not the
-export. The shell example below does not establish physical MTP/editor acceptance.
-If private access cannot be ensured, stop; do not broaden access to proceed.
-Do not start/restart
-Verso repeatedly before collecting a recent failure: that can rotate the logs.
+Connect the Kindle over USB. The top level of the Kindle drive corresponds
+to `/mnt/us` on the device. If the Kindle appears as a
+[portable device](user-guide.md#connecting-over-usb), copy only the chosen
+file into a private local folder before reviewing it. Keep the original
+copy private. If you cannot do this privately, stop here.
+
+Collect the relevant report before repeatedly restarting Redesign.
+A restart can rotate the logs.
 
 | File relative to the Kindle volume | Redesign | Original Verso |
 | --- | --- | --- |
@@ -39,15 +44,14 @@ addresses, headers, SSH material or arbitrary dependency messages. Never attach
 them in full merely because they have a report header. Do not include settings,
 credential archives or SSH private files in a diagnostic selection.
 
-The launcher rotates a current log larger than 262,144 bytes at a subsequent
-launch, replacing the single `.old` file. This is not a complete archive or a hard
-size cap during a running session. R01 report creation no longer removes historical
-crash reports; older files can therefore accumulate. The rollback record describes
-the last rollback, not every update. Missing/overwritten evidence cannot be
-reconstructed by this procedure. `/tmp/verso-redesign/mdns.log` is runtime storage,
-not a USB-visible file; a standard problem report projects safe events from its last 40 lines when
-available. Reboot can lose it. USB review does not recover arbitrary `/tmp`, RAM or
-past versions. No new SSH provisioning or access is required or claimed.
+When the current log exceeds 262,144 bytes, the launcher moves it to
+`.old` on a subsequent launch, replacing the previous copy. Creating a new
+report leaves older crash reports in place. The rollback record covers only
+the last rollback.
+
+The temporary log `/tmp/verso-redesign/mdns.log` is unavailable over USB.
+A standard report can include recognized events from its last 40 lines.
+A reboot can clear that log. You do not need SSH to collect a report.
 
 ## Optional selected-context review on the computer
 
@@ -168,21 +172,15 @@ claim that computer's exceptional workflow is verified or expose data to proceed
 
 ## Storage and retrieval limits
 
-Report retention is currently owner-controlled, without automatic pruning. Frequent
-crashes and repeated problem reports can consume meaningful space and make the
-report list slower. Check storage through the existing system/computer workflow;
-do not repeatedly generate reports when storage is nearly full. This procedure
-does not delete owner history or promise unlimited storage. Capacity/housekeeping
-policy remains owner-controlled, with I5 long-running/storage acceptance. No automatic
-deletion policy is introduced.
+Redesign keeps existing reports. Frequent reports and crashes can consume
+space. Check free storage before creating more copies.
 
-**Wi-Fi transfer → Files → Reports** offers a diagnostic-event copy of one
-selected top-level problem/crash report (formats 1–3). Every input, including
-format 3, is re-projected through the report owner; a recognized header grants
-no trust. The original stays byte-for-byte unchanged. This bounded copy omits
-unrecognized explanations and original settings/hardware/attachment detail
-that the projector cannot verify. It is not complete diagnostic-content parity.
+On a trusted network, **File transfer → Files → Reports** offers a filtered
+copy of a selected problem or crash report from `verso-redesign/reports/`.
+It reads recognized events from report formats 1–3 and leaves the original
+untouched. The copy can omit unrecognized messages, settings, hardware
+details and attachments.
 
-Unknown formats, optional diagnostic attachments and raw runtime/mDNS logs
-require the USB/offline review procedure above. Original reports outside the
-fork remain I5.2.A discovery work. No raw-log HTTP access is reinstated.
+For older or unknown formats and extra diagnostic context, use the
+[private USB review](#optional-selected-context-review-on-the-computer).
+The web interface does not expose raw logs or original Verso reports.

@@ -1,99 +1,128 @@
-# Verso User Guide
+# Verso Redesign User Guide
 
-> **Redesign preview.** This guide includes upstream features and device
-> instructions. Use the [Redesign README](../README.md) for the fork's
-> status, build and storage paths. Original Verso packages, paths under
-> `/mnt/us/verso/` and the installation and removal steps in section 1
-> belong to the original app. Network updates are disabled in this fork.
-
-Verso is a fast, modern e-reader for jailbroken Kindles. This guide covers
-installing it, reading, organising your library, looking words up,
-transferring books over Wi-Fi, importing from KOReader, updating and
-reporting problems. The latest version lives online at
-[verso-reader.app/guide](https://verso-reader.app/guide), alongside the
-[roadmap](https://verso-reader.app/roadmap).
-
----
+[Install](#1-install-launch-and-uninstall) · [Import from Verso](#import-from-verso-in-redesign) · [Recover an installation](#if-installation-stops) · [Report a problem](#problem-reports)
 
 ## 1. Install, launch and uninstall
 
-**Requirements:** a jailbroken Kindle on firmware **5.16.3** or later (or the
-final firmware for older supported models, listed below), with one of these
-ways to start Verso:
+> **Development preview.** Public distribution is pending. These instructions
+> cover the Redesign installer. If the [Redesign releases page](https://github.com/thienel/Verso/releases)
+> has no Kindle installer and matching ZIP, wait for a release or
+> [try the desktop simulator](../README.md#run-the-desktop-simulator).
 
-- the **Universal Hotfix**, which lets you start Verso straight from your
-  Kindle library, with no KUAL needed;
-- **KPM**, recommended on 5.19.4 and later, where KUAL is broken;
-- **KUAL**.
+Redesign can live alongside [original Verso](https://github.com/ShaderCompilation/Verso).
+Each app keeps its own reading data. Both can open the same books, so moving
+or deleting a shared book in one reader affects the other.
 
-Older models whose final update came earlier are supported on that firmware,
-starting Verso from the Kindle library (with the Universal Hotfix) or from
-KUAL: **5.16.2.1.1** on the Paperwhite 3, Basic 2, Oasis 1 and Oasis 2,
-**5.13.6** on the Voyage, and **5.12.2.2** on the Paperwhite 2 and Basic
-(2014). The full list of supported devices is at
-[verso-reader.app/install#devices](https://verso-reader.app/install#devices).
+### Before you start
 
-1. Plug the Kindle into your computer over USB, download `verso-<version>.zip`
-   from [verso-reader.app/install](https://verso-reader.app/install), and
-   unpack it into the top folder of the Kindle drive (`/mnt/us/` on the
-   Kindle). This adds `verso/`, `extensions/verso/` and `documents/Verso.sh`.
-2. Eject the Kindle and tap **Verso** in your Kindle library (with the
-   Universal Hotfix), or start it with KUAL or KPM below.
+- Use a jailbroken Kindle that can open `.sh` files from the Kindle Library
+  through **SH_Integration** (Universal Hotfix). You do not need SSH.
+- Charge the battery to at least **20%**. Leave space for a copy of the
+  ZIP and the unpacked files.
+- Quit Verso, Redesign and KOReader. Back up your books and any existing
+  `verso/` and `verso-redesign/` folders to your computer. Include hidden
+  files and check that you can read the copies.
 
-**Other ways to install and start Verso:**
+### Install from the Kindle Library
 
-- **KPM:** use this on 5.19.4 and later if `.sh` items don't show up in your
-  library, or if you prefer a package manager. Copy `verso-<version>.kpkg` to
-  the top folder of the Kindle drive over USB and eject. Then type
-  `;kpm install file:///mnt/us/verso-<version>.kpkg` in the Kindle's search bar
-  (over SSH or in kterm, leave out the `;`). Start Verso with
-  `;kpm launch verso`.
-- **KUAL:** the same zip adds a KUAL entry. Open **KUAL → Verso → Start Verso**.
+1. On your computer, open the [Redesign release](https://github.com/thienel/Verso/releases)
+   you want. Download its **Install Verso Redesign** script (`.sh`) from
+   **Assets**. Use only the script from this fork because it runs code on
+   your Kindle. The **Source code** archives cannot install the app.
+2. Connect the Kindle over USB. Open the top level of its storage, where
+   you see `documents/`. Copy the script into that folder as
+   `Install Verso Redesign.sh`.
+3. Choose how the installer gets the app. Both options install the version
+   that goes with the script.
 
-**Copying from Windows to newer Kindles:** newer Kindles connect to a
-computer over MTP instead of as a USB drive. On these, Windows may copy the
-`verso` folder as a single file named `verso` instead of a folder. It may
-also hang when deleting or replacing files in the `documents` folder. If this
-happens, install with KPM instead: you only copy one file, the `.kpkg`.
+   | Method | What to do |
+   | --- | --- |
+   | Wi-Fi | Copy just the script. The Kindle will need an active Wi-Fi connection. |
+   | Offline | Also copy `verso-redesign-<version>.zip` from the same release into `documents/` or beside it at the top level. Keep its exact name and leave it zipped. |
 
-While Verso runs, its launcher pauses Amazon's interface in the background.
-When you exit Verso, or if it crashes, you always return to Amazon's home
-screen. Verso won't start while KOReader is running or while the Kindle is
-asleep.
+4. Eject and unplug the Kindle. If using Wi-Fi, connect now. In the Kindle
+   Library, tap **Install Verso Redesign** once. Leave it open until
+   **Installed** appears and the Library returns.
+5. Open **Verso Redesign** to read. This is a separate Library item.
+   If you use KUAL, you can also choose **KUAL → Verso Redesign → Start
+   Verso Redesign** after installation.
 
-- **Connecting USB while reading:** when you plug the Kindle into a computer,
-  Verso asks what to do. **Exit to connect to computer** goes back to Amazon's
-  interface so you can transfer files over USB. **Keep reading** stays in Verso
-  and charges. A wall charger just charges, without asking.
-- **Where files live** (`/mnt/us/` on the Kindle is the top folder of the USB
-  drive):
-  - the app and its logs: `/mnt/us/verso/`
-  - your data: `/mnt/us/verso/data/`
-  - problem reports: `/mnt/us/verso/reports/`
-  - the KUAL entry: `/mnt/us/extensions/verso/`
-  - the library launcher: `/mnt/us/documents/Verso.sh`
-- **First launch:** a short setup walks you through Welcome, Library folders,
-  tap zones, page layout, KOReader import (when KOReader is installed) and
-  Ready. Folders that hold books are found and ticked for you. Every choice
-  is saved right away, and you can skip any step. To go through setup again,
-  use **Settings → System & support → Run setup again**. If completion cannot
-  be saved, setup stays open with **Retry**. Restarting incomplete setup returns
-  to Welcome with saved choices intact; running it again keeps books and reading data.
-- **Uninstall:** if you want to keep your progress, highlights, notes and
-  exports, first copy `verso/data/` (`/mnt/us/verso/data/`) somewhere safe.
-  Then, over USB, delete `verso`, `extensions/verso`, `documents/Verso.sh` and
-  `documents/Verso.sh.sdr` from the top folder of the Kindle drive. If you
-  installed with KPM, you can run `;kpm uninstall verso` instead; it keeps
-  `/mnt/us/verso/data/`. Verso never touches system files or your books.
+The installer looks for the matching ZIP in `documents/` first, then at
+the top level. If neither location contains that filename, it tries GitHub
+over the current Wi-Fi connection. It leaves your local ZIPs in place.
+A damaged copy with no valid alternative stops installation. The installer
+checks the ZIP, unpacked files and release signature before replacing the app.
+
+### Connecting over USB
+
+If Redesign is running when you plug in the cable, choose **Exit to
+connect to computer** to transfer files. **Keep reading** lets you
+charge while reading. On a computer that shows the Kindle as a portable
+device, open its internal storage to find `documents/`. The path
+`/mnt/us/` in this guide means that same top level.
+
+### First launch
+
+Tap **Start setup** on Welcome. If you have used original Verso, you may
+see [Import from Verso](#import-from-verso-in-redesign). Choose **Later**
+to try Redesign first. The installer itself imports nothing.
+
+In **Library**, review the selected folders. For an isolated trial, choose
+only a folder of book copies and turn off broader folders such as
+`documents/`. Subfolders count too. Finish setup, open a book, quit and
+reopen Redesign to check that it remembers your place.
+
+To repeat setup, open **Settings → System & support → Run setup again**.
+If setup cannot save, use **Retry**. Restarting incomplete setup returns
+to Welcome with your saved choices.
+
+After checking your books and reading data, you can tidy up over USB.
+
+| Kindle Library item | File in `documents/` | After setup |
+| --- | --- | --- |
+| **Install Verso Redesign** | `Install Verso Redesign.sh` | You can remove the installer and its ZIP. |
+| **Verso Redesign** | `Verso Redesign.sh` | Keep this file to open the reader. |
+
+### If installation stops
+
+| What you see | What to do |
+| --- | --- |
+| No installer in the Library | Check the `.sh` extension and the `documents/` location. Confirm SH_Integration works on your Kindle. Eject and wait for the Library to refresh. |
+| **Quit readers and retry** or **Verso busy** | Exit each reader and let any installation finish before trying again. |
+| **Download failed** | Check the Kindle’s Wi-Fi connection. You can also copy the matching ZIP over USB and run the same script again. |
+| **Wrong or damaged ZIP** | Check both locations. Move suspect ZIPs to your computer and copy a fresh ZIP from the script’s release. |
+| **Free Kindle storage and retry** | Move backed-up files off the Kindle to free space. Keep the Redesign folders intact. |
+| **Install failed. Changes undone.** | The installer restored the previous files. Check space and the release files before retrying. |
+| **Retry with the same installer** or an interrupted install | Leave `verso-redesign/update/.install/` in place. Run the same installer again with the matching ZIP or Wi-Fi. It verifies the package again before continuing. |
+| **Finish pending update first**, **Check previous installation** or **Check release and installed version** | Stop and record the message. Keep the current installation and its recovery files. [Ask for help](#problem-reports) before replacing anything. |
+
+If an error persists, note the step number and exact message. Avoid
+extracting a ZIP over an existing installation or deleting files under
+`verso-redesign/update/` to get past a check.
+
+### Remove Redesign
+
+Quit the reader. Connect over USB and check your backup first. Removing
+`verso-redesign/` also removes your Redesign settings, positions,
+annotations, saved imports and reports.
+
+Remove only the following Redesign items if present.
+
+- `documents/Verso Redesign.sh` and its `documents/Verso Redesign.sh.sdr` folder
+- `extensions/verso-redesign/`
+- `verso-redesign/`
+
+Leave your book folders alone. Original Verso owns `verso/`,
+`extensions/verso/` and `documents/Verso.sh`. Keep all three.
 
 ---
 
 ## 2. Home and Library
 
-Verso opens on **Home**. Tap the clock to open the Top Drawer. Search,
-Reading stats, screen Refresh and Quit follow on the right. Screen Refresh redraws
-the current surface. Verso scans at startup and checks again on wake and after
-Library changes. Settings is available through the Top Drawer.
+Redesign opens on **Home**. Tap the clock to open the Top Drawer and
+choose **Settings**. Search, Reading stats, File transfer and Quit appear
+on the right. Redesign scans at startup and checks again on wake and after
+Library changes.
 
 The featured book is the available unfinished or rereading book you opened most
 recently. Its title and subtitle use source metadata without changing the Library
@@ -135,31 +164,43 @@ to read all retained folder and access errors. Check the named locations and use
 
 ### Import from Verso in Redesign
 
-Close the original Verso app first. If Redesign finds reading data or a
-saved copy, setup offers **Import from Verso** after Welcome. Choose **Later**
-to go straight to Library. You can return through **Settings → Library & Home
-→ Import from Verso**. KOReader has a separate import.
+Quit original Verso first. Keep the books on the Kindle. Redesign matches
+books by their contents and leaves the originals in place. Import is a
+one-time copy. Later reading in one app does not update the other.
 
-If there is only one source, the preview opens automatically. Otherwise,
-choose **Verso on this device** or a dated copy. Reading history shows the
-time from new sessions. **View details** shows whether settings will
-transfer, what Redesign will keep locally and what it can save for later.
-Use **Back** to return to the preview.
+1. Continue past Welcome to **Import from Verso** or use **Settings →
+   Library & Home → Import from Verso**. [KOReader import](#8-importing-from-koreader)
+   is a separate option.
+2. Choose **Verso on this device** or a **Saved copy**. A single source
+   opens automatically. **Verso found** means Redesign is matching books.
+   This can take a while for a large library.
+3. Review the preview. **View details** shows compatible settings, new
+   reading sessions, local changes kept, skipped records and data saved
+   for later. Newer local progress takes priority. Tap **Back** to return.
+4. Choose **Import & restart** to apply the changes. If there is nothing
+   new to apply from original Verso, **Save & restart** keeps a private
+   copy for later. If the button says **exit**, reopen Redesign yourself.
+5. Check the position and notes in a familiar book. Keep your backup of
+   original Verso until you have checked the results.
 
-Redesign matches books by content and leaves the book files and original
-Verso data in place. Check your Library folders if books are missing.
-Newer local progress takes priority.
+**Missing books?** If the books are outside the selected folders, choose
+**Later** in setup, add their folder in **Settings → Library & Home** and
+preview again. Identical copies can make a match ambiguous. Select folders
+that contain only one copy of each book you want to match.
 
-Choose **Import & restart** to apply compatible data. If the original
-installation has nothing new to import, **Save & restart** saves a private
-copy for a future update. A saved copy with no new data needs no action.
-If the button says **exit**, reopen Redesign yourself. If you see
-**Preview out of date**, nothing was imported. Choose **Try again**
-and check the new preview before confirming.
+**Saved for later** means Redesign can keep the records but cannot apply
+them yet. After an update, select the dated copy and review the preview
+again. The copy contains private reading data. It excludes sign-in details
+and skips unreadable records. Keep a separate backup of your books and
+original data.
 
-After an update, select the dated copy to check for newly supported data.
-The copy contains private reading records. It excludes sign-in details and
-skips malformed records. Keep your own backup of the original installation.
+If you see **No data found**, quit Redesign, open and close original Verso,
+then retry the import in Redesign.
+
+**Preview out of date** means nothing was imported.
+Choose **Try again** and review the new preview. **Import interrupted**
+means some data may have changed. Check storage and preview again before
+confirming.
 
 ### Reading stats
 
@@ -752,11 +793,11 @@ books reopen instantly.
   Text, Format and Page layout are accessed from the Reader; setup shares the Bar content and Progress line controls and saves each change immediately.
   - **Text tab:**
     - **Font:** the bundled **Literata** (default), the Kindle's reading fonts,
-      font packs from [Downloads](#downloads), and `.ttf` or `.otf` files you
+      any installed [font packs](#downloads), and `.ttf` or `.otf` files you
       put in `/mnt/us/fonts/`. Fonts for other scripts appear only while a
       book in that language is open. These are the Kindle's fonts for Arabic,
-      Hebrew, Indian scripts, Chinese, Japanese and Korean, and the fonts from
-      the **Scripts** download. The Kindle's other fonts are left out of
+      Hebrew, Indian scripts, Chinese, Japanese and Korean, and fonts from
+      the **Scripts** pack if installed. The Kindle's other fonts are left out of
       the list. To use one of them anyway, copy its file into `/mnt/us/fonts/`.
       **Publisher font** appears when the book has its own fonts.
     - **Size:** 6 to 48 pt. Above 24 pt, each tap changes the size by 2 pt.
@@ -958,15 +999,15 @@ Verso matches inflected words (such as *ran* or *mice*) to their dictionary
 headwords automatically:
 
 - **English:** built-in rules, plus WordNet 3.0's list of irregular forms.
-- **Russian:** the OpenCorpora pack from [Downloads](#downloads), which handles
-  `ё`/`е` and stress marks.
+- **Russian:** the OpenCorpora [pack](#downloads) handles `ё`/`е` and stress
+  marks if installed.
 - **Arabic and Hebrew:** vowel marks are ignored, so fully vocalized text
   matches plain dictionary entries.
 - **German, Dutch, Scandinavian languages, Afrikaans and Finnish:** an
   unlisted compound such as *Lebensversicherung* is split into its parts,
   shown under "Parts of" in the card.
 - **Other languages:** copy **Hunspell** `.aff` and `.dic` files, in UTF-8 or
-  ISO-8859-1, into `/mnt/us/verso/data/hunspell/` or one subfolder below it.
+  ISO-8859-1, into `/mnt/us/verso-redesign/data/hunspell/` or one subfolder below it.
   Name them by language, for example `de_DE.aff` and `de_DE.dic`. Each file
   can be up to 16 MiB.
 
@@ -1043,7 +1084,7 @@ If a save outcome is unknown, restart before editing credentials again.
 
 Start it from the **Transfer** (`⇄`) icon on Home or Library, from **Top
 Drawer → Connections → File transfer**, or from **Settings → Connections → File
-transfer**. The standalone Transfer shortcut retains its current integration gate.
+transfer**.
 
 On a phone or computer on the same Wi-Fi network, scan the **QR code** on the
 Kindle's screen to sign straight in, or open the address shown on
@@ -1089,10 +1130,9 @@ when you exit to connect over USB, or after 10 minutes without activity.
   unencrypted HTTP; pairing does not protect content from network observers.
 - **Sync:** inspect the saved profile and password presence. Edit the profile on
   the device; computer login entry is unavailable over HTTP. No saved key is shown.
-- Settings archives, SSH trust files and raw logs cannot be retrieved through Files,
-  including in Developer mode. All report downloads are currently unavailable;
-  use USB for standard reports and optional reviewed additional context. Convenient
-  authenticated report retrieval remains required; see [diagnostics](diagnostics.md).
+- **Files → Reports** lets you download a filtered copy of a
+  [problem report](#problem-reports). Settings archives, SSH trust files and
+  raw logs stay private, including in Developer mode.
 
 The computer layout has a sidebar; on phones, open **Sections** to choose
 among the six destinations. **Cancel current upload** stops the current request
@@ -1189,113 +1229,42 @@ or reassigns it. Historical sync separately uses current saved local positions.
 
 ## 10. Updates, downloads and rollback
 
-The version at the top of **Updates** matches the running build shown in
-**About this Kindle**. If the saved installation record lists a different
-version, it appears next to the build ID as **Install record**.
+**Settings → System & support → Updates** shows the running Redesign version
+and build ID. If a saved **Install record** differs, use the running version
+when reporting a problem.
 
-This development build disables official update and optional-module checks and
-installation. Settings shows that restriction and preserves your preferences.
-Downloads still shows locally recorded optional modules when their saved catalog
-metadata is available. An unavailable catalog does not mean those modules are
-uninstalled. The development-build restriction also prevents module removal.
-Present but damaged or unsupported update records are kept for local recovery.
-Verso does not treat them as a fresh installation. A failed notice acknowledgement
-stays open so you can try OK again.
+In-app network updates are disabled in this preview. **Check automatically**
+saves your preference. It cannot start a download while updates are disabled.
+The [Library installer](#install-from-the-kindle-library) can use Wi-Fi
+independently. It always requests the version that goes with that script.
 
-The release behavior below applies to builds with the native service available.
-Closing an update offer means Later. Only byte downloads show a percentage;
-verification and staging show their actual phase. Cancel waits for the worker to
-acknowledge it and is unavailable once the staged record is being committed.
-Downloaded or staged files are not confirmation of an installation. Verso saves
-reading state before requesting a restart, and stays open if saving fails.
+For a newer release, back up your data and follow the upgrade instructions
+for that release. Keep the existing Redesign folder. A previous installer
+cannot fetch a newer version. The installer refuses to replace a newer
+installation with an older one.
 
-Verso checks for updates at `updates.verso-reader.app`, a mirror of the
-GitHub Releases, over HTTPS. It checks when it starts and when the Kindle
-wakes, at most every 6 hours, and only over Wi-Fi that is already on. You can
-turn this off with **Settings → System & support → Updates → Check automatically**,
-and check at any time with **Check for updates**.
-
-With Automatic Wi-Fi, Verso also checks whenever Wi-Fi comes on for something
-else. And if a day has passed since the last check when Verso starts or the
-Kindle wakes, Verso turns Wi-Fi on itself to check. It does this at most once a
-day, and not below 20% battery unless the Kindle is charging.
-
-- **Safety checks:** every update is verified against Verso's built-in
-  cryptographic signature (**minisign**) and SHA-256 checksums before anything
-  is installed. Downloads need at least 20% battery (or a charger) and enough
-  free space. They keep the Kindle awake while they run, and pick up where they
-  left off if you retry.
-- **Installing:** when an update is ready, the launcher replaces only the parts
-  that changed. It keeps a journal as it goes, to recover interrupted file moves. This is not a guarantee against storage
-  failure or power loss on every filesystem. It keeps the previous version in
-  `/mnt/us/verso-redesign/update/previous/`
-  and starts the new one on a 2-minute trial. If the new version crashes,
-  hangs, or fails to start twice in a row across a power loss, the launcher
-  **rolls back automatically** and tells you why.
-- **If switching fails:** if the launcher can't finish switching versions at
-  all (for example, because storage is full), Verso doesn't start. Instead,
-  plain text on the screen says *Verso couldn't finish switching versions* for
-  8 seconds, and a problem report is saved. Free some space or restart the
-  Kindle and try again, or install Verso again from its zip or KPM package.
-- **Release notes:** an update offer shows the release notes, split into pages
-  when they're long (swipe, or use ‹ and ›). The first time Verso opens after
-  an update, **What’s new** shows the notes for up to five versions since the
-  one you had. **Settings → System & support → Updates → What’s new** shows the
-  current version's notes again.
-- **Go back:** **Settings → System & support → Updates → Go back** undoes the last
-  application update when eligible previous files and launcher support exist.
-  It does not restore an earlier copy of settings, annotations or reading data.
-  After a module change, Go back is hidden until the next application update.
-- **Highlight styles after going back:** if you go back to a version from
-  before highlight styles and colours, its books show underlines,
-  strikethroughs and coloured highlights as plain highlights. In a book
-  with such a highlight, that version can't save new highlights, notes or
-  bookmarks until you update again.
-
-An earlier staged, trial or recovery operation is kept rather than replaced by a
-new download. If cleanup cannot be confirmed, Verso explains that an update may
-still be pending and asks you to review the staged files locally before restarting.
-Other downloads and permanent reports are not part of that cleanup.
+**Go back to previous version** appears only when Redesign has an eligible
+previous application and the launcher supports it. Going back changes the
+app version. It cannot undo an import or restore older settings, notes or
+reading positions. Keep your own backup. If installation was interrupted,
+follow [If installation stops](#if-installation-stops).
 
 ### Downloads
 
-**Settings → System & support → Downloads** shows the native optional-module
-inventory, with a separate **Check for downloads** action. Module changes retain
-the native version and restart requirements. **Get dictionaries** opens the
-shared pack catalog; dictionary packs do not share the optional-module restart
-rule. Font and word-form entry points return to their caller.
+**Settings → System & support → Downloads** can show existing optional
+modules when their saved catalog is available. An empty list alone does
+not tell you whether a module is installed. This preview cannot check for,
+install or remove optional modules.
 
-
-When available, Downloads lists optional extras that updates then keep up to date:
-
-- Russian word forms
-- serif fonts: Charis, Source Serif 4, EB Garamond and Libron
-- Atkinson Hyperlegible
-- **Scripts** fonts for Thai, Armenian, Georgian, Khmer, Myanmar, Ethiopic,
-  Sinhala, Gurmukhi and Odia. Arabic, Hebrew, Indic and CJK text already uses
-  the Kindle's own fonts, in the interface, the lookup card and books.
-
-When Verso is up to date, it also offers these downloads right where they're
-needed:
-
-- **More fonts…** at the end of the font list in Text;
-- Russian word forms, shown as *Not installed* with their size, in
-  **Dictionaries → Word forms**;
-- **Download**, when a Russian lookup finds nothing.
-
-**Install** and **Remove** restart Verso to Home, keeping your place in the
-book, and use the same safety checks and rollback as an update. Installing a
-download requires the latest version of Verso. Removing one doesn't need Wi-Fi;
-its files are cleaned up at the next update or download.
-
-After fonts change, books are laid out again: recent books in the background,
-and others the next time you open them.
+You can still [add your own fonts](#4-typography-and-page-layout) and
+[install local StarDict dictionaries](#installing-dictionaries).
 
 ---
 
 ## 11. Settings, sleep screen and problem reports
 
-**Settings** opens from Home, Library or the Top Drawer. Its six categories are
+To open **Settings** from Home or Library, tap the clock, then the gear in
+the Top Drawer. The six categories are
 **Reading**, **Library & Home**, **Display & interface**, **Dictionaries &
 translation**, **Connections**, and **System & support**. Close returns to the
 caller, including the invoking Top Drawer. Back on a child page returns one level.
@@ -1373,7 +1342,7 @@ Display preferences use the same native owners:
   The row shows its actual advertised endpoint. Turning Wi-Fi off stops dependent
   services first; turning it back on does not restart them.
 
-**Developer mode:** tap the version line on **Updates & downloads** five times
+**Developer mode:** tap the version line on **Updates** five times
 to turn it on or off. It permits safe app-file edits in File transfer's Files
 tab; raw reading state, annotations, statistics and other live records remain
 read-only while Redesign runs. It also adds a **Developer** destination under System & support with **Keep awake**. Keep
@@ -1383,8 +1352,9 @@ mode off.
 
 ### About this Kindle
 
-**Settings → System & support → About this Kindle** shows what the Kindle is and what it
-is using now, so a problem report can carry real numbers. On a Kobo or a
+If your [Top Drawer](#top-drawer) has an **About** tile, tap it to see
+device information and resource usage. You can also find your Redesign version and build ID
+under **Settings → System & support → Updates**. On a Kobo or a
 Tolino, the page is called **About this Kobo** or **About this Tolino**. It
 shows no firmware version there yet.
 
@@ -1409,11 +1379,8 @@ shows no firmware version there yet.
   re-reading costs battery and a little screen wear, and the readings then
   include the cost of taking them. **Refresh** re-reads once.
 
-The page shows no serial number, network details or account information, so
-it is safe to photograph for a [problem report](#problem-reports).
-
-An existing saved **About** tile in the [Top Drawer](#top-drawer) opens this page
-over the screen you are on, such as an open book.
+Check the edges of any photo for personal details before sharing it in a
+[problem report](#problem-reports).
 
 ### Sleep screen
 
@@ -1451,38 +1418,32 @@ a second.
 
 ### Problem reports
 
-Use **Settings → System & support → Create problem report**, the existing Drawer
-Report action, or **KUAL → Verso → Create problem report** if Verso cannot start.
-Redesign writes `report-<date>-<time>.txt` under `/mnt/us/verso-redesign/reports/`;
-unexpected exits also create `crash-*.txt`. Original Verso uses `/mnt/us/verso/reports/`.
-Home shows **Crash report** in the clock area when an unseen local crash report
-exists. Open it and choose **Close report** to acknowledge it; a failed
-acknowledgement keeps the notice available for retry. **Later** leaves the notice
-unread. Acknowledging never removes
-the report. Creating a problem report is a separate action.
+Start with the exact message, what you did, what you expected and what
+happened. Include the Kindle model, firmware, orientation and the Redesign
+version and build ID from **Settings → System & support → Updates**. If
+installation stopped before you could open the app, give the release tag,
+the step number and whether you used Wi-Fi or a local ZIP.
 
-Copy a standard report over USB and attach it through your existing support workflow.
-For a diagnostic copy over Wi-Fi, open **File transfer → Files → Reports**.
-Each download projects recognized events from the selected problem/crash report;
-legacy text, unknown explanations and optional attachments may be omitted.
-The browser receives the complete copy before starting its download. Original
-reports stay unchanged, including when preparation or downloading fails.
-No additional raw-log/privacy-review step is required for an ordinary standard report.
+1. If you need a report, open **Settings → System & support → Create problem
+   report**. If Redesign cannot start and its KUAL entry is installed, use
+   **KUAL → Verso Redesign → Create problem report**.
+2. Copy the relevant `report-*.txt` or `crash-*.txt` from
+   `verso-redesign/reports/` over USB. On a trusted network,
+   **File transfer → Files → Reports** also offers a filtered copy.
+   It can omit details from the original. Neither method sends a report
+   to the maintainer.
+3. Review the copy and any screenshots before sharing. Remove personal
+   details, book titles, paths, addresses and pairing codes. Keep raw logs,
+   settings, saved imports, books and credentials private.
 
-Reports retain bounded ordered timestamps, session/performance information, actionable
-storage/network/worker causes, crash/recovery and hardware diagnostics. Arbitrary log
-payloads and private settings stay local. For exceptional cases, the optional
-[USB/offline selected-context procedure](diagnostics.md) preserves unrecognized
-explanations, panic and module/symbol details with local review, exact preview and
-explicit export. It installs nothing and sends nothing automatically. Its path and
-recovery limits matter: current/previous logs can rotate, runtime `/tmp` is not USB
-storage, and missing historical evidence cannot be recreated.
+Use the feedback channel listed in your Redesign release or test invitation.
+For a suspected vulnerability, follow the [security policy](../SECURITY.md).
+If no contact is listed, keep the report private until one is available.
 
-Report generation preserves existing historical reports without automatic pruning;
-frequent crashes/reports can consume space. See the [retention and retrieval
-limits](diagnostics.md#storage-and-retrieval-limits). Unrecognized formats,
-raw logs and optional diagnostic attachments still require USB/offline local
-review. Reports outside the isolated fork remain a storage-discovery parity gate.
+A **Crash report** notice appears near the clock on Home. **Later** leaves
+it unread. **Close report** acknowledges it and keeps the file. Reports can
+accumulate over time. See [diagnostics](diagnostics.md) for storage limits
+and how to review extra context privately.
 
 ---
 

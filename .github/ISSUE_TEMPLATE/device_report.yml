@@ -1,12 +1,13 @@
 name: Device compatibility report
-description: Share test results for a Kindle model so it can be marked tested
+description: Share your experience running Verso Redesign on a Kindle
 title: "[Device] "
 labels: ["device-report"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for testing Verso on another Kindle! Please run through the checks below and attach a redacted problem report from **Settings → Help → Create problem report** (or **KUAL → Verso → Create problem report** if using KUAL; saved in `verso/reports/`).
+        Check only what you tried and saw working. In Notes, describe any failures and the screen orientation.
+        Keep device serial numbers, pairing codes, credentials, book titles and raw logs private.
 
   - type: input
     id: device
@@ -27,8 +28,8 @@ body:
   - type: input
     id: verso_version
     attributes:
-      label: Verso version
-      placeholder: e.g. 0.2.0
+      label: Redesign version and build ID
+      placeholder: See Settings → System & support → Updates, or give the installer release tag
     validations:
       required: true
 
@@ -37,12 +38,15 @@ body:
     attributes:
       label: What worked?
       options:
-        - label: Launches (Kindle library, KPM or KUAL) and restores Kindle UI cleanly on exit
+        - label: Installs from a local ZIP in documents or at the top of Kindle storage
+        - label: Downloads and installs the full ZIP over Wi-Fi using the Library script
+        - label: Launches from the Kindle Library or KUAL and returns to the Kindle interface on exit
+        - label: Imports the reviewed data from original Verso and opens a book at the expected position
         - label: Display resolution, orientation, and text clarity look right
         - label: Touch coordinates and page turns feel accurate
         - label: Sleep / wake (power button or cover) works cleanly
         - label: Frontlight brightness (and warmth, if supported) works
-        - label: Wi-Fi transfer (`verso.local` or IP) works
+        - label: File transfer works at the address shown on the Kindle
         - label: Hardware page-turn buttons work (Oasis only)
 
   - type: textarea
@@ -57,6 +61,8 @@ body:
     id: report
     attributes:
       label: Problem report
-      description: Drag and drop the redacted report from `verso/reports/` here.
+      description: |
+        If helpful, use **Settings → System & support → Create problem report**.
+        Review the copy from `verso-redesign/reports/` before attaching it. Omit raw logs and personal data.
     validations:
       required: false
