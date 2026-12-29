@@ -3,9 +3,50 @@
 **Verso Redesign** is an independent fork of [Verso](https://github.com/ShaderCompilation/Verso),
 the Rust e-reader for jailbroken Kindles.
 
-**Kindle beta** · `1.0.0-beta.1` · [Download the installer and ZIP](https://github.com/thienel/Verso/releases/tag/v1.0.0-beta.1)
+[**Install on Kindle**](#on-kindle) · [Screenshots](#screenshots) · [User guide](docs/user-guide.md) · [Desktop simulator](#run-the-desktop-simulator)
 
-[Desktop simulator](#run-the-desktop-simulator) · [Kindle setup](#on-kindle) · [User guide](docs/user-guide.md)
+## On Kindle
+
+You need a **jailbroken Kindle** with **SH_Integration** (Universal Hotfix)
+and at least **20% battery**. Quit all readers. Back up your books and any
+`verso/` and `verso-redesign/` folders, including hidden files.
+
+**1. Download both files** for [1.0.0-beta.1][release] on your computer.
+
+[**↓ Installer (.sh)**][installer] · [**↓ App (.zip)**][zip]
+
+**2. Copy both to `documents/` over USB.** Rename `Install-Verso-Redesign.sh`
+using spaces as shown below. Keep the ZIP unopened and its name unchanged.
+
+> **Kindle → documents/**<br>
+> `├─ Install Verso Redesign.sh`<br>
+> `└─ verso-redesign-1.0.0-beta.1.zip`
+
+**3. Eject and unplug.** In the Kindle Library, tap the black cover once.
+Stay unplugged until **Installed** appears and the Library returns.
+Then open the white cover and tap **Start setup**.
+
+| Tap once to install | Open to read |
+| :---: | :---: |
+| <img src="docs/images/redesign/installer.png" width="94" alt="Black cover with a download arrow and INSTALL"> | <img src="docs/images/redesign/launcher.png" width="94" alt="White Verso Redesign cover"> |
+| **Install Verso Redesign** | **Verso Redesign** |
+
+[Install over Wi-Fi](docs/user-guide.md#1-install-launch-and-uninstall) · [Installation help](docs/user-guide.md#if-installation-stops) · [Import from Verso](docs/user-guide.md#import-from-verso-in-redesign)
+
+<details>
+<summary>Can I keep original Verso? Which files can I remove?</summary>
+
+Yes. Each app saves its own progress. **Moving or deleting a shared book
+affects both apps.** To try Redesign safely, select only a folder of copies.
+
+Once Redesign opens, you can remove `Install Verso Redesign.sh` and the ZIP.
+Keep `Verso Redesign.sh` to open the reader.
+
+</details>
+
+[installer]: https://github.com/thienel/Verso/releases/download/v1.0.0-beta.1/Install-Verso-Redesign.sh
+[zip]: https://github.com/thienel/Verso/releases/download/v1.0.0-beta.1/verso-redesign-1.0.0-beta.1.zip
+[release]: https://github.com/thienel/Verso/releases/tag/v1.0.0-beta.1
 
 ## Screenshots
 
@@ -17,85 +58,72 @@ Select an image to enlarge it.
 Resume a book from Home or check its place in a series. For larger covers,
 open **Settings → Library & Home → Library grid**.
 
-| Now reading | Library grid | Book details |
-| :---: | :---: | :---: |
-| [![Home shows The Night Ferry at 42% above four recent books][home]][home] | [![Twelve books arranged in a four-column grid with titles and authors][library]][library] | [![Details for The Night Ferry, book two in The Sound, with reading progress and format][details]][details] |
+<p align="center">
+  <a href="docs/images/redesign/home.png"><img src="docs/images/redesign/home.png" width="32%" title="Now reading" alt="Home shows The Night Ferry at 42% above four recent books"></a>
+  <a href="docs/images/redesign/library.png"><img src="docs/images/redesign/library.png" width="32%" title="Library grid" alt="Twelve books arranged in a four-column grid with titles and authors"></a>
+  <a href="docs/images/redesign/book-details.png"><img src="docs/images/redesign/book-details.png" width="32%" title="Book details" alt="Details for The Night Ferry, book two in The Sound, with reading progress and format"></a>
+</p>
 
-[home]: docs/images/redesign/home.png
-[library]: docs/images/redesign/library.png
-[details]: docs/images/redesign/book-details.png
-
-### Reading and lookup
+<details>
+<summary><strong>Reading and lookup</strong></summary>
 
 Tap the bottom of the page to open the reader menu. Hold a word to look it up
 in an installed dictionary, add a note or highlight the passage.
 
-| Reader menu | Dictionary | Dark mode |
-| :---: | :---: | :---: |
-| [![Reading progress and shortcuts to Contents, Notes, Text and Layout][menu]][menu] | [![The definition of harbour opens over the current page][dictionary]][dictionary] | [![The opening of The Crossing in light text on a black page][dark]][dark] |
+<p align="center">
+  <a href="docs/images/redesign/reader-menu.png"><img src="docs/images/redesign/reader-menu.png" width="32%" title="Reader menu" alt="Reading progress and shortcuts to Contents, Notes, Text and Layout"></a>
+  <a href="docs/images/redesign/dictionary.png"><img src="docs/images/redesign/dictionary.png" width="32%" title="Dictionary" alt="The definition of harbour opens over the current page"></a>
+  <a href="docs/images/redesign/dark-mode.png"><img src="docs/images/redesign/dark-mode.png" width="32%" title="Dark mode" alt="The opening of The Crossing in light text on a black page"></a>
+</p>
 
-[menu]: docs/images/redesign/reader-menu.png
-[dictionary]: docs/images/redesign/dictionary.png
-[dark]: docs/images/redesign/dark-mode.png
+</details>
 
-### Typography in landscape
+<details>
+<summary><strong>Typography in landscape</strong></summary>
 
 Adjust line spacing with the page in view. Open **Text → Font → Preview & compare**
 to try the same passage in two typefaces before choosing one.
 
-| Live preview | Compare fonts |
-| :---: | :---: |
-| [![Line spacing controls beside the open book][text]][text] | [![Literata and Inter side by side at 15 points][compare]][compare] |
+<p align="center">
+  <a href="docs/images/redesign/text.png"><img src="docs/images/redesign/text.png" width="49%" title="Live preview" alt="Line spacing controls beside the open book"></a>
+  <a href="docs/images/redesign/compare-fonts.png"><img src="docs/images/redesign/compare-fonts.png" width="49%" title="Compare fonts" alt="Literata and Inter side by side at 15 points"></a>
+</p>
 
-[text]: docs/images/redesign/text.png
-[compare]: docs/images/redesign/compare-fonts.png
+</details>
 
-### Page layout and controls
+<details>
+<summary><strong>Page layout and controls</strong></summary>
 
 Choose what appears in the page bars, adjust the margins and set the tap
 zones for turning pages. Open **Orientation** from the Top Drawer to rotate
 the screen.
 
-| Page layout | Tap zones | Orientation |
-| :---: | :---: | :---: |
-| [![Page preview with margin guides and a progress line along the bottom][layout]][layout] | [![Tap map for page turns, the bookmark corner and the two menus][controls]][controls] | [![Four page orientations illustrated with rotated text][orientation]][orientation] |
+<p align="center">
+  <a href="docs/images/redesign/page-layout.png"><img src="docs/images/redesign/page-layout.png" width="32%" title="Page layout" alt="Page preview with margin guides and a progress line along the bottom"></a>
+  <a href="docs/images/redesign/reading-controls.png"><img src="docs/images/redesign/reading-controls.png" width="32%" title="Tap zones" alt="Tap map for page turns, the bookmark corner and the two menus"></a>
+  <a href="docs/images/redesign/orientation.png"><img src="docs/images/redesign/orientation.png" width="32%" title="Orientation" alt="Four page orientations illustrated with rotated text"></a>
+</p>
 
-[layout]: docs/images/redesign/page-layout.png
-[controls]: docs/images/redesign/reading-controls.png
-[orientation]: docs/images/redesign/orientation.png
+</details>
 
-### Reading statistics
+<details>
+<summary><strong>Reading statistics</strong></summary>
 
 Set a daily goal, check which days you reached it and see how much time you
 spent with each book.
 
-| Weekly overview | Calendar | Time by book |
-| :---: | :---: | :---: |
-| [![Bar chart of a week with four hours and 39 minutes of reading][week]][week] | [![December calendar with days that met the 30-minute goal in black][calendar]][calendar] | [![Reading history with book covers, total time and completion status][history]][history] |
+<p align="center">
+  <a href="docs/images/redesign/week.png"><img src="docs/images/redesign/week.png" width="32%" title="Weekly overview" alt="Bar chart of a week with four hours and 39 minutes of reading"></a>
+  <a href="docs/images/redesign/calendar.png"><img src="docs/images/redesign/calendar.png" width="32%" title="Calendar" alt="December calendar with days that met the 30-minute goal in black"></a>
+  <a href="docs/images/redesign/reading-history.png"><img src="docs/images/redesign/reading-history.png" width="32%" title="Time by book" alt="Reading history with book covers, total time and completion status"></a>
+</p>
 
-[week]: docs/images/redesign/week.png
-[calendar]: docs/images/redesign/calendar.png
-[history]: docs/images/redesign/reading-history.png
-
-## On Kindle
-
-Use the [Redesign install guide](docs/user-guide.md#1-install-launch-and-uninstall)
-with a matching installer from [this fork’s releases](https://github.com/thienel/Verso/releases).
-The guide covers Wi-Fi and offline installation, first launch and removal.
-The original Verso website distributes [original Verso](https://verso-reader.app/).
-
-- **Already using Verso?** [Preview your import](docs/user-guide.md#import-from-verso-in-redesign)
-  during setup or later in **Settings → Library & Home**. The two apps keep
-  separate reading data but can share the same book files.
-- **Installation stopped?** Keep the installer and recovery files in place.
-  [Find the message you saw](docs/user-guide.md#if-installation-stops) before retrying.
-
-On a Paperwhite 5 we tested a clean install from `documents/` and recovered
-an interrupted reinstall using the ZIP at the top level of Kindle storage.
-We also verified a small GitHub download over Wi-Fi. The full Wi-Fi install
-still needs device testing.
+</details>
 
 ## Run the desktop simulator
+
+<details>
+<summary>Build and run with a sample book</summary>
 
 Use a Rust toolchain supporting edition 2024 and a native C/C++ toolchain.
 From the checkout root, fetch the required submodules and build the app.
@@ -122,7 +150,12 @@ last command. The `VERSO_BOOKS` override fixes the list of folders for this
 run. Omit it when testing the folder picker. See [Contributing](CONTRIBUTING.md)
 for device presets, fixture checks and build requirements.
 
+</details>
+
 ## Where the files go
+
+<details>
+<summary>Kindle folders and shared books</summary>
 
 Redesign keeps its own settings, positions and annotations under
 `/mnt/us/verso-redesign/data/` on Kindle. The default Kindle Library uses
@@ -138,6 +171,8 @@ delete indexed books. **Files** protects managed books and their associated
 records. Close other readers before changing shared books. Keep backups of
 books and reading data.
 
+</details>
+
 ## Device status and feedback
 
 In-app network updates are disabled. Progress sync starts off. On Kindle,
@@ -150,6 +185,9 @@ personal details. Keep credentials, books, saved imports and raw logs private.
 For security concerns, use the [private reporting channel](SECURITY.md).
 
 ## For reviewers
+
+<details>
+<summary>Fork history and source map</summary>
 
 This fork started from Verso 0.4.0 (`141e247a`) and uses the original project’s
 reading engine integration and device support. Redesign has its own version
@@ -164,6 +202,8 @@ needs separate review and admission. See the [Kindle installer checks](crates/ve
 | Book discovery and changes to files | [Library](crates/verso/src/library) and [File Transfer](crates/verso/src/transfer) |
 | State and device boundaries | [Storage](crates/verso/src/store), [fork identity](crates/verso-update/src/identity.rs) and [launcher](dist/launcher) |
 | Architecture and hardware | [Architecture](docs/architecture.md) and [Kindle notes](docs/kindle-notes.md) |
+
+</details>
 
 ## License
 
